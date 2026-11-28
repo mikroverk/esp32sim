@@ -223,7 +223,8 @@ counts move (the S3's 253945592 + 4519079 instructions and 62872 exceptions agai
 4518923 and 62888, the classic's 86248373 + 3718100 and 59032 against 86250093 + 3717736 and
 59030; the console the same). The C3's and C6's console, interrupt counts and end-of-run lines
 do not change; their instruction counts cannot show it, as a RISC-V run's is its emulated seconds
-times 160 MHz. The model still differs from
+times 160 MHz. The read of `wDev_ProcessRxSucData` suggests that bit 29 would pass a frame for the
+station to the enabled access point too; the runs do not show it. The model still differs from
 silicon in two places: silicon sets bit 31 on every frame received with promiscuous reception on,
 which the measurement needed (probably the sniffer interface's match), and the model leaves it
 clear; and every frame that is not for the guest's access point gets 28, also other networks'
