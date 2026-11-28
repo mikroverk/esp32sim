@@ -153,7 +153,9 @@ libpp in `examples/wifi-apsta` for the classic ESP32, S3, C3 and C6; the S31's m
 `esp32s31_rev0_rom.elf`), not measured on silicon: it turns bit 28 alone into interface 0, bit 29
 alone into 1, and 28 and 29 together into an interface that is neither, 2 on the S3, C3 and C6
 and 3 on the classic and the S31. A frame on that interface gets no rate control (`rc_get_trc`,
-`rcUpdateRxDone` are skipped), and data frames pass it to `pm_on_data_rx`, the power save code. So
+`rcUpdateRxDone` are skipped), and data frames pass it to `pm_on_data_rx`, the power save code.
+The S31's ROM calls the three through `pp_wdev_funcs`; with ESP-IDF v6.1's `s31-wifi_softap.bin`
+in the emulator they are the ROM's own (`--trace-fn`: each returns into `ppRxProtoProc`). So
 with the model's old flags, 28 and 29 on unicast to the station, the guest's rate control and
 power save never saw its station's data: in the emulator, the S3's `examples/wifi-apsta` with
 `--wifi` alone for 10 s gave `pm_on_data_rx` interface 2 ten times under the old flags and 0 under

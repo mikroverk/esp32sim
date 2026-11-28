@@ -216,9 +216,10 @@ ROM, 2 in ESP-IDF v5.5.4's S3, C3 and C6 libpp). That interface gets no rate con
 (`rc_get_trc`, `rcUpdateRxDone`) and is the one `pm_on_data_rx` is given, so under the old flags
 the guest's rate control and power save never saw its station's unicast data. In the S3's
 `examples/wifi-apsta` with `--wifi` alone for 10 s (`--trace-fn 'pm_on_data_rx$' --trace-fn
-'rc_get_trc$' --trace-fn 'rcUpdateRxDone$'`), `ppRxProtoProc` gave `pm_on_data_rx` interface 2 ten
-times under the old flags and 0 under the new, with 193 calls of `rc_get_trc` and 179 of
-`rcUpdateRxDone` against 229 and 199. That is why the classic's and S3's instruction and exception
+'rc_get_trc$' --trace-fn 'rcUpdateRxDone$'`, the three in ROM, and `--elf` with the example's ELF
+to tell the calls that return into `ppRxProtoProc`), `ppRxProtoProc` gave `pm_on_data_rx`
+interface 2 ten times under the old flags and 0 under the new; all callers together ran
+`rc_get_trc` 193 times and `rcUpdateRxDone` 179 times against 229 and 199. That is why the classic's and S3's instruction and exception
 counts move (the S3's 253945592 + 4519079 instructions and 62872 exceptions against 253948801 +
 4518923 and 62888, the classic's 86248373 + 3718100 and 59032 against 86250093 + 3717736 and
 59030; the console the same). The C3's and C6's console, interrupt counts and end-of-run lines
