@@ -17,6 +17,7 @@ use esp_soc::board::{BoardModel, VirtualCycle};
 use esp_soc::json::{parse_json, Json};
 use esp_soc::uart::{UartInput, UartRoute};
 use esp_soc::web::{hex_decode, hex_encode, json_escape};
+use std::collections::VecDeque;
 use std::io::{BufWriter, ErrorKind, Read, Write};
 use std::time::{Duration, Instant};
 
@@ -28,10 +29,15 @@ pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
 const TX_RUN_MAX: usize = 256;
 /// The longest line accepted from the peer, by default.
 pub const LINE_MAX: usize = 16 << 20;
-/// Received bytes not yet on the line, at most, by default: 64 MiB is 97 minutes at 115200 baud.
+/// Received bytes not yet on the line, at most, by default, each message counted with
+/// `RX_MESSAGE_COST` more: 64 MiB is 97 minutes at 115200 baud.
 pub const RX_QUEUE_MAX: usize = 64 << 20;
-/// A `quiet_until` at or before its sync means "at any moment"; the board then comes back this
-/// much later, so such a peer costs at most one exchange per 10 µs of emulated time.
+/// What a queued `uart_rx` message counts against `RX_QUEUE_MAX` on top of its data: its
+/// bookkeeping, so many small messages are bounded by their memory too.
+pub const RX_MESSAGE_COST: usize = 64;
+/// A `quiet_until` earlier than this after its sync ("at any moment", or nearly) is taken as this
+/// much after it, so such a peer costs at most one exchange per 10 µs of emulated time. Anything
+/// it would say sooner it can send at the sync with a later `t`.
 pub const MIN_QUIET_NS: u64 = 10_000;
 
 /// A connection to the peer: a stream the board can put wall-time limits on.
@@ -103,7 +109,8 @@ pub struct Stats { pub syncs: u64, pub tx_bytes: u64, pub rx_bytes: u64, pub res
 struct TxRun { route: UartRoute, t: u64, t_end: u64, data: Vec<u8> }
 
 /// One `uart_rx` message on the line: byte i completes at `start + (i + 1) * bits * hz / baud`.
-struct RxRun { pin: u8, baud: u32, bits: u64, start: VirtualCycle, data: Vec<u8>, next: usize }
+/// `seq` is its place in arrival order, which settles a tie between pins; the pin is its queue.
+struct RxRun { bits: u8, baud: u32, start: VirtualCycle, seq: u64, data: Vec<u8>, next: usize }
 impl RxRun {
     fn due(&self, i: usize, hz: u64) -> VirtualCycle {
         let c = ((i as u128 + 1) * self.bits as u128 * hz as u128).div_ceil(self.baud as u128);
@@ -122,12 +129,15 @@ pub struct SocketBoard {
     scanned: usize,
     output: BufWriter<Box<dyn Conn>>,
     timeout: Duration,
-    /// Warned once that the peer asks for a sync at every device tick.
+    /// Warned once that the peer named a `quiet_until` sooner than `MIN_QUIET_NS` after a sync.
     warned_busy: bool,
     hz: u64,
     now: VirtualCycle,
-    /// No unprompted output before this (ns); `None`: none ever.
+    /// The next sync for the peer's own output (ns); `None`: none ever.
     quiet_until: Option<u64>,
+    /// What the peer promised for it: `quiet_until` as it said, but no earlier than the sync it
+    /// said it at. It differs from `quiet_until` where the board moved that to `MIN_QUIET_NS`.
+    quiet_promise: Option<u64>,
     /// No answer sooner than this after an event (ns); `None`: it never answers.
     latency: Option<u64>,
     /// The first event since the last `sync` (ns).
@@ -135,9 +145,14 @@ pub struct SocketBoard {
     /// UART ports the peer listens to (bit n = port n).
     uarts: u32,
     tx: Option<TxRun>,
-    /// Messages on the line, in arrival order, and their bytes not yet delivered.
-    rx: Vec<RxRun>,
-    rx_queued: usize,
+    /// Per pin, the messages on its line in order (runs on one pin never overlap), the pins with
+    /// any, and the pin whose head byte is due first, and when: the board looks at it every tick.
+    rx: Vec<VecDeque<RxRun>>,
+    rx_pins: u64,
+    rx_next: Option<(u8, VirtualCycle)>,
+    rx_seq: u64,
+    /// Bytes not yet on the line, plus `RX_MESSAGE_COST` per queued message.
+    rx_held: usize,
     line_max: usize,
     rx_max: usize,
     /// The cycle of the last sync: the next one comes later.
@@ -154,6 +169,8 @@ pub struct SocketBoard {
 /// The first cycle at or after `ns`, and the time of a cycle, at `hz` bus cycles per second.
 fn cycle_of_ns(ns: u64, hz: u64) -> VirtualCycle { (ns as u128 * hz as u128).div_ceil(1_000_000_000).min(u64::MAX as u128) as u64 }
 fn ns_of_cycle(c: VirtualCycle, hz: u64) -> u64 { (c as u128 * 1_000_000_000 / hz as u128).min(u64::MAX as u128) as u64 }
+/// The earlier of two optional times; `None` is never.
+fn earlier(a: Option<u64>, b: Option<u64>) -> Option<u64> { match (a, b) { (Some(a), Some(b)) => Some(a.min(b)), (a, b) => a.or(b) } }
 
 /// A time field: absent or null is `None`; anything but a nonnegative integer is an error.
 fn time_field(msg: &Json, key: &str) -> Result<Option<u64>, String> {
@@ -197,7 +214,8 @@ impl SocketBoard {
         let output = BufWriter::new(conn.try_clone_conn().map_err(setup)?);
         let mut b = SocketBoard {
             peer, name: String::new(), input: conn, pending: Vec::new(), scanned: 0, output, timeout, warned_busy: false, hz: hz.max(1), now: 0,
-            quiet_until: None, latency: None, unanswered: None, uarts: u32::MAX, tx: None, rx: Vec::new(), rx_queued: 0, line_max: LINE_MAX, rx_max: RX_QUEUE_MAX, last_sync: None, warned_late: false,
+            quiet_until: None, quiet_promise: None, latency: None, unanswered: None, uarts: u32::MAX, tx: None,
+            rx: (0..64).map(|_| VecDeque::new()).collect(), rx_pins: 0, rx_next: None, rx_seq: 0, rx_held: 0, line_max: LINE_MAX, rx_max: RX_QUEUE_MAX, last_sync: None, warned_late: false,
             line_free: [0; 64], stats: Stats::default(), failed: None, exit_on_error: false,
         };
         b.hello(chip).map_err(|e| format!("[socket] peer {}: {e}", b.peer))?;
@@ -209,7 +227,7 @@ impl SocketBoard {
     /// (`LINE_MAX`, `RX_QUEUE_MAX` by default); beyond either the peer is given up on.
     pub fn set_limits(&mut self, line_max: usize, rx_queue_max: usize) { self.line_max = line_max; self.rx_max = rx_queue_max; }
     /// Memory the receive queue holds, in bytes of payload capacity.
-    pub fn rx_queue_memory(&self) -> usize { self.rx.iter().map(|r| r.data.capacity()).sum() }
+    pub fn rx_queue_memory(&self) -> usize { self.rx.iter().flatten().map(|r| r.data.capacity()).sum() }
     /// Why the peer was given up on, if it was.
     pub fn error(&self) -> Option<&str> { self.failed.as_deref() }
 
@@ -223,6 +241,7 @@ impl SocketBoard {
         if version != VERSION { return Err(format!("speaks protocol version {version}, this emulator {VERSION}")); }
         self.name = msg.str_or("name", "").to_string();
         self.quiet_until = required_time(&msg, "quiet_until")?;
+        self.quiet_promise = self.quiet_until;
         self.latency = required_time(&msg, "latency")?;
         if let Some(ports) = msg.get("uarts") {
             let ports = ports.as_arr().ok_or("uarts: expected an array of port numbers")?;
@@ -277,11 +296,10 @@ impl SocketBoard {
 
     fn ns(&self, cycle: VirtualCycle) -> u64 { ns_of_cycle(cycle, self.hz) }
 
-    /// The earliest time (ns) the peer's promises let it speak: the next sync's due time.
-    fn horizon_ns(&self) -> Option<u64> {
-        let answer = self.unanswered.zip(self.latency).map(|(t, l)| t.saturating_add(l));
-        match (self.quiet_until, answer) { (Some(a), Some(b)) => Some(a.min(b)), (a, b) => a.or(b) }
-    }
+    /// The earliest time (ns) the peer may answer what it has been sent since the last sync.
+    fn answer_due(&self) -> Option<u64> { self.unanswered.zip(self.latency).map(|(t, l)| t.saturating_add(l)) }
+    /// The next sync's due time (ns).
+    fn horizon_ns(&self) -> Option<u64> { earlier(self.quiet_until, self.answer_due()) }
     /// The first cycle at which the board must hear from the peer, never the last sync's.
     fn horizon(&self) -> Option<VirtualCycle> {
         let c = cycle_of_ns(self.horizon_ns()?, self.hz);
@@ -307,8 +325,9 @@ impl SocketBoard {
         self.flush()?;
         let deadline = Instant::now() + self.timeout;
         self.stats.syncs += 1;
-        // Nothing the peer says can be stamped before this without breaking a promise.
-        let promised = self.horizon_ns().unwrap_or(t).min(t);
+        // Nothing the peer says can be stamped before this without breaking a promise. A sync that
+        // comes after its due time (a device tick later) does not move the promise.
+        let promised = earlier(self.quiet_promise, self.answer_due()).unwrap_or(t).min(t);
         self.last_sync = Some(cycle);
         // The peer answers everything it has been sent in this exchange (with later `t` where it
         // must), or names the time it will speak next in `quiet_until`.
@@ -320,13 +339,16 @@ impl SocketBoard {
                 "log" => eprintln!("[socket] {}: {}", if self.name.is_empty() { &self.peer } else { &self.name }, msg.str_or("line", "")),
                 "done" => {
                     self.quiet_until = required_time(&msg, "quiet_until")?;
+                    // "At any moment" (a time at or before this sync) promises only what follows it.
+                    self.quiet_promise = self.quiet_until.map(|q| q.max(t));
                     if msg.get("latency").is_some() { self.latency = time_field(&msg, "latency")?; }
-                    if let Some(q) = self.quiet_until.filter(|&q| q <= t) {
+                    let min = t.saturating_add(MIN_QUIET_NS);
+                    if let Some(q) = self.quiet_until.filter(|&q| q < min) {
                         if !self.warned_busy {
                             self.warned_busy = true;
-                            eprintln!("[socket] peer {}: quiet_until {q} is not after the sync at t={t}: taken as t + {MIN_QUIET_NS} ns, an exchange every {} µs while it lasts", self.peer, MIN_QUIET_NS / 1000);
+                            eprintln!("[socket] peer {}: quiet_until {q} is earlier than {MIN_QUIET_NS} ns after the sync at t={t}: taken as t + {MIN_QUIET_NS} ns, an exchange every {} µs while it lasts", self.peer, MIN_QUIET_NS / 1000);
                         }
-                        self.quiet_until = Some(t.saturating_add(MIN_QUIET_NS));
+                        self.quiet_until = Some(min);
                     }
                     return Ok(());
                 }
@@ -343,7 +365,7 @@ impl SocketBoard {
         let t = time_field(msg, "t")?.ok_or("uart_rx without t")?;
         let pin = int_field(msg, "pin", 0..=63)? as u8;
         let baud = int_field(msg, "baud", 1..=20_000_000)? as u32;
-        let bits = match msg.get("bits") { None => 10, Some(_) => int_field(msg, "bits", 1..=32)? as u64 };
+        let bits = match msg.get("bits") { None => 10, Some(_) => int_field(msg, "bits", 1..=32)? as u8 };
         let mut data = msg.get("data").and_then(|d| d.as_str()).and_then(hex_decode).ok_or("uart_rx: data must be hex")?;
         if t < promised {
             self.stats.late_rx += 1;
@@ -353,21 +375,35 @@ impl SocketBoard {
             }
         }
         if data.is_empty() { return Ok(()); }
-        if self.rx_queued.saturating_add(data.len()) > self.rx_max {
-            return Err(format!("would hold {} received bytes not yet on the line; the limit is {}", self.rx_queued + data.len(), self.rx_max));
+        let held = self.rx_held.saturating_add(data.len()).saturating_add(RX_MESSAGE_COST);
+        if held > self.rx_max {
+            return Err(format!("would hold {held} bytes of received data not yet on the line ({RX_MESSAGE_COST} more per message); the limit is {}", self.rx_max));
         }
         data.shrink_to_fit();
         let start = cycle_of_ns(t, self.hz).max(self.line_free[pin as usize]).max(now);
-        let run = RxRun { pin, baud, bits, start, data, next: 0 };
+        let run = RxRun { bits, baud, start, seq: self.rx_seq, data, next: 0 };
+        self.rx_seq += 1;
         self.line_free[pin as usize] = run.due(run.data.len() - 1, self.hz);
         self.stats.rx_bytes += run.data.len() as u64;
-        self.rx_queued += run.data.len();
-        self.rx.push(run);
+        self.rx_held = held;
+        self.rx[pin as usize].push_back(run);
+        self.rx_pins |= 1 << pin;
+        self.find_next_rx();
         Ok(())
     }
-    /// The run whose next byte is due first (the earlier message on a tie), and when.
-    fn next_rx(&self) -> Option<(usize, VirtualCycle)> {
-        self.rx.iter().enumerate().map(|(i, r)| (i, r.due(r.next, self.hz))).min_by_key(|&(i, due)| (due, i))
+    /// The pin whose head byte is due first (the earlier message on a tie), and when.
+    fn find_next_rx(&mut self) {
+        let mut best: Option<(VirtualCycle, u64, u8)> = None;
+        let mut pins = self.rx_pins;
+        while pins != 0 {
+            let pin = pins.trailing_zeros() as u8;
+            pins &= pins - 1;
+            if let Some(r) = self.rx[pin as usize].front() {
+                let key = (r.due(r.next, self.hz), r.seq, pin);
+                if best.is_none_or(|b| key < b) { best = Some(key); }
+            }
+        }
+        self.rx_next = best.map(|(due, _, pin)| (pin, due));
     }
 
     /// Give up on the peer: the CLI ends the run, a test reads `report()`.
@@ -380,7 +416,9 @@ impl SocketBoard {
             eprintln!("[emu] stop: the board's peer failed at t={} ns; output files may be incomplete", self.ns(self.now));
             std::process::exit(1);
         }
-        self.quiet_until = None; self.latency = None; self.unanswered = None; self.tx = None; self.rx.clear(); self.rx_queued = 0;
+        self.quiet_until = None; self.quiet_promise = None; self.latency = None; self.unanswered = None; self.tx = None;
+        for q in &mut self.rx { q.clear(); }
+        self.rx_pins = 0; self.rx_next = None; self.rx_held = 0;
     }
     fn check(&mut self, r: Result<(), String>) { if let Err(e) = r { self.fail(e); } }
 }
@@ -407,13 +445,19 @@ impl BoardModel for SocketBoard {
     }
     fn uart_rx(&mut self, cycle: VirtualCycle) -> Vec<UartInput> {
         let mut out: Vec<UartInput> = Vec::new();
-        while let Some((i, due)) = self.next_rx() {
+        while let Some((pin, due)) = self.rx_next {
             if due > cycle { break; }
-            let run = &mut self.rx[i];
-            let (pin, baud, byte) = (run.pin, run.baud, run.data[run.next]);
+            let q = &mut self.rx[pin as usize];
+            let Some(run) = q.front_mut() else { break };
+            let (baud, byte) = (run.baud, run.data[run.next]);
             run.next += 1;
-            if run.next == run.data.len() { self.rx.remove(i); }
-            self.rx_queued -= 1;
+            self.rx_held -= 1;
+            if run.next == run.data.len() {
+                q.pop_front();
+                if q.is_empty() { self.rx_pins &= !(1 << pin); }
+                self.rx_held -= RX_MESSAGE_COST;
+            }
+            self.find_next_rx();
             match out.last_mut() {
                 Some(last) if last.pin == pin && last.baud == baud => last.data.push(byte),
                 _ => out.push(UartInput::new(pin, baud, vec![byte])),
@@ -422,8 +466,7 @@ impl BoardModel for SocketBoard {
         out
     }
     fn next_deadline(&self) -> Option<VirtualCycle> {
-        let rx = self.next_rx().map(|(_, due)| due);
-        match (rx, self.horizon()) { (Some(a), Some(b)) => Some(a.min(b)), (a, b) => a.or(b) }
+        earlier(self.rx_next.map(|(_, due)| due), self.horizon())
     }
     fn advance_to(&mut self, cycle: VirtualCycle) {
         self.now = self.now.max(cycle);
@@ -470,6 +513,11 @@ mod tests {
         assert_eq!(Endpoint::parse("tcp:[::1]:7000"), Some(Ok(Endpoint::Tcp("[::1]:7000".into()))));
         for bad in ["socket:", "tcp:", "tcp:host", "tcp::7000", "tcp:host:0", "tcp:host:70000"] { assert!(matches!(Endpoint::parse(bad), Some(Err(_))), "{bad}"); }
         assert_eq!(Endpoint::Unix("/tmp/b.sock".into()).to_string(), "socket:/tmp/b.sock");
+    }
+
+    #[test]
+    fn a_queued_message_costs_no_more_than_it_is_counted() {
+        assert!(std::mem::size_of::<RxRun>() <= RX_MESSAGE_COST, "{}", std::mem::size_of::<RxRun>());
     }
 
     #[test]

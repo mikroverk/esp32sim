@@ -53,23 +53,31 @@ never get one, because none comes until the guest transmits again or `quiet_unti
 A `uart_rx` stamped before the sync that brings it starts on the line at that sync. One stamped
 earlier than the peer's own promises allowed (before `quiet_until`, or less than `latency` after
 what it answers) is delivered the same way, counted in the board's report line and warned about
-once on stderr: the run stays deterministic, but the peer has a bug.
+once on stderr: the run stays deterministic, but the peer has a bug. The promises are the ones the
+peer made, not when the sync came: a sync usually comes a device tick after its due time, and a
+`uart_rx` stamped at the peer's `quiet_until` is on time.
 
-`quiet_until` at or before the sync's `t` means "I may speak at any moment". The board takes it as
-`t` + 10 µs (`MIN_QUIET_NS`), and says so once on stderr: such a peer costs one exchange per 10 µs
-of emulated time, 100,000 per emulated second, while it lasts. Name a real time instead.
+`quiet_until` at or before the sync's `t` means "I may speak at any moment" after it. The board
+takes that, and any `quiet_until` earlier than `t` + 10 µs (`MIN_QUIET_NS`), as `t` + 10 µs, and
+says so once on stderr: such a peer costs one exchange per 10 µs of emulated time, 100,000 per
+emulated second, while it lasts. Nothing is lost: what it would say sooner it sends at this sync
+with a later `t`. Name a real time instead where there is one.
 
 If the peer closes the connection, sends something malformed, does not finish its answer
 (`hello` or `done`) within 30 s of wall time from when the message went out, or takes nothing the
 emulator writes for 30 s, the run stops with exit status 1, the board's line of the report and an
 error naming the peer. So does a line longer than 16 MiB, or received bytes beyond 64 MiB held
-before they are on the line (97 minutes at 115200 baud). The queue keeps one byte of memory per
-received byte; send a long recording as `uart_rx` messages of about 1 MiB of data, because each
-message is held twice more while it is parsed (64 MiB in 1 MiB messages peaked at 70 MB above an
-idle run on macOS, in 4 MiB messages at 208 MB). It never waits silently or carries on without the
-board. A board cannot
-stop the run cleanly, so the rest of the end-of-run report is skipped, and output files (`--vcd`,
+before they are on the line (97 minutes at 115200 baud), where each queued `uart_rx` message
+counts 64 bytes more (`RX_MESSAGE_COST`, its bookkeeping), so many small messages are bounded by
+their memory too. It never waits silently or carries on without the board. A board cannot stop
+the run cleanly, so the rest of the end-of-run report is skipped, and output files (`--vcd`,
 `--pcap`, `--wav`, profiles) may be incomplete.
+
+The queue keeps one byte of memory per received byte, and finding the next byte due costs the
+same however many messages are queued, so a replay can go out up front, one message per recorded
+line, with its timing kept. Send a long recording as `uart_rx` messages of about 1 MiB of data,
+because each message is held twice more while it is parsed (64 MiB in 1 MiB messages peaked at
+70 MB above an idle run on macOS, in 4 MiB messages at 208 MB).
 
 `--realtime` and `--web` pace the run to wall time as usual; the peer still sees only emulated
 time, and a slow answer stalls the run (and the page) while it is awaited.

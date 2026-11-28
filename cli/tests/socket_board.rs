@@ -293,20 +293,28 @@ fn the_receive_queue_is_compact_and_bounded() {
             assert_eq!(first.iter().map(|i| i.data.len()).sum::<usize>(), 1, "one character per character time");
         } else {
             let e = board.error().unwrap_or("");
-            assert!(e.contains(&format!("would hold {n} received bytes not yet on the line; the limit is {limit}")), "{e}");
+            let held = n + esp32sim::socket_board::RX_MESSAGE_COST;
+            assert!(e.contains(&format!("would hold {held} bytes of received data not yet on the line (64 more per message); the limit is {limit}")), "{e}");
             assert_eq!(board.rx_queue_memory(), 0);
         }
     }
 }
 
-/// `quiet_until` at or before its sync ("at any moment") costs one exchange per `MIN_QUIET_NS`,
-/// and the board never syncs twice at one cycle (a GPIO read and a tick both advance it).
+/// A `quiet_until` earlier than `MIN_QUIET_NS` after its sync (at or before it: "at any
+/// moment"; or just after it) costs one exchange per `MIN_QUIET_NS`, and the board never syncs
+/// twice at one cycle (a GPIO read and a tick both advance it). "At any moment" promised only what
+/// follows that sync: a `uart_rx` stamped between it and the next is not late.
 #[cfg(unix)]
 #[test]
 fn a_quiet_until_in_the_past_costs_one_sync_per_min_step() {
     use esp_soc::BoardModel;
     let step = esp32sim::socket_board::MIN_QUIET_NS;
-    let (mut board, _b) = scripted(&format!("{{\"type\":\"hello\",\"version\":1,\"quiet_until\":0,\"latency\":null}}\n{}", "{\"type\":\"done\",\"quiet_until\":0}\n".repeat(4)), TIMEOUT);
+    let rx = |t: u64| format!("{{\"type\":\"uart_rx\",\"t\":{t},\"pin\":26,\"baud\":115200,\"data\":\"41\"}}\n");
+    // Syncs come at 0, 10, 20 and 30 µs: quiet_until 0 at the first, then t + 1, t, t + 9999.
+    let says = format!("{{\"type\":\"hello\",\"version\":1,\"quiet_until\":0,\"latency\":null}}\n\
+        {{\"type\":\"done\",\"quiet_until\":0}}\n{}{{\"type\":\"done\",\"quiet_until\":{}}}\n{}{{\"type\":\"done\",\"quiet_until\":{}}}\n{{\"type\":\"done\",\"quiet_until\":{}}}\n",
+        rx(step / 2), step + 1, rx(step + step / 2), 2 * step, 4 * step - 1);
+    let (mut board, _b) = scripted(&says, TIMEOUT);
     board.advance_to(0);
     board.advance_to(0);
     assert_eq!(board.stats().syncs, 1);
@@ -318,7 +326,9 @@ fn a_quiet_until_in_the_past_costs_one_sync_per_min_step() {
         board.advance_to(cyc(k * step));
         assert_eq!(board.stats().syncs, k + 1);
     }
+    assert_eq!(board.next_deadline(), Some(cyc(4 * step)));
     assert_eq!(board.error(), None);
+    assert_eq!(board.stats().late_rx, 0, "{}", board.report());
 }
 
 /// With no latency, an event at the cycle of the last sync waits for the next cycle: never two
@@ -426,6 +436,99 @@ fn a_peer_that_never_reads_times_out() {
     let e = board.error().unwrap_or("no error");
     assert!(e.contains("took nothing the emulator wrote for 300ms"), "{e}");
     assert!(waited >= TIMEOUT, "{waited:?}");
+}
+
+/// A `uart_rx` stamped at the peer's `quiet_until` is not late when the sync that brings it comes
+/// later than that, as it does when the board sees time only at device ticks.
+#[cfg(unix)]
+#[test]
+fn a_uart_rx_at_its_promise_is_not_late_when_the_sync_comes_later() {
+    use esp_soc::BoardModel;
+    let (mut board, _b) = scripted("{\"type\":\"hello\",\"version\":1,\"quiet_until\":1000,\"latency\":null}\n\
+        {\"type\":\"uart_rx\",\"t\":1000,\"pin\":26,\"baud\":115200,\"data\":\"41\"}\n{\"type\":\"done\",\"quiet_until\":null}\n", TIMEOUT);
+    board.advance_to(cyc(1600));
+    assert_eq!(board.stats().syncs, 1);
+    assert_eq!(board.stats().late_rx, 0, "{}", board.report());
+    assert_eq!(board.error(), None);
+}
+
+/// Messages due at the same cycle on two pins come out in the order they arrived, whatever the
+/// pins' numbers: part of a reproducible run.
+#[cfg(unix)]
+#[test]
+fn a_tie_between_pins_goes_to_the_earlier_message() {
+    use esp_soc::BoardModel;
+    let (mut board, _b) = scripted("{\"type\":\"hello\",\"version\":1,\"quiet_until\":0,\"latency\":null}\n\
+        {\"type\":\"uart_rx\",\"t\":0,\"pin\":27,\"baud\":115200,\"data\":\"41\"}\n\
+        {\"type\":\"uart_rx\",\"t\":0,\"pin\":26,\"baud\":115200,\"data\":\"42\"}\n{\"type\":\"done\",\"quiet_until\":null}\n", TIMEOUT);
+    board.advance_to(0);
+    let due = board.next_deadline().unwrap();
+    let got: Vec<(u8, Vec<u8>)> = board.uart_rx(due).into_iter().map(|i| (i.pin, i.data)).collect();
+    assert_eq!(got, [(27, b"A".to_vec()), (26, b"B".to_vec())]);
+}
+
+/// Bytes written at line rate, one character apart give or take a device tick (an echo, or an ISR
+/// refilling the FIFO), go out one `uart_tx` message each, so each keeps its time.
+#[cfg(unix)]
+#[test]
+fn bytes_at_line_rate_keep_their_own_times() {
+    use esp_soc::BoardModel;
+    use std::io::BufRead;
+    let (mut board, b) = scripted("{\"type\":\"hello\",\"version\":1,\"quiet_until\":null,\"latency\":1000000}\n{\"type\":\"done\",\"quiet_until\":null}\n", TIMEOUT);
+    let tick = 1600;
+    let mut t = 0;
+    for (i, byte) in b"echo".iter().enumerate() {
+        board.uart_tx(cyc(t), uart1(), *byte);
+        t += if i % 2 == 0 { CHAR_NS - tick } else { CHAR_NS + tick };
+    }
+    board.advance_to(cyc(MS));
+    assert_eq!(board.stats().syncs, 1);
+    b.set_read_timeout(Some(TIMEOUT)).unwrap();
+    let mut lines = BufReader::new(&b).lines().map(|l| l.unwrap()).skip(1);
+    let tx: Vec<String> = lines.by_ref().take_while(|l| !l.contains("\"sync\"")).collect();
+    assert_eq!(tx.len(), 4, "{tx:#?}");
+    for (l, byte) in tx.iter().zip(b"echo") { assert!(l.contains(&format!("\"data\":\"{byte:02x}\"")), "{l}"); }
+}
+
+/// Many small `uart_rx` messages, sent up front as a replay with its timing kept, cost the board
+/// little per tick and are bounded by their memory: each counts `RX_MESSAGE_COST` on top of its
+/// byte.
+#[cfg(unix)]
+#[test]
+fn many_small_messages_are_cheap_and_bounded() {
+    use esp_soc::BoardModel;
+    let cost = esp32sim::socket_board::RX_MESSAGE_COST;
+    for (n, limit) in [(100_000usize, esp32sim::socket_board::RX_QUEUE_MAX), (1000, 1000 * (1 + cost) - 1)] {
+        let (a, b) = std::os::unix::net::UnixStream::pair().unwrap();
+        let feeder = std::thread::spawn(move || {
+            let mut text = String::from("{\"type\":\"hello\",\"version\":1,\"quiet_until\":0,\"latency\":null}\n");
+            for i in 0..n as u64 { text += &format!("{{\"type\":\"uart_rx\",\"t\":{},\"pin\":{},\"baud\":115200,\"data\":\"{:02x}\"}}\n", i * 2 * CHAR_NS, 25 + i % 2, i as u8); }
+            text += "{\"type\":\"done\",\"quiet_until\":null}\n";
+            std::io::Write::write_all(&mut &b, text.as_bytes()).unwrap();
+            b
+        });
+        let mut board = SocketBoard::over("test".into(), Box::new(a), "esp32", HZ, std::time::Duration::from_secs(10)).unwrap();
+        board.set_limits(esp32sim::socket_board::LINE_MAX, limit);
+        board.advance_to(0);
+        let _b = feeder.join().unwrap();
+        if limit < n * (1 + cost) {
+            let e = board.error().unwrap_or("");
+            assert!(e.contains(&format!("would hold {} bytes of received data not yet on the line", n * (1 + cost))), "{e}");
+            continue;
+        }
+        assert_eq!(board.error(), None);
+        // Tick as the bus does, every 64 cycles, asking for input and the next deadline each time.
+        let t0 = std::time::Instant::now();
+        let (mut got, mut cycle) = (Vec::new(), 0u64);
+        while let Some(due) = board.next_deadline() {
+            while cycle < due { cycle += 64; for i in board.uart_rx(cycle) { got.extend(i.data); } }
+        }
+        let took = t0.elapsed();
+        assert_eq!(got.len(), n);
+        assert!(got.iter().enumerate().all(|(i, &b)| b == i as u8), "in order");
+        assert_eq!(board.rx_queue_memory(), 0);
+        assert!(took < std::time::Duration::from_secs(20), "{n} messages took {took:?}");
+    }
 }
 
 /// Every chip's reboot path calls `guest_reset` once per chip reset, with the cause the ROM will
