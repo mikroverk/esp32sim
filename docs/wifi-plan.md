@@ -134,7 +134,10 @@ seconds: the virtual station joins its access point through the WPA2 handshake a
 firmware's lines, the console, both sides' counts and the instruction count). With `--wifi`'s
 access point on another channel (`chan=1`; the guest's configured on 6) the classic's moves its
 access point there as the station joins (`wifi:ap channel adjust o:6,1 n:1,1`), the virtual
-station follows its beacons, and both sides get through as on channel 6.
+station follows its beacons, and both sides get through as on channel 6. The CLI takes both flags
+on the S31 too, but no S31 image has run in AP+STA: its `examples/wifi-softap` runs with `--wifi`
+beside `--wifi-sta` (the virtual station joins and takes its lease) and has no station to join
+`--wifi`, so the S31's station side in AP+STA is untested.
 
 Joined, the station keeps its place. An access point disassociates a station it has not heard
 from for its inactive time: `examples/wifi-softap` (ESP-IDF v5.5.4, 300 s by default) logged
@@ -206,11 +209,21 @@ needs the first address and the BSSID both, and the source not to be the interfa
 the broadcasts an access point repeats to its BSS from the station got no bit, which is what the
 virtual station does with them. A second measurement with a phone joined to each side at once gave
 the same flags on the classic ESP32, S3, C3 and C6, and unicast to the station now gets 28 alone
-as on silicon, where the model had set 28 and 29. libpp takes both: `examples/wifi-apsta` gets
-through with either: its C3 and C6 runs are the same bit for bit, and the classic's and S3's
-differ only in their instruction and exception counts. The read of `wDev_ProcessRxSucData`
-suggests that bit 29 would pass a frame for the station to the enabled access point too; the runs
-do not show it. The model still differs from
+as on silicon, where the model had set 28 and 29. `wDev_ProcessRxSucData` passes the frame with
+either, but `ppRxProtoProc` does not take them the same: it turns bit 28 alone into interface 0,
+bit 29 alone into 1, and both into an interface that is neither (3 on the classic and in the S31's
+ROM, 2 in ESP-IDF v5.5.4's S3, C3 and C6 libpp). That interface gets no rate control
+(`rc_get_trc`, `rcUpdateRxDone`) and is the one `pm_on_data_rx` is given, so under the old flags
+the guest's rate control and power save never saw its station's unicast data. In the S3's
+`examples/wifi-apsta` with `--wifi` alone for 10 s (`--trace-fn 'pm_on_data_rx$' --trace-fn
+'rc_get_trc$' --trace-fn 'rcUpdateRxDone$'`), `ppRxProtoProc` gave `pm_on_data_rx` interface 2 ten
+times under the old flags and 0 under the new, with 193 calls of `rc_get_trc` and 179 of
+`rcUpdateRxDone` against 229 and 199. That is why the classic's and S3's instruction and exception
+counts move (the S3's 253945592 + 4519079 instructions and 62872 exceptions against 253948801 +
+4518923 and 62888, the classic's 86248373 + 3718100 and 59032 against 86250093 + 3717736 and
+59030; the console the same). The C3's and C6's console, interrupt counts and end-of-run lines
+do not change; their instruction counts cannot show it, as a RISC-V run's is its emulated seconds
+times 160 MHz. The model still differs from
 silicon in two places: silicon sets bit 31 on every frame received with promiscuous reception on,
 which the measurement needed (probably the sniffer interface's match), and the model leaves it
 clear; and every frame that is not for the guest's access point gets 28, also other networks'
@@ -231,11 +244,13 @@ S3's softAP never answered its authentication (three attempts in 6 s, no respons
 alone the S3, C3 and C6 (ESP-IDF v5.5.4) and the S31 (ESP-IDF v6.1) logged the join and the lease
 within the first seconds. The S3, C3 and C6 silicon flags frames so (the AP+STA measurement in the
 receipt; the C6's `esp_wifi_rxctrl_t` names the bits `rxmatch0` to `rxmatch3`); the S31 was not
-measured. With bit 28 alone on unicast to the station, where 28 and 29 had been, the C3, C6 and
-S31 station goldens did not change and the S3's console did not either, its instruction count
-and exception count did. `examples/wifi-softap` built
-for each is pinned by `wifi_softap_s3`, `wifi_softap_c3`, `wifi_softap_c6` (the console and counts
-as on the classic) and `wifi_softap_s31_mosaico` (the firmware's lines).
+measured. With bit 28 alone on unicast to the station, where 28 and 29 had been, the C3's, C6's
+and S31's station goldens did not change (the C3's and C6's instruction counts, a RISC-V run's
+emulated seconds times 160 MHz, cannot show it; the S31's pins the firmware's lines only) and the
+S3's console did not either; its instruction and exception counts did, as its rate control now
+sees the station's data (above). `examples/wifi-softap` built for each is pinned by
+`wifi_softap_s3`, `wifi_softap_c3`, `wifi_softap_c6` (the console and counts as on the classic) and
+`wifi_softap_s31_mosaico` (the firmware's lines).
 
 ## Scope
 

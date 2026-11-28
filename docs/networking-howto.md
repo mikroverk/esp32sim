@@ -71,7 +71,9 @@ A guest that is both (`WIFI_MODE_APSTA`, a provisioning portal beside its uplink
 flags: `--wifi ssid=esp32sim,psk=esp32sim-pass --wifi-sta ssid=yourAP,psk=yourPassword --hostfwd
 tcp:127.0.0.1:8080-:80`. Its station joins `--wifi`'s access point and reaches the host through
 the NAT behind it (`--net nat`, the default) as with `--wifi` alone, and the forwards go through
-the virtual station to its access point, whatever `--net` says.
+the virtual station to its access point, whatever `--net` says. The end-of-run report then has a
+line for each NAT: `[emu] nat (wifi-sta):` for the virtual station's, with the forwards, and
+`[emu] nat:` after `[emu] net:` for the one behind `--wifi`.
 
 The same `--wifi` and `--net` work on the **ESP32-C6** (`esp32sim-c6`): the access point and the
 network are the same code, the MAC model is the C6's own ([wifi-c6-plan.md](wifi-c6-plan.md)). What

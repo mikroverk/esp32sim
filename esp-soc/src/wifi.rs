@@ -716,19 +716,20 @@ impl StationLink {
     /// The address-match bits of a received frame's `rx_ctrl` word 0 (bits 28 to 30), as the S3,
     /// C3, C6 and S31 MACs set them; the classic ESP32 has its own (`esp32/src/wifi.rs`). Each is
     /// one interface's match: bit 28 the station's (MAC address slot 0), bit 29 the access
-    /// point's (slot 1). libpp takes the interface a frame is for from them, as
-    /// `wDev_ProcessRxSucData` does in the classic's (docs/wifi-plan.md); the C6's
-    /// `esp_wifi_rxctrl_t` names them `rxmatch0` to `rxmatch3` (ESP-IDF v5.5.4,
-    /// `components/esp_wifi/include/esp_wifi_he_types.h`), the S3's and C3's
+    /// point's (slot 1). The C6's `esp_wifi_rxctrl_t` names them `rxmatch0` to `rxmatch3` (ESP-IDF
+    /// v5.5.4, `components/esp_wifi/include/esp_wifi_he_types.h`), the S3's and C3's
     /// `wifi_pkt_rx_ctrl_t` leaves them reserved. A frame from the virtual station to the guest's
     /// own access point, addressed to the BSSID of its beacons, carries bit 29 alone; every other
     /// frame is the station's, bit 28 alone, unicast or not. Silicon flags the frames for each
     /// interface so in AP+STA, with a phone joined to each side, on the classic ESP32, S3, C3 and
-    /// C6 (docs/evidence/wifi-softap-rx-match); the S31 was not measured. The model had 28 and 29
-    /// on unicast to the station, which libpp takes too: `examples/wifi-apsta` gets through with
-    /// either (the C3's and C6's runs are the same bit for bit, the classic's and S3's instruction
-    /// and exception counts differ). With them both on a frame for the access point, the S3's
-    /// (ESP-IDF v5.5.4) never answered the station's authentication.
+    /// C6 (docs/evidence/wifi-softap-rx-match); the S31 was not measured. One bit, not both:
+    /// libpp's `ppRxProtoProc` turns bit 28 alone into interface 0 and bit 29 alone into 1, and 28
+    /// and 29 together into an interface that is neither (2 in ESP-IDF v5.5.4's S3, C3 and C6
+    /// libpp, 3 in the S31's ROM). That one gets no rate control (`rc_get_trc`, `rcUpdateRxDone`) and is
+    /// the interface power save is given (`pm_on_data_rx`). The model had 28 and 29 on unicast to
+    /// the station, so the guest's rate control and power save never saw its station's data, and
+    /// with both on a frame for the access point the S3's (ESP-IDF v5.5.4) never answered the
+    /// virtual station's authentication.
     pub fn rx_match(&self, frame: &[u8]) -> u32 {
         let to_ap = self.sta.as_ref().is_some_and(|s| s.bssid() != [0; 6] && frame.get(4..10) == Some(&s.bssid()[..]));
         if to_ap { 1 << 29 } else { 1 << 28 }
@@ -1016,18 +1017,21 @@ impl StationLink {
             if self.relay_lost > 0 { relay += &format!(", {} relayed frames lost as the station had left", self.relay_lost); }
             lines.push(format!("{}{relay}", s.report()));
         }
-        if let Some(t) = &self.sta_nat { lines.push(nat_line(t)); }
+        // Beside access points (AP+STA) the access points' network can have a NAT of its own too:
+        // the virtual station's line says whose it is.
+        if let Some(t) = &self.sta_nat { lines.push(nat_line(if self.aps.is_empty() { "nat" } else { "nat (wifi-sta)" }, t)); }
         if let Some(n) = &self.net { lines.push(format!("[emu] net: {} DHCP leases, {} ARP replies, {} DNS answers, {} NTP answers, {} TCP refused, {} pings, {} frames ignored", n.dhcp_acks, n.arp_replies, n.dns_answers, n.ntp_answers, n.tcp_rejects, n.pings, n.unhandled));
-            if let Some(t) = &n.nat { lines.push(nat_line(t)); } }
+            if let Some(t) = &n.nat { lines.push(nat_line("nat", t)); } }
         lines.join("\n")
     }
 }
 
-/// The end-of-run line of a NAT, behind the access point's network or the virtual station.
-fn nat_line(t: &crate::nat::Nat) -> String {
+/// The end-of-run line of a NAT, behind the access point's network or the virtual station,
+/// labelled `[emu] {label}:`.
+fn nat_line(label: &str, t: &crate::nat::Nat) -> String {
     let inbound = if t.hostfwd == 0 { String::new() } else { format!(", {} inbound, {} hostfwd", t.tcp_accepted, t.hostfwd) };
     let mut udp_inbound = if t.udp_inbound == 0 { String::new() } else { format!(", {} inbound", t.udp_inbound) };
     if t.udp_refused > 0 { udp_inbound += &format!(", {} inbound turned away", t.udp_refused); }
     if t.udp_oversize > 0 { udp_inbound += &format!(", {} datagrams over the MTU dropped", t.udp_oversize); }
-    format!("[emu] nat: {} TCP connections ({} failed{}), {} UDP flows ({} evicted, {} send errors{}), {} bytes out, {} bytes in", t.tcp_opened, t.tcp_refused, inbound, t.udp_flows, t.udp_evicted, t.udp_send_errors, udp_inbound, t.bytes_to_host, t.bytes_to_guest)
+    format!("[emu] {label}: {} TCP connections ({} failed{}), {} UDP flows ({} evicted, {} send errors{}), {} bytes out, {} bytes in", t.tcp_opened, t.tcp_refused, inbound, t.udp_flows, t.udp_evicted, t.udp_send_errors, udp_inbound, t.bytes_to_host, t.bytes_to_guest)
 }

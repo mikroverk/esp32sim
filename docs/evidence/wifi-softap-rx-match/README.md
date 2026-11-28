@@ -26,9 +26,10 @@ source not to be the interface's own address:
 
 Silicon set bit 31 on every frame received; the model leaves it clear. The model's flags for a
 frame to the SoftAP (bit 29 alone, `--wifi-sta`) are silicon's. Its flags for a unicast frame to
-the station (28 and 29) were not: silicon sets 28 alone. libpp takes both, and the model's station
-flags were left as they were at first: no golden runs the classic station, so a change there would
-have gone untested. The AP+STA measurement below gave the change its grounds on every chip.
+the station (28 and 29) were not: silicon sets 28 alone. `wDev_ProcessRxSucData` passes the frame
+with either, and the model's station flags were left as they were at first: no golden runs the
+classic station, so a change there would have gone untested. The AP+STA measurement below gave the
+change its grounds on every chip, and `ppRxProtoProc` its reason (below).
 
 ## How it was measured
 
@@ -146,6 +147,18 @@ interface 3's match, and libpp logs `wifi:ic_enable_sniffer` when promiscuous re
 S3 beacon read without promiscuous reception (`0x111b20ad`, `esp32s3/src/bus.rs`) has it clear.
 Inferred, not measured: bit 31 is the sniffer interface's match, set only with promiscuous
 reception on, so the model, which does not model that interface, leaves it clear.
+
+Why one bit and not both matters, read from the disassembly of `ppRxProtoProc` (ESP-IDF v5.5.4's
+libpp in `examples/wifi-apsta` for the classic ESP32, S3, C3 and C6; the S31's mask ROM,
+`esp32s31_rev0_rom.elf`), not measured on silicon: it turns bit 28 alone into interface 0, bit 29
+alone into 1, and 28 and 29 together into an interface that is neither, 2 on the S3, C3 and C6
+and 3 on the classic and the S31. A frame on that interface gets no rate control (`rc_get_trc`,
+`rcUpdateRxDone` are skipped), and data frames pass it to `pm_on_data_rx`, the power save code. So
+with the model's old flags, 28 and 29 on unicast to the station, the guest's rate control and
+power save never saw its station's data: in the emulator, the S3's `examples/wifi-apsta` with
+`--wifi` alone for 10 s gave `pm_on_data_rx` interface 2 ten times under the old flags and 0 under
+the new, and `rc_get_trc` and `rcUpdateRxDone` ran 193 and 179 times against 229 and 199
+(`--trace-fn`, `docs/wifi-plan.md`).
 
 ### How it was measured
 

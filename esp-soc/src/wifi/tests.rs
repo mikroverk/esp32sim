@@ -1797,6 +1797,8 @@ fn ap_sta_hostfwd_reaches_the_guests_access_point_beside_the_virtual_access_poin
     nat.hostfwd = 1;
     l.set_nat(Some(nat), false).unwrap();
     assert!(l.has_net() && l.net().is_some(), "both networks");
+    let (ap_transport, _ap_handle) = crate::nat::QueueTransport::new();
+    l.net_mut().unwrap().nat = Some(crate::nat::Nat::with_transport(false, Box::new(ap_transport)));
     let mut host = std::net::TcpStream::connect(bound).unwrap();
     host.set_read_timeout(Some(std::time::Duration::from_secs(2))).unwrap();
     host.write_all(b"GET / HTTP/1.0\r\n\r\n").unwrap();
@@ -1809,6 +1811,13 @@ fn ap_sta_hostfwd_reaches_the_guests_access_point_beside_the_virtual_access_poin
     assert_eq!(got, RESPONSE);
     assert_eq!(l.aps()[0].state, StaState::Associated);
     assert!(offers >= 1);
+    // Each NAT's end-of-run line says whose it is: the virtual station's is labelled, the access
+    // points' keeps the plain label, after its network's line.
+    let report = l.report();
+    let lines: Vec<&str> = report.lines().filter(|s| s.starts_with("[emu] nat") || s.starts_with("[emu] net:")).collect();
+    assert_eq!(lines.len(), 3, "{report}");
+    assert!(lines[0].starts_with("[emu] nat (wifi-sta): 1 TCP connections (0 failed, 1 inbound, 1 hostfwd)"), "{report}");
+    assert!(lines[1].starts_with("[emu] net:") && lines[2].starts_with("[emu] nat: 0 TCP connections"), "{report}");
 }
 
 /// A reboot keeps both sides: `--wifi`'s access point and network, and the virtual station, which
