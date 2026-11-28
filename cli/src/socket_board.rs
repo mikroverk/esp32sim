@@ -32,9 +32,10 @@ pub const LINE_MAX: usize = 16 << 20;
 /// Received bytes not yet on the line, at most, by default, each message counted with
 /// `RX_MESSAGE_COST` more: 64 MiB is 97 minutes at 115200 baud.
 pub const RX_QUEUE_MAX: usize = 64 << 20;
-/// What a queued `uart_rx` message counts against `RX_QUEUE_MAX` on top of its data: its
-/// bookkeeping, so many small messages are bounded by their memory too.
-pub const RX_MESSAGE_COST: usize = 64;
+/// What a queued `uart_rx` message counts against `RX_QUEUE_MAX` on top of its data, so many small
+/// messages are bounded by their memory too: its run twice over (a pin's queue grows by doubling)
+/// and the smallest allocation, which holds its data when that is a few bytes.
+pub const RX_MESSAGE_COST: usize = 128;
 /// A `quiet_until` earlier than this after its sync ("at any moment", or nearly) is taken as this
 /// much after it, so such a peer costs at most one exchange per 10 µs of emulated time. Anything
 /// it would say sooner it can send at the sync with a later `t`.
@@ -517,7 +518,7 @@ mod tests {
 
     #[test]
     fn a_queued_message_costs_no_more_than_it_is_counted() {
-        assert!(std::mem::size_of::<RxRun>() <= RX_MESSAGE_COST, "{}", std::mem::size_of::<RxRun>());
+        assert!(2 * std::mem::size_of::<RxRun>() + 16 <= RX_MESSAGE_COST, "{}", std::mem::size_of::<RxRun>());
     }
 
     #[test]

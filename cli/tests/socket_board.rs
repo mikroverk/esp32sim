@@ -294,7 +294,7 @@ fn the_receive_queue_is_compact_and_bounded() {
         } else {
             let e = board.error().unwrap_or("");
             let held = n + esp32sim::socket_board::RX_MESSAGE_COST;
-            assert!(e.contains(&format!("would hold {held} bytes of received data not yet on the line (64 more per message); the limit is {limit}")), "{e}");
+            assert!(e.contains(&format!("would hold {held} bytes of received data not yet on the line ({} more per message); the limit is {limit}", esp32sim::socket_board::RX_MESSAGE_COST)), "{e}");
             assert_eq!(board.rx_queue_memory(), 0);
         }
     }
