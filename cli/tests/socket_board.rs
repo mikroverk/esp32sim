@@ -174,6 +174,50 @@ fn a_peer_that_hangs_up_is_named_in_the_error() {
     assert!(report.contains(&format!("[socket] peer {endpoint}: closed the connection while the emulator waited for done after sync t=")), "{report}");
 }
 
+/// A TCP peer that hung up resets the connection once the board writes to it. The read that
+/// follows then fails, or, on macOS, already setting its timeout does (EINVAL). Both are named as
+/// the peer closing the connection, like an end of stream.
+#[test]
+fn a_reset_connection_is_named_as_closed() {
+    use esp_soc::BoardModel;
+    use std::{cell::RefCell, io::ErrorKind, rc::Rc};
+    /// Reads `hello`, then fails as `fail`; setting timeouts fails after `timeouts_ok` calls.
+    #[derive(Clone)]
+    struct Gone { read: Rc<RefCell<Vec<u8>>>, fail: ErrorKind, timeouts_ok: Rc<RefCell<u32>> }
+    impl std::io::Read for Gone {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            let mut r = self.read.borrow_mut();
+            if r.is_empty() { return Err(self.fail.into()); }
+            let n = buf.len().min(r.len());
+            buf[..n].copy_from_slice(&r[..n]);
+            r.drain(..n);
+            Ok(n)
+        }
+    }
+    impl std::io::Write for Gone {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> { Ok(buf.len()) }
+        fn flush(&mut self) -> std::io::Result<()> { Ok(()) }
+    }
+    impl esp32sim::socket_board::Conn for Gone {
+        fn set_timeouts(&self, _: Option<std::time::Duration>, _: Option<std::time::Duration>) -> std::io::Result<()> {
+            let mut n = self.timeouts_ok.borrow_mut();
+            if *n == 0 { return Err(ErrorKind::InvalidInput.into()); }
+            *n -= 1;
+            Ok(())
+        }
+        fn try_clone_conn(&self) -> std::io::Result<Box<dyn esp32sim::socket_board::Conn>> { Ok(Box::new(self.clone())) }
+    }
+    // `over` and the read of `hello` set timeouts twice; the sync's read is the third.
+    for (fail, timeouts_ok) in [(ErrorKind::ConnectionReset, u32::MAX), (ErrorKind::ConnectionAborted, u32::MAX), (ErrorKind::Other, 2)] {
+        let hello = b"{\"type\":\"hello\",\"version\":1,\"quiet_until\":0,\"latency\":null}\n".to_vec();
+        let conn = Gone { read: Rc::new(RefCell::new(hello)), fail, timeouts_ok: Rc::new(RefCell::new(timeouts_ok)) };
+        let mut board = SocketBoard::over("test".into(), Box::new(conn), "esp32", HZ, TIMEOUT).unwrap();
+        board.advance_to(0);
+        let e = board.error().unwrap_or("no error");
+        assert!(e.starts_with("[socket] peer test: closed the connection while the emulator waited for done after sync t=0 ("), "{fail:?} {timeouts_ok}: {e}");
+    }
+}
+
 /// Malformed peer output is a protocol error naming the field, not a panic.
 #[cfg(unix)]
 #[test]
@@ -303,17 +347,20 @@ fn the_receive_queue_is_compact_and_bounded() {
 /// A `quiet_until` earlier than `MIN_QUIET_NS` after its sync (at or before it: "at any
 /// moment"; or just after it) costs one exchange per `MIN_QUIET_NS`, and the board never syncs
 /// twice at one cycle (a GPIO read and a tick both advance it). "At any moment" promised only what
-/// follows that sync: a `uart_rx` stamped between it and the next is not late.
+/// follows that sync: a `uart_rx` stamped between it and the next is not late, one stamped before
+/// it is.
 #[cfg(unix)]
 #[test]
 fn a_quiet_until_in_the_past_costs_one_sync_per_min_step() {
     use esp_soc::BoardModel;
     let step = esp32sim::socket_board::MIN_QUIET_NS;
     let rx = |t: u64| format!("{{\"type\":\"uart_rx\",\"t\":{t},\"pin\":26,\"baud\":115200,\"data\":\"41\"}}\n");
-    // Syncs come at 0, 10, 20 and 30 µs: quiet_until 0 at the first, then t + 1, t, t + 9999.
+    // Syncs come at 0, 10, 20 and 30 µs: quiet_until 0 at the first, then t + 1, t - 5 µs, t + 9 µs.
+    // The uart_rx at 5 and 15 µs keep a promise; the one at 17 µs, sent at the sync at 30 µs, is
+    // from before the sync at 20 µs where the peer said "at any moment".
     let says = format!("{{\"type\":\"hello\",\"version\":1,\"quiet_until\":0,\"latency\":null}}\n\
-        {{\"type\":\"done\",\"quiet_until\":0}}\n{}{{\"type\":\"done\",\"quiet_until\":{}}}\n{}{{\"type\":\"done\",\"quiet_until\":{}}}\n{{\"type\":\"done\",\"quiet_until\":{}}}\n",
-        rx(step / 2), step + 1, rx(step + step / 2), 2 * step, 4 * step - 1);
+        {{\"type\":\"done\",\"quiet_until\":0}}\n{}{{\"type\":\"done\",\"quiet_until\":{}}}\n{}{{\"type\":\"done\",\"quiet_until\":{}}}\n{}{{\"type\":\"done\",\"quiet_until\":{}}}\n",
+        rx(step / 2), step + 1, rx(step + step / 2), 2 * step - 5000, rx(2 * step - 3000), 3 * step + 9000);
     let (mut board, _b) = scripted(&says, TIMEOUT);
     board.advance_to(0);
     board.advance_to(0);
@@ -328,7 +375,7 @@ fn a_quiet_until_in_the_past_costs_one_sync_per_min_step() {
     }
     assert_eq!(board.next_deadline(), Some(cyc(4 * step)));
     assert_eq!(board.error(), None);
-    assert_eq!(board.stats().late_rx, 0, "{}", board.report());
+    assert_eq!(board.stats().late_rx, 1, "{}", board.report());
 }
 
 /// With no latency, an event at the cycle of the last sync waits for the next cycle: never two
@@ -517,17 +564,27 @@ fn many_small_messages_are_cheap_and_bounded() {
             continue;
         }
         assert_eq!(board.error(), None);
-        // Tick as the bus does, every 64 cycles, asking for input and the next deadline each time.
-        let t0 = std::time::Instant::now();
-        let (mut got, mut cycle) = (Vec::new(), 0u64);
+        // Tick as the bus does, every 64 cycles, asking for input every tick and for the next
+        // deadline after each delivery; a slow tick fails here rather than running for minutes.
+        let (t0, limit) = (std::time::Instant::now(), std::time::Duration::from_secs(20));
+        let (mut got, mut cycle, mut checked) = (Vec::new(), 0u64, false);
         while let Some(due) = board.next_deadline() {
-            while cycle < due { cycle += 64; for i in board.uart_rx(cycle) { got.extend(i.data); } }
+            assert!(due > cycle, "the next byte is due at {due}, already passed at {cycle}");
+            while cycle < due {
+                cycle += 64;
+                for i in board.uart_rx(cycle) { got.extend(i.data); }
+                if cycle % (64 << 12) == 0 { assert!(t0.elapsed() < limit, "{} of {n} messages in {:?}", got.len(), t0.elapsed()); }
+            }
+            // A drained queue gives its memory back: about twice what the rest counts, at most.
+            if !checked && got.len() >= n - 1000 {
+                let left = n - got.len();
+                assert!(board.rx_queue_memory() <= 2 * left * (1 + cost), "{} bytes held for {left} messages", board.rx_queue_memory());
+                checked = true;
+            }
         }
-        let took = t0.elapsed();
         assert_eq!(got.len(), n);
         assert!(got.iter().enumerate().all(|(i, &b)| b == i as u8), "in order");
         assert_eq!(board.rx_queue_memory(), 0);
-        assert!(took < std::time::Duration::from_secs(20), "{n} messages took {took:?}");
     }
 }
 

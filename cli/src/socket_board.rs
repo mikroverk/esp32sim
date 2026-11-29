@@ -33,8 +33,10 @@ pub const LINE_MAX: usize = 16 << 20;
 /// `RX_MESSAGE_COST` more: 64 MiB is 97 minutes at 115200 baud.
 pub const RX_QUEUE_MAX: usize = 64 << 20;
 /// What a queued `uart_rx` message counts against `RX_QUEUE_MAX` on top of its data, so many small
-/// messages are bounded by their memory too: its run twice over (a pin's queue grows by doubling)
-/// and the smallest allocation, which holds its data when that is a few bytes.
+/// messages are bounded by their memory too. An estimate: a message holds its slot in its pin's
+/// queue, which keeps at most four slots per message queued (it grows by doubling and gives back
+/// what it no longer needs), and its data's allocation, which the allocator rounds up (32 bytes
+/// at least with glibc). What the queues hold stays within about twice what they count.
 pub const RX_MESSAGE_COST: usize = 128;
 /// A `quiet_until` earlier than this after its sync ("at any moment", or nearly) is taken as this
 /// much after it, so such a peer costs at most one exchange per 10 µs of emulated time. Anything
@@ -227,8 +229,10 @@ impl SocketBoard {
     /// The longest line accepted and the most received bytes held before they are on the line
     /// (`LINE_MAX`, `RX_QUEUE_MAX` by default); beyond either the peer is given up on.
     pub fn set_limits(&mut self, line_max: usize, rx_queue_max: usize) { self.line_max = line_max; self.rx_max = rx_queue_max; }
-    /// Memory the receive queue holds, in bytes of payload capacity.
-    pub fn rx_queue_memory(&self) -> usize { self.rx.iter().flatten().map(|r| r.data.capacity()).sum() }
+    /// Memory the receive queue holds: its slots and the payloads' capacity, in bytes.
+    pub fn rx_queue_memory(&self) -> usize {
+        self.rx.iter().map(|q| q.capacity() * std::mem::size_of::<RxRun>() + q.iter().map(|r| r.data.capacity()).sum::<usize>()).sum()
+    }
     /// Why the peer was given up on, if it was.
     pub fn error(&self) -> Option<&str> { self.failed.as_deref() }
 
@@ -282,14 +286,19 @@ impl SocketBoard {
             self.scanned = self.pending.len();
             if self.pending.len() > self.line_max { return Err(format!("sent a line longer than {} bytes", self.line_max)); }
             let timeout = || format!("no answer within {:?} while the emulator waited for {waiting_for}", self.timeout);
+            let closed = |e: std::io::Error| format!("closed the connection while the emulator waited for {waiting_for} ({e})");
             let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() { return Err(timeout()); }
-            self.input.set_timeouts(Some(left), Some(self.timeout)).map_err(|e| format!("read: {e}"))?;
+            // Setting a timeout fails only on a dead connection: macOS refuses it (EINVAL) once a
+            // TCP peer that hung up has reset the connection.
+            self.input.set_timeouts(Some(left), Some(self.timeout)).map_err(closed)?;
             match self.input.read(&mut chunk) {
                 Ok(0) => return Err(format!("closed the connection while the emulator waited for {waiting_for}")),
                 Ok(n) => self.pending.extend_from_slice(&chunk[..n]),
                 Err(e) if e.kind() == ErrorKind::Interrupted => {}
                 Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => return Err(timeout()),
+                // A TCP peer that hung up resets the connection once the board writes to it.
+                Err(e) if matches!(e.kind(), ErrorKind::ConnectionReset | ErrorKind::ConnectionAborted | ErrorKind::BrokenPipe) => return Err(closed(e)),
                 Err(e) => return Err(format!("read: {e}")),
             }
         }
@@ -418,7 +427,7 @@ impl SocketBoard {
             std::process::exit(1);
         }
         self.quiet_until = None; self.quiet_promise = None; self.latency = None; self.unanswered = None; self.tx = None;
-        for q in &mut self.rx { q.clear(); }
+        for q in &mut self.rx { *q = VecDeque::new(); }
         self.rx_pins = 0; self.rx_next = None; self.rx_held = 0;
     }
     fn check(&mut self, r: Result<(), String>) { if let Err(e) = r { self.fail(e); } }
@@ -455,7 +464,10 @@ impl BoardModel for SocketBoard {
             self.rx_held -= 1;
             if run.next == run.data.len() {
                 q.pop_front();
-                if q.is_empty() { self.rx_pins &= !(1 << pin); }
+                // Give back what a draining queue no longer needs (at most four slots per message
+                // stay), and all of it once it is empty.
+                if q.is_empty() { self.rx_pins &= !(1 << pin); *q = VecDeque::new(); }
+                else if q.capacity() > 4 * q.len().max(4) { q.shrink_to(2 * q.len()); }
                 self.rx_held -= RX_MESSAGE_COST;
             }
             self.find_next_rx();
@@ -517,8 +529,9 @@ mod tests {
     }
 
     #[test]
-    fn a_queued_message_costs_no_more_than_it_is_counted() {
-        assert!(2 * std::mem::size_of::<RxRun>() + 16 <= RX_MESSAGE_COST, "{}", std::mem::size_of::<RxRun>());
+    fn a_queued_message_holds_at_most_about_twice_what_it_counts() {
+        // Four slots, and the smallest glibc allocation for a one-byte payload.
+        assert!(4 * std::mem::size_of::<RxRun>() + 32 <= 2 * (RX_MESSAGE_COST + 1), "{}", std::mem::size_of::<RxRun>());
     }
 
     #[test]

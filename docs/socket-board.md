@@ -68,8 +68,9 @@ If the peer closes the connection, sends something malformed, does not finish it
 emulator writes for 30 s, the run stops with exit status 1, the board's line of the report and an
 error naming the peer. So does a line longer than 16 MiB, or received bytes beyond 64 MiB held
 before they are on the line (97 minutes at 115200 baud), where each queued `uart_rx` message
-counts 128 bytes more (`RX_MESSAGE_COST`, its bookkeeping at most), so many small messages are
-bounded by their memory too. It never waits silently or carries on without the board. A board cannot stop
+counts 128 bytes more (`RX_MESSAGE_COST`, an estimate of its bookkeeping), so many small
+messages are bounded by their memory too: what the queue holds stays within about twice what it
+counts, and a queue that drains gives its memory back. It never waits silently or carries on without the board. A board cannot stop
 the run cleanly, so the rest of the end-of-run report is skipped, and output files (`--vcd`,
 `--pcap`, `--wav`, profiles) may be incomplete.
 
