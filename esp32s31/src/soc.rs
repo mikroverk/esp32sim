@@ -1286,6 +1286,16 @@ mod tests {
         assert_eq!(bus.board.display().unwrap().3, 0, "an unpowered panel lost its RAM");
     }
 
+    /// esp-hal 1.2.3 `OneShotTimer::schedule` on TIMG `group`'s timer `t`, through the bus: stop
+    /// it, clear its interrupt, LOAD 0, the alarm in ticks, then EN and ALARM_EN (divider 2).
+    fn one_shot(bus: &mut SocBus, group: usize, t: u32, ticks: u32) {
+        use emu_core::Bus;
+        let (base, tn) = (crate::mwdt::BASES[group], crate::mwdt::BASES[group] + 0x24 * t);
+        bus.write32(tn, 0x6000_2000).unwrap(); bus.write32(base + 0x7c, 1 << t).unwrap();
+        for (off, v) in [(0x18, 0), (0x1c, 0), (0x20, 1), (0x10, ticks), (0x14, 0)] { bus.write32(tn + off, v).unwrap(); }
+        bus.write32(tn, 0x4000_2000 | 1 << 31 | 1 << 10).unwrap();
+    }
+
     /// esp-rtos 0.4's time driver on TIMG0 T0 (esp-hal 1.2.3): PLL_F80M, divider 2, one-shot
     /// alarms. The alarm bounds the machine's idle skip, raises source 25 at its own cycle, and an
     /// alarm armed at the counter (a wake-up already due) fires on the next tick.
@@ -1298,22 +1308,41 @@ mod tests {
         assert_eq!(bus.next_deadline(), None, "nothing armed");
         bus.write32(crate::mwdt::CLOCKS[0], 0x1b1).unwrap();
         bus.write32(t0 + 0x70, 1).unwrap(); // INT_ENA T0
-        let schedule = |bus: &mut SocBus, ticks: u32| {
-            bus.write32(t0, 0x6000_2000).unwrap(); bus.write32(t0 + 0x7c, 1).unwrap();
-            for (off, v) in [(0x18, 0), (0x1c, 0), (0x20, 1), (0x10, ticks), (0x14, 0)] { bus.write32(t0 + off, v).unwrap(); }
-            bus.write32(t0, 0x4000_2000 | 1 << 31 | 1 << 10).unwrap();
-        };
         let pending = |bus: &mut SocBus| bus.read32(crate::interrupts::MATRIX_BASE + 0x2a8).unwrap() >> 25 & 1 != 0;
-        schedule(&mut bus, 40_000); // 1 ms at 40 MHz (80 MHz / 2)
+        one_shot(&mut bus, 0, 0, 40_000); // 1 ms at 40 MHz (80 MHz / 2)
         assert_eq!(bus.next_deadline(), Some(TIME_HZ / 1000));
         bus.tick(320_000 - 1); assert!(!pending(&mut bus));
         bus.tick(1); assert!(pending(&mut bus)); assert_eq!(bus.inner.peripheral_irqs().timers, 1);
         assert_eq!(bus.next_deadline(), None, "a one-shot alarm disarms itself");
-        schedule(&mut bus, 0);
+        one_shot(&mut bus, 0, 0, 0);
         assert!(!pending(&mut bus)); assert_eq!(bus.next_deadline(), Some(1));
         bus.tick(1); assert!(pending(&mut bus));
         // Stopped (EN clear), the timers leave the machine's rounds alone again.
         bus.write32(t0, 0x6000_2000).unwrap(); assert!(!bus.timg_counting);
+    }
+
+    /// TIMG1's alarms raise their own sources (T0 28, T1 29), each at its own cycle, and the
+    /// machine's deadline is the earliest alarm of both groups.
+    #[test]
+    fn timg1_alarms_raise_sources_28_and_29_before_a_later_timg0_alarm() {
+        use emu_core::Bus;
+        use esp_soc::SocBus as _;
+        let mut bus = SocBus::new(1 << 20, [0; 6]);
+        for g in 0..2 { bus.write32(crate::mwdt::CLOCKS[g], 0x1b1).unwrap(); bus.write32(crate::mwdt::BASES[g] + 0x70, 3).unwrap(); }
+        // Sources 25 to 29, in bits 0 to 4: TIMG0 T0, T1, WDT, TIMG1 T0, T1.
+        let pending = |bus: &mut SocBus| bus.read32(crate::interrupts::MATRIX_BASE + 0x2a8).unwrap() >> 25 & 0x1f;
+        one_shot(&mut bus, 0, 0, 120_000); // TIMG0 T0, 3 ms
+        one_shot(&mut bus, 1, 1, 40_000); // TIMG1 T1, 1 ms
+        assert_eq!(bus.next_deadline(), Some(TIME_HZ / 1000), "TIMG1 T1's alarm, not TIMG0's");
+        bus.tick(320_000 - 1); assert_eq!(pending(&mut bus), 0);
+        bus.tick(1); assert_eq!(pending(&mut bus), 1 << 4, "TIMG1 T1 is source 29");
+        bus.write32(crate::mwdt::BASES[1] + 0x7c, 2).unwrap(); assert_eq!(pending(&mut bus), 0);
+        one_shot(&mut bus, 1, 0, 40_000); // TIMG1 T0, 1 ms from now
+        assert_eq!(bus.next_deadline(), Some(TIME_HZ / 1000), "TIMG1 T0's alarm, not TIMG0's");
+        bus.tick(320_000 - 1); assert_eq!(pending(&mut bus), 0);
+        bus.tick(1); assert_eq!(pending(&mut bus), 1 << 3, "TIMG1 T0 is source 28");
+        assert_eq!(bus.next_deadline(), Some(TIME_HZ / 1000), "the rest of TIMG0 T0's");
+        bus.tick(320_000); assert_eq!(pending(&mut bus), 1 << 3 | 1);
     }
 
     /// hal_get_tsf_time: setting bit n of 0x2010D814 latches emulated microseconds into

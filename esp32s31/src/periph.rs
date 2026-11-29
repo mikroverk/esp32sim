@@ -672,4 +672,28 @@ mod tests {
         assert_eq!((g.timers.t[1].config, g.timers.int_ena), (0x6000_2000, 0));
         assert_eq!(g.cycles_until_alarm(320_000_000, 17_500_000), None);
     }
+
+    /// Each timer reads its own Tn_SRC_SEL and Tn_CLK_EN, as IDF's gptimer sets them one timer at a
+    /// time, and the group's deadline is the earlier alarm, whichever timer holds it.
+    #[test]
+    fn timg_t0_and_t1_count_from_their_own_source() {
+        const CPU: u64 = 320_000_000;
+        // T0 from XTAL, T1 from PLL_F80M: a 2-tick alarm (4 source ticks) is 32 or 16 cycles.
+        let clock = 0x001 | 0x020 | 2 << 6 | 0x100;
+        let mut t1 = TimgS31::default(); t1.clock_write(clock).unwrap(); one_shot(&mut t1, 1, 2);
+        assert_eq!(t1.cycles_until_alarm(CPU, 0), Some(16), "T1 alone, PLL_F80M");
+        let mut g = TimgS31::default(); g.clock_write(clock).unwrap(); one_shot(&mut g, 0, 2);
+        assert_eq!(g.cycles_until_alarm(CPU, 0), Some(32), "T0 alone, XTAL");
+        // Both armed, the later alarm on T0: T1's comes first, then the rest of T0's.
+        one_shot(&mut g, 1, 2);
+        assert_eq!(g.cycles_until_alarm(CPU, 0), Some(16));
+        assert!(!g.advance_cpu(15, CPU, 0)); assert!(g.advance_cpu(1, CPU, 0)); assert_eq!(g.timers.int_raw, 2);
+        assert_eq!(g.cycles_until_alarm(CPU, 0), Some(16));
+        assert!(!g.advance_cpu(15, CPU, 0)); assert!(g.advance_cpu(1, CPU, 0)); assert_eq!(g.timers.int_raw, 3);
+        // Only T1_CLK_EN set: T1 counts, T0 stands still.
+        let mut g = TimgS31::default(); g.clock_write(0x001 | 2 << 3 | 2 << 6 | 0x100).unwrap();
+        one_shot(&mut g, 0, 2); assert_eq!(g.cycles_until_alarm(CPU, 0), None, "T0's clock is off");
+        one_shot(&mut g, 1, 2); assert_eq!(g.cycles_until_alarm(CPU, 0), Some(16));
+        assert!(g.advance_cpu(1 << 20, CPU, 0)); assert_eq!(g.timers.int_raw, 2);
+    }
 }
