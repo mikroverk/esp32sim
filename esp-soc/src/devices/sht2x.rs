@@ -5,6 +5,8 @@
 //! Adafruit HTU21DF 1.1.2 and Adafruit Si7021 1.5.3 use the no-hold commands.
 use esp_periph::i2c::I2cDevice;
 
+use super::Measured;
+
 pub const SHT2X_ADDRESS: u8 = 0x40;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -29,13 +31,16 @@ pub struct Sht2x {
     cmd_len: usize,
     reply: [u8; 8],
     rx_pos: usize,
+    /// Measurements taken, and the last temperature and humidity codes (status bits clear).
+    conversions: u64,
+    last: [Option<u16>; 2],
 }
 
 impl Sht2x {
     pub fn new(variant: Sht2xVariant) -> Self {
         let user = if variant == Sht2xVariant::Si7021 { 0x3a } else { 0x02 };
         Self { variant, temperature: 25.0, humidity: 50.0, user, previous_temperature: 0,
-            cmd: [0; 2], cmd_len: 0, reply: [0xff; 8], rx_pos: 0 }
+            cmd: [0; 2], cmd_len: 0, reply: [0xff; 8], rx_pos: 0, conversions: 0, last: [None; 2] }
     }
     /// Values in degrees Celsius and percent relative humidity.
     pub fn set_reading(&mut self, temperature: f32, humidity: f32) {
@@ -58,12 +63,29 @@ impl Sht2x {
     fn measure(&mut self, humidity: bool) {
         let t = self.temperature_code();
         let r = (((self.user >> 6) & 2) | (self.user & 1)) as usize;
+        self.conversions += 1;
         let code = if humidity {
-            if self.variant == Sht2xVariant::Si7021 { self.previous_temperature = t; }
+            // The Si7021 measures temperature with every humidity conversion (§5.1.2).
+            if self.variant == Sht2xVariant::Si7021 {
+                self.previous_temperature = t;
+                self.last[0] = Some(t);
+            }
             Self::code(self.humidity, 6.0, 125.0, [12, 8, 10, 11][r]) | 2
         } else { t };
+        self.last[usize::from(humidity)] = Some(code & !3);
         let [a, b] = code.to_be_bytes();
         self.respond(&[a, b, crc8(&[a, b])]);
+    }
+}
+
+/// Channel 0 is temperature in °C and channel 1 relative humidity in %, from the last code of
+/// each, by the datasheets' conversion formulas (HTU21D §3.5, Si7021 §5.1.1 and §5.1.2).
+impl Measured for Sht2x {
+    fn conversions(&self) -> u64 { self.conversions }
+
+    fn measured(&self, channel: usize) -> Option<f64> {
+        let code = f64::from((*self.last.get(channel)?)?);
+        Some(if channel == 0 { -46.85 + 175.72 * code / 65536.0 } else { -6.0 + 125.0 * code / 65536.0 })
     }
 }
 
@@ -179,5 +201,27 @@ mod tests {
         assert_eq!(command(&mut d, &[0xfc, 0xc9], 6), [0x15, 0xff, 0xb5, 0xff, 0xff, 0x2d]);
         assert_eq!(command(&mut d, &[0xfa, 0x0f], 8), [0x53, 0x2d, 0x49, 0xb5, 0x37, 0x52, 0x01, 0x31]);
         assert_eq!(command(&mut d, &[0x84, 0xb8], 1), [0x20]);
+    }
+
+    #[test]
+    fn measured_decodes_the_last_code_of_each_channel() {
+        let mut d = Sht2x::new(Sht2xVariant::Htu21d);
+        assert_eq!((d.conversions(), d.measured(0), d.measured(1)), (0, None, None));
+        let t = command(&mut d, &[0xf3], 3);
+        let code = f64::from(u16::from_be_bytes([t[0], t[1]]) & !3);
+        assert_eq!(d.measured(0), Some(-46.85 + 175.72 * code / 65536.0));
+        assert!((d.measured(0).unwrap() - 25.0).abs() < 0.01);
+        assert_eq!((d.conversions(), d.measured(1)), (1, None));
+        d.set_reading(30.0, 60.0);
+        command(&mut d, &[0xf5], 3);
+        assert_eq!(d.conversions(), 2);
+        assert!((d.measured(1).unwrap() - 60.0).abs() < 0.01);
+        assert!((d.measured(0).unwrap() - 25.0).abs() < 0.01, "HTU21D humidity leaves temperature alone");
+        assert_eq!(d.measured(2), None);
+        // The Si7021 measures temperature along with humidity.
+        let mut si = Sht2x::new(Sht2xVariant::Si7021);
+        si.set_reading(30.0, 60.0);
+        command(&mut si, &[0xf5], 3);
+        assert!((si.measured(0).unwrap() - 30.0).abs() < 0.01);
     }
 }

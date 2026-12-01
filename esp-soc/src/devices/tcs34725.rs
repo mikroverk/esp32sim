@@ -19,6 +19,8 @@
 //! (0x14-0x1B) advance on reads even in TYPE 00.
 use esp_periph::i2c::I2cDevice;
 
+use super::Measured;
+
 /// The TCS34725's fixed address (the TCS34727 uses the same).
 pub const TCS34725_ADDRESS: u8 = 0x29;
 
@@ -31,6 +33,9 @@ pub struct Tcs34725 {
     first: bool,
     increment: bool,
     read_increment: bool,
+    /// RGBC cycles completed, and the integration cycles × gain the last one used.
+    conversions: u64,
+    scale: u32,
 }
 
 impl Default for Tcs34725 { fn default() -> Self { Self::new() } }
@@ -40,7 +45,7 @@ impl Tcs34725 {
         regs[1] = 0xff;
         regs[3] = 0xff;
         regs[0x12] = 0x44; // 0x4d identifies TCS34727, not TCS34725 (§4.12).
-        Self { regs, input: [100, 30, 40, 20], outside: 0, ptr: 0, first: true, increment: false, read_increment: false }
+        Self { regs, input: [100, 30, 40, 20], outside: 0, ptr: 0, first: true, increment: false, read_increment: false, conversions: 0, scale: 1 }
     }
 
     /// Clear, red, green and blue counts at 1x and 2.4 ms; applied on the next conversion.
@@ -55,6 +60,8 @@ impl Tcs34725 {
         let steps = 256u32 - u32::from(self.regs[1]);
         let gain = [1u32, 4, 16, 60][usize::from(self.regs[15] & 3)];
         let ceiling = (steps * 1024).min(65535);
+        self.conversions += 1;
+        self.scale = steps * gain;
         for (i, &v) in self.input.iter().enumerate() {
             let raw = (u32::from(v) * steps * gain).min(ceiling) as u16;
             self.regs[0x14 + 2 * i..0x16 + 2 * i].copy_from_slice(&raw.to_le_bytes());
@@ -74,6 +81,20 @@ impl Tcs34725 {
         // PERS 0 interrupts on every cycle (outside >= 0). AIEN gates the physical pin, not AINT;
         // the board does not wire that pin.
         if self.outside >= persistence { self.regs[0x13] |= 0x10; }
+    }
+}
+
+/// Channels 0 to 3 are clear, red, green and blue in the units `set_rgbc` takes (counts at 1x
+/// and 2.4 ms): the data registers of the last RGBC cycle divided by its integration cycles and
+/// gain, so a saturated channel reads low, as it does for a driver.
+impl Measured for Tcs34725 {
+    fn conversions(&self) -> u64 { self.conversions }
+
+    fn measured(&self, channel: usize) -> Option<f64> {
+        if self.conversions == 0 || channel > 3 { return None; }
+        let at = 0x14 + 2 * channel;
+        let raw = u16::from_le_bytes([self.regs[at], self.regs[at + 1]]);
+        Some(f64::from(raw) / f64::from(self.scale))
     }
 }
 
@@ -263,5 +284,25 @@ mod tests {
         let mut d = Tcs34725::new();
         write(&mut d, &[0x80, 3]);
         assert_eq!(read(&mut d, 0xbf, 2), [0, 3], "0x1F, then 0x00 (ENABLE)");
+    }
+
+    #[test]
+    fn measured_is_the_last_cycle_in_set_rgbc_units() {
+        let mut d = Tcs34725::new();
+        assert_eq!((d.conversions(), d.measured(0)), (0, None));
+        write(&mut d, &[0x81, 0xf6]); // 10 integration cycles
+        write(&mut d, &[0x8f, 0x01]); // 4x
+        write(&mut d, &[0x80, 0x03]); // PON + AEN
+        assert_eq!(d.conversions(), 1);
+        assert_eq!((0..4).map(|c| d.measured(c)).collect::<Vec<_>>(), [Some(100.0), Some(30.0), Some(40.0), Some(20.0)]);
+        assert_eq!(d.measured(4), None);
+        // 60000 × 40 saturates at 10 × 1024 counts: the driver sees 256.
+        d.set_rgbc(60000, 30, 40, 20);
+        assert_eq!(d.conversions(), 2);
+        assert_eq!(d.measured(0), Some(256.0));
+        // Disabled, a new value is staged but not measured.
+        write(&mut d, &[0x80, 0x01]);
+        d.set_rgbc(1, 2, 3, 4);
+        assert_eq!((d.conversions(), d.measured(1)), (2, Some(30.0)));
     }
 }
