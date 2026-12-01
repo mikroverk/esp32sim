@@ -24,6 +24,8 @@
 //! against the same register rules but are not replayed.
 use esp_periph::i2c::I2cDevice;
 
+use super::Measured;
+
 /// SDO strapped high (the common module default). SDO low is 0x76.
 pub const BMP280_ADDRESS: u8 = 0x77;
 
@@ -65,6 +67,8 @@ pub struct Bmp280 {
     /// Raw 20-bit samples the next measurement publishes at 0xF7/0xFA.
     raw_t: u32,
     raw_p: u32,
+    /// Measurements published to the data registers.
+    conversions: u64,
 }
 
 impl Default for Bmp280 { fn default() -> Self { Self::new() } }
@@ -73,7 +77,7 @@ impl Bmp280 {
     pub fn new() -> Self {
         let mut d = Bmp280 {
             regs: [0u8; 256], ptr: 0, first: true,
-            raw_t: ADC_T, raw_p: ADC_P,
+            raw_t: ADC_T, raw_p: ADC_P, conversions: 0,
         };
         d.reset();
         d
@@ -120,6 +124,7 @@ impl Bmp280 {
         self.regs[REG_TEMP as usize] = (t >> 12) as u8;
         self.regs[REG_TEMP as usize + 1] = (t >> 4) as u8;
         self.regs[REG_TEMP as usize + 2] = ((t & 0x0F) << 4) as u8;
+        self.conversions += 1;
     }
 
     /// Calibration word at `reg`, little-endian, as the raw 16 bits the sensor holds.
@@ -175,6 +180,23 @@ impl Bmp280 {
         let var2 = (dig_p8 * p) >> 19;
         p = ((p + var1 + var2) >> 8) + (dig_p7 << 4);
         (t, p as u32)
+    }
+}
+
+/// Channel 0 is temperature in °C and channel 1 pressure in Pa, from `compensate` over the data
+/// registers. A channel reading 0x80000 (never measured, or skipped by its oversampling) is
+/// `None`; pressure also needs a measured temperature, as its compensation uses `t_fine`.
+impl Measured for Bmp280 {
+    fn conversions(&self) -> u64 { self.conversions }
+
+    fn measured(&self, channel: usize) -> Option<f64> {
+        let skipped = |reg| self.sample(reg) == 0x8_0000;
+        let (t, p) = self.compensate();
+        match channel {
+            0 if !skipped(REG_TEMP) => Some(t as f64 / 100.0),
+            1 if !skipped(REG_TEMP) && !skipped(REG_PRESS) => Some(p as f64 / 256.0),
+            _ => None,
+        }
     }
 }
 
@@ -398,5 +420,32 @@ mod tests {
         assert_eq!(read_at(&mut d, REG_TEMP, 3), [0x7E, 0xED, 0x00]);
         d.start(false); d.write(REG_CTRL_MEAS); d.write(0x6D);
         assert_ne!(read_at(&mut d, REG_TEMP, 3), [0x7E, 0xED, 0x00]);
+    }
+
+    #[test]
+    fn measured_follows_the_data_registers() {
+        let mut d = Bmp280::new();
+        assert_eq!((d.conversions(), d.measured(0), d.measured(1)), (0, None, None));
+        // osrs_t x1, pressure skipped, forced: temperature only.
+        d.start(false); d.write(REG_CTRL_MEAS); d.write(0x21);
+        assert_eq!(d.conversions(), 1);
+        assert_eq!(d.measured(0), Some(25.08));
+        assert_eq!(d.measured(1), None);
+        assert_eq!(d.measured(2), None);
+        // Both channels: the worked example.
+        d.start(false); d.write(REG_CTRL_MEAS); d.write(0x25);
+        assert_eq!(d.conversions(), 2);
+        assert_eq!(d.measured(1), Some(25_767_233.0 / 256.0));
+        // Staged in sleep, it is not measured yet.
+        d.set_raw(500_000, 400_000);
+        assert_eq!(d.conversions(), 2);
+        assert_eq!(d.measured(0), Some(25.08));
+        // Normal mode measures the staged sample at once.
+        d.start(false); d.write(REG_CTRL_MEAS); d.write(0x27);
+        assert_eq!(d.conversions(), 3);
+        assert_ne!(d.measured(0), Some(25.08));
+        // A soft reset puts 0x80000 back in both channels.
+        d.start(false); d.write(0xE0); d.write(0xB6);
+        assert_eq!((d.measured(0), d.measured(1)), (None, None));
     }
 }
