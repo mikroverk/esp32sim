@@ -289,9 +289,11 @@ impl SocketBoard {
             let closed = |e: std::io::Error| format!("closed the connection while the emulator waited for {waiting_for} ({e})");
             let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() { return Err(timeout()); }
-            // Setting a timeout fails only on a dead connection: macOS refuses it (EINVAL) once a
-            // TCP peer that hung up has reset the connection.
-            self.input.set_timeouts(Some(left), Some(self.timeout)).map_err(closed)?;
+            // Setting a timeout fails only on a dead connection: macOS refuses it (EINVAL) once the
+            // peer has closed or reset it. Read anyway: a dead connection does not block, and what
+            // the peer sent before it closed is still there, then the end of the stream or the
+            // reset. (A failure leaves the last timeout set, at most `self.timeout`.)
+            let _ = self.input.set_timeouts(Some(left), Some(self.timeout));
             match self.input.read(&mut chunk) {
                 Ok(0) => return Err(format!("closed the connection while the emulator waited for {waiting_for}")),
                 Ok(n) => self.pending.extend_from_slice(&chunk[..n]),
