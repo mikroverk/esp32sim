@@ -814,6 +814,9 @@ impl esp_soc::SocBus for SocBus {
             }
             if self.inner.periph.usb.host_send(chunk).is_ok() {
                 self.irq_dirty = true;
+            } else {
+                // the device takes a packet only into an empty FIFO; the rest is lost, and counted
+                self.inner.periph.usb.usj.rx_dropped += chunk.len() as u64;
             }
         }
     }
@@ -919,6 +922,7 @@ impl esp_soc::SocBus for SocBus {
         ) + &format!("\nesp32s31: GP-SPI2 {} transfers", self.inner.spi2.transfers) + &self.inner.i2s.iter().enumerate().filter(|(_, i)| i.frames_out != 0 || i.bytes_in != 0 || i.rx_running())
             .map(|(n, i)| format!("\nesp32s31: I2S{n} TX {} frames at {} Hz, RX {} bytes to DMA (RX rate {:?}, RX_CONF {:#x}, RX_CONF1 {:#x})", i.frames_out, i.sample_rate, i.bytes_in, i.rx_rate(), i.read(0x20), i.read(0x28))).collect::<String>() + if board.is_empty() { "" } else { "\n" } + &board
             + if wifi.is_empty() { "" } else { "\n" } + &wifi
+            + &self.inner.periph.usb.usj.report().map_or(String::new(), |u| format!("\n{u}"))
     }
 }
 

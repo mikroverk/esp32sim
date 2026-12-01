@@ -236,6 +236,7 @@ impl esp_soc::SocBus for SocBus {
         let b = self.board.report(); if !b.is_empty() { r.push(b); }
         let wifi = self.periph.wifi_mac.link.report();
         if !wifi.is_empty() { r.push(wifi); }
+        r.extend(self.periph.usb.report());
         r.join("\n")
     }
 }

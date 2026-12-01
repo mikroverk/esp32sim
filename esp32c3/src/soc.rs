@@ -84,7 +84,8 @@ impl esp_soc::SocBus for SocBus {
     }
     fn cycles(&self) -> u64 { self.cycles }
     fn report(&self) -> String {
-        self.periph.wifi.link.report()
+        let wifi = self.periph.wifi.link.report();
+        [(!wifi.is_empty()).then_some(wifi), self.periph.usb.report()].into_iter().flatten().collect::<Vec<_>>().join("\n")
     }
     fn next_deadline(&self) -> Option<u64> {
         let timer = if self.pins_active { self.pin_deadline() } else {

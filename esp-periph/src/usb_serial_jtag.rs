@@ -84,6 +84,10 @@ impl UsbSerialJtag {
         } }
     }
     pub fn irq(&self) -> bool { self.raw() & self.int_ena != 0 }
+    /// The end-of-run line, when host bytes were dropped (`rx_dropped`); nothing otherwise.
+    pub fn report(&self) -> Option<String> {
+        (self.rx_dropped > 0).then(|| format!("[emu] usb-serial-jtag: {} host bytes dropped, the guest did not read them in time", self.rx_dropped))
+    }
 }
 
 impl Device for UsbSerialJtag {

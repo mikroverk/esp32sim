@@ -318,6 +318,7 @@ impl esp_soc::SocBus for SocBus {
                              d.setups, d.packets_in, d.bytes_in, d.packets_out, d.bytes_out, d.naks, d.stalls, k.transfers, k.resets, k.toggle_errors, d.dma_faults, d.fifo_errors));
         }
         if self.periph.spi2.transfers > 0 { out.push(format!("[emu] spi2: {} transfers", self.periph.spi2.transfers)); }
+        out.extend(self.periph.usb.report());
         let b = self.board.report(); if !b.is_empty() { out.push(b); }
         out.join("\n")
     }
