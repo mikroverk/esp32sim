@@ -757,7 +757,8 @@ impl esp_soc::SocBus for SocBus {
             let _ = inner.load(bus::ROM_BASE, image, image.len());
         }
         if let Some(b) = &self.board_inputs { let _ = b.apply(&mut inner, mac); }
-        for (i, old) in inner.i2s.iter_mut().zip(&self.inner.i2s) { i.keep_pcm = old.keep_pcm; }
+        // the host's audio is not the chip's: keep the capture continuous, as the S3 and P4 do
+        for (i, old) in inner.i2s.iter_mut().zip(self.inner.i2s.iter_mut()) { i.take_capture(old); }
         // The virtual AP is outside the chip: it survives the reset, as on the C6 (surviving_reboot).
         inner.wifi_mac.link = std::mem::take(&mut self.inner.wifi_mac.link).surviving_reboot();
         self.inner = inner;
@@ -1296,6 +1297,23 @@ mod tests {
         assert_eq!(bus.reset_cause, esp_periph::RST_SW_CPU);
         let raw = bus.read32(crate::interrupts::RESET_CAUSE0).unwrap();
         assert_eq!((raw >> 1) & 0x3f, esp_periph::RST_SW_CPU);
+    }
+
+    /// A chip reset keeps the host's audio capture (`--wav` writes what came before it too) and
+    /// `keep_audio`, as on the S3 and P4; the controllers themselves are fresh.
+    #[test]
+    fn a_reset_keeps_the_audio_capture() {
+        let mut bus = SocBus::new(1 << 20, [0; 6]);
+        esp_soc::SocBus::keep_audio(&mut bus);
+        bus.inner.i2s[0].capture(&[1, 2, 3]); bus.inner.i2s[1].capture(&[4]);
+        bus.inner.i2s[0].int_ena = 0xf;
+        esp_soc::SocBus::reboot(&mut bus, [0; 6]);
+        assert_eq!(esp_soc::SocBus::audio(&bus).0, [1, 2, 3]);
+        assert_eq!(esp_soc::SocBus::audio_frames(&bus), 3);
+        let i = &bus.inner.i2s;
+        assert_eq!((&i[1].pcm[..], i[1].frames_out), (&[4][..], 1));
+        assert!(i[0].keep_pcm && i[1].keep_pcm, "--wav still keeps everything");
+        assert_eq!(i[0].int_ena, 0, "the controller itself is reset");
     }
 
     #[test]
