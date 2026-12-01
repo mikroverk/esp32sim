@@ -30,6 +30,15 @@ fn camera_message(rgb: &[u8]) -> Vec<u8> {
     message
 }
 
+/// The samples to push of a capture that has produced `frames` in all and still holds the last
+/// `held`, when `sent` had been produced at the last push. The capture keeps only its recent
+/// samples (unless `--wav` asked for all), so what is new is counted in frames, as far as it is
+/// still held. A count below `sent` is a stream that started again from zero, all of it new: no
+/// chip's does today (the S3, P4 and S31 carry the capture across a chip reset, and the S3 shows
+/// whichever of its two streams has produced more), but a chip that rebuilds its I2S without the
+/// capture would otherwise stay silent until it passed the old count.
+fn audio_new(frames: u64, sent: u64, held: usize) -> usize { frames.checked_sub(sent).unwrap_or(frames).min(held as u64) as usize }
+
 impl<S: Soc> Machine<S> {
     // ------------------------------------------------------------------ web UI
     /// Send display / audio / ring updates to the browser (called ~50x per emulated second).
@@ -92,11 +101,8 @@ impl<S: Soc> Machine<S> {
             }
             self.ws.cam_pushed = self.bus.camera_frames() / 20;
         }
-        // The capture keeps only its recent samples (unless `--wav` asked for all), so what is new
-        // is counted in frames: everything produced since the last push, as far as it is still held.
-        // A stream that starts again from zero (a chip reset that drops it) is all new.
         let ((pcm, rate), frames) = (self.bus.audio(), self.bus.audio_frames());
-        let new = (frames.checked_sub(self.ws.audio_sent).unwrap_or(frames)).min(pcm.len() as u64) as usize;
+        let new = audio_new(frames, self.ws.audio_sent, pcm.len());
         if new > 0 {
             let mut b = vec![2u8];
             b.extend_from_slice(&rate.to_le_bytes());
@@ -243,6 +249,18 @@ impl<S: Soc> Machine<S> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What the page gets of the audio: what was produced since the last push, as far as the
+    /// capture still holds it; a stream that started again from zero, from its start.
+    #[test]
+    fn audio_push_sends_what_is_new_and_still_held() {
+        assert_eq!(audio_new(1000, 1000, 500), 0, "nothing new");
+        assert_eq!(audio_new(1300, 1000, 65536), 300);
+        assert_eq!(audio_new(300_000, 1000, 65536), 65536, "more than is held: what is held");
+        assert_eq!(audio_new(200, 1000, 200), 200, "a restarted stream is sent from its start");
+        assert_eq!(audio_new(200, 1000, 150), 150, "as far as it is held");
+        assert_eq!(audio_new(0, 1000, 0), 0);
+    }
 
     /// The page's decoder reads the slot at byte 1, the geometry at 2 and 4, the pixels at 6:
     /// this test is what keeps those offsets honest.
