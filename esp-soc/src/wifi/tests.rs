@@ -1889,3 +1889,109 @@ fn ap_sta_the_guests_frames_go_to_the_side_they_are_from() {
     alone.aps.clear();
     assert!(alone.for_station(&[0xc0, 0, 0, 0]), "alone, the virtual station has every frame");
 }
+
+// ------------------------------------------------------------------ host traffic faster than the guest
+
+/// A station joined to the access point with a NAT behind it, and the UDP flow `4000 -> 1.2.3.4:5000`
+/// the guest opened, by its queue id.
+fn udp_flow_link() -> (StationLink, crate::nat::QueueHandle, u32) {
+    let mut l = StationLink::default();
+    l.attach_new(ApConfig::parse("ssid=esp32sim").unwrap(), None, &crate::DebugFlags::default());
+    let (transport, handle) = crate::nat::QueueTransport::new();
+    l.set_nat(Some(crate::nat::Nat::with_transport(false, Box::new(transport))), false).unwrap();
+    let bssid = l.aps()[0].cfg.bssid;
+    join(&mut l, bssid, 0);
+    let udp = crate::net::packet::udp_packet(&[10, 0, 2, 15], &[1, 2, 3, 4], 4000, 5000, b"hi");
+    let ip = crate::net::packet::ip_packet(17, &[10, 0, 2, 15], &[1, 2, 3, 4], &udp);
+    let mut payload = vec![0xaa, 0xaa, 3, 0, 0, 0, 0x08, 0x00]; payload.extend_from_slice(&ip);
+    l.station_tx(&frame_to(0x0108, bssid, &payload), 60_000); l.net_step(60_000);
+    let mut ops = Vec::new(); handle.take_ops(&mut ops);
+    assert_eq!(ops[0], crate::nat::queue::op::UDP_OPEN, "{ops:?}");
+    let id = u32::from_le_bytes(ops[4..8].try_into().unwrap());
+    (l, handle, id)
+}
+
+/// The host sends UDP 16 times faster than the guest can take frames, with its receive ring free
+/// and with it busy. Past `AIR_BACKLOG` waiting frames the network stops reading the host's
+/// sockets, so the host's buffer drops what the air cannot carry: the air queue stays bounded and
+/// what goes on the air goes in order.
+#[test]
+fn host_udp_faster_than_the_guest_leaves_the_air_queue_bounded() {
+    for busy in [false, true] {
+        let (mut l, handle, id) = udp_flow_link();
+        let (mut t, mut n, mut offered, mut most) = (60_000u64, 0u32, 0u64, 0usize);
+        let mut heard: Vec<u32> = Vec::new();
+        let mut ops = Vec::new();
+        while t < 2_060_000 {
+            for _ in 0..16 {
+                let mut data = [0u8; 1000]; data[..4].copy_from_slice(b"SEQ!"); data[4..8].copy_from_slice(&n.to_le_bytes()); n += 1;
+                offered += handle.event(crate::nat::HostEvent::UdpData { id, data: &data }) as u64;
+            }
+            l.net_step(t);
+            if let Some(f) = l.next_rx(t, busy) {
+                l.rx_delivered(0x1000);
+                if let Some(at) = f.windows(4).position(|w| w == b"SEQ!") { heard.push(u32::from_le_bytes(f[at + 4..at + 8].try_into().unwrap())); }
+            }
+            handle.take_ops(&mut ops);
+            most = most.max(l.aps()[0].queue.len());
+            t += 500;
+        }
+        assert!(most <= AIR_BACKLOG + 64, "ring busy {busy}: {most} frames waited on the air");
+        assert!(offered < n as u64 / 2, "ring busy {busy}: the host's buffer took {offered} of {n}");
+        assert_eq!(l.air_dropped(), 0, "the host dropped them, not the air");
+        assert!(heard.len() as u64 >= if busy { 39 } else { 3000 }, "ring busy {busy}: {} delivered", heard.len());
+        assert!(heard.windows(2).all(|w| w[0] < w[1]), "in order");
+    }
+}
+
+/// One read of the host's sockets can bring more than the air holds: past `AIR_QUEUE_MAX` the
+/// frames are dropped and counted, as an access point out of buffers drops them.
+#[test]
+fn the_air_queue_drops_past_its_limit() {
+    let (mut l, _handle, _) = udp_flow_link();
+    let gw = l.net().unwrap().gw_mac;
+    let udp = crate::net::packet::udp_packet(&[1, 2, 3, 4], &[10, 0, 2, 15], 5000, 4000, &[0; 100]);
+    let eth = crate::net::packet::ethernet(&STA, &gw, 0x0800, &crate::net::packet::ip_packet(17, &[1, 2, 3, 4], &[10, 0, 2, 15], &udp));
+    l.eth_rx.extend(std::iter::repeat_n(eth, AIR_QUEUE_MAX + 500));
+    let waiting = l.aps()[0].queue.len();
+    assert!(l.next_rx(70_000, false).is_some());
+    assert_eq!(l.aps()[0].queue.len() + 1, AIR_QUEUE_MAX, "full, one frame on the air");
+    assert_eq!(l.air_dropped(), (AIR_QUEUE_MAX + 500 + waiting - AIR_QUEUE_MAX) as u64);
+    l.rx_delivered(0x1000);
+    assert!(l.report().contains(&format!("{} from the network dropped: air queue full", l.air_dropped())), "{}", l.report());
+}
+
+/// The virtual station's NAT likewise: while more than `AIR_BACKLOG` frames wait for the guest's
+/// access point, it does not read the host's sockets, so a forwarded connection waits; once they
+/// are gone it goes through.
+#[test]
+fn the_stations_nat_waits_while_the_air_is_backed_up() {
+    let (mut link, bound) = forwarding_link();
+    let mut g = WebGuest::new();
+    g.run(&mut link, 0, 1_000_000);
+    assert!(link.station().unwrap().lease.is_some());
+    let _host = std::net::TcpStream::connect(bound).unwrap();
+    let s = link.sta.as_mut().unwrap();
+    while s.queue.len() <= AIR_BACKLOG { s.queue.push(AirFrame { at_us: u64::MAX, frame: vec![0x08, 0, 0, 0] }); }
+    let backed_up = s.queue.len();
+    for now in (1_000_000..1_100_000).step_by(100) { link.net_step(now); }
+    assert_eq!(link.sta.as_ref().unwrap().queue.len(), backed_up, "nothing more for the air");
+    assert!(g.syns.is_empty());
+    link.sta.as_mut().unwrap().queue.retain(|a| a.at_us != u64::MAX);
+    g.run(&mut link, 1_100_000, 1_200_000);
+    assert_eq!(g.syns.len(), 1, "the connection goes through");
+}
+
+/// The virtual station's air queue holds `AIR_QUEUE_MAX` frames at most: a batch from the NAT
+/// past it is dropped and counted, as a station out of buffers drops it.
+#[test]
+fn the_stations_air_queue_drops_past_its_limit() {
+    let mut s = station("ssid=esp32sim");
+    s.state = sta::StaLink::Joined;
+    let eth = crate::net::packet::ethernet(&[2; 6], &s.cfg.mac, 0x0800, &[0x45; 40]);
+    for _ in 0..AIR_QUEUE_MAX + 300 { assert!(s.data_to_ds(&eth, 0)); }
+    assert_eq!((s.queue.len(), s.air_dropped), (AIR_QUEUE_MAX, 300));
+    assert!(s.report().ends_with(", 300 data frames dropped: air queue full"), "{}", s.report());
+    s.restart();
+    assert_eq!(s.air_dropped, 300, "the count survives the guest's reboot, as the others do");
+}
