@@ -18,6 +18,7 @@ pub mod sht2x;
 pub mod spi_bitbang;
 pub mod st3215;
 pub mod ssd1306;
+pub mod tcs34725;
 pub mod ws2812;
 
 pub use aht20::{Aht20, AhtVariant, AHT20_ADDRESS};
@@ -34,4 +35,5 @@ pub use sht2x::{Sht2x, Sht2xVariant, SHT2X_ADDRESS};
 pub use spi_bitbang::SpiBitBang;
 pub use st3215::{St3215, St3215Bus};
 pub use ssd1306::{Ssd1306, Ssd1306Shared, Ssd1306State, SSD1306_ADDRESS};
+pub use tcs34725::{Tcs34725, TCS34725_ADDRESS};
 pub use ws2812::Ws2812Chain;
