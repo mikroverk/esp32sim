@@ -1266,9 +1266,11 @@ mod tests {
         bus.tick(1); assert!(bus.inner.ledc.irqs()[0]);
         assert_eq!(bus.read32(g + 0x14 + 0x10).unwrap(), 3 << 4);
         assert_eq!(bus.timed, 0); assert_eq!(bus.next_deadline(), None);
-        // Again, with TIMG0 T0 counting to an alarm 50 us (16000 cycles) away.
+        // Again, with TIMG0 T0 counting to an alarm 50 us (16000 cycles) away, and DUTY_START in a
+        // halfword store (stores of all three widths renew `timed`).
         bus.write32(crate::mwdt::CLOCKS[0], 0x1b1).unwrap(); one_shot(&mut bus, 0, 0, 2_000);
-        bus.write8(g + 0x14 + 0xc + 3, 0x80).unwrap();
+        assert_eq!(bus.timed, TIMG_COUNTS);
+        bus.write16(g + 0x14 + 0xc + 2, 0x8000).unwrap();
         assert_eq!(bus.timed, LEDC_RUNS | TIMG_COUNTS); assert_eq!(bus.next_deadline(), Some(3200));
         bus.tick(3 * 3200);
         assert_eq!(bus.timed, TIMG_COUNTS); assert_eq!(bus.next_deadline(), Some(16_000 - 3 * 3200));

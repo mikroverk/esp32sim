@@ -201,7 +201,8 @@ impl TimgS31 {
         self.wdt.irq()
     }
 
-    /// Whether T0 or T1 counts (TnCONFIG.EN); `SocBus` keeps it for its rounds (`timg_counting`).
+    /// Whether T0 or T1 counts (TnCONFIG.EN); `SocBus` keeps it for its rounds (`TIMG_COUNTS` in
+    /// `SocBus::timed`).
     #[inline]
     pub fn counting(&self) -> bool {
         (self.timers.t[0].config | self.timers.t[1].config) >> 31 != 0
