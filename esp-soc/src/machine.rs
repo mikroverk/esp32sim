@@ -23,9 +23,11 @@ pub enum ScriptAction { Gpio(u8, bool), Serial(String), Uart(usize, String), Sto
 /// The stop conditions that are not observers.
 pub struct Debug { pub stop_on_unimplemented: bool, pub stop_after_exceptions: u64 }
 
-/// Guest console output: everything ever printed (`all`), the per-source backlogs the web UI
+/// Guest console output: what all streams printed lately (`all`), the per-source backlogs the web UI
 /// replays to a late client, and what goes to stdout.
 pub struct Console {
+    /// every stream's output in order, the most recent `CONSOLE_ALL_MAX / 2` to `CONSOLE_ALL_MAX`
+    /// bytes of it: a guest that prints for hours would otherwise fill the host's memory
     pub all: Vec<u8>,
     pub usb: Vec<u8>,
     pub uart0: Vec<u8>,
@@ -35,6 +37,9 @@ pub struct Console {
     /// keep the text instead of printing it (the WebAssembly build has no stdout worth writing to)
     pub capture: bool,
 }
+
+/// What `Console::all` holds at most; past it the older half goes.
+pub const CONSOLE_ALL_MAX: usize = 16 << 20;
 
 /// Host actions scheduled at emulated times (`--script`, and the UI's encoder detents).
 pub struct Script { pub events: Vec<(u64, ScriptAction)>, pub pos: usize, pub log: bool, knob_next: u64,
@@ -367,6 +372,10 @@ impl<S: Soc> Machine<S> {
         let (mask, prefix, capture) = (self.console.mask, self.console.prefix, self.console.capture);
         let mut emit = |bit: u32, tag: &str, d: Vec<u8>, all: &mut Vec<u8>| {
             if d.is_empty() { return; }
+            if all.len() + d.len() > CONSOLE_ALL_MAX { let cut = (all.len() + d.len() - CONSOLE_ALL_MAX / 2).min(all.len()); all.drain(..cut); }
+            // grow as a Vec does, doubling, but not past the cap
+            let need = all.len() + d.len();
+            if need > all.capacity() { all.reserve_exact(need.max(2 * all.capacity()).min(CONSOLE_ALL_MAX).saturating_sub(all.len())); }
             all.extend_from_slice(&d);
             if mask & bit == 0 || capture { return; }
             if prefix { for line in d.split_inclusive(|&b| b == b'\n') { let _ = o.write_all(tag.as_bytes()); let _ = o.write_all(line); } } else { let _ = o.write_all(&d); }

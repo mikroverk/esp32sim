@@ -534,6 +534,27 @@ fn console_capture_and_backlog() {
     assert!(m.bus.periph.usb.tx_out.is_empty());
 }
 
+/// The aggregate keeps the most recent output, between half of `CONSOLE_ALL_MAX` and all of it,
+/// without growing past it: a guest printing for hours costs no more.
+#[test]
+fn console_aggregate_stays_bounded() {
+    use esp_soc::CONSOLE_ALL_MAX;
+    let mut m = machine();
+    let chunk = |n: u8| -> Vec<u8> { (0..925_000).map(|i: u32| n.wrapping_add((i >> 12) as u8)).collect() };
+    for n in 0..48u8 {
+        m.bus.periph.usb.tx_out = chunk(n);
+        m.drain_console();
+        let all = &m.console.all;
+        assert!(all.len() <= CONSOLE_ALL_MAX && all.capacity() <= CONSOLE_ALL_MAX, "{} bytes kept, capacity {}", all.len(), all.capacity());
+        assert!(all.ends_with(&chunk(n)));
+        if n >= 19 { assert!(all.len() >= CONSOLE_ALL_MAX / 2, "{} bytes kept after {} chunks", all.len(), n + 1); }
+    }
+    let all = &m.console.all;
+    assert!(all.len() >= CONSOLE_ALL_MAX / 2, "{} bytes kept", all.len());
+    let tail: Vec<u8> = (0..48u8).flat_map(chunk).collect();
+    assert_eq!(all[..], tail[tail.len() - all.len()..], "the latest bytes, in order");
+}
+
 /// With an observer that wants every instruction the machine single-steps; the block observer
 /// runs on the fast path and sees the same instruction total.
 #[test]
