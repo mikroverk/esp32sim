@@ -46,6 +46,15 @@ fn custom_board_wires_spi_and_gpio_without_i2c_addresses() {
 }
 
 #[test]
+fn custom_board_wires_thermometers() {
+    let args = ["esp32sim", "--board", "custom", "--device", "0:0x48:tmp102", "--device", "1:0x48:max30205"].map(String::from);
+    let options = parse(&args, "esp32s3");
+    let machine = setup_s3(&options);
+    assert!(machine.bus.periph.i2c[0].has_device(0x48));
+    assert!(machine.bus.periph.i2c[1].has_device(0x48));
+}
+
+#[test]
 fn custom_board_wires_aht20_and_lsm6ds3_on_their_buses() {
     let args = [
         "esp32sim", "--board", "custom",
