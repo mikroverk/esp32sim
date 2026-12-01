@@ -19,7 +19,7 @@ pub mod st3215;
 pub mod ssd1306;
 pub mod ws2812;
 
-pub use aht20::{Aht20, AHT20_ADDRESS};
+pub use aht20::{Aht20, AhtVariant, AHT20_ADDRESS};
 pub use bmi270::{Bmi270, BMI270_ADDRESS};
 pub use lsm6ds3::{Lsm6ds3, LSM6DS3_ADDRESS};
 pub use mono_lcd::{MonoPanel, Nt7534, Sh1106, SH1106_ADDRESS};
