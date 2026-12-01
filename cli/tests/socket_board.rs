@@ -596,8 +596,13 @@ fn a_delivered_message_gives_back_its_count() {
     board.set_limits(esp32sim::socket_board::LINE_MAX, n * (1 + cost));
     board.advance_to(0);
     assert_eq!(board.error(), None, "the first batch fills the limit exactly");
-    let mut got = 0;
-    while let Some(due) = board.next_deadline().filter(|&d| d < cyc(next)) { got += board.uart_rx(due).iter().map(|i| i.data.len()).sum::<usize>(); }
+    // One delivery per message; a deadline that doesn't move on fails here rather than spinning.
+    let (mut got, mut calls) = (0, 0);
+    while let Some(due) = board.next_deadline().filter(|&d| d < cyc(next)) {
+        calls += 1;
+        assert!(calls <= n, "the deadline stays at {due} after {got} bytes");
+        got += board.uart_rx(due).iter().map(|i| i.data.len()).sum::<usize>();
+    }
     assert_eq!(got, n, "the first batch is on the line before the next sync");
     board.advance_to(cyc(next));
     let (error, rx_bytes) = (board.error().map(str::to_string), board.stats().rx_bytes);
