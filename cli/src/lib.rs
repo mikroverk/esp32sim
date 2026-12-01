@@ -9,6 +9,7 @@ use emu_core::{Bus, Core};
 use std::path::PathBuf;
 
 pub mod cooja;
+pub mod socket_board;
 /// The P4 and its ESP32-C6 co-processor in lock-step (`esp32p4::coproc`), as the CLI's `--coproc` runs them.
 pub use esp32p4::coproc as cosim;
 mod camera;
@@ -26,7 +27,8 @@ fn help(chip: &str, code: i32) -> ! {
     eprintln!("  --board NAME          board model (S3: atech14, waveshare-lcd4b, waveshare-amoled18-v2, waveshare-cam, stopwatch, none;");
     eprintln!("                        C6: waveshare-c6-lcd147, xiao-esp32c6, none; P4: waveshare-p4-lcd35, none; S31: mosaico, none;");
     eprintln!("                        classic: ttgo-tdisplay, cyd, ulanzi-tc001, ai-thinker-cam, waveshare-ros-driver, esp32dev, none;");
-    eprintln!("                        waveshare-ros-driver,sim=HOST:PORT links a physics simulation and implies --realtime)");
+    eprintln!("                        waveshare-ros-driver,sim=HOST:PORT links a physics simulation and implies --realtime;");
+    eprintln!("                        socket:PATH or tcp:HOST:PORT, a board in another process: docs/socket-board.md)");
     eprintln!("  --device SPEC         (S3) with --board custom, wire one device onto the bare module; repeatable.");
     eprintln!("                        Each bus takes only its real wiring, the trailing field being the model:");
     eprintln!("                        I2C     BUS:ADDR:MODEL   bmp280, bmi270, bmm150, ft5x06, aht20, lsm6ds3, sh1106");
@@ -41,9 +43,11 @@ fn help(chip: &str, code: i32) -> ! {
     eprintln!("  --imu-motion N        scripted sensor motion: 0 at rest, 1 the 30 s tilt/flip/shake script");
     eprintln!("                        (amoled18-v2, mosaico; on --board custom it drives lsm6ds3 and drifts aht20)");
     eprintln!("  --wifi ssid=…,psk=…   a virtual access point with DHCP, DNS, NTP and NAT to the host network");
-    eprintln!("  --wifi-sta ssid=…,psk=…   a virtual station that joins the guest's own access point (not the P4)");
+    eprintln!("  --wifi-sta ssid=…,psk=…   a virtual station that joins the guest's own access point (not the P4;");
+    eprintln!("                        with --wifi too the guest is both, AP+STA)");
     eprintln!("  --pcap F              write the station's Ethernet frames (both ways) to pcap F (needs --wifi or --wifi-sta)");
-    eprintln!("  --hostfwd tcp|udp:H:HP-G:GP  publish a guest TCP or UDP port on the host (repeatable; needs --wifi or --wifi-sta)");
+    eprintln!("  --hostfwd tcp|udp:H:HP-G:GP  publish a guest TCP or UDP port on the host (repeatable; needs --wifi or --wifi-sta;");
+    eprintln!("                        with --wifi-sta, through it to the guest's access point)");
     eprintln!("  --script F            host actions at emulated times (button presses, touches, serial input, stop)");
     eprintln!("  --exit-on TEXT        end the run, status 0, once the console prints TEXT (status 1 if it never does)");
     eprintln!("  --timeout DUR         end the run after DUR of wall-clock time (5s, 500ms), status 124");
@@ -173,7 +177,7 @@ pub struct Opts {
     pub pcap: Option<String>,
     /// `--wifi-sta SPEC`: a virtual station that joins the guest's own access point
     pub wifi_sta: Option<String>,
-    /// whether `--net` was given, which `--wifi-sta` refuses: it configures `--wifi`'s network
+    /// whether `--net` was given, which `--wifi-sta` alone refuses: it configures `--wifi`'s network
     pub net_given: bool,
     pub board: String, pub devices: Vec<String>, pub wifi: Vec<String>, pub wifi_nearby: Vec<String>, pub ble_nearby: Vec<String>, pub ble: bool, pub ble_full: bool, pub ble_observe: bool, pub ble_scan: bool, pub net: String, pub hostfwd: Vec<String>, pub cam_image: Option<String>, pub cam_stream: Option<String>, pub cam_size: Option<String>, pub cam_fps: f64,
     pub spi2_timing: bool, pub measured_te: bool,
@@ -324,11 +328,15 @@ pub fn parse(args: &[String], default_chip: &str) -> Opts {
     if o.pcap.is_some() && o.wifi.is_empty() && o.wifi_sta.is_none() { usage_error("--pcap requires --wifi or --wifi-sta"); }
     if let Some(spec) = &o.wifi_sta {
         if let Err(e) = esp_soc::wifi::sta::StaConfig::parse(spec) { usage_error(&format!("--wifi-sta: {e}")); }
-        if !o.wifi.is_empty() { usage_error("--wifi-sta and --wifi together (a virtual access point and a virtual station at once) are not modelled yet"); }
-        if o.net_given { usage_error("--net configures the network behind --wifi's access point; with --wifi-sta the network is the guest's own"); }
+        if o.net_given && o.wifi.is_empty() { usage_error("--net configures the network behind --wifi's access point; with --wifi-sta alone the network is the guest's own"); }
+        // beside --wifi the two sides are told apart by address (`StationLink::rx_meta`)
+        if let (Ok(sta), Ok(aps)) = (esp_soc::wifi::sta::StaConfig::parse(spec), esp_soc::wifi::ApConfig::parse_all(&o.wifi)) {
+            if aps.iter().any(|a| a.bssid == sta.mac) { usage_error("--wifi-sta: its mac is the BSSID of a --wifi access point"); }
+        }
         if matches!(o.chip.as_str(), "p4" | "esp32p4") { usage_error("--wifi-sta: the P4 has no WiFi of its own, and its co-processor's station is not modelled"); }
     }
-    if !o.hostfwd.is_empty() && !matches!(o.net.split(',').next(), Some("nat" | "user")) { usage_error("--hostfwd requires --net nat"); }
+    // through the virtual station the forwards have a NAT of their own, whatever `--wifi`'s network is
+    if !o.hostfwd.is_empty() && o.wifi_sta.is_none() && !matches!(o.net.split(',').next(), Some("nat" | "user")) { usage_error("--hostfwd requires --net nat"); }
     for spec in &o.hostfwd {
         if let Err(e) = hostfwd_spec(spec, o.wifi_sta.is_some()) { usage_error(&format!("--hostfwd: {e}")); }
     }
@@ -336,6 +344,10 @@ pub fn parse(args: &[String], default_chip: &str) -> Opts {
     if o.inject_ons.len() > o.injects.len() { usage_error("each --inject-on needs an --inject: they pair up in the order given"); }
     if !o.inject_ons.is_empty() && o.script.is_some() { usage_error("--inject-on with --script: the waits would hold the script back; put them in the script (waituart0, uart0)"); }
     if o.uart_tcp.is_some() && o.uart_tcp == o.uart1_tcp && !o.uart_tcp.as_deref().is_some_and(|a| a.ends_with(":0")) { usage_error("--uart-tcp and --uart1-tcp need different addresses"); }
+    if let Some(spec) = socket_board::Endpoint::parse(&o.board) {
+        if let Err(e) = spec { usage_error(&e); }
+        if o.chip != "esp32" { usage_error("--board socket:/tcp: only the classic ESP32 so far (--chip esp32)"); }
+    }
     if (o.ble_observe || o.ble_scan) && !o.ble_full { usage_error("BLE central/observer use requires --ble full"); }
     if o.ble_full && o.ble { usage_error("--ble full and --ble are mutually exclusive"); }
     if !o.ble_nearby.is_empty() {
@@ -651,9 +663,12 @@ fn wifi_config(specs: &[String], net: &str, net_log: bool, hostfwd: &[String]) -
     (cfgs, nat)
 }
 
-/// Every `--wifi` access point, and the network behind them, on the bus's air.
+/// Every `--wifi` access point, and the network behind them, on the bus's air. With `--wifi-sta`
+/// too (AP+STA) the `--hostfwd` forwards go through the virtual station to the guest's access
+/// point (`attach_wifi_station`), not to the guest's station on this network.
 fn attach_wifi<B: SocBus>(bus: &mut B, o: &Opts, net_log: bool) {
-    let (cfgs, nat) = wifi_config(&o.wifi, &o.net, net_log, &o.hostfwd);
+    let hostfwd = if o.wifi_sta.is_some() { &[][..] } else { &o.hostfwd[..] };
+    let (cfgs, nat) = wifi_config(&o.wifi, &o.net, net_log, hostfwd);
     let mut cfgs = cfgs.into_iter();
     let first = cfgs.next().expect("at least one --wifi");
     bus.attach_wifi(first, nat).unwrap_or_else(|e| { eprintln!("--wifi: {e}"); std::process::exit(2) });
@@ -683,8 +698,9 @@ fn hostfwd_nat(mut transport: esp_soc::nat::StdTransport, hostfwd: &[String], to
 }
 
 /// `--wifi-sta SPEC`: the virtual station that joins the guest's own access point, on any chip
-/// whose WiFi MAC model takes one (`SocBus::attach_wifi_station`), and with `--hostfwd` the NAT
-/// behind it that forwards host ports to the guest's access point (`SocBus::attach_nat`).
+/// whose WiFi MAC model takes one (`SocBus::attach_wifi_station`), beside `--wifi`'s access points
+/// too (AP+STA), and with `--hostfwd` the NAT behind it that forwards host ports to the guest's
+/// access point (`SocBus::attach_nat`).
 fn attach_wifi_station<B: SocBus>(bus: &mut B, o: &Opts, net_log: bool) {
     let Some(spec) = &o.wifi_sta else { return };
     let cfg = esp_soc::wifi::sta::StaConfig::parse(spec).unwrap_or_else(|e| usage_error(&format!("--wifi-sta: {e}")));
@@ -719,10 +735,19 @@ fn setup_esp32(o: &Opts) -> esp32::Machine {
     m.bus.set_flash_size(o.flash_mb.unwrap_or(4) << 20);
     if !o.debug.is_empty() { let mut f = esp_soc::DebugFlags::from_env(); for d in &o.debug { f.parse(d); } m.set_debug(&f); }
     let board = if o.board == "atech14" { "none" } else { &o.board };
-    let sim = esp32::board::sim_addr(board).unwrap_or_else(|e| usage_error(&format!("--board {board}: {e}")));
-    m.bus.board = esp32::board::make_board(board).unwrap_or_else(|| usage_error(&format!("unknown classic ESP32 board '{board}' (none, bare, esp32dev, ttgo-tdisplay, cyd, ai-thinker-cam, ulanzi-tc001, waveshare-ros-driver)")));
-    // a physics simulation integrates its own clock: hold the run to 1x, as --uart-tcp does
-    if sim.is_some() { m.rt.enabled = true; }
+    m.bus.board = match socket_board::Endpoint::parse(board) {
+        Some(endpoint) => {
+            let endpoint = endpoint.unwrap_or_else(|e| usage_error(&e));
+            let b = socket_board::SocketBoard::connect(&endpoint, "esp32", <esp32::Esp32 as Soc>::CPU_HZ).unwrap_or_else(|e| { eprintln!("{e}"); std::process::exit(1) });
+            Box::new(b.exit_on_failure())
+        }
+        None => {
+            let sim = esp32::board::sim_addr(board).unwrap_or_else(|e| usage_error(&format!("--board {board}: {e}")));
+            // a physics simulation integrates its own clock: hold the run to 1x, as --uart-tcp does
+            if sim.is_some() { m.rt.enabled = true; }
+            esp32::board::make_board(board).unwrap_or_else(|| usage_error(&format!("unknown classic ESP32 board '{board}' (none, bare, esp32dev, ttgo-tdisplay, cyd, ai-thinker-cam, ulanzi-tc001, waveshare-ros-driver, socket:PATH, tcp:HOST:PORT)")))
+        }
+    };
     m.bus.attach_board_devices();
     set_camera_image(&mut m.bus.board, o.cam_image.as_deref());
     let net_log = m.bus.debug.has("net");
