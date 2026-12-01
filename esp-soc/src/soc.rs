@@ -247,7 +247,9 @@ pub trait SocBus: Bus {
     /// the most recent samples (`esp_periph::i2s::PCM_TAIL` or more).
     fn audio(&self) -> (&[i16], u32);
     /// Samples the stream `audio` shows has produced in all, the dropped ones included.
-    fn audio_frames(&self) -> u64 { 0 }
+    /// The default is what `audio` holds, right for a chip that keeps all of it; a chip whose
+    /// capture drops its oldest samples counts the dropped ones too.
+    fn audio_frames(&self) -> u64 { self.audio().0.len() as u64 }
     /// Keep every captured sample from now on (`--wav`).
     fn keep_audio(&mut self) {}
     fn camera_frames(&self) -> u64 { 0 }

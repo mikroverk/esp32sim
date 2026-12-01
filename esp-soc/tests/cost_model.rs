@@ -175,6 +175,7 @@ struct TestBus {
     misc: Misc,
     board: Box<dyn BoardModel>,
     gpio_events: Option<Vec<(u64, u8, bool)>>,
+    pcm: Vec<i16>,
 }
 
 impl TestBus {
@@ -196,6 +197,7 @@ impl TestBus {
             misc: Misc::new(),
             board: Box::new(NoBoard),
             gpio_events: None,
+            pcm: Vec::new(),
         }
     }
     fn range(&self, address: u32, width: usize) -> Result<usize, Fault> {
@@ -309,7 +311,7 @@ impl SocBus for TestBus {
     fn take_gpio_events(&mut self) -> Vec<(u64, u8, bool)> { self.gpio_events.as_mut().map(std::mem::take).unwrap_or_default() }
     fn board(&mut self) -> &mut dyn BoardModel { &mut *self.board }
     fn board_ref(&self) -> &dyn BoardModel { &*self.board }
-    fn audio(&self) -> (&[i16], u32) { (&[], 44_100) }
+    fn audio(&self) -> (&[i16], u32) { (&self.pcm, 44_100) }
     fn irq_sources_of(&self, _core: usize, _line: u32) -> Vec<usize> { Vec::new() }
     fn set_debug(&mut self, _flags: &DebugFlags) {}
     fn set_flash_size(&mut self, _bytes: usize) {}
@@ -349,6 +351,16 @@ fn new_machine(op0: u8, op1: u8) -> Machine<TestSoc> {
     bus.memory[0x20] = op1;
     bus.memory[0x100..0x104].copy_from_slice(&0x1234_5678u32.to_le_bytes());
     Machine::new([0; 6], bus)
+}
+
+/// A chip that keeps all of its audio and does not count frames itself: `audio_frames` is what
+/// `audio` holds, so the page's push sends every sample, as before the count existed.
+#[test]
+fn audio_frames_defaults_to_what_audio_holds() {
+    let mut bus = TestBus::new();
+    assert_eq!(bus.audio_frames(), 0);
+    bus.pcm = vec![1, 2, 3];
+    assert_eq!(bus.audio_frames(), 3);
 }
 
 #[test]

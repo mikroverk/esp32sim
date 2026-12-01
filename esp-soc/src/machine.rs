@@ -1282,7 +1282,9 @@ impl<S: Soc> Machine<S> {
     }
 
     // ------------------------------------------------------------------ reports and captures
-    /// Write captured I2S audio (left channel) as a 16-bit mono WAV.
+    /// Write captured I2S audio (left channel) as a 16-bit mono WAV: all of it after
+    /// `SocBus::keep_audio` (the CLI calls it for `--wav`), otherwise only the recent samples the
+    /// capture still holds (`esp_periph::i2s::PCM_TAIL` or more).
     pub fn write_wav(&self, path: &str) -> std::io::Result<usize> {
         let (pcm, rate) = self.bus.audio();
         let mut out = Vec::with_capacity(44 + pcm.len() * 2);
