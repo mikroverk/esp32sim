@@ -219,7 +219,7 @@ impl DeviceSpec {
             u8::try_from(v).map_err(|_| format!("--device: {what} {v} outside 0..255"))
         };
         match kind.as_str() {
-            "bmp280" | "bmi270" | "bmm150" | "ft5x06" | "aht20" | "lsm6ds3" | "sh1106" => {
+            "bmp280" | "bmi270" | "bmm150" | "ft5x06" | "aht20" | "lsm6ds3" | "sh1106" | "tcs34725" => {
                 if fields.len() != 2 {
                     return Err(format!("--device: I2C needs BUS:ADDR:{kind}, got {s:?}"));
                 }
@@ -266,7 +266,7 @@ impl DeviceSpec {
                 let x_offset = u16::try_from(n[3]).map_err(|_| format!("--device: x offset {} too large", n[3]))?;
                 Ok(DeviceSpec::Co5300 { host: byte(n[0], "host")?, width: n[1] as usize, height: n[2] as usize, x_offset })
             }
-            _ => Err(format!("--device: unknown model {kind:?} (bmp280, bmi270, bmm150, ft5x06, aht20, lsm6ds3, sh1106, ws2812, st7735, ili9341, nt7534, co5300)")),
+            _ => Err(format!("--device: unknown model {kind:?} (bmp280, bmi270, bmm150, ft5x06, aht20, lsm6ds3, sh1106, tcs34725, ws2812, st7735, ili9341, nt7534, co5300)")),
         }
     }
 }
@@ -536,6 +536,7 @@ impl BoardModel for ConfigurableBoard {
         self.specs.iter().filter_map(|s| match s {
             DeviceSpec::I2c { bus, addr, model } => {
                 let dev: Box<dyn I2cDevice> = match model.as_str() {
+                    "tcs34725" => Box::new(devices::Tcs34725::new()),
                     "bmp280" => Box::new(devices::Bmp280::new()),
                     "bmi270" => Box::new(devices::Bmi270::new(self.motion.clone(), self.clock_hz)),
                     "bmm150" => Box::new(devices::Bmm150::with_motion(devices::Bmm150Trim::default(), self.motion.clone(), self.clock_hz)),

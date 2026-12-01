@@ -30,6 +30,14 @@ fn custom_board_wires_devices_from_flags() {
 }
 
 #[test]
+fn custom_board_wires_tcs34725() {
+    let args = ["esp32sim", "--board", "custom", "--device", "0:0x29:tcs34725"].map(String::from);
+    let machine = setup_s3(&parse(&args, "esp32s3"));
+    assert!(machine.bus.periph.i2c[0].has_device(0x29));
+    assert!(!machine.bus.periph.i2c[1].has_device(0x29));
+}
+
+#[test]
 fn custom_board_wires_spi_and_gpio_without_i2c_addresses() {
     let args = [
         "esp32sim", "--board", "custom",
