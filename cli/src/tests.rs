@@ -30,6 +30,14 @@ fn custom_board_wires_devices_from_flags() {
 }
 
 #[test]
+fn custom_board_wires_bmp180() {
+    let args = ["esp32sim", "--board", "custom", "--device", "0:0x77:bmp180"].map(String::from);
+    let machine = setup_s3(&parse(&args, "esp32s3"));
+    assert!(machine.bus.periph.i2c[0].has_device(0x77));
+    assert!(!machine.bus.periph.i2c[1].has_device(0x77));
+}
+
+#[test]
 fn custom_board_wires_spi_and_gpio_without_i2c_addresses() {
     let args = [
         "esp32sim", "--board", "custom",
