@@ -7,8 +7,9 @@ use crate::device::{Device, WriteEffect};
 use crate::regram::RegRam;
 
 const RX_FIFO_SIZE: usize = 128;
-/// Host bytes held back for the line rate (`Uart::host_input_queued`). esptool waits for each reply, so one packet is
-/// the most it ever has outstanding: a 16 KiB flash block, at worst doubled by SLIP escaping, plus its header.
+/// Host bytes held back for the line rate (`Uart::host_input_queued`), beyond what the FIFO holds. esptool waits for
+/// each reply, so one packet is the most it ever has outstanding: a 16 KiB flash block, at worst doubled by SLIP
+/// escaping, plus its header. A host that can wait asks `input_room` first and never reaches it.
 const HOST_QUEUE_MAX: usize = 64 * 1024;
 const INT_RXFIFO_FULL: u32 = 1 << 0;
 const INT_TXFIFO_EMPTY: u32 = 1 << 1;
@@ -65,7 +66,7 @@ impl Uart {
     /// rate, instead of being dropped with RXFIFO_OVF as `host_input` (a real wire) does. Chips that call this must call
     /// `advance` from their device tick (`pace_input`) and count `input_deadline` in their idle deadline.
     /// The wait is bounded by `HOST_QUEUE_MAX`: firmware that reads slower than the host sends would otherwise grow it
-    /// without limit.
+    /// without limit. A host that can hold its bytes sends no more than `input_room`; beyond it, bytes are dropped.
     pub fn host_input_queued(&mut self, data: &[u8]) {
         if self.autobaud_on() { self.edges = self.edges.saturating_add(9 * data.len() as u32).min(0x3ff); }
         self.enqueue(data);
@@ -77,9 +78,13 @@ impl Uart {
     pub fn wire_input(&mut self, data: &[u8]) {
         if self.queue.is_empty() { self.host_input(data); } else { self.enqueue(data); }
     }
-    /// Queue what fits under `HOST_QUEUE_MAX`; the rest is lost, flagged RXFIFO_OVF as an overrun on a real wire is.
+    /// Host bytes `host_input_queued` takes now without dropping any: `HOST_QUEUE_MAX` plus the FIFO, less what both
+    /// already hold. A host that can wait (a socket, a buffering WASM host) sends no more and keeps the rest, as a
+    /// USB-UART bridge's NAKs hold back its host until the bridge has room.
+    pub fn input_room(&self) -> usize { (HOST_QUEUE_MAX + RX_FIFO_SIZE).saturating_sub(self.queue.len() + self.rx.len()) }
+    /// Queue what `input_room` allows; the rest is lost, flagged RXFIFO_OVF as an overrun on a real wire is.
     fn enqueue(&mut self, data: &[u8]) {
-        let take = data.len().min(HOST_QUEUE_MAX.saturating_sub(self.queue.len()));
+        let take = data.len().min(self.input_room());
         self.queue.extend(&data[..take]);
         if take < data.len() { self.int_raw |= INT_RXFIFO_OVF; }
     }
@@ -343,17 +348,23 @@ mod tests {
         assert_ne!(u.read(0x4) & INT_RXFIFO_OVF, 0, "dropped host bytes are an overrun");
         u.wire_input(&[1]);
         assert_eq!(u.queue.len(), HOST_QUEUE_MAX, "wire bytes behind a full queue are dropped too");
-        // What was kept is the oldest input, in order, and a bounded queue still drains completely.
+        // What was kept is the oldest input, in order: the bound plus the FIFO, which an empty UART takes in one call.
         let mut u = Uart::new(UartLayout::C3);
+        assert_eq!(u.input_room(), HOST_QUEUE_MAX + RX_FIFO_SIZE);
         let data: Vec<u8> = (0..HOST_QUEUE_MAX + RX_FIFO_SIZE + 100).map(|i| i as u8).collect();
-        u.host_input_queued(&data);
+        u.host_input_queued(&data[..HOST_QUEUE_MAX + RX_FIFO_SIZE]);
+        assert_eq!(u.read(0x4) & INT_RXFIFO_OVF, 0, "exactly the room is taken without loss");
+        assert_eq!(u.input_room(), 0);
+        u.host_input_queued(&data[HOST_QUEUE_MAX + RX_FIFO_SIZE..]);
         assert_ne!(u.read(0x4) & INT_RXFIFO_OVF, 0);
         let mut got = Vec::new();
         while u.has_queued() || u.read(0x1c) & 0x3ff != 0 {
             while u.read(0x1c) & 0x3ff != 0 { got.push(u.read(0) as u8); }
+            assert_eq!(u.input_room(), HOST_QUEUE_MAX + RX_FIFO_SIZE - u.queue.len() - u.rx_pending());
             u.advance(per_byte * 200, 160_000_000, None);
         }
-        assert_eq!(got, data[..HOST_QUEUE_MAX]);
+        assert_eq!(got, data[..HOST_QUEUE_MAX + RX_FIFO_SIZE]);
+        assert_eq!(u.input_room(), HOST_QUEUE_MAX + RX_FIFO_SIZE, "a drained UART has all its room back");
     }
 
     #[test]
