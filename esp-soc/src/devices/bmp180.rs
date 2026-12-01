@@ -307,7 +307,10 @@ mod tests {
                     let out = read(&mut d, 0xF6, 3);
                     let raw = ((out[0] as i64) << 16) | ((out[1] as i64) << 8) | out[2] as i64;
                     let up = raw >> (8 - oss);
-                    assert!((pressure(up, b5(ut), oss) - p as i64).abs() <= 2);
+                    let error = |up: i64| (pressure(up, b5(ut), oss) - p as i64).abs();
+                    assert!(error(up) <= 2);
+                    // The nearest code at this oss: a coarser setting's code is within 2 Pa too.
+                    assert!(error(up - 1) >= error(up) && error(up + 1) >= error(up), "{t} C {p} Pa oss {oss}: UP {up}");
                 }
             }
         }
