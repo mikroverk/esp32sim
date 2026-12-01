@@ -4,13 +4,14 @@
 //! that status followed by a 20-bit humidity and a 20-bit temperature. The temperature's top
 //! nibble shares the humidity's last data byte, exactly as the datasheet packs them.
 //!
-//! The AHT21 speaks the same protocol (AHT21 manual §5.4: BE 08 00, AC 33 00, CRC-8 seventh
-//! byte), so it is this model. The AHT10 (v1.1 §5.3) differs on the wire in two places: its
-//! initialisation command is E1 08 00, and its measurement is the status and five data bytes
-//! with no CRC; past them the part no longer drives SDA, so a master that reads on gets the
-//! pulled-up idle bus, 0xFF. Adafruit AHTX0 2.0.6 (`Adafruit_AHTX0.cpp`, `begin`) sends E1 to
-//! every part and ignores the write's result ("may not 'succeed' on newer AHT20s"), then reads
-//! six bytes after AC 33 00.
+//! The AHT21 speaks the same protocol (AHT21 product manual V1.2 §5.4: BE 08 00, AC 33 00,
+//! CRC-8 seventh byte), so it is this model. The AHT10 (v1.1 §5.3, Table 9) differs on the wire
+//! in two places: its initialisation command is E1 (the manual gives only the opcode; drivers
+//! send it as E1 08 00), and its measurement is the status and five data bytes with no CRC;
+//! past them the part no longer drives SDA, so a master that reads on gets the pulled-up idle
+//! bus, 0xFF. Adafruit AHTX0 2.0.6 (`Adafruit_AHTX0.cpp`, `begin`) sends E1 to every part and
+//! ignores the write's result ("may not 'succeed' on newer AHT20s"), then reads six bytes after
+//! AC 33 00.
 //!
 //! Unlike a register-mapped part the AHT20 has no register pointer: each transaction is either a
 //! command or a read of the sensor's byte stream, so this model keeps a byte cursor rather than a
@@ -21,7 +22,9 @@ use std::sync::Arc;
 
 use super::imu_motion::{sin, ImuMotion};
 
-/// AHT10 and AHT20 share the fixed address.
+/// The AHT20's and AHT21's fixed address, and the AHT10's: its v1.1 manual names only 0x38 (§5.3),
+/// with ADR wired to ground (§3) and one AHT10 per bus (note 3 under Figure 11). Breakouts that
+/// pull the AHT10's ADR pin high answer at 0x39.
 pub const AHT20_ADDRESS: u8 = 0x38;
 
 /// Calibrated and idle: CAL (bit 3) set, busy (bit 7) clear. Bit 4 reads 1 on silicon too, so
