@@ -5,6 +5,7 @@
 pub mod aht20;
 pub mod bmi270;
 pub mod bmm150;
+pub mod bmp180;
 pub mod bmp280;
 pub mod co5300;
 pub mod dcs_panel;
@@ -25,6 +26,7 @@ pub use bmi270::{Bmi270, BMI270_ADDRESS};
 pub use lsm6ds3::{Lsm6ds3, LSM6DS3_ADDRESS};
 pub use mono_lcd::{MonoPanel, Nt7534, Sh1106, SH1106_ADDRESS};
 pub use bmm150::{Bmm150, Bmm150Trim};
+pub use bmp180::{Bmp180, BMP180_ADDRESS};
 pub use bmp280::{Bmp280, BMP280_ADDRESS};
 pub use dcs_panel::DcsPanel;
 pub use ft5x06::{Ft5x06, Ft5x06Points, FT5X06_ADDRESS};
