@@ -31,6 +31,8 @@ pub struct Tcs34725 {
     first: bool,
     /// The write's command byte named a register, so its data bytes have a target.
     data_target: bool,
+    /// The write's command byte was the interrupt clear: its data bytes are taken and dropped.
+    sf_data: bool,
     increment: bool,
     read_increment: bool,
 }
@@ -42,7 +44,7 @@ impl Tcs34725 {
         regs[1] = 0xff;
         regs[3] = 0xff;
         regs[0x12] = 0x44; // 0x4d identifies TCS34727, not TCS34725 (§4.12).
-        Self { regs, input: [100, 30, 40, 20], outside: 0, ptr: 0, first: true, data_target: false, increment: false, read_increment: false }
+        Self { regs, input: [100, 30, 40, 20], outside: 0, ptr: 0, first: true, data_target: false, sf_data: false, increment: false, read_increment: false }
     }
 
     /// Clear, red, green and blue counts at 1x and 2.4 ms; applied on the next conversion.
@@ -86,10 +88,14 @@ impl I2cDevice for Tcs34725 {
             self.first = false;
             // A write is a command byte followed by data, and only a command with a register
             // address gives that data a target (TAOS135, Aug 2012, I2C Protocol and Figure 10;
-            // Table 4: ADDR/SF selects the register only for TYPE 00 and 01). After a special
-            // function or a refused command byte the rest of the write is NACKed, not written to
-            // the register the pointer still holds.
-            self.data_target = false;
+            // Table 4: ADDR/SF selects the register only for TYPE 00 and 01). The datasheet says
+            // nothing of bytes after a special function, and drivers do send one: Waveshare's
+            // TCS34725 demo clears the interrupt with `E6 00`, DFRobot_TCS's Python `clear()` with
+            // write_byte_data(0xE6, 0). Those are taken and dropped. Bytes after a refused command
+            // byte are NACKed. Neither is written to the register the pointer still holds.
+            // Deliberately unlike TAOS135: a first byte without CMD, which the datasheet writes to
+            // the last register a command addressed, is NACKed (no driver does it on purpose).
+            self.data_target = false; self.sf_data = false;
             if b & 0x80 == 0 { return false; }
             match b & 0x60 {
                 0 | 0x20 => {
@@ -101,12 +107,12 @@ impl I2cDevice for Tcs34725 {
                     self.data_target = true;
                 }
                 // Special function 00110 clears the RGBC interrupt; the others are reserved (§4.1).
-                0x60 if b == 0xe6 => self.regs[0x13] &= !0x10,
+                0x60 if b == 0xe6 => { self.regs[0x13] &= !0x10; self.sf_data = true; }
                 _ => return false,
             }
             return true;
         }
-        if !self.data_target { return false; }
+        if !self.data_target { return self.sf_data; }
         match self.ptr {
             0 => {
                 self.regs[0] = b & 0x1b;
@@ -167,17 +173,18 @@ mod tests {
         assert_eq!(read(&mut d, 0x93, 1), [1]);
     }
 
-    /// Data after a command byte that names no register (the interrupt clear, a reserved
-    /// special function or TYPE, or a byte without CMD) has no target: it is NACKed, not written
-    /// to the register the pointer last addressed.
+    /// Data after a command byte that names no register never reaches the register the pointer
+    /// last addressed: after the interrupt clear (Waveshare's `E6 00`) it is ACKed and dropped,
+    /// after a refused command byte (a reserved special function or TYPE, or, deliberately unlike
+    /// TAOS135, a byte without CMD) it is NACKed.
     #[test]
-    fn data_after_a_special_function_or_refused_command_is_nacked() {
+    fn data_after_a_special_function_or_refused_command_never_reaches_a_register() {
         let mut d = Tcs34725::new();
         write(&mut d, &[0x80, 3]);
         for cmd in [0xe6, 0xe0, 0xc0, 0x40] {
             assert!(d.start(false));
             assert_eq!(d.write(cmd), cmd == 0xe6, "{cmd:#x}");
-            assert!(!d.write(0), "{cmd:#x} 00");
+            assert_eq!(d.write(0), cmd == 0xe6, "{cmd:#x} 00: ACKed and dropped only after the interrupt clear");
             assert_eq!(read(&mut d, 0x80, 1), [3], "{cmd:#x} 00 leaves ENABLE alone");
         }
         write(&mut d, &[0x80, 0]);
