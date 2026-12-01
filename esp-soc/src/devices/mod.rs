@@ -6,6 +6,7 @@ pub mod aht20;
 pub mod bmi270;
 pub mod bmm150;
 pub mod bmp280;
+pub mod bmp3;
 pub mod co5300;
 pub mod dcs_panel;
 pub mod ft5x06;

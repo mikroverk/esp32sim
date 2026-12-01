@@ -376,6 +376,7 @@ Models, and where they answer:
 | Model | Bus | Notes |
 | --- | --- | --- |
 | `bmp280` | I2C 0x76 or 0x77 | pressure and temperature, integer compensation path |
+| `bmp388`, `bmp390` | I2C 0x76 or 0x77 | pressure and temperature, floating-point compensation |
 | `bmi270` | I2C 0x68 or 0x69 | IMU; follows `--imu-motion` |
 | `bmm150` | I2C 0x10 to 0x13 | magnetometer; follows `--imu-motion` |
 | `aht20` | I2C 0x38 | temperature and humidity, CRC-checked frame |
