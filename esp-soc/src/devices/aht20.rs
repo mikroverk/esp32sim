@@ -7,9 +7,10 @@
 //! The AHT21 speaks the same protocol (AHT21 manual §5.4: BE 08 00, AC 33 00, CRC-8 seventh
 //! byte), so it is this model. The AHT10 (v1.1 §5.3) differs on the wire in two places: its
 //! initialisation command is E1 08 00, and its measurement is the status and five data bytes
-//! with no CRC; a master that reads on gets the bus's idle 0xFF. Adafruit AHTX0 2.0.6
-//! (`Adafruit_AHTX0.cpp`, `begin`) sends E1 to every part and ignores the write's result ("may
-//! not 'succeed' on newer AHT20s"), then reads six bytes after AC 33 00.
+//! with no CRC; past them the part no longer drives SDA, so a master that reads on gets the
+//! pulled-up idle bus, 0xFF. Adafruit AHTX0 2.0.6 (`Adafruit_AHTX0.cpp`, `begin`) sends E1 to
+//! every part and ignores the write's result ("may not 'succeed' on newer AHT20s"), then reads
+//! six bytes after AC 33 00.
 //!
 //! Unlike a register-mapped part the AHT20 has no register pointer: each transaction is either a
 //! command or a read of the sensor's byte stream, so this model keeps a byte cursor rather than a
@@ -167,7 +168,8 @@ impl I2cDevice for Aht20 {
     }
 
     fn read(&mut self) -> u8 {
-        let v = if self.rx_pos < self.sample.len() { self.sample[self.rx_pos] } else { 0 };
+        // The AHT10's `sample[6]` is already 0xFF: past its six bytes it no longer drives SDA.
+        let v = if self.rx_pos < self.sample.len() { self.sample[self.rx_pos] } else if self.variant == AhtVariant::Aht10 { 0xff } else { 0 };
         self.rx_pos += 1;
         v
     }
@@ -192,8 +194,8 @@ mod tests {
     fn aht10_frame_is_six_bytes_without_crc() {
         let mut d = aht10();
         trigger(&mut d);
-        // 50 % and 25 °C, as the AHT20 packs them; the seventh byte is the idle bus, not a CRC.
-        assert_eq!(read_bytes(&mut d, 7), [0x18, 0x80, 0, 0x06, 0, 0, 0xff]);
+        // 50 % and 25 °C, as the AHT20 packs them; from the seventh byte on, the idle bus, not a CRC.
+        assert_eq!(read_bytes(&mut d, 9), [0x18, 0x80, 0, 0x06, 0, 0, 0xff, 0xff, 0xff]);
         let mut d = Aht20::new();
         trigger(&mut d);
         assert_eq!(read_bytes(&mut d, 7)[6], crc8(&[0x18, 0x80, 0, 0x06, 0, 0]));
