@@ -193,6 +193,7 @@ impl<S: Soc> Machine<S> {
                     let Some((clk, dt)) = self.bus.board_ref().encoder() else { continue };
                     let step = S::CPU_HZ / 500;   // 2 ms per phase
                     let mut tc = (self.bus.cycles() + step).max(self.script.knob_next);   // queue detents back to back, never overlapping
+                    self.script.compact();
                     for _ in 0..d.unsigned_abs() { for (pn, l) in Self::quadrature(clk, dt, d > 0) { self.script.events.push((tc, ScriptAction::Gpio(pn, l))); tc += step; } tc += step * 4; }
                     self.script.knob_next = tc;
                     // Keep already consumed events before the cursor; pending events at the

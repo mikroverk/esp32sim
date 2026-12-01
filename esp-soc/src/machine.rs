@@ -46,6 +46,13 @@ pub struct Script { pub events: Vec<(u64, ScriptAction)>, pub pos: usize, pub lo
                    /// UART0 text seen so far (capped) and where the pending wait started looking
                    uart0_seen: Vec<u8>, wait_mark: Option<usize> }
 
+impl Script {
+    /// Applied actions this many or more are dropped before more are added: the page's knob adds
+    /// four per detent for as long as it is turned, and `events[pos..]` is all that is still used.
+    pub const COMPACT_AT: usize = 1024;
+    fn compact(&mut self) { if self.pos >= Self::COMPACT_AT { self.events.drain(..self.pos); self.pos = 0; } }
+}
+
 /// Host conditions and links around a run (`--exit-on`, `--timeout`, `--uart-tcp`, `--uart1-tcp`). The stop
 /// conditions are tested where the console is drained, the sockets polled from the real-time pacing step: a run
 /// without them pays an `is_some`/`is_empty` test per drain and nothing per round.
@@ -1269,6 +1276,7 @@ impl<S: Soc> Machine<S> {
         let untriggered = plan.iter().filter(|(t, _)| t.is_none()).map(|(_, d)| (0, ScriptAction::Uart(0, d.clone())));
         let chain = plan.iter().filter_map(|(t, d)| Some([(0, ScriptAction::WaitUart0(t.clone()?, u64::MAX, 0)), (0, ScriptAction::Uart(0, d.clone()))])).flatten();
         let ev: Vec<_> = untriggered.chain(chain).collect();
+        self.script.compact();
         self.script.events.extend(ev);
         self.script.events[self.script.pos..].sort_by_key(|e| e.0);
     }
