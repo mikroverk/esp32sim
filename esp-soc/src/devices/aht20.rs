@@ -40,7 +40,7 @@ const CMD_INIT_AHT10: u8 = 0xE1;
 const FULL_SCALE: f32 = 1_048_576.0;
 
 /// CRC-8 over the first six bytes of the frame, as the datasheet defines the seventh byte
-/// (v1.1 §5.4 step 4): initial value 0xFF, polynomial 0x31, no reflection, no final xor.
+/// (AHT20 manual V1.1 §5.4 step 4): initial value 0xFF, polynomial 0x31, no reflection, no final xor.
 /// esp-idf-lib's `aht` and Linux's `aht10` both reject a frame whose seventh byte does not match.
 fn crc8(bytes: &[u8]) -> u8 {
     let mut crc = 0xFFu8;
@@ -171,8 +171,8 @@ impl I2cDevice for Aht20 {
     }
 
     fn read(&mut self) -> u8 {
-        // The AHT10's `sample[6]` is already 0xFF: past its six bytes it no longer drives SDA.
-        let v = if self.rx_pos < self.sample.len() { self.sample[self.rx_pos] } else if self.variant == AhtVariant::Aht10 { 0xff } else { 0 };
+        // Past its six bytes the AHT10 no longer drives SDA, before its first conversion too.
+        let v = if self.variant == AhtVariant::Aht10 && self.rx_pos >= 6 { 0xff } else if self.rx_pos < self.sample.len() { self.sample[self.rx_pos] } else { 0 };
         self.rx_pos += 1;
         v
     }
@@ -199,6 +199,8 @@ mod tests {
         trigger(&mut d);
         // 50 % and 25 °C, as the AHT20 packs them; from the seventh byte on, the idle bus, not a CRC.
         assert_eq!(read_bytes(&mut d, 9), [0x18, 0x80, 0, 0x06, 0, 0, 0xff, 0xff, 0xff]);
+        // Before any conversion as well.
+        assert_eq!(read_bytes(&mut aht10(), 9)[6..], [0xff; 3]);
         let mut d = Aht20::new();
         trigger(&mut d);
         assert_eq!(read_bytes(&mut d, 7)[6], crc8(&[0x18, 0x80, 0, 0x06, 0, 0]));
