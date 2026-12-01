@@ -61,6 +61,16 @@ fn custom_board_wires_aht20_and_lsm6ds3_on_their_buses() {
 }
 
 #[test]
+fn custom_board_wires_aht_variants() {
+    for (model, address) in [("aht10", "0x38"), ("aht10", "0x39"), ("aht21", "0x38")] {
+        let spec = format!("0:{address}:{model}");
+        let args = ["esp32sim", "--board", "custom", "--device", &spec].map(String::from);
+        let machine = setup_s3(&parse(&args, "esp32s3"));
+        assert!(machine.bus.periph.i2c[0].has_device(u8::from_str_radix(&address[2..], 16).unwrap()));
+    }
+}
+
+#[test]
 fn custom_board_accepts_scripted_sensor_motion() {
     let args = [
         "esp32sim", "--board", "custom",
