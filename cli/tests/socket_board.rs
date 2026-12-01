@@ -174,21 +174,22 @@ fn a_peer_that_hangs_up_is_named_in_the_error() {
     assert!(report.contains(&format!("[socket] peer {endpoint}: closed the connection while the emulator waited for done after sync t=")), "{report}");
 }
 
-/// A connection whose peer is gone: it reads `data`, then ends (`fail` `None`) or fails as `fail`;
-/// setting its timeouts fails after `timeouts_ok` calls, as macOS refuses it (EINVAL) on a socket
-/// the peer has closed or reset.
+/// A connection whose peer is gone: it reads `data` a line at a time, as a peer writes it, then
+/// ends (`fail` `None`) or fails as `fail`; setting its timeouts fails after `timeouts_ok` calls
+/// as `refuse`: `InvalidInput` is how macOS refuses it (EINVAL) on a socket the peer has closed or
+/// reset.
 #[derive(Clone)]
-struct Gone { data: std::rc::Rc<std::cell::RefCell<Vec<u8>>>, fail: Option<std::io::ErrorKind>, timeouts_ok: std::rc::Rc<std::cell::Cell<u32>> }
+struct Gone { data: std::rc::Rc<std::cell::RefCell<Vec<u8>>>, fail: Option<std::io::ErrorKind>, timeouts_ok: std::rc::Rc<std::cell::Cell<u32>>, refuse: std::io::ErrorKind }
 impl Gone {
     fn new(data: &str, fail: Option<std::io::ErrorKind>, timeouts_ok: u32) -> Box<Self> {
-        Box::new(Gone { data: std::rc::Rc::new(std::cell::RefCell::new(data.as_bytes().to_vec())), fail, timeouts_ok: std::rc::Rc::new(std::cell::Cell::new(timeouts_ok)) })
+        Box::new(Gone { data: std::rc::Rc::new(std::cell::RefCell::new(data.as_bytes().to_vec())), fail, timeouts_ok: std::rc::Rc::new(std::cell::Cell::new(timeouts_ok)), refuse: std::io::ErrorKind::InvalidInput })
     }
 }
 impl std::io::Read for Gone {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
         let mut d = self.data.borrow_mut();
         if d.is_empty() { return self.fail.map_or(Ok(0), |k| Err(k.into())); }
-        let n = buf.len().min(d.len());
+        let n = buf.len().min(d.iter().position(|&b| b == b'\n').map_or(d.len(), |i| i + 1));
         buf[..n].copy_from_slice(&d[..n]);
         d.drain(..n);
         Ok(n)
@@ -201,7 +202,7 @@ impl std::io::Write for Gone {
 impl esp32sim::socket_board::Conn for Gone {
     fn set_timeouts(&self, _: Option<std::time::Duration>, _: Option<std::time::Duration>) -> std::io::Result<()> {
         let n = self.timeouts_ok.get();
-        if n == 0 { return Err(std::io::ErrorKind::InvalidInput.into()); }
+        if n == 0 { return Err(self.refuse.into()); }
         self.timeouts_ok.set(n - 1);
         Ok(())
     }
@@ -238,6 +239,20 @@ fn a_peer_that_answers_and_closes_is_heard() {
     board.advance_to(cyc(20_000));
     let e = board.error().unwrap_or("no error");
     assert_eq!(e, "[socket] peer test: closed the connection while the emulator waited for done after sync t=20000");
+}
+
+/// Only the refusal a closed socket gets (EINVAL) is read past: any other failure to set the
+/// timeout ends the wait, rather than reading under whatever timeout was set before.
+#[test]
+fn a_timeout_refused_otherwise_ends_the_wait() {
+    use esp_soc::BoardModel;
+    let says = format!("{HELLO_NOW}{{\"type\":\"done\",\"quiet_until\":null}}\n");
+    let mut conn = Gone::new(&says, None, 2);
+    conn.refuse = std::io::ErrorKind::Other;
+    let mut board = SocketBoard::over("test".into(), conn, "esp32", HZ, TIMEOUT).unwrap();
+    board.advance_to(0);
+    let e = board.error().unwrap_or("no error");
+    assert!(e.starts_with("[socket] peer test: closed the connection while the emulator waited for done after sync t=0 ("), "{e}");
 }
 
 /// Malformed peer output is a protocol error naming the field, not a panic.
@@ -542,9 +557,9 @@ fn a_tie_between_pins_goes_to_the_earlier_message() {
 #[test]
 fn a_later_message_due_sooner_comes_out_first() {
     use esp_soc::BoardModel;
-    let (mut board, _b) = scripted("{\"type\":\"hello\",\"version\":1,\"quiet_until\":0,\"latency\":null}\n\
-        {\"type\":\"uart_rx\",\"t\":1000000,\"pin\":27,\"baud\":115200,\"data\":\"41\"}\n{\"type\":\"done\",\"quiet_until\":100000}\n\
-        {\"type\":\"uart_rx\",\"t\":100000,\"pin\":26,\"baud\":115200,\"data\":\"42\"}\n{\"type\":\"done\",\"quiet_until\":null}\n", TIMEOUT);
+    let (mut board, _b) = scripted(&format!("{HELLO_NOW}\
+        {{\"type\":\"uart_rx\",\"t\":1000000,\"pin\":27,\"baud\":115200,\"data\":\"41\"}}\n{{\"type\":\"done\",\"quiet_until\":100000}}\n\
+        {{\"type\":\"uart_rx\",\"t\":100000,\"pin\":26,\"baud\":115200,\"data\":\"42\"}}\n{{\"type\":\"done\",\"quiet_until\":null}}\n"), TIMEOUT);
     let char_cycles = (10 * HZ).div_ceil(115_200);
     board.advance_to(0);
     assert_eq!(board.next_deadline(), Some(cyc(100_000)), "the sync before GPIO27's byte");
@@ -567,9 +582,11 @@ fn a_delivered_message_gives_back_its_count() {
     let batch = |from: u64| (0..n as u64).map(|i| format!("{{\"type\":\"uart_rx\",\"t\":{},\"pin\":26,\"baud\":115200,\"data\":\"{:02x}\"}}\n", from + i * 2 * CHAR_NS, i as u8)).collect::<String>();
     let next = 200 * MS;
     let (a, b) = std::os::unix::net::UnixStream::pair().unwrap();
-    let text = format!("{{\"type\":\"hello\",\"version\":1,\"quiet_until\":0,\"latency\":null}}\n{}{{\"type\":\"done\",\"quiet_until\":{next}}}\n{}{{\"type\":\"done\",\"quiet_until\":null}}\n", batch(0), batch(next));
-    // The feeder gives up if the board stops reading, so a refused batch fails the test, not hangs it.
-    let feeder = std::thread::spawn(move || { let _ = std::io::Write::write_all(&mut &b, text.as_bytes()); });
+    let text = format!("{HELLO_NOW}{}{{\"type\":\"done\",\"quiet_until\":{next}}}\n{}{{\"type\":\"done\",\"quiet_until\":null}}\n", batch(0), batch(next));
+    // The feeder keeps its end open until the board is done with it (a peer that went away would
+    // break the board's next write). It gives up if the board stops reading: dropping the board
+    // below closes the other end, so a refused batch fails the test rather than hangs it.
+    let feeder = std::thread::spawn(move || { let _ = std::io::Write::write_all(&mut &b, text.as_bytes()); b });
     let mut board = SocketBoard::over("test".into(), Box::new(a), "esp32", HZ, std::time::Duration::from_secs(10)).unwrap();
     board.set_limits(esp32sim::socket_board::LINE_MAX, n * (1 + cost));
     board.advance_to(0);
@@ -580,7 +597,7 @@ fn a_delivered_message_gives_back_its_count() {
     board.advance_to(cyc(next));
     let (error, rx_bytes) = (board.error().map(str::to_string), board.stats().rx_bytes);
     drop(board);
-    feeder.join().unwrap();
+    drop(feeder.join().unwrap());
     assert_eq!(error, None, "the second batch fits again");
     assert_eq!(rx_bytes, 2 * n as u64);
 }

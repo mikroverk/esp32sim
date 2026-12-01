@@ -74,7 +74,7 @@ counts, and a queue that drains gives its memory back. It never waits silently o
 without the board. A board cannot stop the run cleanly, so the rest of the end-of-run report is
 skipped, and output files (`--vcd`, `--pcap`, `--wav`, profiles) may be incomplete.
 
-The queue keeps one byte of memory per received byte, plus its message's bookkeeping, and
+The queue keeps one byte of memory per received byte, plus each message's bookkeeping, and
 finding the next byte due costs the same however many messages are queued, so a replay can go
 out up front, one message per recorded line, with its timing kept. Send a long recording as
 `uart_rx` messages of about 1 MiB of data, because each message is held twice more while it is
