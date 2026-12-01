@@ -6,6 +6,12 @@ use emu_core::ClockDomain;
 // ------------------------------------------------------------------ USB Serial/JTAG
 /// the USB full-speed bulk packet size the Serial/JTAG device presents to the host
 pub const USB_PACKET: usize = 64;
+/// Host bytes waiting for the guest at most, counting `RX_PACKET_COST` more per packet: a host
+/// that sends faster than the firmware reads (a page's `bytes` messages, a long `--serial`) would
+/// otherwise grow the queue without limit. 256 KiB is four of the page's largest messages.
+pub const RX_QUEUE_MAX: usize = 256 * 1024;
+/// The bookkeeping a queued packet costs besides its bytes: its `Vec` and the allocation.
+pub const RX_PACKET_COST: usize = 32;
 
 pub struct UsbSerialJtag {
     pub connected: bool,          // emulate a host: SOF every 1 ms
@@ -19,10 +25,14 @@ pub struct UsbSerialJtag {
     pub int_raw: u32, pub int_ena: u32, pub conf0: u32,
     /// host bytes not yet in the FIFO, one USB packet each
     pub rx_packets: std::collections::VecDeque<Vec<u8>>,
+    /// what `rx_packets` holds, with `RX_PACKET_COST` per packet (bounded by `RX_QUEUE_MAX`)
+    pub rx_queued: usize,
+    /// host bytes dropped because `rx_packets` was full; USB has no overrun flag to raise
+    pub rx_dropped: u64,
     ram: RegRam,
 }
 impl UsbSerialJtag {
-    pub fn new(cpu_hz: u64) -> Self { UsbSerialJtag { sof_period: cpu_hz / 4000, connected: true, dbg: false, sof_count: 0, sof_acc: 0, tx_fifo: Vec::new(), tx_out: Vec::new(), rx_packets: Default::default(), rx: Default::default(), int_raw: 0, int_ena: 0, conf0: 0, ram: RegRam::new() } }
+    pub fn new(cpu_hz: u64) -> Self { UsbSerialJtag { sof_period: cpu_hz / 4000, connected: true, dbg: false, sof_count: 0, sof_acc: 0, tx_fifo: Vec::new(), tx_out: Vec::new(), rx_packets: Default::default(), rx_queued: 0, rx_dropped: 0, rx: Default::default(), int_raw: 0, int_ena: 0, conf0: 0, ram: RegRam::new() } }
     /// advance by CPU cycles; raise SOF interrupt every 1 ms of emulated time
     pub fn tick(&mut self, cycles: u64) { if !self.connected { return; } self.sof_acc += cycles; if self.sof_acc >= self.sof_period { self.sof_acc -= self.sof_period; self.int_raw |= 1 << 1; if self.dbg { self.sof_count += 1; } } /* 4x per tick: HWCDC's tick hook clears it each tick */ }
     pub fn read(&mut self, off: u32) -> u32 {
@@ -54,14 +64,24 @@ impl UsbSerialJtag {
     /// so a single interrupt for a longer line left its tail stranded and the line's newline
     /// never arrived (found with a 66-byte JSON action; every committed script action is
     /// shorter). The bytes queue as packets and the next packet's interrupt follows the
-    /// previous one being read out.
+    /// previous one being read out. Past `RX_QUEUE_MAX` the rest of a transfer is dropped
+    /// (`rx_dropped`): none of the hosts that send here (the page, scripts, `--serial`, Cooja)
+    /// can be told to wait.
     pub fn host_input(&mut self, data: &[u8]) {
-        for chunk in data.chunks(USB_PACKET) { self.rx_packets.push_back(chunk.to_vec()); }
+        for (i, chunk) in data.chunks(USB_PACKET).enumerate() {
+            let cost = chunk.len() + RX_PACKET_COST;
+            if self.rx_queued + cost > RX_QUEUE_MAX { self.rx_dropped += (data.len() - i * USB_PACKET) as u64; break; }
+            self.rx_queued += cost; self.rx_packets.push_back(chunk.to_vec());
+        }
         self.present_packet();
     }
-    /// Move the next packet into the FIFO and raise RECV_PKT for it, once the FIFO is empty.
+    /// Move the next packet into the FIFO and raise RECV_PKT for it, once the FIFO is empty. The
+    /// queue gives back its room once a burst is read out.
     fn present_packet(&mut self) {
-        if self.rx.is_empty() { if let Some(p) = self.rx_packets.pop_front() { self.rx.extend(p); self.int_raw |= 1 << 2; } }
+        if self.rx.is_empty() { if let Some(p) = self.rx_packets.pop_front() {
+            self.rx_queued = self.rx_queued.saturating_sub(p.len() + RX_PACKET_COST); self.rx.extend(p); self.int_raw |= 1 << 2;
+            if self.rx_packets.is_empty() && self.rx_packets.capacity() > 64 { self.rx_packets.shrink_to(64); }
+        } }
     }
     pub fn irq(&self) -> bool { self.raw() & self.int_ena != 0 }
 }
@@ -73,4 +93,34 @@ impl Device for UsbSerialJtag {
     fn clock(&self) -> Option<ClockDomain> { Some(ClockDomain::Cpu) }
     fn tick(&mut self, cycles: u64) { UsbSerialJtag::tick(self, cycles) }
     fn debug(&mut self, on: bool) { self.dbg = on; }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A host that writes faster than the firmware reads fills the queue up to `RX_QUEUE_MAX`,
+    /// counting each packet's cost; the rest is dropped and counted. What was queued comes out in
+    /// order, a packet at a time, and the queue gives its memory back once it is read out.
+    #[test]
+    fn host_input_is_bounded_and_drained_in_order() {
+        let mut u = UsbSerialJtag::new(160_000_000);
+        let fits = RX_QUEUE_MAX / (1 + RX_PACKET_COST);
+        for i in 0..fits + 1000 { u.host_input(&[i as u8]); }
+        assert_eq!(u.rx_packets.len(), fits, "the first packet went into the FIFO, these wait");
+        assert!(u.rx_queued <= RX_QUEUE_MAX);
+        assert_eq!(u.rx_dropped, 1000 - 1);
+        let mut u = UsbSerialJtag::new(160_000_000);
+        let data: Vec<u8> = (0..RX_QUEUE_MAX * 2).map(|i| (i * 7) as u8).collect();
+        u.host_input(&data);
+        let kept = (RX_QUEUE_MAX / (USB_PACKET + RX_PACKET_COST)) * USB_PACKET;
+        assert_eq!(u.rx_dropped, (data.len() - kept) as u64);
+        let mut got = Vec::new();
+        while u.read(0x4) & (1 << 2) != 0 { got.push(u.read(0) as u8); }
+        assert_eq!(got, data[..kept], "the queued bytes, in order");
+        assert_eq!((u.rx_queued, u.rx_packets.len()), (0, 0));
+        assert!(u.rx_packets.capacity() <= 64, "capacity {} kept after the burst", u.rx_packets.capacity());
+        u.host_input(b"again");
+        assert_eq!(u.read(0), b'a' as u32, "room again once read out");
+    }
 }
