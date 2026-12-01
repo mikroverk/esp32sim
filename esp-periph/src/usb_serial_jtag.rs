@@ -8,7 +8,8 @@ use emu_core::ClockDomain;
 pub const USB_PACKET: usize = 64;
 /// Host bytes waiting for the guest at most, counting `RX_PACKET_COST` more per packet: a host
 /// that sends faster than the firmware reads (a page's `bytes` messages, a long `--serial`) would
-/// otherwise grow the queue without limit. 256 KiB is four of the page's largest messages.
+/// otherwise grow the queue without limit. 256 KiB holds about 2.7 of the page's largest messages
+/// (64 KiB of bytes is 1024 packets, 96 KiB with their cost).
 pub const RX_QUEUE_MAX: usize = 256 * 1024;
 /// The bookkeeping a queued packet costs besides its bytes: its `Vec` and the allocation.
 pub const RX_PACKET_COST: usize = 32;
