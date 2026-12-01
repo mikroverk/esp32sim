@@ -3,7 +3,7 @@
 `--board socket:PATH` (a Unix socket) or `--board tcp:HOST:PORT` replaces the board with a
 `BoardModel` that forwards its calls to another process: a modem model, a GNSS source, a
 recording, a test harness in any language. The emulator connects to the socket, so the peer
-listens first. Classic ESP32 only for now (`--chip esp32`); UART only for now, GPIO is next. Design:
+listens first. Classic ESP32 only for now (`--chip esp32`); it carries the UARTs and GPIO. Design:
 [issue #325](https://github.com/mikroverk/esp32sim/issues/325).
 
 ```sh
@@ -50,12 +50,13 @@ is usually later than the sync that brought the command, so it goes out at that 
 `t`; the emulator holds it until then. A peer that waits for the next sync to answer instead may
 never get one, because none comes until the guest transmits again or `quiet_until` is reached.
 
-A `uart_rx` stamped before the sync that brings it starts on the line at that sync. One stamped
-earlier than the peer's own promises allowed (before `quiet_until`, or less than `latency` after
-what it answers) is delivered the same way, counted in the board's report line and warned about
-once on stderr: the run stays deterministic, but the peer has a bug. The promises are the ones the
-peer made, not when the sync came: a sync usually comes a device tick after its due time, and a
-`uart_rx` stamped at the peer's `quiet_until` is on time.
+A `uart_rx` stamped before the sync that brings it starts on the line at that sync, and a
+`gpio_in` or `release` takes effect at that sync. One stamped earlier than the peer's own promises
+allowed (before `quiet_until`, or less than `latency` after what it answers) is delivered the same
+way, counted in the board's report line and warned about once on stderr: the run stays
+deterministic, but the peer has a bug. The promises are the ones the peer made, not when the sync
+came: a sync usually comes a device tick after its due time, and a message stamped at the peer's
+`quiet_until` is on time.
 
 `quiet_until` at or before the sync's `t` means "I may speak at any moment" after it. The board
 takes that, and any `quiet_until` earlier than `t` + 10 µs (`MIN_QUIET_NS`), as `t` + 10 µs, and
@@ -67,9 +68,9 @@ If the peer closes the connection, sends something malformed, does not finish it
 (`hello` or `done`) within 30 s of wall time from when the message went out, or takes nothing the
 emulator writes for 30 s, the run stops with exit status 1, the board's line of the report and an
 error naming the peer. So does a line longer than 16 MiB, or received bytes beyond 64 MiB held
-before they are on the line (97 minutes at 115200 baud), where each queued `uart_rx` message
-counts 128 bytes more (`RX_MESSAGE_COST`, an estimate of its bookkeeping), so many small
-messages are bounded by their memory too: what the queue holds stays within about twice what it
+before they are on the line (97 minutes at 115200 baud), where each queued message (`uart_rx`,
+`gpio_in`, `release`) counts 128 bytes more (`RX_MESSAGE_COST`, an estimate of its bookkeeping),
+so many small messages are bounded by their memory too: what the queue holds stays within about twice what it
 counts, and a queue that drains gives its memory back. It never waits silently or carries on
 without the board. A board cannot stop the run cleanly, so the rest of the end-of-run report is
 skipped, and output files (`--vcd`, `--pcap`, `--wav`, profiles) may be incomplete.
@@ -96,6 +97,7 @@ message types only on request in `hello`.
 | --- | --- |
 | `{"type":"hello","version":1,"chip":"esp32"}` | first, once |
 | `{"type":"uart_tx","t":T,"t_end":T2,"port":1,"tx":[27],"rx":26,"baud":115273,"data":"41540d"}` | the guest wrote these bytes to a UART's TX FIFO, the first at `t`, the last at `t_end`. Bytes on one route written less than half a character time apart at its baud share a message (a FIFO fill, at most 256 bytes); a later byte starts a new one, so separate writes, such as two commands, keep their own times. Without a configured baud only bytes written at the same time share one |
+| `{"type":"gpio_out","t":T,"changes":[[25,1]],"enable":33554432,"out":33554432}` | the guest changed an output on a GPIO the peer asked for in `hello` (`gpio`); only to such a peer. See [GPIO](#gpio) |
 | `{"type":"reset","t":T,"cause":12}` | the guest came out of a chip reset with the reset-reason code the ROM reports (a wake from deep sleep is one too); the board, and the peer, are not reset |
 | `{"type":"sync","t":T}` | emulated time is at `t`; answer with your output, then `done` |
 | `{"type":"stop","t":T}` | the run is over; then the connection closes |
@@ -114,8 +116,10 @@ wire times captured from a device.
 
 | Message | When |
 | --- | --- |
-| `{"type":"hello","version":1,"name":"at-modem","quiet_until":0,"latency":1000000,"uarts":[1]}` | the answer to `hello`. `quiet_until` and `latency` are required (`null` where they do not apply); `uarts` (optional) lists the ports whose transmissions it wants, by default all of them, the console included |
+| `{"type":"hello","version":1,"name":"at-modem","quiet_until":0,"latency":1000000,"uarts":[1],"gpio":[25]}` | the answer to `hello`. `quiet_until` and `latency` are required (`null` where they do not apply); `uarts` (optional) lists the ports whose transmissions it wants, by default all of them, the console included; `gpio` (optional) lists the GPIOs whose output changes it wants as `gpio_out`, by default none |
 | `{"type":"uart_rx","t":T,"pin":26,"baud":115200,"data":"0d0a4f4b0d0a","bits":10}` | bytes on the line into chip GPIO `pin`, the first character starting at `t`; only after a `sync` |
+| `{"type":"gpio_in","t":T,"pin":4,"level":1}` | the peer drives chip GPIO `pin` to `level` (`0`/`1`, or `false`/`true`) from `t`; only after a `sync` |
+| `{"type":"release","t":T,"pin":4}` | the peer stops driving `pin` from `t`; only after a `sync` |
 | `{"type":"log","line":"..."}` | a line for the emulator's stderr; only after a `sync` |
 | `{"type":"done","quiet_until":T,"latency":L}` | the end of the answer to a `sync`. `quiet_until` is required (`null`: nothing of its own any more); `latency` is optional (unchanged if absent) |
 
@@ -127,9 +131,38 @@ frame would overflow the 128-byte RX FIFO at once. The bytes then go through the
 like any other board's: a UART receives them if its RX signal is routed from `pin` and its baud
 is within 3 % of `baud`, a baud mismatch raises its framing-error interrupt ([uart.md](uart.md)).
 
+### GPIO
+
+`gpio_out` carries what the bus tells any board, for the GPIOs the peer named in `hello`, at the
+time of the register write:
+
+- `changes`: `[pin, level]` for each of those pins whose level changed, as the chip drives the pad
+  (a pin it does not drive counts as `0`), in the order they happened. A pin a peripheral drives
+  through the GPIO matrix counts too.
+- `enable` and `out`: bit n is GPIO n, for the pins named in `hello` only. `enable` is GPIO_ENABLE
+  (GPIO_ENABLE1 from GPIO32 up), `out` the GPIO_OUT bits of the enabled pins. A pin with its
+  `enable` bit clear is not driven by the GPIO, so the line goes to its pull, or to what the peer
+  drives. Every change of `enable` is sent, also one that changes no level (an open-drain line
+  released while low): such a pin is listed in `changes` with `0` (the classic ESP32 lists it), or
+  `changes` is empty. Either way `enable` tells a release from a drive low.
+
+Register names: IDF v5.5.5 (as v4.4) `components/soc/esp32/register/soc/gpio_reg.h`
+(`GPIO_ENABLE_REG`, `GPIO_OUT_REG`). Every `gpio_out` is an event, which the peer has one
+`latency` to answer, like a `uart_tx`. A chip reset leaves every GPIO undriven, which no
+register write reports: before `reset`, the board sends a `gpio_out` with the pins the peer last
+saw high going to `0`, and `enable` and `out` cleared.
+
+`gpio_in` drives the pad from `t`, as a button or another chip on the board would. The chip reads
+the level, and an edge raises the GPIO interrupt the guest configured. The drive holds until a
+`release`, across guest resets too (the peer is not reset), and after a `release` the pad takes
+its pull, or what the chip drives on it. Drives and releases take effect in time order at the
+device tick at or after `t`, never before the sync that brought them, and a later one on the same
+pin replaces an earlier one. A pin released and driven again within one device tick is driven a
+cycle later than its `t`, so the two keep their order. A GPIO the chip does not have (40 and up on
+the classic ESP32) is ignored.
+
 ## Not yet
 
-- GPIO (`gpio_out`, `gpio_in`, `release`): the next pull request.
 - The other chips on the CLI. The S3 and C6 buses already call the same UART hooks, and every
   chip calls `guest_reset`.
 - SPI and I2C. An I2C read needs its answer at once, so forwarding it costs a round trip per byte.
