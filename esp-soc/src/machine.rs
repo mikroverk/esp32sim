@@ -77,7 +77,7 @@ pub struct Realtime {
 }
 
 struct WebState { last_push_cycles: u64, /// EX170: `CPU_HZ / display_push_hz()` as of the last evaluation (0 = not evaluated yet); boards are fixed once booted.
-    push_interval: u64, audio_sent: usize, ring_updates: u64, grid_updates: Vec<u64>, px_pending: u64, px_sent: u64, px_deferred: bool,
+    push_interval: u64, audio_sent: u64, ring_updates: u64, grid_updates: Vec<u64>, px_pending: u64, px_sent: u64, px_deferred: bool,
     /// Change counters of the extra panels (a bare board can show several), and how many display
     /// slots the page has been told about.
     px_sent_extra: Vec<u64>, panels_announced: usize, cam_pushed: u64, cam_sent: bool }

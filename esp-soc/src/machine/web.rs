@@ -92,15 +92,18 @@ impl<S: Soc> Machine<S> {
             }
             self.ws.cam_pushed = self.bus.camera_frames() / 20;
         }
-        let (pcm, rate) = self.bus.audio();
-        if pcm.len() > self.ws.audio_sent {
-            let chunk = &pcm[self.ws.audio_sent..];
+        // The capture keeps only its recent samples (unless `--wav` asked for all), so what is new
+        // is counted in frames: everything produced since the last push, as far as it is still held.
+        // A stream that starts again from zero (a chip reset that drops it) is all new.
+        let ((pcm, rate), frames) = (self.bus.audio(), self.bus.audio_frames());
+        let new = (frames.checked_sub(self.ws.audio_sent).unwrap_or(frames)).min(pcm.len() as u64) as usize;
+        if new > 0 {
             let mut b = vec![2u8];
             b.extend_from_slice(&rate.to_le_bytes());
-            for s in chunk { b.extend_from_slice(&s.to_le_bytes()); }
+            for s in &pcm[pcm.len() - new..] { b.extend_from_slice(&s.to_le_bytes()); }
             w.send_binary(&b);
-            self.ws.audio_sent = pcm.len();
         }
+        self.ws.audio_sent = frames;
         if let Some(tap) = &self.net_tap {
             let live = tap.lock().unwrap().take_live();
             // nobody to show them to: a page that connects later sees the frames from then on

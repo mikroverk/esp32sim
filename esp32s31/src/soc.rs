@@ -255,6 +255,8 @@ impl BoardInputs {
 }
 
 impl SocBus {
+    /// The I2S controller that has sent the most frames (the Mosaico's speaker codec is on I2S0).
+    fn audio_i2s(&self) -> &esp_periph::I2s { let i = &self.inner.i2s; if i[1].frames_out > i[0].frames_out { &i[1] } else { &i[0] } }
     pub fn new(flash_size: usize, mac: [u8; 6]) -> Self {
         let mut inner = S31Bus::new();
         // USB console peer so Machine can drain EP1 IN packets like a connected host.
@@ -755,6 +757,7 @@ impl esp_soc::SocBus for SocBus {
             let _ = inner.load(bus::ROM_BASE, image, image.len());
         }
         if let Some(b) = &self.board_inputs { let _ = b.apply(&mut inner, mac); }
+        for (i, old) in inner.i2s.iter_mut().zip(&self.inner.i2s) { i.keep_pcm = old.keep_pcm; }
         // The virtual AP is outside the chip: it survives the reset, as on the C6 (surviving_reboot).
         inner.wifi_mac.link = std::mem::take(&mut self.inner.wifi_mac.link).surviving_reboot();
         self.inner = inner;
@@ -864,12 +867,9 @@ impl esp_soc::SocBus for SocBus {
         &*self.board
     }
 
-    /// The I2S controller that has sent the most frames (the Mosaico's speaker codec is on I2S0).
-    fn audio(&self) -> (&[i16], u32) {
-        let i = &self.inner.i2s;
-        let a = if i[1].frames_out > i[0].frames_out { &i[1] } else { &i[0] };
-        (&a.pcm, a.sample_rate)
-    }
+    fn audio(&self) -> (&[i16], u32) { let a = self.audio_i2s(); (&a.pcm, a.sample_rate) }
+    fn audio_frames(&self) -> u64 { self.audio_i2s().frames_out }
+    fn keep_audio(&mut self) { for i in &mut self.inner.i2s { i.keep_pcm = true; } }
 
     fn irq_sources_of(&self, core: usize, line: u32) -> Vec<usize> {
         let id = line + CLIC_EXT_OFFSET;
