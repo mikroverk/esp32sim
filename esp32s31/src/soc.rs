@@ -759,6 +759,7 @@ impl esp_soc::SocBus for SocBus {
         inner.wifi_mac.link = std::mem::take(&mut self.inner.wifi_mac.link).surviving_reboot();
         self.inner = inner;
         self.timed = 0;
+        self.board.guest_reset(self.board_ns, cause);    // the board's clock here is emulated ns
         self.attach_board_devices();                     // the board's I2C devices, on the new controllers
         self.deliver_pin_levels();                       // the pads are back to their reset state
         self.mac = mac;
