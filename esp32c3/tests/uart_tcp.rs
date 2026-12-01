@@ -18,7 +18,8 @@ fn client_faster_than_the_line_loses_nothing(uart: usize, base: u32) {
     // Firmware that reads every byte the moment it lands, and one poll per emulated millisecond.
     let mut got = Vec::with_capacity(TOTAL);
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
-    while got.len() < TOTAL && std::time::Instant::now() < deadline {
+    // A lost byte is final (RXFIFO_OVF): stop there rather than wait for the deadline.
+    while got.len() < TOTAL && std::time::Instant::now() < deadline && m.bus.read32(base + 0x4).unwrap() & (1 << 4) == 0 {
         m.poll_uart_tcp();
         m.bus.tick(160_000);
         while m.bus.read32(base + 0x1c).unwrap() & 0x3ff != 0 {
