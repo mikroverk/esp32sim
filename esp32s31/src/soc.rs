@@ -809,16 +809,14 @@ impl esp_soc::SocBus for SocBus {
 
     fn serial_input(&mut self, data: &[u8]) {
         self.inner.periph.usb.attach_host(true);
-        for chunk in data.chunks(64) {
-            if chunk.is_empty() {
-                continue;
-            }
-            if self.inner.periph.usb.host_send(chunk).is_ok() {
-                self.irq_dirty = true;
-            } else {
-                // the device takes a packet only into an empty FIFO; the rest is lost, and counted
-                self.inner.periph.usb.usj.rx_dropped += chunk.len() as u64;
-            }
+        if data.is_empty() {
+            return;
+        }
+        if self.inner.periph.usb.host_send(data).is_ok() {
+            self.irq_dirty = true;
+        } else {
+            // the guest has the controller's clock off: nothing takes the bytes, and they are counted
+            self.inner.periph.usb.usj.rx_dropped += data.len() as u64;
         }
     }
 
