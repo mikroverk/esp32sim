@@ -1897,9 +1897,26 @@ fn ap_sta_the_guests_frames_go_to_the_side_they_are_from() {
 fn udp_flow_link() -> (StationLink, crate::nat::QueueHandle, u32) {
     let mut l = StationLink::default();
     l.attach_new(ApConfig::parse("ssid=esp32sim").unwrap(), None, &crate::DebugFlags::default());
+    udp_flow_on(l, 0)
+}
+
+/// Two open networks, as `--wifi ssid=esp32sim --wifi ssid=esp32sim-2`, with the station joined to
+/// the second and the flow of `udp_flow_link` open through it.
+fn second_ap_flow_link() -> (StationLink, crate::nat::QueueHandle, u32) {
+    let mut cfgs = ApConfig::parse_all(&["ssid=esp32sim".into(), "ssid=esp32sim-2".into()]).unwrap().into_iter();
+    let mut l = StationLink::default();
+    l.attach_new(cfgs.next().unwrap(), None, &crate::DebugFlags::default());
+    l.add_ap(cfgs.next().unwrap(), &crate::DebugFlags::default()).unwrap();
+    let r = udp_flow_on(l, 1);
+    assert_eq!((r.0.aps()[0].state, r.0.aps()[1].state), (StaState::Idle, StaState::Associated));
+    r
+}
+
+/// A NAT behind `l`'s network, the station joined to access point `ap`, and the flow opened.
+fn udp_flow_on(mut l: StationLink, ap: usize) -> (StationLink, crate::nat::QueueHandle, u32) {
     let (transport, handle) = crate::nat::QueueTransport::new();
     l.set_nat(Some(crate::nat::Nat::with_transport(false, Box::new(transport))), false).unwrap();
-    let bssid = l.aps()[0].cfg.bssid;
+    let bssid = l.aps()[ap].cfg.bssid;
     join(&mut l, bssid, 0);
     let udp = crate::net::packet::udp_packet(&[10, 0, 2, 15], &[1, 2, 3, 4], 4000, 5000, b"hi");
     let ip = crate::net::packet::ip_packet(17, &[10, 0, 2, 15], &[1, 2, 3, 4], &udp);
@@ -1959,6 +1976,39 @@ fn the_air_queue_drops_past_its_limit() {
     assert_eq!(l.air_dropped(), (AIR_QUEUE_MAX + 500 + waiting - AIR_QUEUE_MAX) as u64);
     l.rx_delivered(0x1000);
     assert!(l.report().contains(&format!("{} from the network dropped: air queue full", l.air_dropped())), "{}", l.report());
+}
+
+/// The same with two access points and the station joined to the second: the limit is that one's
+/// queue, frames already waiting there included, not the first one's, which holds nothing of the
+/// network's.
+#[test]
+fn the_joined_access_points_air_queue_drops_past_its_limit() {
+    let (mut l, _handle, _) = second_ap_flow_link();
+    let gw = l.net().unwrap().gw_mac;
+    let udp = crate::net::packet::udp_packet(&[1, 2, 3, 4], &[10, 0, 2, 15], 5000, 4000, &[0; 100]);
+    let eth = crate::net::packet::ethernet(&STA, &gw, 0x0800, &crate::net::packet::ip_packet(17, &[1, 2, 3, 4], &[10, 0, 2, 15], &udp));
+    for _ in 0..300 { l.aps[1].queue.push(AirFrame { at_us: u64::MAX, frame: vec![0x08, 0, 0, 0] }); }
+    l.eth_rx.extend(std::iter::repeat_n(eth, AIR_QUEUE_MAX + 500));
+    let waiting = l.aps()[1].queue.len();
+    assert!(l.next_rx(70_000, false).is_some());
+    assert_eq!(l.aps()[1].queue.len() + 1, AIR_QUEUE_MAX, "full, one frame on the air");
+    assert_eq!(l.air_dropped(), (AIR_QUEUE_MAX + 500 + waiting - AIR_QUEUE_MAX) as u64);
+    assert!(l.aps()[0].queue.len() < 16, "{} frames behind the first", l.aps()[0].queue.len());
+}
+
+/// And the network waits for the second's air: while more than `AIR_BACKLOG` frames wait there it
+/// does not read the host's sockets, and once they are gone it does.
+#[test]
+fn the_network_waits_while_the_joined_access_points_air_is_backed_up() {
+    let (mut l, handle, id) = second_ap_flow_link();
+    assert!(l.eth_rx.is_empty());
+    while l.aps[1].queue.len() <= AIR_BACKLOG { l.aps[1].queue.push(AirFrame { at_us: u64::MAX, frame: vec![0x08, 0, 0, 0] }); }
+    assert_eq!(handle.event(crate::nat::HostEvent::UdpData { id, data: b"from the host" }), 1);
+    for now in (100_000..200_000).step_by(100) { l.net_step(now); }
+    assert!(l.eth_rx.is_empty(), "{} frames read while the second's air is backed up", l.eth_rx.len());
+    l.aps[1].queue.retain(|a| a.at_us != u64::MAX);
+    l.net_step(200_000 + NET_POLL_US);
+    assert_eq!(l.eth_rx.len(), 1, "read once they are gone");
 }
 
 /// The virtual station's NAT likewise: while more than `AIR_BACKLOG` frames wait for the guest's
