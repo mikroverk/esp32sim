@@ -19,6 +19,7 @@ pub mod spi_bitbang;
 pub mod st3215;
 pub mod ssd1306;
 pub mod tcs34725;
+pub mod vl6180x;
 pub mod ws2812;
 
 pub use aht20::{Aht20, AhtVariant, AHT20_ADDRESS};
