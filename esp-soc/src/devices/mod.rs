@@ -26,6 +26,7 @@ pub use lsm6ds3::{Lsm6ds3, LSM6DS3_ADDRESS};
 pub use mono_lcd::{MonoPanel, Nt7534, Sh1106, SH1106_ADDRESS};
 pub use bmm150::{Bmm150, Bmm150Trim};
 pub use bmp280::{Bmp280, BMP280_ADDRESS};
+pub use bmp3::{Bmp3, Bmp3Variant};
 pub use dcs_panel::DcsPanel;
 pub use ft5x06::{Ft5x06, Ft5x06Points, FT5X06_ADDRESS};
 pub use icm20948::{Icm20948, Icm20948Input, Icm20948Pose, ICM20948_ADDRESS};

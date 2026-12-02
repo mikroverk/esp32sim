@@ -1,9 +1,10 @@
 //! Bosch BMP388 and BMP390 barometric pressure and temperature sensors on I2C (0x76 or 0x77),
 //! modelled from datasheet BST-BMP388-DS001 revision 1.7. The BMP390 (BST-BMP390-DS002) has the
-//! same register map, trim layout and compensation; only CHIP_ID differs. Section and table
+//! same trim layout and compensation; CHIP_ID and REV_ID differ. BMP390 EVENT bit 1
+//! (`itf_act_pt`) is not modelled. Section and table
 //! numbers below are the BMP388 revision:
 //!
-//! - 4.2 and 4.3.1: CHIP_ID 0x50 (BMP390: 0x60) at 0x00; DATA_2 and DATA_5 reset to 0x80, OSR to
+//! - 4.2 (Table 24) and 4.3.1: CHIP_ID 0x50 (BMP390: 0x60) at 0x00; DATA_2 and DATA_5 reset to 0x80, OSR to
 //!   0x02.
 //! - 4.3.3: STATUS `drdy_press` (bit 5) and `drdy_temp` (bit 6) set when a measurement lands and
 //!   clear when one of that channel's DATA registers is read. `cmd_rdy` (bit 4) always reads
@@ -15,7 +16,7 @@
 //! - 3.4.3: the IIR filter, `(old * c + adc) / (c + 1)` on the raw values, with c from CONFIG
 //!   (4.3.20: 0, 1, 3 ... 127). A CONFIG write, disabling either sensor, and sleep to normal
 //!   reset it; the next value passes through and seeds it.
-//! - 3.11.1 and Table 22: the 21 trim bytes at 0x31..0x45; 4.3.22: 0xB6 to CMD at 0x7E is a
+//! - 3.11.1 and Table 23: the 21 trim bytes at 0x31..0x45; 4.3.22: 0xB6 to CMD at 0x7E is a
 //!   soft reset.
 //! - 5: a write transaction is pairs of register address and data; reads auto-increment.
 //! - 9.1 to 9.3: the floating-point compensation, which Bosch's BMP3 API uses with
@@ -29,6 +30,9 @@ const REG_CHIP_ID: usize = 0x00;
 const REG_STATUS: usize = 0x03;
 const REG_PRESS: usize = 0x04;
 const REG_TEMP: usize = 0x07;
+const REG_EVENT: usize = 0x10;
+const REG_INT_STATUS: usize = 0x11;
+const INT_DRDY: u8 = 0x08;
 const REG_PWR_CTRL: u8 = 0x1B;
 const REG_OSR: u8 = 0x1C;
 const REG_ODR: u8 = 0x1D;
@@ -60,7 +64,7 @@ const TRIM_CRC: u8 = 0x7E;
 const TEMPERATURE_RANGE: (f64, f64) = (-40.0, 85.0);
 const PRESSURE_RANGE: (f64, f64) = (30_000.0, 125_000.0);
 
-/// BMP388 or BMP390: everything but the chip ID is shared.
+/// BMP388 or BMP390, with variant-specific chip and revision IDs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Bmp3Variant {
     Bmp388,
@@ -155,6 +159,12 @@ impl Bmp3 {
         self.regs = [0; 256];
         self.filter = [None; 2];
         self.regs[REG_CHIP_ID] = self.variant.chip_id();
+        self.regs[0x01] = u8::from(self.variant == Bmp3Variant::Bmp390);
+        self.regs[REG_EVENT] = 1;
+        self.regs[0x15] = 1;
+        self.regs[0x17] = 2;
+        self.regs[0x18] = 2;
+        self.regs[0x19] = 2;
         self.regs[REG_STATUS] = CMD_RDY;
         self.regs[REG_PRESS + 2] = 0x80;
         self.regs[REG_TEMP + 2] = 0x80;
@@ -203,6 +213,7 @@ impl Bmp3 {
             self.filter[i] = Some(value);
             self.regs[reg..reg + 3].copy_from_slice(&value.to_le_bytes()[..3]);
             self.regs[REG_STATUS] |= ready;
+            self.regs[REG_INT_STATUS] |= INT_DRDY;
         }
     }
 
@@ -239,6 +250,7 @@ impl I2cDevice for Bmp3 {
             return true;
         }
         match self.ptr {
+            0x15..=0x1A => self.regs[self.ptr as usize] = byte,
             REG_PWR_CTRL => self.write_pwr_ctrl(byte),
             REG_OSR => self.regs[REG_OSR as usize] = byte & 0x3F,
             REG_ODR => self.regs[REG_ODR as usize] = byte & 0x1F,
@@ -255,7 +267,15 @@ impl I2cDevice for Bmp3 {
 
     fn read(&mut self) -> u8 {
         let reg = self.ptr as usize;
+        let ctrl = self.regs[REG_PWR_CTRL as usize];
+        let enabled_ready = ((ctrl & (PRESS_EN | TEMP_EN)) << 5) & (DRDY_PRESS | DRDY_TEMP);
+        if ctrl & MODE == MODE_NORMAL && enabled_ready != 0 &&
+            ((reg == REG_STATUS && self.regs[REG_STATUS] & enabled_ready != enabled_ready) ||
+             (reg == REG_INT_STATUS && self.regs[REG_INT_STATUS] & INT_DRDY == 0)) {
+            self.measure();
+        }
         let value = self.regs[reg];
+        if reg == REG_EVENT || reg == REG_INT_STATUS { self.regs[reg] = 0; }
         if (REG_PRESS..REG_PRESS + 3).contains(&reg) {
             self.regs[REG_STATUS] &= !DRDY_PRESS;
         }
@@ -291,6 +311,31 @@ mod tests {
 
     /// Betaflight's `TestBmp388CalculateWithSampleCalibration`: this trim with raw temperature
     /// 9937920 and raw pressure 7323488 gives 48.80 °C and 101211.28 Pa.
+    #[test]
+    fn event_power_on_and_soft_reset_clear_on_read() {
+        for variant in [Bmp3Variant::Bmp388, Bmp3Variant::Bmp390] {
+            let mut d = Bmp3::new(variant);
+            assert_eq!(read(&mut d, 0x10, 1), [1]);
+            assert_eq!(read(&mut d, 0x10, 1), [0]);
+            write(&mut d, &[0x7e, 0xb6]);
+            assert_eq!(read(&mut d, 0x10, 1), [1]);
+            assert_eq!(read(&mut d, 0x10, 1), [0]);
+        }
+    }
+
+    #[test]
+    fn interrupt_ready_and_normal_poll_remeasures() {
+        let mut d = Bmp3::new(Bmp3Variant::Bmp388);
+        write(&mut d, &[0x1b, 0x13]);
+        assert_eq!(read(&mut d, 0x11, 1), [8]);
+        assert_eq!(read(&mut d, 0x11, 1), [0]);
+        write(&mut d, &[0x1b, 0x33]);
+        read(&mut d, 0x04, 6);
+        assert_eq!(read(&mut d, 0x03, 1), [0x70]);
+        assert_eq!(read(&mut d, 0x11, 1), [8]);
+        assert_eq!(read(&mut d, 0x11, 1), [8]);
+    }
+
     #[test]
     fn betaflight_sample_calibration() {
         let (t, p) = compensate(9_937_920.0, 7_323_488.0);
@@ -411,6 +456,51 @@ mod tests {
         d.set_reading(25.0, 90_000.0);
         write(&mut d, &[0x1B, 0x03, 0x1B, 0x33]);
         assert_eq!(word(&read(&mut d, 0x04, 3)), adc);
+    }
+
+    #[test]
+    fn register_defaults_round_trip_and_revision() {
+        for (variant, rev) in [(Bmp3Variant::Bmp388, 0), (Bmp3Variant::Bmp390, 1)] {
+            let mut d = Bmp3::new(variant);
+            assert_eq!(read(&mut d, 1, 1), [rev]);
+            assert_eq!(read(&mut d, 0x15, 6), [1, 0, 2, 2, 2, 0]);
+            write(&mut d, &[0x15, 0xa1, 0x16, 0xa2, 0x17, 0xa3, 0x18, 0xa4, 0x19, 0xa5, 0x1a, 0xa6]);
+            assert_eq!(read(&mut d, 0x15, 6), [0xa1, 0xa2, 0xa3, 0xa4, 0xa5, 0xa6]);
+            write(&mut d, &[0x7e, 0xb6]);
+            assert_eq!(read(&mut d, 0x15, 6), [1, 0, 2, 2, 2, 0]);
+        }
+    }
+
+    #[test]
+    fn temperature_iir_and_soft_reset() {
+        let mut d = Bmp3::new(Bmp3Variant::Bmp388);
+        write(&mut d, &[0x1f, 4, 0x1b, 0x33]);
+        let seed = word(&read(&mut d, 7, 3));
+        d.set_reading(10.0, 101_325.0);
+        let filtered = word(&read(&mut d, 7, 3));
+        write(&mut d, &[0x7e, 0xb6]);
+        assert_eq!(d.filter, [None; 2]);
+        write(&mut d, &[0x1f, 4, 0x1b, 0x33]);
+        let adc = word(&read(&mut d, 7, 3));
+        assert_ne!(seed, adc);
+        assert_eq!(filtered, ((3 * seed as u64 + adc as u64) / 4) as u32);
+        assert_ne!(filtered, adc);
+    }
+
+    #[test]
+    fn enabling_channel_does_not_reset_filter() {
+        let mut d = Bmp3::new(Bmp3Variant::Bmp388);
+        write(&mut d, &[0x1f, 4, 0x1b, 0x31]);
+        let seed = word(&read(&mut d, 4, 3));
+        d.set_reading(25.0, 90_000.0);
+        let filtered = word(&read(&mut d, 4, 3));
+        write(&mut d, &[0x1b, 0x33]);
+        let after_enable = word(&read(&mut d, 4, 3));
+        write(&mut d, &[0x1f, 4]);
+        d.set_reading(25.0, 90_000.0);
+        let adc = word(&read(&mut d, 4, 3));
+        assert_ne!(seed, adc);
+        assert_eq!(after_enable, ((3 * filtered as u64 + adc as u64) / 4) as u32);
     }
 
     #[test]

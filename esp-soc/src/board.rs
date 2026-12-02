@@ -537,8 +537,8 @@ impl BoardModel for ConfigurableBoard {
             DeviceSpec::I2c { bus, addr, model } => {
                 let dev: Box<dyn I2cDevice> = match model.as_str() {
                     "bmp280" => Box::new(devices::Bmp280::new()),
-                    "bmp388" => Box::new(devices::bmp3::Bmp3::new(devices::bmp3::Bmp3Variant::Bmp388)),
-                    "bmp390" => Box::new(devices::bmp3::Bmp3::new(devices::bmp3::Bmp3Variant::Bmp390)),
+                    "bmp388" => Box::new(devices::Bmp3::new(devices::Bmp3Variant::Bmp388)),
+                    "bmp390" => Box::new(devices::Bmp3::new(devices::Bmp3Variant::Bmp390)),
                     "bmi270" => Box::new(devices::Bmi270::new(self.motion.clone(), self.clock_hz)),
                     "bmm150" => Box::new(devices::Bmm150::with_motion(devices::Bmm150Trim::default(), self.motion.clone(), self.clock_hz)),
                     "ft5x06" => Box::new(devices::Ft5x06::new(pts.clone())),
