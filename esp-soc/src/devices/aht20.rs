@@ -142,9 +142,7 @@ impl Aht20 {
         self.sample[5] = t as u8;
         // Byte 7 is a CRC over the six before it, not padding: the drivers named in the header
         // drop the frame when it does not match, so an all-zero byte fails every read.
-        // The AHT10 sends no CRC: its frame ends after six bytes.
-        let crc = crc8(&self.sample[..6]);
-        self.sample[6] = if self.variant == AhtVariant::Aht10 { 0xff } else { crc };
+        self.sample[6] = crc8(&self.sample[..6]);
         self.status = STATUS_READY;
         self.conversions += 1;
     }
@@ -171,7 +169,7 @@ impl I2cDevice for Aht20 {
     }
 
     fn read(&mut self) -> u8 {
-        // Past its six bytes the AHT10 no longer drives SDA, before its first conversion too.
+        // The AHT10 sends no CRC: past its six bytes it no longer drives SDA, before its first conversion too.
         let v = if self.variant == AhtVariant::Aht10 && self.rx_pos >= 6 { 0xff } else if self.rx_pos < self.sample.len() { self.sample[self.rx_pos] } else { 0 };
         self.rx_pos += 1;
         v
