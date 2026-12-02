@@ -31,7 +31,7 @@ fn help(chip: &str, code: i32) -> ! {
     eprintln!("                        socket:PATH or tcp:HOST:PORT, a board in another process: docs/socket-board.md)");
     eprintln!("  --device SPEC         (S3) with --board custom, wire one device onto the bare module; repeatable.");
     eprintln!("                        Each bus takes only its real wiring, the trailing field being the model:");
-    eprintln!("                        I2C     BUS:ADDR:MODEL   bmp180, bmp280, bmi270, bmm150, ft5x06, aht10, aht20, aht21, lsm6ds3, sh1106, tcs34725");
+    eprintln!("                        I2C     BUS:ADDR:MODEL   max30100, bmp180, bmp280, bmi270, bmm150, ft5x06, aht10, aht20, aht21, lsm6ds3, sh1106, tcs34725");
     eprintln!("                                                 (e.g. 0:0x76:bmp280, 0:0x38:aht20, 0:0x3c:sh1106)");
     eprintln!("                        WS2812  PIN:LEDS:ws2812  an addressable strip on an RMT data pin");
     eprintln!("                        SPI     SCLK:MOSI:CS:DC:st7735|ili9341  a bit-banged DCS panel");
