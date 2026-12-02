@@ -14,6 +14,7 @@ pub mod icm20948;
 pub mod imu_motion;
 pub mod ina219;
 pub mod lsm6ds3;
+pub mod st_accel;
 pub mod mono_lcd;
 pub mod spi_bitbang;
 pub mod st3215;
