@@ -24,7 +24,10 @@ fn external_int_ena_probe_under_run_until_cycle() {
         let done = |m: &esp32::Machine| String::from_utf8_lossy(&m.console.uart0).contains("ENA_LATENCY done");
         while !done(&m) && m.bus.cycles() < 6 * 240_000_000 {
             let t = m.bus.cycles() + 240_000;
-            let _ = m.run_until_cycle(t);
+            match m.run_until_cycle(t) {
+                esp_soc::RunUntil::Reached | esp_soc::RunUntil::Yield => {}
+                other => panic!("jit {jit}: stopped at {:#x}: {other:?}", m.cores[0].pc()),
+            }
             m.drain_console();
         }
         let console = String::from_utf8_lossy(&m.console.uart0).to_string();
