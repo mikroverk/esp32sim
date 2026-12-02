@@ -1,6 +1,6 @@
 //! Pointer-register thermometers TMP102 and MAX30205.
 //!
-//! TI TMP102 SBOS397, sections 7.5–7.6: two-byte temperature, configuration and
+//! TI TMP102 SBOS397I, sections 6.4–6.5: two-byte temperature, configuration and
 //! threshold registers; normal and extended temperature formats. Analog Devices
 //! MAX30205 19-8505 Rev 0, register tables 2–5: temperature, configuration and
 //! thresholds; DATA FORMAT offsets all three temperature values by 64 °C.
@@ -22,7 +22,7 @@ pub enum ThermometerKind {
 }
 
 /// A TMP102 or MAX30205 on an I2C bus, with a host-controlled temperature.
-pub struct Lm75 {
+pub struct PointerThermometer {
     kind: ThermometerKind,
     pointer: u8,
     first: bool,
@@ -31,9 +31,11 @@ pub struct Lm75 {
     thresholds: [u16; 2],
     temperature: f64,
     sample: f64,
+    alert_active: bool,
+    faults: u8,
 }
 
-impl Lm75 {
+impl PointerThermometer {
     /// Construct a TMP102, initially measuring 25 °C.
     pub fn tmp102() -> Self {
         Self::new(ThermometerKind::Tmp102)
@@ -63,6 +65,8 @@ impl Lm75 {
             thresholds: [0x4b00, 0x5000],
             temperature,
             sample: temperature,
+            alert_active: false,
+            faults: 0,
         }
     }
 
@@ -72,7 +76,7 @@ impl Lm75 {
         if temperature.is_finite() {
             self.temperature = temperature;
             if !self.shutdown() {
-                self.sample = temperature;
+                self.convert();
             }
         }
     }
@@ -110,14 +114,56 @@ impl Lm75 {
         }
     }
 
+    fn convert(&mut self) {
+        self.sample = self.temperature;
+        if self.kind != ThermometerKind::Tmp102 {
+            return;
+        }
+        let mask = if self.config & 0x10 != 0 {
+            0xfff8
+        } else {
+            0xfff0
+        };
+        let sample = (self.temperature_word() & mask) as i16;
+        let limit = (self.thresholds[usize::from(!self.alert_active)] & mask) as i16;
+        let fault = if self.alert_active {
+            sample < limit
+        } else {
+            sample >= limit
+        };
+        if fault {
+            self.faults += 1;
+            let required = [1, 2, 4, 6][((self.config >> 11) & 3) as usize];
+            if self.faults >= required {
+                self.alert_active = !self.alert_active;
+                self.faults = 0;
+            }
+        } else {
+            self.faults = 0;
+        }
+    }
+
     fn register(&self) -> u16 {
         match self.pointer {
             REG_TEMP => self.temperature_word(),
             REG_CONFIG if self.kind == ThermometerKind::Tmp102 => {
-                // AL reflects the inactive ALERT pin; interrupt signalling is not modelled.
-                self.config | 0x6000 | if self.config & 0x0400 == 0 { 0x20 } else { 0 }
+                self.config
+                    | 0x6000
+                    | if self.alert_active == (self.config & 0x0400 != 0) {
+                        0x20
+                    } else {
+                        0
+                    }
             }
             REG_CONFIG => self.config << 8,
+            REG_LOW | REG_HIGH if self.kind == ThermometerKind::Tmp102 => {
+                self.thresholds[(self.pointer - REG_LOW) as usize]
+                    & if self.config & 0x10 != 0 {
+                        0xfff8
+                    } else {
+                        0xfff0
+                    }
+            }
             REG_LOW | REG_HIGH => self.thresholds[(self.pointer - REG_LOW) as usize],
             _ => 0xffff,
         }
@@ -139,7 +185,7 @@ impl Lm75 {
                 };
                 self.config = (value & 0x1fd0) | finished;
                 if one_shot {
-                    self.sample = self.temperature;
+                    self.convert();
                     self.config |= 0x8000;
                 } else if !self.shutdown() {
                     self.sample = self.temperature;
@@ -164,7 +210,7 @@ impl Lm75 {
     }
 }
 
-impl I2cDevice for Lm75 {
+impl I2cDevice for PointerThermometer {
     fn start(&mut self, read: bool) -> bool {
         self.index = 0;
         if !read {
@@ -196,22 +242,62 @@ impl I2cDevice for Lm75 {
 mod tests {
     use super::*;
 
-    fn write(d: &mut Lm75, bytes: &[u8]) {
+    fn write(d: &mut PointerThermometer, bytes: &[u8]) {
         assert!(d.start(false));
         for &byte in bytes {
             assert!(d.write(byte));
         }
     }
 
-    fn read(d: &mut Lm75, reg: u8, count: usize) -> Vec<u8> {
+    fn read(d: &mut PointerThermometer, reg: u8, count: usize) -> Vec<u8> {
         write(d, &[reg]);
         assert!(d.start(true));
         (0..count).map(|_| d.read()).collect()
     }
 
     #[test]
+    fn tmp102_alert_hysteresis_fault_queue_polarity_and_tm() {
+        let mut d = PointerThermometer::tmp102();
+        write(&mut d, &[2, 15, 0]);
+        write(&mut d, &[3, 20, 0]);
+        // Four consecutive faults, in interrupt mode; AL is independent of TM.
+        write(&mut d, &[1, 0x72, 0xa0]);
+        for _ in 0..3 {
+            d.set_temperature(25.0);
+            assert_ne!(read(&mut d, 1, 2)[1] & 0x20, 0);
+        }
+        d.set_temperature(25.0);
+        assert_eq!(read(&mut d, 1, 2)[1] & 0x20, 0);
+        d.set_temperature(17.0);
+        assert_eq!(read(&mut d, 1, 2)[1] & 0x20, 0);
+        write(&mut d, &[1, 0x76]); // invert polarity
+        assert_ne!(read(&mut d, 1, 2)[1] & 0x20, 0);
+        for _ in 0..4 {
+            d.set_temperature(14.0);
+        }
+        assert_eq!(read(&mut d, 1, 2)[1] & 0x20, 0);
+    }
+
+    #[test]
+    fn tmp102_threshold_reserved_bits() {
+        let mut d = PointerThermometer::tmp102();
+        write(&mut d, &[2, 0x22, 0x3f]);
+        assert_eq!(read(&mut d, 2, 2), [0x22, 0x30]);
+        write(&mut d, &[1, 0x60, 0xb0]);
+        assert_eq!(read(&mut d, 2, 2), [0x22, 0x38]);
+    }
+
+    #[test]
+    fn invalid_pointer_and_oneshot_outside_shutdown() {
+        let mut d = PointerThermometer::tmp102();
+        assert_eq!(read(&mut d, 4, 2), [0xff, 0xff]);
+        write(&mut d, &[1, 0xe0]);
+        assert_eq!(read(&mut d, 1, 2)[0] & 0x80, 0);
+    }
+
+    #[test]
     fn tmp102_sparkfun_registers_and_modes() {
-        let mut d = Lm75::tmp102();
+        let mut d = PointerThermometer::tmp102();
         assert_eq!(read(&mut d, 0, 2), [0x19, 0]);
         assert_eq!(read(&mut d, 1, 2), [0x60, 0xa0]);
         assert_eq!(read(&mut d, 2, 2), [0x4b, 0]);
@@ -240,7 +326,7 @@ mod tests {
 
     #[test]
     fn max30205_protocentral_formats_and_oneshot() {
-        let mut d = Lm75::max30205();
+        let mut d = PointerThermometer::max30205();
         d.set_temperature(25.0);
         assert_eq!(read(&mut d, 0, 2), [0x19, 0]);
         assert_eq!(read(&mut d, 2, 2), [0x4b, 0]);
@@ -261,13 +347,18 @@ mod tests {
 
     #[test]
     fn pointer_persists_partial_writes_and_invalid_inputs_are_safe() {
-        for mut d in [Lm75::tmp102(), Lm75::max30205()] {
+        for mut d in [PointerThermometer::tmp102(), PointerThermometer::max30205()] {
             write(&mut d, &[2, 0x22, 0x33]);
-            assert_eq!(read(&mut d, 2, 3), [0x22, 0x33, 0x22]);
+            let low = if d.kind == ThermometerKind::Tmp102 {
+                0x30
+            } else {
+                0x33
+            };
+            assert_eq!(read(&mut d, 2, 3), [0x22, low, 0x22]);
             d.start(true);
-            assert_eq!([d.read(), d.read()], [0x22, 0x33]);
+            assert_eq!([d.read(), d.read()], [0x22, low]);
             write(&mut d, &[2, 0x44]);
-            assert_eq!(read(&mut d, 2, 2), [0x44, 0x33]);
+            assert_eq!(read(&mut d, 2, 2), [0x44, low]);
             let t = d.temperature();
             d.set_temperature(f64::NAN);
             assert_eq!(d.temperature(), t);
