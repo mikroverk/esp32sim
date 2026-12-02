@@ -288,6 +288,10 @@ pub fn validate_specs(specs: &[DeviceSpec]) -> Result<(), String> {
                     return Err(format!("--device: another device already answers on bus {bus} at address {addr:#04x}"));
                 }
                 addrs.push((*bus, *addr));
+                if model == "mpu9250" {
+                    if addrs.contains(&(*bus, 0x0c)) { return Err(format!("--device: MPU-9250 magnetometer conflicts on bus {bus} at address 0x0c")); }
+                    addrs.push((*bus, 0x0c));
+                }
                 if model == "sh1106" { Some("an sh1106 panel") } else { None }
             }
         };
@@ -533,7 +537,8 @@ impl BoardModel for ConfigurableBoard {
     fn i2c_devices(&mut self) -> Vec<(u8, u8, Box<dyn I2cDevice>)> {
         use crate::devices;
         let pts: devices::Ft5x06Points = std::sync::Arc::new(std::sync::Mutex::new([None; devices::ft5x06::FT5X06_POINTS]));
-        self.specs.iter().filter_map(|s| match s {
+        let mut extras: Vec<(u8, u8, Box<dyn I2cDevice>)> = Vec::new();
+        let mut devices: Vec<_> = self.specs.iter().filter_map(|s| match s {
             DeviceSpec::I2c { bus, addr, model } => {
                 let dev: Box<dyn I2cDevice> = match model.as_str() {
                     "tcs34725" => Box::new(devices::Tcs34725::new()),
@@ -548,7 +553,11 @@ impl BoardModel for ConfigurableBoard {
                     "lsm6ds3" => Box::new(devices::Lsm6ds3::with_motion(self.motion.clone(), self.clock_hz)),
                     "mpu6500" => Box::new(devices::mpu6500::Mpu6500::new(devices::mpu6500::MpuVariant::Mpu6500, self.motion.clone(), self.clock_hz)),
                     "mpu6886" => Box::new(devices::mpu6500::Mpu6500::new(devices::mpu6500::MpuVariant::Mpu6886, self.motion.clone(), self.clock_hz)),
-                    "mpu9250" => Box::new(devices::mpu6500::Mpu6500::new(devices::mpu6500::MpuVariant::Mpu9250, self.motion.clone(), self.clock_hz)),
+                    "mpu9250" => {
+                        let bypass = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+                        extras.push((*bus, devices::ak8963::AK8963_ADDRESS, Box::new(devices::ak8963::Ak8963::new(self.motion.clone(), self.clock_hz, bypass.clone()))));
+                        Box::new(devices::mpu6500::Mpu6500::with_bypass(devices::mpu6500::MpuVariant::Mpu9250, self.motion.clone(), self.clock_hz, bypass))
+                    }
                     "sh1106" => {
                         let ram = self.sh1106.clone().unwrap_or_else(|| mono_ram(crate::devices::MonoPanel::new()));
                         Box::new(devices::Sh1106::new(ram))
@@ -558,7 +567,9 @@ impl BoardModel for ConfigurableBoard {
                 Some((*bus, *addr, dev))
             }
             _ => None,
-        }).collect()
+        }).collect();
+        devices.extend(extras);
+        devices
     }
 
     fn display(&self) -> Option<(u32, u32, Vec<u16>, u64)> {

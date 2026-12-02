@@ -58,7 +58,7 @@ default too, with 16 MB of flash ([esp32p4.md](esp32p4.md)).
 | --- | --- |
 | `--version`, `-V` | print `esp32sim <version>` and exit |
 | `--help`, `-h` | print the usage line and exit |
-| `--imu-motion N` | scripted IMU motion: 0 at rest, 1 the shared 30 s tilt, flip and shake script on guest time. Boards with an IMU model: `waveshare-amoled18-v2` (QMI8658, S3), `mosaico` (BMI270, S31; the two BMM150 magnetometers turn with it), and `custom` with `--device ...:bmi270`, `bmm150`, `lsm6ds3`, `mpu6500`, `mpu6886`, `mpu9250` or `aht20` — on a bare board the same script is sampled at `cycle / CPU_HZ`, so it moves on guest time like a preset board's |
+| `--imu-motion N` | scripted IMU motion: 0 at rest, 1 the shared 30 s tilt, flip and shake script on guest time. MPU-9250 includes a bypass-gated AK8963 at I2C 0x0c (INT_PIN_CFG bit 1); the auxiliary master is not modelled. Boards with an IMU model: `waveshare-amoled18-v2` (QMI8658, S3), `mosaico` (BMI270, S31; the two BMM150 magnetometers turn with it), and `custom` with `--device ...:bmi270`, `bmm150`, `lsm6ds3`, `mpu6500`, `mpu6886`, `mpu9250` or `aht20` — on a bare board the same script is sampled at `cycle / CPU_HZ`, so it moves on guest time like a preset board's |
 | `--max-seconds S` | stop after this much emulated time, including all reboots; also applies to `--cooja` |
 | `--max-insns N` | cap scheduler work across all reboots (details below); unavailable with `--cooja`, which uses `--max-seconds` |
 | `--i2s-tone PORT:HZ:AMPLITUDE` | continuous RX sine on I2S controller 0 or 1; amplitude 0..1, for example `0:1000:0.5`; repeat for multiple controllers |

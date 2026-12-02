@@ -384,7 +384,7 @@ Models, and where they answer:
 | `aht21` | I2C 0x38 | the AHT20's protocol and frame |
 | `tcs34725` | I2C 0x29 | RGBC counts, integration time and gain |
 | `lsm6ds3` | I2C 0x6A or 0x6B | IMU with a die temperature; follows `--imu-motion` |
-| `mpu6500`, `mpu6886`, `mpu9250` | I2C 0x68 or 0x69 | Accelerometer, gyro and die temperature; follows `--imu-motion`. MPU-9250 magnetometer is not modelled. |
+| `mpu6500`, `mpu6886`, `mpu9250` | I2C 0x68 or 0x69 | Accelerometer, gyro and die temperature; follows `--imu-motion`. MPU-9250 also attaches an AK8963 at 0x0c, reachable only with INT_PIN_CFG.BYPASS_EN; its auxiliary master is not modelled. |
 | `ft5x06` | I2C 0x38 to 0x3E | touch panel points |
 | `sh1106` | I2C 0x3C or 0x3D | 128×64 monochrome OLED; the glass shows GDDRAM columns 2..129 |
 | `ws2812` | any output pin | addressable strip on an RMT channel |
