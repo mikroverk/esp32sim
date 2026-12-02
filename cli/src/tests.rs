@@ -38,6 +38,17 @@ fn custom_board_wires_tcs34725() {
 }
 
 #[test]
+fn custom_board_wires_mpu6500() {
+    for model in ["mpu6500", "mpu6886", "mpu9250"] {
+        let spec = format!("1:0x68:{model}");
+        let args = ["esp32sim", "--board", "custom", "--device", &spec].map(String::from);
+        let machine = setup_s3(&parse(&args, "esp32s3"));
+        assert!(machine.bus.periph.i2c[1].has_device(0x68));
+        assert!(!machine.bus.periph.i2c[0].has_device(0x68));
+    }
+}
+
+#[test]
 fn custom_board_wires_bmp180() {
     let args = ["esp32sim", "--board", "custom", "--device", "0:0x77:bmp180"].map(String::from);
     let machine = setup_s3(&parse(&args, "esp32s3"));
