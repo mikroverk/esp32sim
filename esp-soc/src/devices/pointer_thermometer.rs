@@ -172,6 +172,7 @@ impl PointerThermometer {
     fn write_data(&mut self, byte: u8) {
         match self.pointer {
             REG_CONFIG if self.kind == ThermometerKind::Tmp102 => {
+                let was_shutdown = self.shutdown();
                 let mut bytes = self.config.to_be_bytes();
                 bytes[self.index & 1] = byte;
                 let value = u16::from_be_bytes(bytes);
@@ -187,8 +188,8 @@ impl PointerThermometer {
                 if one_shot {
                     self.convert();
                     self.config |= 0x8000;
-                } else if !self.shutdown() {
-                    self.sample = self.temperature;
+                } else if was_shutdown && !self.shutdown() {
+                    self.convert();
                 }
             }
             REG_CONFIG if self.index == 0 => {
@@ -276,6 +277,21 @@ mod tests {
             d.set_temperature(14.0);
         }
         assert_eq!(read(&mut d, 1, 2)[1] & 0x20, 0);
+    }
+
+    #[test]
+    fn alert_updates_on_one_shot_and_leaving_shutdown() {
+        let mut d = PointerThermometer::tmp102();
+        write(&mut d, &[2, 15, 0]);
+        write(&mut d, &[3, 20, 0]);
+        write(&mut d, &[1, 0x61]);
+        d.set_temperature(25.0);
+        assert_ne!(read(&mut d, 1, 2)[1] & 0x20, 0);
+        write(&mut d, &[1, 0xe1]);
+        assert_eq!(read(&mut d, 1, 2)[1] & 0x20, 0);
+        d.set_temperature(10.0);
+        write(&mut d, &[1, 0x60]);
+        assert_ne!(read(&mut d, 1, 2)[1] & 0x20, 0);
     }
 
     #[test]
