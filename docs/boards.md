@@ -377,6 +377,7 @@ Models, and where they answer:
 | --- | --- | --- |
 | `bmp180` | I2C 0x77 | pressure and temperature |
 | `bmp280` | I2C 0x76 or 0x77 | pressure and temperature, integer compensation path |
+| `bma400` | I2C 0x14 or 0x15 | 12-bit accelerometer; follows `--imu-motion` |
 | `bmi270` | I2C 0x68 or 0x69 | IMU; follows `--imu-motion` |
 | `bmm150` | I2C 0x10 to 0x13 | magnetometer; follows `--imu-motion` |
 | `aht10` | I2C 0x38 or 0x39 | temperature and humidity; E1 initialises, six-byte frame without a CRC |
