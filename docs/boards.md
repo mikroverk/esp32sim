@@ -375,6 +375,7 @@ Models, and where they answer:
 
 | Model | Bus | Notes |
 | --- | --- | --- |
+| `adxl345` | I2C 0x53 or 0x1d | accelerometer; follows `--imu-motion` |
 | `bmp180` | I2C 0x77 | pressure and temperature |
 | `bmp280` | I2C 0x76 or 0x77 | pressure and temperature, integer compensation path |
 | `bmi270` | I2C 0x68 or 0x69 | IMU; follows `--imu-motion` |
