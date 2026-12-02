@@ -29,17 +29,21 @@ of esptool's connection attempts got no SYNC answer. The delay must stay short
 as well: some 30 instructions after the write the ROM's `RcvMsg` polls the
 receive ring, and what the handler copies in after that is dropped when the
 ROM switches to the other UART. So the hold is counted in re-derivations of
-the interrupt lines, which end each step at the next load, store or block end
-while it lasts, not in device ticks as the S3, C3, C6 and P4 count
+the interrupt lines, not in device ticks as the S3, C3, C6 and P4 count
 `EnaLatency`: ticks come only at the end of a scheduling round, up to a
-quantum (64 cycles) later.
+quantum (64 cycles) later. While the hold lasts, the interpreter re-derives
+the lines after every instruction and the native JIT at the next load, store
+or block end; a round boundary inside the hold uses up re-derivations without
+an instruction.
 
-On silicon (two ESP32-D0WDQ6 v1.0 boards), eight single-store instructions
-retire between the INT_ENA store and the interrupt at 40 and 80 MHz, where APB
-runs at the CPU clock, 12 or 13 at 160 MHz and 14 or 15 at 240 MHz
-([evidence](evidence/classic-uart-int-ena-latency/README.md)). The model gives
-eight on the same probe at every clock, six or seven in about one run in
-eight: it counts steps, not cycles, and the ROM's download loop runs at 40 MHz.
+On silicon (two ESP32-D0WDQ6 v1.0 boards) the interrupt arrives 8 or 9
+instructions after the INT_ENA store at 40 and 80 MHz, where APB runs at the
+CPU clock, and 12 to 15 at 160 and 240 MHz
+([evidence](evidence/classic-uart-int-ena-latency/README.md)). On the same
+probe the model gives 8 or 9 in most runs at every clock. Where a round
+boundary falls inside the hold it gives fewer: down to 6 with `Machine::run`,
+down to 2 with `Machine::run_until_cycle`, which bounds rounds by
+`next_deadline`. The ROM's download loop runs at 40 MHz and needs one.
 
 ```sh
 cargo build --release -p esp32sim

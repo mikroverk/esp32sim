@@ -133,8 +133,9 @@ impl esp_soc::SocBus for SocBus {
         &mut self.irq_dirty
     }
     fn refresh_irq(&mut self) -> bool {
-        // A newly enabled UART interrupt (`ENA_HOLD`): keep the lines dirty, so the next step ends at the next load,
-        // store or block end and re-derives them, until the held bits are released.
+        // A newly enabled UART interrupt (`ENA_HOLD`): keep the lines dirty, so the next step ends (after one
+        // instruction in the interpreter, at the next load, store or block end in the native JIT) and re-derives them,
+        // until the held bits are released.
         if self.ena_hold != 0 {
             self.ena_hold -= 1;
             if self.ena_hold == 0 { for u in &mut self.periph.uart { u.release(); } } else { self.irq_dirty = true; }

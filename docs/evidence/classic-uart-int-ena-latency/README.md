@@ -48,11 +48,30 @@ Marker the ISR saw (both boards, 1000 runs each; `results.json` has the histogra
 
 A marker m ≤ 8 means m or m + 1 instructions retired after the store; above 8 each marker is two
 instructions. Silicon's latency grows with the CPU:APB ratio, so part of it is counted in APB
-cycles. The emulator's hold counts steps that end at loads, stores and block ends rather than
-cycles (scheduling rounds end only every quantum, so device time cannot place the store); it is
-the same at every clock, and the hold's first step depends on where the round ends, hence the
-6–7 tail. The ROM's download loop runs at 40 MHz, where the model matches. The JIT and `--no-jit`
-gave identical histograms. A sweep of `ENA_HOLD` at 40 MHz is in `results.json`.
+cycles. The emulator's hold counts re-derivations of the interrupt lines rather than cycles
+(scheduling rounds end only every quantum, so device time cannot place the store): the
+interpreter re-derives after every instruction, the native JIT at the next load, store or block
+end (here the same, since every instruction after the store is a store), and a round boundary
+inside the hold uses up two or three re-derivations without an instruction. Where a boundary
+falls inside the hold the marker is lower, so the tail depends on the run loop and the workload.
+The emulator columns above are the dual-core probe under `esp32sim` (`Machine::run`). The JIT and
+`--no-jit` gave identical histograms. A sweep of `ENA_HOLD` at 40 MHz is in `results.json`.
+
+`Machine::run_until_cycle` (the regression test's loop) schedules core 0 only and bounds a round
+by `next_deadline`, which is 1 while a hold is pending. A unicore build of the same probe
+(`CONFIG_FREERTOS_UNICORE=y` in `sdkconfig.defaults`; `ena_latency.bin`
+`8e5f8beb5c752e516f6e3824d3f12466e96c85fa9965423cb7fdfb9cade48c77`, bootloader
+`c9a2eef9b070d3afc8f09f78389f90e37888512e41a0f58592a3d52953426740`, partition table as above),
+1000 runs per clock, JIT and interpreter identical:
+
+| CPU MHz | `run_until_cycle` | `run` |
+|---|---|---|
+| 40 | 8 (999), 6 (1) | 8 (999), 6 (1) |
+| 80, 160 | 8 (1000) | 8 (1000) |
+| 240 | 8 (750), 6 (232), 5, 4, 2 (6 each) | 8 (750), 6 (250) |
+
+The unicore build was not run on silicon. The cost-model path, which also bounds rounds by
+`next_deadline`, was not measured.
 
 Run in the emulator (the probe prints the same `ENA_LATENCY` lines on silicon):
 
@@ -82,5 +101,7 @@ attempts answered, 47 of them from the first packet). That difference is left as
 
 ## Not covered
 
-No ECO3 board, no IDF 4.4 build of the probe. The probe measures a source raised before the store;
-a source that rises later is not delayed by the model.
+No ECO3 board, no IDF 4.4 build of the probe. The probe measures a source raised before the store.
+In the model a newly enabled bit is held for the whole window, whenever its source rises; a source
+that rises after the window, or on a bit that was already enabled, is presented at once, as
+before. On silicon only the raised-before case was measured.

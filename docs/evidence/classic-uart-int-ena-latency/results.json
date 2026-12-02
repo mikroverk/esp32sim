@@ -17,7 +17,12 @@
       "15": { "11": 62, "12": 217, "13": 32, "14": 689 },
       "16": { "12": 78, "13": 233, "14": 32, "15": 657 }
     },
-    "emulator_note": "JIT and --no-jit histograms identical for main and ENA_HOLD 9; the sweep rows other than 9 are JIT only"
+    "emulator_note": "dual-core probe under Machine::run (esptool CLI); JIT and --no-jit histograms identical for main and ENA_HOLD 9; the sweep rows other than 9 are JIT only",
+    "emulator_ena_hold_9_unicore_probe": {
+      "run_until_cycle": { "240": { "2": 6, "4": 6, "5": 6, "6": 232, "8": 750 }, "160": { "8": 1000 }, "80": { "8": 1000 }, "40": { "6": 1, "8": 999 } },
+      "run": { "240": { "6": 250, "8": 750 }, "160": { "8": 1000 }, "80": { "8": 1000 }, "40": { "6": 1, "8": 999 } },
+      "note": "CONFIG_FREERTOS_UNICORE=y build of the same source; JIT and interpreter identical; not run on silicon"
+    }
   },
   "rom_sync_silicon": {
     "harness": "rom_sync.py URL ATTEMPTS GAP_MS [PACKETS]; reset into download mode by DTR/RTS before every attempt; 115200 baud",

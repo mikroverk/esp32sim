@@ -77,12 +77,15 @@ pub struct SocBus {
 }
 
 /// Re-derivations of the interrupt lines (`refresh_irq`) a newly enabled UART interrupt waits for. The first is the
-/// boundary of the writing step itself; while the hold lasts every step ends at the next load, store or block end,
-/// wherever blocks and scheduling rounds end. (Device ticks, which the other chips' `EnaLatency` counts, come only at
-/// the end of a round, up to a whole quantum later.) Measured on two ESP32-D0WDQ6 v1.0 boards, eight single-store
-/// instructions retire between the INT_ENA store and the interrupt at 40 and 80 MHz, 12 or 13 instructions at 160 MHz
-/// and 14 or 15 at 240 MHz (docs/evidence/classic-uart-int-ena-latency). Nine re-derivations give eight on the same
-/// probe (six or seven in about one run in eight), at every clock: the hold counts steps, not cycles.
+/// boundary of the writing step itself. While the hold lasts the lines stay dirty, so the interpreter re-derives them
+/// after every instruction and the native JIT at the next load, store or block end; a scheduling-round boundary inside
+/// the hold uses up two or three re-derivations without an instruction. (Device ticks, which the other chips'
+/// `EnaLatency` counts, come only at the end of a round, up to a whole quantum later.) On two ESP32-D0WDQ6 v1.0 boards
+/// the interrupt arrives 8 or 9 instructions after the INT_ENA store at 40 and 80 MHz, 12 to 15 at 160 and 240 MHz
+/// (docs/evidence/classic-uart-int-ena-latency). On the same probe nine re-derivations give 8 or 9 in most runs at
+/// every clock, fewer where a round boundary falls inside the hold: down to 6 with `run`, 2 with `run_until_cycle`,
+/// which bounds rounds by `next_deadline`. The count is shared by the three UARTs: an enable on one restarts it, and
+/// the release frees every held bit.
 pub const ENA_HOLD: u8 = 9;
 
 impl SocBus {
@@ -315,7 +318,8 @@ impl SocBus {
         }
         if (0x3ff4_8800..=0x3ff4_88ff).contains(&a) { self.periph.adc.now_cycles = self.cycles; }
         // UART_INT_ENA_REG(i) = REG_UART_BASE(i) + 0xC, bases 0x3ff4_0000, 0x3ff5_0000, 0x3ff6_e000: IDF v5.5.5
-        // components/soc/esp32/register/soc/uart_reg.h:12,285 and reg_base.h:13; the same in v5.1.5 under include/soc/.
+        // components/soc/esp32/register/soc/uart_reg.h:12,285 and reg_base.h:13,29,58; the same in v4.4.7
+        // components/soc/esp32/include/soc/uart_reg.h:20,293 and soc.h:38,54,83.
         let ena_port = if a & 0xfff == 0xc { [0x3ff4_000c, 0x3ff5_000c, 0x3ff6_e00c].iter().position(|&r| a == r) } else { None };
         let old_ena = ena_port.map_or(0, |i| self.periph.uart[i].int_ena);
         self.periph.write32(a, v);

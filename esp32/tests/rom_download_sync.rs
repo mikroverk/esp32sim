@@ -47,6 +47,7 @@ fn classic_rom_download_answers_sync_at_every_poll_loop_phase() {
     // One poll-loop period (UartConnCheck(0) + UartConnCheck(1)) is about 200 instructions, some 1200 device cycles at
     // the ROM's 40 MHz XTAL clock (6 device cycles per CPU cycle). Two periods, in steps coprime with 6.
     let offsets: Vec<u64> = (0..2400).step_by(5).collect();
+    // The native JIT exists on AArch64 only; elsewhere both passes run the interpreter.
     for jit in [true, false] {
         let missed: Vec<u64> = offsets.iter().copied().filter(|&o| !answered(&rom, jit, o)).collect();
         assert!(missed.is_empty(), "jit {jit}: {} of {} attempts got no SYNC answer, at offsets {missed:?}", missed.len(), offsets.len());
