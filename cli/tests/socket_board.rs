@@ -162,10 +162,10 @@ fn at_session_is_paced_exact_and_reproducible() {
 
 /// `power.S`, assembled and linked as `modem.S`; seven literals, then `_start` at 0x4008001c. It
 /// presses a modem's power key (GPIO25) for about 0.5 ms, then copies the modem's ring indicator
-/// (GPIO4) and status line (GPIO5), both pulled down, to GPIO18 and GPIO19 for ever:
+/// (GPIO21) and status line (GPIO22), both pulled down, to GPIO18 and GPIO19 for ever:
 /// ```text
 /// _start: l32r a2, 0x3ff49000      # IO_MUX
-///         l32r a3, 0x2280; s32i a3, a2, 0x48; s32i a3, a2, 0x6c   # GPIO4, 5: FUN_IE, FUN_PD, MCU_SEL 2 (GPIO)
+///         l32r a3, 0x2280; s32i a3, a2, 0x7c; s32i a3, a2, 0x80   # GPIO21, 22: FUN_IE, FUN_PD, MCU_SEL 2 (GPIO)
 ///         l32r a3, 0x2000; s32i a3, a2, 0x70; s32i a3, a2, 0x74; s32i a3, a2, 0x24  # GPIO18, 19, 25: MCU_SEL 2
 ///         l32r a2, 0x3ff44000      # GPIO
 ///         l32r a3, (1 << 18) | (1 << 19) | (1 << 25); s32i a3, a2, 0x24  # ENABLE_W1TS
@@ -173,24 +173,26 @@ fn at_session_is_paced_exact_and_reproducible() {
 ///         l32r a6, 10000                       # about 0.5 ms
 /// delay:  addi a6, a6, -1; bnez a6, delay
 ///         s32i a3, a2, 0xc                     # OUT_W1TC: let go
-/// loop:   l32i a4, a2, 0x3c; movi a5, 0x30; and a4, a4, a5   # GPIO_IN: GPIO4, GPIO5
-///         slli a4, a4, 14; s32i a4, a2, 4; j loop             # GPIO_OUT: to GPIO18, GPIO19
+/// loop:   l32i a4, a2, 0x3c; extui a4, a4, 21, 2   # GPIO_IN: GPIO21, GPIO22
+///         slli a4, a4, 18; s32i a4, a2, 4; j loop  # GPIO_OUT: to GPIO18, GPIO19
 /// ```
 /// Register offsets: IDF v5.5.5 components/soc/esp32/register/soc/io_mux_reg.h
-/// (PERIPHS_IO_MUX_GPIO4_U 0x48, GPIO5_U 0x6c, GPIO18_U 0x70, GPIO19_U 0x74, GPIO25_U 0x24; FUN_PD
-/// bit 7, FUN_IE bit 9, MCU_SEL bits 12..14) and gpio_reg.h (GPIO_OUT_REG 0x4, GPIO_OUT_W1TS_REG
-/// 0x8, GPIO_OUT_W1TC_REG 0xc, GPIO_ENABLE_W1TS_REG 0x24, GPIO_IN_REG 0x3c), as in v4.4.
-const POWER: [u8; 90] = [
+/// (PERIPHS_IO_MUX_GPIO18_U 0x70, GPIO19_U 0x74, GPIO21_U 0x7c, GPIO22_U 0x80, GPIO25_U 0x24;
+/// FUN_PD bit 7, FUN_IE bit 9, MCU_SEL bits 12..14) and gpio_reg.h (GPIO_OUT_REG 0x4,
+/// GPIO_OUT_W1TS_REG 0x8, GPIO_OUT_W1TC_REG 0xc, GPIO_ENABLE_W1TS_REG 0x24, GPIO_IN_REG 0x3c), as
+/// in v4.4. GPIO21 and 22 have no RTC function, so FUN_PD is their pull-down on silicon too
+/// (soc_caps.h: a pad with RTC functions takes its pulls from RTC_IO).
+const POWER: [u8; 88] = [
     0x00, 0x90, 0xf4, 0x3f, 0x80, 0x22, 0x00, 0x00, 0x00, 0x20, 0x00, 0x00, 0x00, 0x40, 0xf4, 0x3f, 0x00, 0x00, 0x0c, 0x02,
-    0x00, 0x00, 0x00, 0x02, 0x10, 0x27, 0x00, 0x00, 0x21, 0xf9, 0xff, 0x31, 0xf9, 0xff, 0x32, 0x62, 0x12, 0x32, 0x62, 0x1b,
+    0x00, 0x00, 0x00, 0x02, 0x10, 0x27, 0x00, 0x00, 0x21, 0xf9, 0xff, 0x31, 0xf9, 0xff, 0x32, 0x62, 0x1f, 0x32, 0x62, 0x20,
     0x31, 0xf8, 0xff, 0x32, 0x62, 0x1c, 0x32, 0x62, 0x1d, 0x39, 0x92, 0x21, 0xf6, 0xff, 0x31, 0xf6, 0xff, 0x39, 0x92, 0x31,
-    0xf6, 0xff, 0x32, 0x62, 0x02, 0x61, 0xf5, 0xff, 0x0b, 0x66, 0x56, 0xa6, 0xff, 0x39, 0x32, 0x48, 0xf2, 0x3c, 0x05, 0x50,
-    0x44, 0x10, 0x20, 0x44, 0x11, 0x49, 0x12, 0x06, 0xfc, 0xff,
+    0xf6, 0xff, 0x32, 0x62, 0x02, 0x61, 0xf5, 0xff, 0x0b, 0x66, 0x56, 0xa6, 0xff, 0x39, 0x32, 0x48, 0xf2, 0x40, 0x45, 0x15,
+    0xe0, 0x44, 0x01, 0x49, 0x12, 0x86, 0xfc, 0xff,
 ];
 const POWER_ENTRY: u32 = 0x4008_001c;
 const KEY: u8 = 25;
-const RI: u8 = 4;
-const STATUS: u8 = 5;
+const RI: u8 = 21;
+const STATUS: u8 = 22;
 const RI_LED: u8 = 18;
 const STATUS_LED: u8 = 19;
 
@@ -788,8 +790,9 @@ fn many_small_messages_are_cheap_and_bounded() {
 fn edge(cycle: u64, pin: u8, level: bool) -> esp_soc::board::BoardEdge { esp_soc::board::BoardEdge { cycle, pin, level } }
 
 /// The peer's drives and releases reach the bus at the cycles they name, in time order whatever
-/// order they arrived in. A pin released and driven again by one advance would come out in the
-/// wrong order (the bus applies edges, then releases), so the drive waits for the next cycle.
+/// order they arrived in, and in arrival order at one time. A pin released and driven again by
+/// one advance would come out in the wrong order (the bus applies edges, then releases), so the
+/// drive waits for the bus's next delivery.
 #[cfg(unix)]
 #[test]
 fn gpio_in_and_release_reach_the_chip_in_order() {
@@ -797,6 +800,8 @@ fn gpio_in_and_release_reach_the_chip_in_order() {
     let (mut board, _b) = scripted(&format!("{HELLO_NOW}\
         {{\"type\":\"gpio_in\",\"t\":1000,\"pin\":4,\"level\":1}}\n{{\"type\":\"release\",\"t\":2000,\"pin\":4}}\n\
         {{\"type\":\"gpio_in\",\"t\":2000,\"pin\":4,\"level\":0}}\n{{\"type\":\"gpio_in\",\"t\":500,\"pin\":5,\"level\":true}}\n\
+        {{\"type\":\"gpio_in\",\"t\":3000,\"pin\":7,\"level\":1}}\n{{\"type\":\"gpio_in\",\"t\":3000,\"pin\":6,\"level\":1}}\n\
+        {{\"type\":\"release\",\"t\":3000,\"pin\":6}}\n{{\"type\":\"gpio_in\",\"t\":3000,\"pin\":7,\"level\":0}}\n\
         {{\"type\":\"done\",\"quiet_until\":null}}\n"), TIMEOUT);
     board.advance_to(0);
     assert!(board.take_edges().is_empty() && board.released_inputs().is_empty());
@@ -815,8 +820,14 @@ fn gpio_in_and_release_reach_the_chip_in_order() {
     assert_eq!(board.take_edges(), [edge(cyc(2000), 4, false)]);
     assert!(board.released_inputs().is_empty());
     assert_eq!(board.input_levels(), [(4, false), (5, true)]);
+    // At one time, in the order they came: GPIO7 high then low, GPIO6 driven then released.
+    assert_eq!(board.next_deadline(), Some(cyc(3000)));
+    board.advance_to(cyc(3000));
+    assert_eq!(board.take_edges(), [edge(cyc(3000), 7, true), edge(cyc(3000), 6, true), edge(cyc(3000), 7, false)]);
+    assert_eq!(board.released_inputs(), [6]);
+    assert_eq!(board.input_levels(), [(4, false), (5, true), (7, false)]);
     assert_eq!(board.next_deadline(), None);
-    assert_eq!((board.stats().gpio_in, board.stats().late_rx, board.error()), (4, 0, None));
+    assert_eq!((board.stats().gpio_in, board.stats().late_rx, board.error()), (8, 0, None));
     assert_eq!(board.rx_queue_memory(), 0, "a drained queue gives its memory back");
 }
 
@@ -889,6 +900,7 @@ fn queued_gpio_events_count_against_the_limit() {
         if third {
             let e = board.error().unwrap_or("no error");
             assert!(e.contains(&format!("would hold {} bytes", 3 * cost)), "{e}");
+            assert_eq!(board.rx_queue_memory(), 0, "a board given up on holds nothing");
             continue;
         }
         assert_eq!(board.error(), None);
@@ -897,6 +909,39 @@ fn queued_gpio_events_count_against_the_limit() {
         board.advance_to(cyc(10_000));
         assert_eq!((board.stats().syncs, board.error()), (2, None), "the next two fit again");
     }
+}
+
+/// Drives and releases cost little however the peer orders them: here each one arrives between
+/// the earlier and the later ones already queued, which would cost a sorted list a move of half
+/// of them per arrival. They still reach the bus in time order.
+#[cfg(unix)]
+#[test]
+fn gpio_events_in_any_order_are_cheap() {
+    use esp_soc::BoardModel;
+    let n = 400_000u64;
+    let (a, b) = std::os::unix::net::UnixStream::pair().unwrap();
+    let feeder = std::thread::spawn(move || {
+        let mut text = String::from(HELLO_NOW);
+        // 0, n-1, 1, n-2, 2, ...: every arrival lands in the middle of what is queued.
+        for i in 0..n { let k = if i % 2 == 0 { i / 2 } else { n - 1 - i / 2 }; text += &format!("{{\"type\":\"gpio_in\",\"t\":{},\"pin\":4,\"level\":{}}}\n", 1000 * (k + 1), k % 2); }
+        text += "{\"type\":\"done\",\"quiet_until\":null}\n";
+        std::io::Write::write_all(&mut &b, text.as_bytes()).unwrap();
+        b
+    });
+    let mut board = SocketBoard::over("test".into(), Box::new(a), "esp32", HZ, std::time::Duration::from_secs(20)).unwrap();
+    let t0 = std::time::Instant::now();
+    board.advance_to(0);
+    let _b = feeder.join().unwrap();
+    let queued = t0.elapsed();
+    assert_eq!(board.error(), None);
+    let (mut got, mut last) = (0u64, 0u64);
+    while let Some(due) = board.next_deadline() {
+        board.advance_to(due);
+        for e in board.take_edges() { assert!(e.cycle >= last && e.level == (got % 2 == 1), "edge {got}: {e:?}"); last = e.cycle; got += 1; }
+    }
+    assert_eq!(got, n);
+    // 0.2 s here; a sorted list that moves half of them per arrival took 15 s.
+    assert!(queued < std::time::Duration::from_secs(10), "{n} events queued in {queued:?}");
 }
 
 /// Every chip's reboot path calls `guest_reset` once per chip reset, with the cause the ROM will

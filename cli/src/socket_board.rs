@@ -21,7 +21,8 @@ use esp_soc::board::{BoardEdge, BoardModel, VirtualCycle};
 use esp_soc::json::{parse_json, Json};
 use esp_soc::uart::{UartInput, UartRoute};
 use esp_soc::web::{hex_decode, hex_encode, json_escape};
-use std::collections::VecDeque;
+use std::cmp::Reverse;
+use std::collections::{BinaryHeap, VecDeque};
 use std::io::{BufWriter, ErrorKind, Read, Write};
 use std::time::{Duration, Instant};
 
@@ -126,8 +127,10 @@ impl RxRun {
     }
 }
 
-/// A `gpio_in` (`level` `Some`) or a `release` (`None`) from the peer, due at `due`.
-struct GpioEvent { due: VirtualCycle, pin: u8, level: Option<bool> }
+/// A `gpio_in` (`level` `Some`) or a `release` (`None`) from the peer, due at `due`; `seq` is its
+/// place in arrival order, which settles a tie. Ordered by time, then arrival.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+struct GpioEvent { due: VirtualCycle, seq: u64, pin: u8, level: Option<bool> }
 
 pub struct SocketBoard {
     /// The endpoint as given, which every error names.
@@ -170,9 +173,10 @@ pub struct SocketBoard {
     gpio_watch: u64,
     gpio_high: u64,
     gpio_enable: u64,
-    /// The peer's `gpio_in` and `release` messages, in time order (then arrival order); those due
-    /// by the last advance, for the bus to take; the pins of the releases among them.
-    gpio_q: VecDeque<GpioEvent>,
+    /// The peer's `gpio_in` and `release` messages, earliest first (then in arrival order), in any
+    /// order they arrive at a cost of O(log n) each; those due by the last advance, for the bus to
+    /// take; the pins of the releases among them.
+    gpio_q: BinaryHeap<Reverse<GpioEvent>>,
     edges: Vec<BoardEdge>,
     releases: Vec<u8>,
     releasing: u64,
@@ -242,7 +246,7 @@ impl SocketBoard {
             peer, name: String::new(), input: conn, pending: Vec::new(), scanned: 0, output, timeout, warned_busy: false, hz: hz.max(1), now: 0,
             quiet_until: None, quiet_promise: None, latency: None, unanswered: None, uarts: u32::MAX, tx: None,
             rx: (0..64).map(|_| VecDeque::new()).collect(), rx_pins: 0, rx_next: None, rx_seq: 0, rx_held: 0, line_max: LINE_MAX, rx_max: RX_QUEUE_MAX, last_sync: None, warned_late: false,
-            gpio_watch: 0, gpio_high: 0, gpio_enable: 0, gpio_q: VecDeque::new(), edges: Vec::new(), releases: Vec::new(), releasing: 0, driven: 0, driven_high: 0,
+            gpio_watch: 0, gpio_high: 0, gpio_enable: 0, gpio_q: BinaryHeap::new(), edges: Vec::new(), releases: Vec::new(), releasing: 0, driven: 0, driven_high: 0,
             line_free: [0; 64], stats: Stats::default(), failed: None, exit_on_error: false,
         };
         b.hello(chip).map_err(|e| format!("[socket] peer {}: {e}", b.peer))?;
@@ -473,16 +477,17 @@ impl SocketBoard {
         self.note_late(kind, t, now, promised);
         self.rx_held = self.hold(0)?;
         let due = cycle_of_ns(t, self.hz).max(now);
-        let at = self.gpio_q.partition_point(|e| e.due <= due);
-        self.gpio_q.insert(at, GpioEvent { due, pin, level });
+        self.gpio_q.push(Reverse(GpioEvent { due, seq: self.rx_seq, pin, level }));
+        self.rx_seq += 1;
         self.stats.gpio_in += 1;
         Ok(())
     }
     /// Hand the bus the GPIO events due by `cycle`, in order. A pin the peer releases and drives
     /// again in one advance would come out in the wrong order (the bus takes the edges, then the
-    /// releases), so the drive waits for the next advance, a device tick later.
+    /// releases), so the drive, and every event after it, waits for the bus's next delivery: its
+    /// next GPIO access or device tick, at most a cycle later.
     fn take_due_gpio(&mut self, cycle: VirtualCycle) {
-        while let Some(e) = self.gpio_q.front().filter(|e| e.due <= cycle) {
+        while let Some(Reverse(e)) = self.gpio_q.peek().filter(|e| e.0.due <= cycle) {
             let (pin, bit) = (e.pin, 1u64 << e.pin);
             match e.level {
                 Some(_) if self.releasing & bit != 0 => break,
@@ -493,10 +498,10 @@ impl SocketBoard {
                 }
                 None => { self.releases.push(pin); self.releasing |= bit; self.driven &= !bit; self.driven_high &= !bit; }
             }
-            self.gpio_q.pop_front();
+            self.gpio_q.pop();
             self.rx_held -= RX_MESSAGE_COST;
         }
-        if self.gpio_q.is_empty() { if self.gpio_q.capacity() > 0 { self.gpio_q = VecDeque::new(); } }
+        if self.gpio_q.is_empty() { if self.gpio_q.capacity() > 0 { self.gpio_q = BinaryHeap::new(); } }
         else if self.gpio_q.capacity() > 4 * self.gpio_q.len().max(4) { let n = 2 * self.gpio_q.len(); self.gpio_q.shrink_to(n); }
     }
 
@@ -528,7 +533,7 @@ impl SocketBoard {
         self.quiet_until = None; self.quiet_promise = None; self.latency = None; self.unanswered = None; self.tx = None;
         for q in &mut self.rx { *q = VecDeque::new(); }
         self.rx_pins = 0; self.rx_next = None; self.rx_held = 0;
-        self.gpio_q = VecDeque::new();
+        self.gpio_q = BinaryHeap::new();
     }
     fn check(&mut self, r: Result<(), String>) { if let Err(e) = r { self.fail(e); } }
 }
@@ -540,9 +545,10 @@ impl BoardModel for SocketBoard {
     fn gpio_output_at(&mut self, cycle: VirtualCycle, changes: &[(u8, bool)], enabled: u64, output: u64) {
         if self.failed.is_some() || self.gpio_watch == 0 { return; }
         let watch = self.gpio_watch;
-        let changes: Vec<(u8, bool)> = changes.iter().copied().filter(|&(pin, _)| pin < 64 && watch & (1 << pin) != 0).collect();
+        let watched = |&(pin, _): &(u8, bool)| pin < 64 && watch & (1 << pin) != 0;
         // An enable that changes no level (a low pin released or driven low again) is a change too.
-        if changes.is_empty() && enabled & watch == self.gpio_enable { return; }
+        if !changes.iter().any(watched) && enabled & watch == self.gpio_enable { return; }
+        let changes: Vec<(u8, bool)> = changes.iter().copied().filter(watched).collect();
         let t = self.ns(cycle);
         let r = self.send_gpio_out(t, &changes, enabled & watch, output & enabled & watch);
         self.check(r);
@@ -596,13 +602,13 @@ impl BoardModel for SocketBoard {
     }
     fn next_deadline(&self) -> Option<VirtualCycle> {
         // A drive held back behind a release on its pin is due at the next cycle.
-        let gpio = self.gpio_q.front().map(|e| e.due.max(self.now.saturating_add(1)));
+        let gpio = self.gpio_q.peek().map(|e| e.0.due.max(self.now.saturating_add(1)));
         earlier(earlier(self.rx_next.map(|(_, due)| due), gpio), self.horizon())
     }
     fn advance_to(&mut self, cycle: VirtualCycle) {
         self.now = self.now.max(cycle);
         if self.horizon().is_some_and(|h| self.now >= h) { let r = self.sync(self.now); self.check(r); }
-        if self.gpio_q.front().is_some_and(|e| e.due <= self.now) { self.take_due_gpio(self.now); }
+        if self.gpio_q.peek().is_some_and(|e| e.0.due <= self.now) { self.take_due_gpio(self.now); }
     }
     fn guest_reset(&mut self, cycle: VirtualCycle, cause: u32) {
         if self.failed.is_some() { return; }

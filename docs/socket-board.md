@@ -140,11 +140,13 @@ time of the register write:
   (a pin it does not drive counts as `0`), in the order they happened. A pin a peripheral drives
   through the GPIO matrix counts too.
 - `enable` and `out`: bit n is GPIO n, for the pins named in `hello` only. `enable` is GPIO_ENABLE
-  (GPIO_ENABLE1 from GPIO32 up), `out` the GPIO_OUT bits of the enabled pins. A pin with its
-  `enable` bit clear is not driven by the GPIO, so the line goes to its pull, or to what the peer
-  drives. Every change of `enable` is sent, also one that changes no level (an open-drain line
-  released while low): such a pin is listed in `changes` with `0` (the classic ESP32 lists it), or
-  `changes` is empty. Either way `enable` tells a release from a drive low.
+  (GPIO_ENABLE1 from GPIO32 up), `out` the GPIO_OUT bits of the enabled pins. `changes` is what
+  the pad does; `enable` and `out` decide it only for a pin in GPIO mode, or one whose matrix
+  output takes its enable from GPIO_ENABLE (`OEN_SEL`). For such a pin, a clear `enable` bit means
+  the chip does not drive it, so the line goes to its pull, or to what the peer drives. Every
+  change of `enable` is sent, also one that changes no level (an open-drain line released while
+  low): such a pin is listed in `changes` with `0` (the classic ESP32 lists it), or `changes` is
+  empty. Either way `enable` tells a release from a drive low.
 
 Register names: IDF v5.5.5 (as v4.4) `components/soc/esp32/register/soc/gpio_reg.h`
 (`GPIO_ENABLE_REG`, `GPIO_OUT_REG`). Every `gpio_out` is an event, which the peer has one
@@ -157,12 +159,25 @@ the level, and an edge raises the GPIO interrupt the guest configured. The drive
 `release`, across guest resets too (the peer is not reset), and after a `release` the pad takes
 its pull, or what the chip drives on it. Drives and releases take effect in time order at the
 device tick at or after `t`, never before the sync that brought them, and a later one on the same
-pin replaces an earlier one. A pin released and driven again within one device tick is driven a
-cycle later than its `t`, so the two keep their order. A GPIO the chip does not have (40 and up on
-the classic ESP32) is ignored.
+pin replaces an earlier one. A pin released and driven again within one device tick is driven at
+the chip's next delivery after the release (its next GPIO access or device tick, at most a cycle
+later), so the two keep their order; the drives and releases after it wait with it. A GPIO the
+chip does not have (40 and up on the classic ESP32) is ignored.
+
+On the classic ESP32 a released pad's pull comes from IO_MUX (`FUN_PU`, `FUN_PD`) only. Pads with
+RTC functions (GPIO 0, 2, 4, 12–15, 25–27, 32, 33) take their pulls from RTC_IO on silicon, which
+the emulator does not model yet, and GPIO 34–39 have no pulls at all. ESP-IDF's
+`gpio_pulldown_en` (and Arduino's `INPUT_PULLDOWN`) sets an RTC pad's pull in RTC_IO, so such a
+pad reads high after a `release`, as does any pad without a pull. Put a line the peer releases on
+a pad without RTC functions (GPIO 5, 16–19, 21–23), or keep driving it. Source: IDF v5.5.5 `components/soc/esp32/include/soc/soc_caps.h` ("those PADs which
+have RTC functions must set pullup/down/capability via RTC register").
 
 ## Not yet
 
+- On the classic ESP32, `--vcd` and `--buslog` record the peer's drives but not its releases:
+  the classic bus releases a pin without reporting it, unlike the S3 and C6 buses. A fix touches
+  the bus, so it is left to its own pull request.
+- RTC_IO pulls on the classic ESP32 (see [GPIO](#gpio)).
 - The other chips on the CLI. The S3 and C6 buses already call the same UART hooks, and every
   chip calls `guest_reset`.
 - SPI and I2C. An I2C read needs its answer at once, so forwarding it costs a round trip per byte.
