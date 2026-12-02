@@ -2,7 +2,7 @@
 //!
 //! Measurement commands, user register and CRC follow HTU21D datasheet rev 3 §3.1–3.5,
 //! SHT21 datasheet v4 §5 and Si7021 rev 1.2 §5.1–5.5. Conversions complete on command.
-//! Adafruit HTU21DF 1.1.2 and Adafruit Si7021 1.5.3 use the no-hold commands.
+//! Adafruit HTU21DF 1.1.2 uses hold commands; Adafruit Si7021 1.5.3 uses no-hold commands.
 use esp_periph::i2c::I2cDevice;
 
 pub const SHT2X_ADDRESS: u8 = 0x40;
@@ -24,6 +24,7 @@ pub struct Sht2x {
     temperature: f32,
     humidity: f32,
     user: u8,
+    heater_control: u8,
     previous_temperature: u16,
     cmd: [u8; 2],
     cmd_len: usize,
@@ -34,7 +35,7 @@ pub struct Sht2x {
 impl Sht2x {
     pub fn new(variant: Sht2xVariant) -> Self {
         let user = if variant == Sht2xVariant::Si7021 { 0x3a } else { 0x02 };
-        Self { variant, temperature: 25.0, humidity: 50.0, user, previous_temperature: 0,
+        Self { variant, temperature: 25.0, humidity: 50.0, user, heater_control: 0, previous_temperature: 0,
             cmd: [0; 2], cmd_len: 0, reply: [0xff; 8], rx_pos: 0 }
     }
     /// Values in degrees Celsius and percent relative humidity.
@@ -83,9 +84,13 @@ impl I2cDevice for Sht2x {
             (1, 0xe7, _) => self.respond(&[self.user]),
             (1, 0xfe, _) => {
                 self.user = if si { 0x3a } else { 0x02 | (self.user & 4) };
+                self.heater_control = 0;
                 self.respond(&[]);
             }
             (1, 0xe0, _) if si => self.respond(&self.previous_temperature.to_be_bytes()),
+            (1, 0x11, _) if si => self.respond(&[self.heater_control]),
+            (1, 0x51, _) if si => (),
+            (2, 0x51, _) if si => self.heater_control = b & 0x0f,
             (1, 0xe6, _) => (),
             (1, 0xfa | 0xfc | 0x84, _) if si => (),
             (2, 0xe6, _) => {
@@ -168,6 +173,34 @@ mod tests {
             command(&mut d, &[0xfe], 0);
             assert_eq!(command(&mut d, &[0xe7], 1), [default]);
         }
+    }
+    #[test]
+    fn rejects_overlong_and_unsupported_commands() {
+        for variant in [Sht2xVariant::Htu21d, Sht2xVariant::Sht21, Sht2xVariant::Si7021] {
+            let mut d = Sht2x::new(variant);
+            assert!(d.start(false));
+            assert!(d.write(0xe6));
+            assert!(d.write(0x00));
+            assert!(!d.write(0x00));
+            assert_eq!(command(&mut d, &[0xe7], 1), [if variant == Sht2xVariant::Si7021 { 0x3a } else { 0x00 }]);
+            assert!(d.start(false));
+            assert!(!d.write(0x00));
+            if variant != Sht2xVariant::Si7021 {
+                for cmd in [0xe0, 0xfa, 0xfc, 0x84, 0x51, 0x11] {
+                    assert!(d.start(false));
+                    assert!(!d.write(cmd));
+                }
+            }
+        }
+    }
+    #[test]
+    fn si7021_heater_control_register() {
+        let mut d = Sht2x::new(Sht2xVariant::Si7021);
+        assert_eq!(command(&mut d, &[0x11], 1), [0]);
+        command(&mut d, &[0x51, 0xfa], 0);
+        assert_eq!(command(&mut d, &[0x11], 1), [0x0a]);
+        command(&mut d, &[0xfe], 0);
+        assert_eq!(command(&mut d, &[0x11], 1), [0]);
     }
     #[test]
     fn si7021_driver_identification_and_previous_temperature() {
