@@ -368,7 +368,7 @@ confused with Waveshare's General Driver for Robots (WAVE ROVER, UGV01), a diffe
 Not a board of its own: `--board custom --device SPEC` (repeatable) starts from the SoC with no
 preset peripherals and attaches exactly the devices named. Every spec is `BUS:ADDR:MODEL` for I2C
 (bus 0 or 1, address 0x08 to 0x77, decimal or `0x` hex), `PIN:LEDS:ws2812`,
-`SCLK:MOSI:CS:DC:st7735` or `ili9341`, `SCLK:MOSI:CS:RS:nt7534`, or
+`SCLK:MOSI:CS:DC:st7735`, `ili9341`, `ili9486` or `ili9488`, `SCLK:MOSI:CS:RS:nt7534`, or
 `HOST:WIDTH:HEIGHT:XOFF:co5300` for a QSPI panel.
 
 Models, and where they answer:
@@ -388,14 +388,15 @@ Models, and where they answer:
 | `sh1106` | I2C 0x3C or 0x3D | 128×64 monochrome OLED; the glass shows GDDRAM columns 2..129 |
 | `ws2812` | any output pin | addressable strip on an RMT channel |
 | `st7735` / `ili9341` | three output pins + D/C | 160×80 / 240×320 panel |
+| `ili9486` / `ili9488` | three output pins + D/C | 320×480 panel; ILI9486 SPI-to-16-bit front end uses RGB565; ILI9488 SPI uses three-byte RGB666 even if COLMOD 0x55 is requested (16-bit SPI is not modelled) |
 | `nt7534` | three output pins + RS | 128×64 monochrome LCD; the glass shows GDDRAM columns 1..128 |
 | `co5300` | GP-SPI host | QSPI panel with its geometry |
 
 Two rules the CLI enforces, because the board has one slot for each: no two devices may share a
-(bus, address), and no second panel of a kind (a second `st7735`, `ili9341`, `nt7534`, `sh1106` or
+(bus, address), and no second panel of a kind (a second `st7735`, `ili9341`, `ili9486`, `ili9488`, `nt7534`, `sh1106` or
 `co5300`) — a duplicate used to replace the first silently.
 
-**The panels are bit-banged only.** `st7735`, `ili9341` and `nt7534` are driven by software
+**The panels are bit-banged only.** `st7735`, `ili9341`, `ili9486`, `ili9488` and `nt7534` are driven by software
 toggling SCLK/MOSI/CS (and D/C or RS) through the GPIO matrix, so a firmware using hardware SPI
 (`esp_lcd`, TFT_eSPI, SPI2 DMA) does not reach them: there is no SPI host behind those pins in this
 model. The same reason puts a strip on an RMT channel and a `co5300` on a GP-SPI host.

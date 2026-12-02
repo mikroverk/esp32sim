@@ -46,6 +46,18 @@ fn custom_board_wires_bmp180() {
 }
 
 #[test]
+fn custom_board_wires_ili948x() {
+    for model in ["ili9486", "ili9488"] {
+        let spec = format!("2:1:41:40:{model}");
+        let args = ["esp32sim", "--board", "custom", "--device", &spec].map(String::from);
+        let machine = setup_s3(&parse(&args, "esp32s3"));
+        let (width, height, pixels, _) = machine.bus.board.display().unwrap();
+        assert_eq!((width, height, pixels.len()), (320, 480, 320 * 480));
+        assert!(machine.bus.board.uses_gpio_edges());
+    }
+}
+
+#[test]
 fn custom_board_wires_spi_and_gpio_without_i2c_addresses() {
     let args = [
         "esp32sim", "--board", "custom",
