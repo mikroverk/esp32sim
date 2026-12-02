@@ -1,0 +1,30 @@
+{
+  "int_ena_latency": {
+    "probe": "firmware/main/main.c: UART2 TXFIFO_EMPTY already raised; INT_ENA store, then markers 1..8 one s32i.n each, 9..64 one addi.n + s32i.n each; the ISR records the last marker stored",
+    "runs_per_clock": 1000,
+    "marker_histograms": {
+      "silicon_board_A": { "240": { "11": 999, "12": 1 }, "160": { "10": 1000 }, "80": { "8": 1000 }, "40": { "8": 1000 } },
+      "silicon_board_B": { "240": { "11": 999, "12": 1 }, "160": { "9": 1, "10": 999 }, "80": { "8": 1000 }, "40": { "7": 1, "8": 999 } },
+      "emulator_main_cecd69c2": { "240": { "0": 1000 }, "160": { "0": 1000 }, "80": { "0": 1000 }, "40": { "0": 1000 } },
+      "emulator_ena_hold_9": { "240": { "6": 109, "7": 15, "8": 876 }, "160": { "6": 110, "7": 16, "8": 874 }, "80": { "6": 109, "7": 16, "8": 875 }, "40": { "6": 108, "7": 16, "8": 876 } }
+    },
+    "emulator_ena_hold_sweep_at_40_mhz": {
+      "4": { "1": 30, "2": 15, "3": 955 },
+      "9": { "6": 108, "7": 16, "8": 876 },
+      "10": { "7": 124, "8": 32, "9": 844 },
+      "13": { "9": 32, "10": 186, "11": 30, "12": 752 },
+      "14": { "10": 47, "11": 201, "12": 31, "13": 721 },
+      "15": { "11": 62, "12": 217, "13": 32, "14": 689 },
+      "16": { "12": 78, "13": 233, "14": 32, "15": 657 }
+    },
+    "emulator_note": "JIT and --no-jit histograms identical for main and ENA_HOLD 9; the sweep rows other than 9 are JIT only"
+  },
+  "rom_sync_silicon": {
+    "harness": "rom_sync.py URL ATTEMPTS GAP_MS [PACKETS]; reset into download mode by DTR/RTS before every attempt; 115200 baud",
+    "first_answered_packet_index": {
+      "board_A": { "gap_100ms_5_packets": { "3": 20, "4": 6, "none": 4 }, "gap_10ms_8_packets": { "4": 15, "5": 8, "6": 3, "7": 3, "none": 1 } },
+      "board_B": { "gap_100ms_5_packets": { "3": 20, "4": 7, "5": 3 }, "gap_10ms_8_packets": { "4": 13, "5": 8, "6": 6, "7": 3 } }
+    },
+    "note": "at 10 ms the eight replies to one SYNC take longer than the gap on the wire, so a reply can be counted in a later window; only whether an attempt was answered is comparable there"
+  }
+}

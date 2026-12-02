@@ -554,9 +554,11 @@ impl Device for ClassicGpio {
 /// `.1` is the autobaud edge count: edges the detector has measured since it was enabled. Latched like the
 /// silicon's counters: it keeps its value after the ROM's receive interrupt has drained the FIFO, and clears when the
 /// detector is disabled. `.2` is set while software has cleared TX_DONE and nothing has been transmitted since.
+/// `.3` holds newly enabled INT_ENA bits: INT_ST shows them, the CPU line not until the bus releases them
+/// (`bus::ENA_HOLD`).
 /// Host bytes that do not fit the 128-byte FIFO wait in the shared `Uart`'s queue (`Uart::host_input_queued`).
 /// (A tuple struct, so existing `uart.0` callers keep working.)
-pub struct ClassicUart(pub Uart, u32, bool);
+pub struct ClassicUart(pub Uart, u32, bool, u32);
 impl ClassicUart {
     const MEM_RX_STATUS: u32 = 0x60;
     // The UART's baud-rate auto-detector, which the mask ROM's download boot depends on. `UartConnCheck` calls
@@ -591,8 +593,11 @@ impl ClassicUart {
         (80_000_000 / baud).saturating_sub(9) as u32
     }
     fn new(layout: UartLayout) -> Self {
-        Self(Uart::new(layout), 0, false)
+        Self(Uart::new(layout), 0, false, 0)
     }
+    /// Keep newly enabled interrupt bits off the CPU line until `release`.
+    pub(crate) fn hold(&mut self, bits: u32) { self.3 |= bits; }
+    pub(crate) fn release(&mut self) { self.3 = 0; }
     /// While the autobaud detector is enabled, received bytes are also what it "measures".
     fn count_edges(&mut self, n: usize) {
         if self.0.read(Self::AUTOBAUD) & 1 != 0 { self.1 = self.1.saturating_add(9 * n as u32).min(1023); }
@@ -645,7 +650,7 @@ impl Device for ClassicUart {
         WriteEffect::NONE
     }
     fn irq_sources(&self) -> u64 {
-        (self.0.int_raw & self.tx_done_mask() & self.0.int_ena != 0) as u64
+        (self.0.int_raw & self.tx_done_mask() & self.0.int_ena & !self.3 != 0) as u64
     }
 }
 
@@ -1364,6 +1369,7 @@ mod tests {
         let uart0 = 0x3ff4_0000u32;
         b.write32(uart0 + 0x24, 1).unwrap();
         b.write32(uart0 + 0x0c, 1 | 0x4000).unwrap(); // RXFIFO_FULL and TX_DONE enabled
+        for _ in 0..crate::bus::ENA_HOLD { esp_soc::SocBus::refresh_irq(&mut b); } // past the INT_ENA hold
         b.write32(uart0 + 0x10, 0x4000).unwrap();     // TX_DONE cleared: only RX can hold the line
         esp_soc::SocBus::uart_input(&mut b, 0, b"ab");
         b.write8(uart0, b'Z').unwrap();               // a byte store to the TX FIFO must not pop 'a'

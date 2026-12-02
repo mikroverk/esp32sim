@@ -124,7 +124,8 @@ impl esp_soc::SocBus for SocBus {
             n => Some(self.cpu_cycles_for_bus(u64::from(n)).max(1)),
         };
         let uart = self.periph.uart_input_deadline().map(|n| self.cpu_cycles_for_bus(n).max(1));
-        let timer = timer.into_iter().chain(uart).min();
+        // A held UART interrupt is released by re-derivations: an idle core advances one cycle per round meanwhile.
+        let timer = timer.into_iter().chain(uart).chain((self.ena_hold != 0).then_some(1)).min();
         if !self.pins_active { return timer; }
         timer.into_iter().chain(self.board.next_deadline().map(|n| self.cpu_cycles_for_bus(n.saturating_sub(self.cycles)).max(1))).min()
     }
@@ -132,6 +133,12 @@ impl esp_soc::SocBus for SocBus {
         &mut self.irq_dirty
     }
     fn refresh_irq(&mut self) -> bool {
+        // A newly enabled UART interrupt (`ENA_HOLD`): keep the lines dirty, so the next step ends at the next load,
+        // store or block end and re-derives them, until the held bits are released.
+        if self.ena_hold != 0 {
+            self.ena_hold -= 1;
+            if self.ena_hold == 0 { for u in &mut self.periph.uart { u.release(); } } else { self.irq_dirty = true; }
+        }
         true
     }
     fn misc(&mut self) -> &mut Misc {

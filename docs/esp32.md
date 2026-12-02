@@ -19,6 +19,28 @@ and unsupported APLL selections are approximated as 40 MHz rather than
 modeling oscillator calibration. Classic UART receive is event-driven and
 has no periodic tick callback.
 
+A UART interrupt that a write to UART_INT_ENA newly enables reaches the core a
+few instructions later (`bus::ENA_HOLD`); INT_ST shows it at once, and a write
+that only masks takes effect at once. In UART download mode the mask ROM's
+`uart_buff_switch` enables a UART's interrupt one instruction before it stores
+which UART `uart_rx_intr_handler` serves. Taken in between, the interrupt ran
+the handler for the other UART, which discards what it reads, and about half
+of esptool's connection attempts got no SYNC answer. The delay must stay short
+as well: some 30 instructions after the write the ROM's `RcvMsg` polls the
+receive ring, and what the handler copies in after that is dropped when the
+ROM switches to the other UART. So the hold is counted in re-derivations of
+the interrupt lines, which end each step at the next load, store or block end
+while it lasts, not in device ticks as the S3, C3, C6 and P4 count
+`EnaLatency`: ticks come only at the end of a scheduling round, up to a
+quantum (64 cycles) later.
+
+On silicon (two ESP32-D0WDQ6 v1.0 boards), eight single-store instructions
+retire between the INT_ENA store and the interrupt at 40 and 80 MHz, where APB
+runs at the CPU clock, 12 or 13 at 160 MHz and 14 or 15 at 240 MHz
+([evidence](evidence/classic-uart-int-ena-latency/README.md)). The model gives
+eight on the same probe at every clock, six or seven in about one run in
+eight: it counts steps, not cycles, and the ROM's download loop runs at 40 MHz.
+
 ```sh
 cargo build --release -p esp32sim
 ./target/release/esp32sim --chip esp32 --board esp32dev --boot rom \

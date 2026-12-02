@@ -56,6 +56,7 @@ fn uart_matrix_receive_does_not_require_gpio_output_mux() {
     b.write32(0x3ff5_000c, 0x195).unwrap();
     b.write32(0x3ff0_0190, 6).unwrap();
     b.tick(1);
+    for _ in 0..esp32::bus::ENA_HOLD { esp_soc::SocBus::refresh_irq(&mut b); } // the newly enabled interrupt's hold
     assert_eq!(b.periph.uart_route(1).rx_pin, Some(4));
     assert_ne!(b.periph.cpu_lines(0) & (1 << 6), 0);
     assert_ne!(b.read32(0x3ff5_0008).unwrap() & (1 << 8), 0);
