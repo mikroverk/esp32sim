@@ -376,6 +376,7 @@ Models, and where they answer:
 | Model | Bus | Notes |
 | --- | --- | --- |
 | `bmp180` | I2C 0x77 | pressure and temperature |
+| `ms5611`, `ms5837` | I2C 0x77/0x76 (MS5611), 0x76 (MS5837) | pressure and temperature |
 | `bmp280` | I2C 0x76 or 0x77 | pressure and temperature, integer compensation path |
 | `bmi270` | I2C 0x68 or 0x69 | IMU; follows `--imu-motion` |
 | `bmm150` | I2C 0x10 to 0x13 | magnetometer; follows `--imu-motion` |

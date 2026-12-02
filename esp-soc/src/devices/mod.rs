@@ -6,6 +6,7 @@ pub mod aht20;
 pub mod bmi270;
 pub mod bmm150;
 pub mod bmp180;
+pub mod ms56xx;
 pub mod bmp280;
 pub mod co5300;
 pub mod dcs_panel;
