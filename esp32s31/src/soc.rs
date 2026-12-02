@@ -37,6 +37,10 @@ pub fn machine(mac: [u8; 6], flash_size: usize) -> Machine {
 const TIME_HZ: u64 = crate::periph::CPU_HZ;
 /// Modem TSF timer latch request (bits 0-3); the latched value follows at +0xC/+0x10.
 const TSF_LATCH: u32 = 0x2010_d814;
+/// `SocBus::timed`: an LEDC duty change runs (`Ledc::running`).
+const LEDC_RUNS: u8 = 1;
+/// `SocBus::timed`: a TIMG T0 or T1 counts (`TimgS31::counting`).
+const TIMG_COUNTS: u8 = 2;
 #[cfg(test)]
 use crate::ledc::BASE as LEDC_BASE;
 
@@ -122,6 +126,14 @@ pub struct SocBus {
     board_ns: u64, board_ns_frac: u64,
     pub last_fault: Option<(u32, bool)>,
     pub irq_dirty: bool,
+    /// The devices that run on emulated time only once firmware starts them, `LEDC_RUNS` and
+    /// `TIMG_COUNTS`: `tick` and `next_deadline` test this once on every round, and visit only the
+    /// devices whose bit is set. The bits follow each store to either block or to a TIMG clock word
+    /// (`note_timed_write`), and `LEDC_RUNS` an advance that ends the last change (`advance_timed`).
+    /// An idle IDF hello_world paid 5.6 % of its host instructions for asking the LEDC's 16
+    /// channels on every round instead, and 3 % of its host time for reading the four TnCONFIG
+    /// words; a counting timer that made the LEDC be asked each round cost esp-rtos firmware 3.4 %.
+    timed: u8,
     pub gpio_events: Option<Vec<(u64, u8, bool)>>,
     pub debug: esp_soc::DebugFlags,
     pub reset_cause: u32,
@@ -255,6 +267,7 @@ impl SocBus {
             cycles: 0, board_ns: 0, board_ns_frac: 0,
             last_fault: None,
             irq_dirty: true,
+            timed: 0,
             dev_dirty: true,
             presented: None,
             gpio_events: None,
@@ -401,9 +414,9 @@ impl SocBus {
         let rc = self.inner.clocks.rc_fast_hz();
         [crate::ledc::Ledc::source_hz(0, ctrl, rc), crate::ledc::Ledc::source_hz(1, ctrl, rc)]
     }
-    /// Runs the LEDC duty changes; the pins they drive follow, and an ended change may interrupt.
+    /// Runs the LEDC duty changes (`advance_timed`, while `LEDC_RUNS`); the pins they drive follow,
+    /// and an ended change may interrupt.
     fn advance_ledc(&mut self, cycles: u64) {
-        if !self.inner.ledc.running() { return; }
         let hz = self.ledc_source_hz();
         let before: [[u32; 8]; 2] = std::array::from_fn(|g| std::array::from_fn(|ch| self.inner.ledc.groups[g].read(ch as u32 * 0x14 + 0x10)));
         let mut ended = false;
@@ -411,6 +424,48 @@ impl SocBus {
         if ended { self.irq_dirty = true; }
         let moved = (0..2).any(|g| (0..8).any(|ch| self.inner.ledc.groups[g].read(ch as u32 * 0x14 + 0x10) != before[g][ch]));
         if moved && self.ledc_pins != 0 { self.deliver_ledc_levels(); }
+    }
+
+    /// After a store: a duty change starts only on one to the LEDC (CONF1.DUTY_START, any width),
+    /// and TnCONFIG.EN changes only through a TIMG register or RST_EN in a TIMERGRPn_CTRL0.
+    #[inline(always)]
+    fn note_timed_write(&mut self, a: u32) {
+        if crate::ledc::group(a).is_some() || matches!(a >> 12, 0x20580 | 0x20581) || matches!(a & !3, crate::periph::TIMG0_CLOCK | crate::periph::TIMG1_CLOCK) { self.renew_timed(); }
+    }
+    fn renew_timed(&mut self) {
+        let ledc = if self.inner.ledc.running() { LEDC_RUNS } else { 0 };
+        let timg = if self.inner.periph.timg.iter().any(crate::periph::TimgS31::counting) { TIMG_COUNTS } else { 0 };
+        self.timed = ledc | timg;
+    }
+    /// The LEDC duty changes, then TIMG T0/T1 (GPTimer; esp-hal's alarm timers, esp-rtos's time
+    /// driver), each timer from the clock its TIMERGRPn_CTRL0 selects. `tick` calls this only while
+    /// one runs (`timed`; IDF apps leave the timers off), and out of line, so that the rounds of
+    /// every other firmware pay one test for both. A timer's EN changes only on a store, so only
+    /// the LEDC's bit is renewed here.
+    #[inline(never)]
+    fn advance_timed(&mut self, cycles: u64) {
+        if self.timed & LEDC_RUNS != 0 {
+            self.advance_ledc(cycles);
+            if !self.inner.ledc.running() { self.timed &= !LEDC_RUNS; }
+        }
+        if self.timed & TIMG_COUNTS != 0 {
+            let rc_fast_hz = self.inner.clocks.rc_fast_hz();
+            for g in &mut self.inner.periph.timg { if g.advance_cpu(cycles, TIME_HZ, rc_fast_hz) { self.irq_dirty = true; } }
+        }
+    }
+    /// CPU cycles to the next LEDC duty step (a change's end interrupt, or a pin's level) or the
+    /// earliest armed T0/T1 alarm, at least 1 (`next_deadline`, only while `timed`).
+    #[inline(never)]
+    fn timed_deadline(&self) -> Option<u64> {
+        let ledc = if self.timed & LEDC_RUNS != 0 {
+            let hz = self.ledc_source_hz();
+            (0..2).filter_map(|g| self.inner.ledc.groups[g].cycles_until_step(hz[g], TIME_HZ)).min()
+        } else { None };
+        let timg = if self.timed & TIMG_COUNTS != 0 {
+            let rc_fast_hz = self.inner.clocks.rc_fast_hz();
+            self.inner.periph.timg.iter().filter_map(|g| g.cycles_until_alarm(TIME_HZ, rc_fast_hz)).min().map(|c| c.max(1))
+        } else { None };
+        match (ledc, timg) { (Some(a), Some(b)) => Some(a.min(b)), (a, b) => a.or(b) }
     }
 
     /// The modem's TSF timers (802.11 timing synchronization, microseconds). The Wi-Fi library
@@ -558,12 +613,10 @@ impl esp_soc::SocBus for SocBus {
             let dt = u128::from(ns.saturating_sub(self.board_ns)) * u128::from(hz);
             (dt.div_ceil(1_000_000_000).min(u128::from(u64::MAX)) as u64).max(1)
         });
-        // The next LEDC duty step (a fade's end interrupt, or a pin's level).
-        let ledc = if self.inner.ledc.running() {
-            let hz = self.ledc_source_hz();
-            (0..2).filter_map(|g| self.inner.ledc.groups[g].cycles_until_step(hz[g], TIME_HZ)).min()
-        } else { None };
-        let board = match (board, ledc) { (Some(a), Some(b)) => Some(a.min(b)), (a, b) => a.or(b) };
+        // The next LEDC duty step (a change's end interrupt, or a pin's level) or TIMG T0/T1 alarm
+        // (esp-rtos sleeps in `wfi` until it, with SYSTIMER idle).
+        let timed = if self.timed != 0 { self.timed_deadline() } else { None };
+        let board = match (board, timed) { (Some(a), Some(b)) => Some(a.min(b)), (a, b) => a.or(b) };
         let Some(ticks) = self.inner.periph.systimer.ticks_until_irq(stalled) else { return board };
         if ticks == 0 { return Some(1); }
         let source = if self.inner.periph.systimer.source_rc_fast() {
@@ -705,6 +758,7 @@ impl esp_soc::SocBus for SocBus {
         // The virtual AP is outside the chip: it survives the reset, as on the C6 (surviving_reboot).
         inner.wifi_mac.link = std::mem::take(&mut self.inner.wifi_mac.link).surviving_reboot();
         self.inner = inner;
+        self.timed = 0;
         self.board.guest_reset(self.board_ns, cause);    // the board's clock here is emulated ns
         self.attach_board_devices();                     // the board's I2C devices, on the new controllers
         self.deliver_pin_levels();                       // the pads are back to their reset state
@@ -934,6 +988,7 @@ impl Bus for SocBus {
             }
             Ok(()) => {
                 self.deliver_board_events(a);
+                self.note_timed_write(a);
                 self.irq_dirty = true;
                 self.dev_dirty = true;
                 Ok(())
@@ -953,6 +1008,7 @@ impl Bus for SocBus {
             }
             Ok(()) => {
                 self.deliver_board_events(a);
+                self.note_timed_write(a);
                 self.irq_dirty = true;
                 self.dev_dirty = true;
                 Ok(())
@@ -972,6 +1028,7 @@ impl Bus for SocBus {
             }
             Ok(()) => {
                 self.deliver_board_events(a);
+                self.note_timed_write(a);
                 self.irq_dirty = true;
                 self.dev_dirty = true;
                 Ok(())
@@ -1030,7 +1087,7 @@ impl Bus for SocBus {
                 if changed { self.irq_dirty = true; }
             }
         }
-        self.advance_ledc(u64::from(cycles));
+        if self.timed != 0 { self.advance_timed(u64::from(cycles)); }
         // Emulated time for the board (TE), in nanoseconds.
         let t = u128::from(cycles) * 1_000_000_000 + u128::from(self.board_ns_frac);
         self.board_ns += (t / u128::from(hz)) as u64; self.board_ns_frac = (t % u128::from(hz)) as u64;
@@ -1185,6 +1242,40 @@ mod tests {
         assert!(!pin(&bus));
     }
 
+    /// A duty change started with a byte store runs on the machine's rounds: it bounds the idle
+    /// skip, ends with its interrupt at its own cycle, and then leaves the rounds alone (`timed`),
+    /// or to a TIMG timer that still counts.
+    #[test]
+    fn ledc_duty_change_runs_on_the_rounds_and_bounds_the_idle_skip() {
+        use emu_core::Bus;
+        use esp_soc::SocBus as _;
+        let mut bus = SocBus::new(1 << 20, [0; 6]);
+        let g = LEDC_BASE[0];
+        // LEDC0 from PLL_F80M; timer 1 at 8 bits and 100 kHz (a period of 3200 cycles); channel 1 on it.
+        bus.write32(crate::ledc::CLK_CTRL, 2 << 3).unwrap();
+        bus.write32(g + 0xa8, 8 | 800 << 5 | 1 << 26).unwrap();
+        bus.write32(g + 0x14, 1 | 1 << 2).unwrap();
+        bus.write32(g + 0xc8, 1 << 5).unwrap(); // INT_ENA: DUTY_CHNG_END_CH1
+        bus.write32(g + 0x14 + 8, 0).unwrap();
+        bus.write32(g + 0x104, 1).unwrap(); // one range: up by 1, every period, 3 times
+        bus.write32(g + 0x440, 1 | 1 << 1 | 1 << 11 | 3 << 21).unwrap();
+        assert_eq!(bus.timed, 0); assert_eq!(bus.next_deadline(), None);
+        bus.write8(g + 0x14 + 0xc + 3, 0x80).unwrap(); // CONF1.DUTY_START
+        assert_eq!(bus.timed, LEDC_RUNS); assert_eq!(bus.next_deadline(), Some(3200));
+        bus.tick(3 * 3200 - 1); assert!(!bus.inner.ledc.irqs()[0]);
+        bus.tick(1); assert!(bus.inner.ledc.irqs()[0]);
+        assert_eq!(bus.read32(g + 0x14 + 0x10).unwrap(), 3 << 4);
+        assert_eq!(bus.timed, 0); assert_eq!(bus.next_deadline(), None);
+        // Again, with TIMG0 T0 counting to an alarm 50 us (16000 cycles) away, and DUTY_START in a
+        // halfword store (stores of all three widths renew `timed`).
+        bus.write32(crate::mwdt::CLOCKS[0], 0x1b1).unwrap(); one_shot(&mut bus, 0, 0, 2_000);
+        assert_eq!(bus.timed, TIMG_COUNTS);
+        bus.write16(g + 0x14 + 0xc + 2, 0x8000).unwrap();
+        assert_eq!(bus.timed, LEDC_RUNS | TIMG_COUNTS); assert_eq!(bus.next_deadline(), Some(3200));
+        bus.tick(3 * 3200);
+        assert_eq!(bus.timed, TIMG_COUNTS); assert_eq!(bus.next_deadline(), Some(16_000 - 3 * 3200));
+    }
+
     #[test]
     fn software_reset_latches_cause_0x0c() {
         use emu_core::Bus;
@@ -1249,6 +1340,69 @@ mod tests {
         bus.write32(GPIO_BASE + 0x14, 1 << (60 - 32)).unwrap();
         send(&mut bus, 0x32, 0x2c, &[0x12, 0x34]);
         assert_eq!(bus.board.display().unwrap().3, 0, "an unpowered panel lost its RAM");
+    }
+
+    /// esp-hal 1.2.3 `OneShotTimer::schedule` on TIMG `group`'s timer `t`, through the bus: stop
+    /// it, clear its interrupt, LOAD 0, the alarm in ticks, then EN and ALARM_EN (divider 2).
+    fn one_shot(bus: &mut SocBus, group: usize, t: u32, ticks: u32) {
+        use emu_core::Bus;
+        let (base, tn) = (crate::mwdt::BASES[group], crate::mwdt::BASES[group] + 0x24 * t);
+        bus.write32(tn, 0x6000_2000).unwrap(); bus.write32(base + 0x7c, 1 << t).unwrap();
+        for (off, v) in [(0x18, 0), (0x1c, 0), (0x20, 1), (0x10, ticks), (0x14, 0)] { bus.write32(tn + off, v).unwrap(); }
+        bus.write32(tn, 0x4000_2000 | 1 << 31 | 1 << 10).unwrap();
+    }
+
+    /// esp-rtos 0.4's time driver on TIMG0 T0 (esp-hal 1.2.3): PLL_F80M, divider 2, one-shot
+    /// alarms. The alarm bounds the machine's idle skip, raises source 25 at its own cycle, and an
+    /// alarm armed at the counter (a wake-up already due) fires on the next tick.
+    #[test]
+    fn timg0_t0_alarm_bounds_the_idle_skip_and_raises_source_25() {
+        use emu_core::Bus;
+        use esp_soc::SocBus as _;
+        let t0 = crate::mwdt::BASES[0];
+        let mut bus = SocBus::new(1 << 20, [0; 6]);
+        assert_eq!(bus.next_deadline(), None, "nothing armed");
+        bus.write32(crate::mwdt::CLOCKS[0], 0x1b1).unwrap();
+        bus.write32(t0 + 0x70, 1).unwrap(); // INT_ENA T0
+        let pending = |bus: &mut SocBus| bus.read32(crate::interrupts::MATRIX_BASE + 0x2a8).unwrap() >> 25 & 1 != 0;
+        one_shot(&mut bus, 0, 0, 40_000); // 1 ms at 40 MHz (80 MHz / 2)
+        assert_eq!(bus.next_deadline(), Some(TIME_HZ / 1000));
+        bus.tick(320_000 - 1); assert!(!pending(&mut bus));
+        bus.tick(1); assert!(pending(&mut bus)); assert_eq!(bus.inner.peripheral_irqs().timers, 1);
+        assert_eq!(bus.next_deadline(), None, "a one-shot alarm disarms itself");
+        one_shot(&mut bus, 0, 0, 0);
+        assert!(!pending(&mut bus)); assert_eq!(bus.next_deadline(), Some(1));
+        bus.tick(1); assert!(pending(&mut bus));
+        // Stopped (EN clear), or reset with the group (RST_EN), the timers leave the machine's
+        // rounds alone again.
+        bus.write32(t0, 0x6000_2000).unwrap(); assert_eq!(bus.timed, 0);
+        one_shot(&mut bus, 0, 0, 40_000); assert_eq!(bus.timed, TIMG_COUNTS);
+        bus.write32(crate::mwdt::CLOCKS[0], 0x1b3).unwrap(); assert_eq!(bus.timed, 0);
+        assert_eq!(bus.next_deadline(), None);
+    }
+
+    /// TIMG1's alarms raise their own sources (T0 28, T1 29), each at its own cycle, and the
+    /// machine's deadline is the earliest alarm of both groups.
+    #[test]
+    fn timg1_alarms_raise_sources_28_and_29_before_a_later_timg0_alarm() {
+        use emu_core::Bus;
+        use esp_soc::SocBus as _;
+        let mut bus = SocBus::new(1 << 20, [0; 6]);
+        for g in 0..2 { bus.write32(crate::mwdt::CLOCKS[g], 0x1b1).unwrap(); bus.write32(crate::mwdt::BASES[g] + 0x70, 3).unwrap(); }
+        // Sources 25 to 29, in bits 0 to 4: TIMG0 T0, T1, WDT, TIMG1 T0, T1.
+        let pending = |bus: &mut SocBus| bus.read32(crate::interrupts::MATRIX_BASE + 0x2a8).unwrap() >> 25 & 0x1f;
+        one_shot(&mut bus, 0, 0, 120_000); // TIMG0 T0, 3 ms
+        one_shot(&mut bus, 1, 1, 40_000); // TIMG1 T1, 1 ms
+        assert_eq!(bus.next_deadline(), Some(TIME_HZ / 1000), "TIMG1 T1's alarm, not TIMG0's");
+        bus.tick(320_000 - 1); assert_eq!(pending(&mut bus), 0);
+        bus.tick(1); assert_eq!(pending(&mut bus), 1 << 4, "TIMG1 T1 is source 29");
+        bus.write32(crate::mwdt::BASES[1] + 0x7c, 2).unwrap(); assert_eq!(pending(&mut bus), 0);
+        one_shot(&mut bus, 1, 0, 40_000); // TIMG1 T0, 1 ms from now
+        assert_eq!(bus.next_deadline(), Some(TIME_HZ / 1000), "TIMG1 T0's alarm, not TIMG0's");
+        bus.tick(320_000 - 1); assert_eq!(pending(&mut bus), 0);
+        bus.tick(1); assert_eq!(pending(&mut bus), 1 << 3, "TIMG1 T0 is source 28");
+        assert_eq!(bus.next_deadline(), Some(TIME_HZ / 1000), "the rest of TIMG0 T0's");
+        bus.tick(320_000); assert_eq!(pending(&mut bus), 1 << 3 | 1);
     }
 
     /// hal_get_tsf_time: setting bit n of 0x2010D814 latches emulated microseconds into

@@ -230,6 +230,7 @@ impl esp_soc::SocBus for SocBus {
         self.irq_dirty |= before != u.irq();
         self.refresh_tick_budget();
     }
+    fn uart_input_room(&self, n: usize) -> usize { self.periph.uart.get(n).map_or(0, |u| u.input_room()) }
     fn analog_set(&mut self, pin: u8, src: esp_periph::AnalogSource) {
         let offset = self.peripheral_clock_offset();
         self.periph.rtc.analog.set(pin, src);

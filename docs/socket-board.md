@@ -70,15 +70,16 @@ error naming the peer. So does a line longer than 16 MiB, or received bytes beyo
 before they are on the line (97 minutes at 115200 baud), where each queued `uart_rx` message
 counts 128 bytes more (`RX_MESSAGE_COST`, an estimate of its bookkeeping), so many small
 messages are bounded by their memory too: what the queue holds stays within about twice what it
-counts, and a queue that drains gives its memory back. It never waits silently or carries on without the board. A board cannot stop
-the run cleanly, so the rest of the end-of-run report is skipped, and output files (`--vcd`,
-`--pcap`, `--wav`, profiles) may be incomplete.
+counts, and a queue that drains gives its memory back. It never waits silently or carries on
+without the board. A board cannot stop the run cleanly, so the rest of the end-of-run report is
+skipped, and output files (`--vcd`, `--pcap`, `--wav`, profiles) may be incomplete.
 
-The queue keeps one byte of memory per received byte, and finding the next byte due costs the
-same however many messages are queued, so a replay can go out up front, one message per recorded
-line, with its timing kept. Send a long recording as `uart_rx` messages of about 1 MiB of data,
-because each message is held twice more while it is parsed (64 MiB in 1 MiB messages peaked at
-70 MB above an idle run on macOS, in 4 MiB messages at 208 MB).
+The queue keeps one byte of memory per received byte, plus each message's bookkeeping, and
+finding the next byte due costs the same however many messages are queued, so a replay can go
+out up front, one message per recorded line, with its timing kept. Send a long recording as
+`uart_rx` messages of about 1 MiB of data, because each message is held twice more while it is
+parsed (64 MiB in 1 MiB messages peaked at 70 MB above an idle run on macOS, in 4 MiB messages
+at 208 MB).
 
 `--realtime` and `--web` pace the run to wall time as usual; the peer still sees only emulated
 time, and a slow answer stalls the run (and the page) while it is awaited.
