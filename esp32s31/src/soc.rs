@@ -745,6 +745,7 @@ impl esp_soc::SocBus for SocBus {
         inner.periph.efuse = efuse;
         inner.pads.strap = strap;
         inner.periph.usb.attach_host(usb_attached);
+        inner.periph.usb.usj.rx_dropped = self.inner.periph.usb.usj.rx_dropped; // counted for the whole run
         inner.spi2.log = self.inner.spi2.log;
         // Publish the cause the ROM reads (HPCOREn_RESET_CAUSE[6:1]).
         inner.interrupts.reset_cause = [cause << 1; 2];

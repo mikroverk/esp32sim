@@ -134,7 +134,8 @@ fn p4_host_input_reaches_the_core_through_the_clic() {
 }
 
 /// Host bytes the USB-Serial/JTAG console had no room for are counted and named on the end-of-run
-/// report, on every chip that has it; a run that dropped none prints nothing about it.
+/// report, on every chip that has it; a run that dropped none prints nothing about it. The count
+/// is for the whole run: a chip reset keeps it.
 #[test]
 fn dropped_usb_serial_input_shows_in_the_report() {
     let s31: Box<dyn SocBus> = Box::new(esp32s31::SocBus::new(FLASH_SIZE, [0; 6]));
@@ -146,6 +147,9 @@ fn dropped_usb_serial_input_shows_in_the_report() {
         let line = report.lines().find(|l| l.starts_with("[emu] usb-serial-jtag: ")).unwrap_or_else(|| panic!("no drop line in:\n{report}"));
         let n: u64 = line["[emu] usb-serial-jtag: ".len()..].split(' ').next().unwrap().parse().unwrap();
         assert!(n > 0 && n <= esp_periph::usb_serial_jtag::RX_QUEUE_MAX as u64 * 2, "{line}");
+        let line = line.to_string();
+        bus.reboot([0; 6]);
+        assert!(bus.report().lines().any(|l| l == line), "{line} gone after a reset:\n{}", bus.report());
     }
 }
 

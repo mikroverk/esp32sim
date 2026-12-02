@@ -191,6 +191,7 @@ impl esp_soc::SocBus for SocBus {
         p.spi0.psram_mr[2] = old.spi0.psram_mr[2]; p.spi1.psram_mr[2] = old.spi1.psram_mr[2];
         p.rtc.ram = old.rtc.ram; p.rtc.slow_ticks = old.rtc.slow_ticks; p.rtc.reset_cause = cause;
         p.usb.connected = old.usb.connected;            // the host side of the USB cable is not reset
+        p.usb.rx_dropped = old.usb.rx_dropped;          // the end-of-run count is for the whole run
         // The card keeps its power and its state; IDF's init resets it with CMD0. The USB-OTG
         // cable stays plugged in; the host sees the reset core's pull-up go.
         p.sdmmc.devices = std::mem::take(&mut old.sdmmc.devices); p.sdmmc.stats = old.sdmmc.stats; p.sd_cycle_base = sd_base;

@@ -207,6 +207,7 @@ impl esp_soc::SocBus for SocBus {
         p.efuse = old.efuse;
         p.misc.log_unknown = old.misc.log_unknown;
         p.usb.connected = old.usb.connected;
+        p.usb.rx_dropped = old.usb.rx_dropped;
         p.lp = old.lp;
         p.lp.sw_reset = false;
         p.lp.reset_cause = cause;
