@@ -4,6 +4,7 @@
 //! each LED of a chain sits physically.
 pub mod aht20;
 pub mod bmi270;
+pub mod qmc5883;
 pub mod bmm150;
 pub mod bmp180;
 pub mod bmp280;
