@@ -219,7 +219,7 @@ impl DeviceSpec {
             u8::try_from(v).map_err(|_| format!("--device: {what} {v} outside 0..255"))
         };
         match kind.as_str() {
-            "bmp280" | "bmp388" | "bmp390" | "bmi270" | "bmm150" | "ft5x06" | "aht20" | "lsm6ds3" | "sh1106" => {
+            "bmp180" | "bmp280" | "bmp388" | "bmp390" | "bmi270" | "bmm150" | "ft5x06" | "aht10" | "aht20" | "aht21" | "lsm6ds3" | "sh1106" | "tcs34725" => {
                 if fields.len() != 2 {
                     return Err(format!("--device: I2C needs BUS:ADDR:{kind}, got {s:?}"));
                 }
@@ -266,7 +266,7 @@ impl DeviceSpec {
                 let x_offset = u16::try_from(n[3]).map_err(|_| format!("--device: x offset {} too large", n[3]))?;
                 Ok(DeviceSpec::Co5300 { host: byte(n[0], "host")?, width: n[1] as usize, height: n[2] as usize, x_offset })
             }
-            _ => Err(format!("--device: unknown model {kind:?} (bmp280, bmp388, bmp390, bmi270, bmm150, ft5x06, aht20, lsm6ds3, sh1106, ws2812, st7735, ili9341, nt7534, co5300)")),
+            _ => Err(format!("--device: unknown model {kind:?} (bmp180, bmp280, bmp388, bmp390, bmi270, bmm150, ft5x06, aht10, aht20, aht21, lsm6ds3, sh1106, tcs34725, ws2812, st7735, ili9341, nt7534, co5300)")),
         }
     }
 }
@@ -366,7 +366,7 @@ impl ConfigurableBoard {
     /// guest clock running on a board with no panels, since that is what `--imu-motion` rides on.
     pub fn has_motion_sensor(&self) -> bool {
         self.specs.iter().any(|s| matches!(s, DeviceSpec::I2c { model, .. }
-            if model == "bmi270" || model == "bmm150" || model == "lsm6ds3" || model == "aht20"))
+            if model == "bmi270" || model == "bmm150" || model == "lsm6ds3" || model == "aht10" || model == "aht20" || model == "aht21"))
     }
 
     /// Keep the bit-banged panels' decoded transactions for `--buslog`. Off by default: a guest
@@ -536,13 +536,17 @@ impl BoardModel for ConfigurableBoard {
         self.specs.iter().filter_map(|s| match s {
             DeviceSpec::I2c { bus, addr, model } => {
                 let dev: Box<dyn I2cDevice> = match model.as_str() {
+                    "tcs34725" => Box::new(devices::Tcs34725::new()),
+                    "bmp180" => Box::new(devices::Bmp180::new()),
                     "bmp280" => Box::new(devices::Bmp280::new()),
                     "bmp388" => Box::new(devices::Bmp3::new(devices::Bmp3Variant::Bmp388)),
                     "bmp390" => Box::new(devices::Bmp3::new(devices::Bmp3Variant::Bmp390)),
                     "bmi270" => Box::new(devices::Bmi270::new(self.motion.clone(), self.clock_hz)),
                     "bmm150" => Box::new(devices::Bmm150::with_motion(devices::Bmm150Trim::default(), self.motion.clone(), self.clock_hz)),
                     "ft5x06" => Box::new(devices::Ft5x06::new(pts.clone())),
+                    "aht10" => Box::new(devices::Aht20::with_variant_motion(devices::AhtVariant::Aht10, self.motion.clone(), self.clock_hz)),
                     "aht20" => Box::new(devices::Aht20::with_motion(self.motion.clone(), self.clock_hz)),
+                    "aht21" => Box::new(devices::Aht20::with_motion(self.motion.clone(), self.clock_hz)),
                     "lsm6ds3" => Box::new(devices::Lsm6ds3::with_motion(self.motion.clone(), self.clock_hz)),
                     "sh1106" => {
                         let ram = self.sh1106.clone().unwrap_or_else(|| mono_ram(crate::devices::MonoPanel::new()));
@@ -728,6 +732,20 @@ mod configurable_tests {
         assert_eq!((devs[3].0, devs[3].1), (1, 0x38));
         assert_eq!((devs[4].0, devs[4].1), (0, 0x38));
         assert_eq!((devs[5].0, devs[5].1), (1, 0x6a));
+    }
+
+    #[test]
+    fn aht_models_answer_with_their_own_frame() {
+        let specs = ["0:0x38:aht10", "1:0x38:aht21"].map(|s| DeviceSpec::parse(s).unwrap()).to_vec();
+        let mut board = ConfigurableBoard::new(specs, 1_000_000_000);
+        let seventh: Vec<u8> = board.i2c_devices().into_iter().map(|(_, _, mut d)| {
+            d.start(false);
+            for b in [0xAC, 0x33, 0x00] { d.write(b); }
+            d.start(true);
+            (0..7).map(|_| d.read()).last().unwrap()
+        }).collect();
+        assert_eq!(seventh[0], 0xff, "the AHT10 sends no CRC");
+        assert_ne!(seventh[1], 0xff, "the AHT21 sends the AHT20's CRC");
     }
 
     #[test]

@@ -30,6 +30,22 @@ fn custom_board_wires_devices_from_flags() {
 }
 
 #[test]
+fn custom_board_wires_tcs34725() {
+    let args = ["esp32sim", "--board", "custom", "--device", "0:0x29:tcs34725"].map(String::from);
+    let machine = setup_s3(&parse(&args, "esp32s3"));
+    assert!(machine.bus.periph.i2c[0].has_device(0x29));
+    assert!(!machine.bus.periph.i2c[1].has_device(0x29));
+}
+
+#[test]
+fn custom_board_wires_bmp180() {
+    let args = ["esp32sim", "--board", "custom", "--device", "0:0x77:bmp180"].map(String::from);
+    let machine = setup_s3(&parse(&args, "esp32s3"));
+    assert!(machine.bus.periph.i2c[0].has_device(0x77));
+    assert!(!machine.bus.periph.i2c[1].has_device(0x77));
+}
+
+#[test]
 fn custom_board_wires_spi_and_gpio_without_i2c_addresses() {
     let args = [
         "esp32sim", "--board", "custom",
@@ -66,6 +82,16 @@ fn custom_board_wires_aht20_and_lsm6ds3_on_their_buses() {
     assert!(machine.bus.periph.i2c[0].has_device(0x38), "AHT20 not attached on I2C0");
     assert!(machine.bus.periph.i2c[1].has_device(0x6a), "LSM6DS3 not attached on I2C1");
     assert!(!machine.bus.periph.i2c[0].has_device(0x6a), "LSM6DS3 belongs on I2C1");
+}
+
+#[test]
+fn custom_board_wires_aht_variants() {
+    for (model, address) in [("aht10", "0x38"), ("aht10", "0x39"), ("aht21", "0x38")] {
+        let spec = format!("0:{address}:{model}");
+        let args = ["esp32sim", "--board", "custom", "--device", &spec].map(String::from);
+        let machine = setup_s3(&parse(&args, "esp32s3"));
+        assert!(machine.bus.periph.i2c[0].has_device(u8::from_str_radix(&address[2..], 16).unwrap()));
+    }
 }
 
 #[test]

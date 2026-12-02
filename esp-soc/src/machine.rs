@@ -409,14 +409,16 @@ impl<S: Soc> Machine<S> {
     }
 
     /// `--uart-tcp`, `--uart1-tcp`: what each socket's client sent goes into its UART's receive path, which releases it
-    /// at the line rate (`Uart::host_input_queued`); held output is written.
+    /// at the line rate (`Uart::host_input_queued`), up to the room that path has left: the rest waits in the socket.
+    /// Held output is written.
     #[cold]
     #[inline(never)]
     pub fn poll_uart_tcp(&mut self) {
         let mut input = Vec::new();
         for i in 0..self.host.uart_tcp.len() {
             input.clear();
-            self.host.uart_tcp[i].poll(&mut input);
+            let room = self.bus.uart_input_room(self.host.uart_tcp[i].uart);
+            self.host.uart_tcp[i].poll(&mut input, room);
             if !input.is_empty() { let n = self.host.uart_tcp[i].uart; self.bus.uart_input(n, &input); }
         }
     }

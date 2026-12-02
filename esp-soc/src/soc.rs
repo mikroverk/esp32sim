@@ -203,6 +203,9 @@ pub trait SocBus: Bus {
     fn serial_input(&mut self, data: &[u8]);
     /// Bytes from the host into UART `n`'s receive FIFO (a terminal on the chip's UART0 pins).
     fn uart_input(&mut self, n: usize, data: &[u8]);
+    /// How many bytes `uart_input` takes for UART `n` now without dropping any (`Uart::input_room`). A host that can
+    /// wait, such as `--uart-tcp`'s socket, sends no more and keeps the rest. Unbounded where the chip doesn't queue.
+    fn uart_input_room(&self, _n: usize) -> usize { usize::MAX }
     /// Release a host drive so the chip can resolve its pad pulls again.
     fn gpio_release_input(&mut self, _pin: u8) {}
     fn gpio_set_input(&mut self, pin: u8, level: bool);
