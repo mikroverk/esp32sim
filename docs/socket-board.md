@@ -169,8 +169,9 @@ RTC functions (GPIO 0, 2, 4, 12–15, 25–27, 32, 33) take their pulls from RTC
 the emulator does not model yet, and GPIO 34–39 have no pulls at all. ESP-IDF's
 `gpio_pulldown_en` (and Arduino's `INPUT_PULLDOWN`) sets an RTC pad's pull in RTC_IO, so such a
 pad reads high after a `release`, as does any pad without a pull. Put a line the peer releases on
-a pad without RTC functions (GPIO 5, 16–19, 21–23), or keep driving it. Source: IDF v5.5.5 `components/soc/esp32/include/soc/soc_caps.h` ("those PADs which
-have RTC functions must set pullup/down/capability via RTC register").
+a pad without RTC functions (GPIO 5, 16–19, 21–23; 16 and 17 are PSRAM on WROVER modules), or
+keep driving it. Source: IDF v5.5.5 (as v4.4) `components/soc/esp32/include/soc/soc_caps.h`
+("those PADs which have RTC functions must set pullup/down/capability via RTC register").
 
 ## Not yet
 
