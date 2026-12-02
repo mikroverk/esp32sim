@@ -59,9 +59,10 @@ The emulator columns above are the dual-core probe under `esp32sim` (`Machine::r
 
 `Machine::run_until_cycle` (the regression test's loop) schedules core 0 only and bounds a round
 by `next_deadline`, which is 1 while a hold is pending. A unicore build of the same probe
-(`CONFIG_FREERTOS_UNICORE=y` in `sdkconfig.defaults`; `ena_latency.bin`
+(`firmware/sdkconfig.unicore.defaults`; measured images: `ena_latency.bin`
 `8e5f8beb5c752e516f6e3824d3f12466e96c85fa9965423cb7fdfb9cade48c77`, bootloader
-`c9a2eef9b070d3afc8f09f78389f90e37888512e41a0f58592a3d52953426740`, partition table as above),
+`c9a2eef9b070d3afc8f09f78389f90e37888512e41a0f58592a3d52953426740`, partition table as above)
+runs under it in `esp32/tests/int_ena_probe.rs`, which prints the histograms and fails on a marker 0.
 1000 runs per clock, JIT and interpreter identical:
 
 | CPU MHz | `run_until_cycle` | `run` |
@@ -71,7 +72,16 @@ by `next_deadline`, which is 1 while a hold is pending. A unicore build of the s
 | 240 | 8 (750), 6 (232), 5, 4, 2 (6 each) | 8 (750), 6 (250) |
 
 The unicore build was not run on silicon. The cost-model path, which also bounds rounds by
-`next_deadline`, was not measured.
+`next_deadline`, was not measured. Build and run (the app image embeds its build date and time, so
+a rebuild has another hash; a rebuild gave the same histograms):
+
+```
+cd firmware
+idf.py -B build-unicore -D SDKCONFIG=build-unicore/sdkconfig -D SDKCONFIG_DEFAULTS=sdkconfig.unicore.defaults set-target esp32
+idf.py -B build-unicore -D SDKCONFIG=build-unicore/sdkconfig build
+ESP32SIM_ROM_DIR=<roms> ENA_PROBE_BUILD=$PWD/build-unicore cargo test --release -p esp32 --test int_ena_probe \
+  -- --ignored --nocapture
+```
 
 Run in the emulator (the probe prints the same `ENA_LATENCY` lines on silicon):
 
@@ -98,6 +108,34 @@ detector). Whole attempts can fail there as well, which is why esptool retries. 
 delivers a host packet into the FIFO at once and counts its autobaud edges at once, so with this
 change it usually answers the first SYNC already (`cli` harness through `--uart-tcp`: 50 of 50
 attempts answered, 47 of them from the first packet). That difference is left as it is.
+
+## Speed
+
+`speed/hello.sh BIN_DIR ROM_DIR FW_DIR PAIRS` alternates two builds on the S3, C3, C6 and classic
+hello demos (`web/wasm/fw/public`, `--max-seconds 30`); `speed/hello.txt` holds the 11 pairs, one
+line per run: demo, build, `user` seconds, instructions. Both builds are `cargo build --release
+--bins` of `bb37b84c` (the `main` build) and of `6a3b5dda` (this change; later commits on the
+branch change comments, docs and tests only), on Apple silicon (M-series), one run at a time.
+
+| demo | median main | median branch | branch slower / equal / faster |
+|---|---|---|---|
+| S3 hello | 0.37 s | 0.37 s | 0 / 7 / 4 |
+| c3-hello | 4.33 s | 4.33 s | 4 / 3 / 4 |
+| c6-hello | 2.67 s | 2.67 s | 3 / 4 / 4 |
+| classic hello | 0.62 s | 0.62 s | 3 / 5 / 3 |
+
+Instruction counts are identical in every pair. `time -p` resolves 10 ms, hence the ties on the
+0.37 s S3 run. The hello demos write UART INT_ENA only in the ROM.
+
+`stress-firmware/` (ESP-IDF v5.5.5, default sdkconfig; measured `uart_stress.bin`
+`b8791c09c93d4d0b00e9fa46d3167ef85891a9ed7124558f3deaed9b98657b35`, bootloader
+`8459cbd1b0f137f3ea9255ad36a8d5ce4f1656829e0be2abbaf87d9355bad22b`, partition table as above)
+prints 20 000 lines through `uart_write_bytes`. Counted in the emulator (`--debug mmio`,
+`speed/count_int_ena.py`): 80 002 INT_ENA writes, 39 999 of them enabling a bit (TXFIFO_EMPTY,
+0x195 → 0x197). `speed/stress.sh BIN_DIR ROM_DIR STRESS_BUILD_DIR PAIRS`, 9 pairs in
+`speed/stress.txt`: median `user` 0.90 s main, 0.92 s branch, branch slower in 7, equal in 1.
+Instruction counts are the same: the driver enables the interrupt inside a critical section, and
+the hold has ended when it leaves it.
 
 ## Not covered
 
