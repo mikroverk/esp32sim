@@ -28,7 +28,7 @@ fn help(chip: &str, code: i32) -> ! {
     eprintln!("                        C6: waveshare-c6-lcd147, xiao-esp32c6, none; P4: waveshare-p4-lcd35, none; S31: mosaico, none;");
     eprintln!("                        classic: ttgo-tdisplay, cyd, ulanzi-tc001, ai-thinker-cam, waveshare-ros-driver, esp32dev, none;");
     eprintln!("                        waveshare-ros-driver,sim=HOST:PORT links a physics simulation and implies --realtime;");
-    eprintln!("                        socket:PATH or tcp:HOST:PORT, a board in another process: docs/socket-board.md)");
+    eprintln!("                        classic, S3, C6: socket:PATH or tcp:HOST:PORT, a board in another process: docs/socket-board.md)");
     eprintln!("  --device SPEC         (S3) with --board custom, wire one device onto the bare module; repeatable.");
     eprintln!("                        Each bus takes only its real wiring, the trailing field being the model:");
     eprintln!("                        I2C     BUS:ADDR:MODEL   bmp180, bmp280, bmp388, bmp390, bmi270, bmm150, ft5x06, aht10, aht20, aht21, lsm6ds3, sh1106, tcs34725, htu21d, sht21, si7021");
@@ -346,7 +346,8 @@ pub fn parse(args: &[String], default_chip: &str) -> Opts {
     if o.uart_tcp.is_some() && o.uart_tcp == o.uart1_tcp && !o.uart_tcp.as_deref().is_some_and(|a| a.ends_with(":0")) { usage_error("--uart-tcp and --uart1-tcp need different addresses"); }
     if let Some(spec) = socket_board::Endpoint::parse(&o.board) {
         if let Err(e) = spec { usage_error(&e); }
-        if o.chip != "esp32" { usage_error("--board socket:/tcp: only the classic ESP32 so far (--chip esp32)"); }
+        if !matches!(o.chip.as_str(), "esp32" | "s3" | "esp32s3" | "c6" | "esp32c6") { usage_error("--board socket:/tcp: the classic ESP32, the S3 and the C6 so far (--chip esp32, s3 or c6)"); }
+        if o.cooja { usage_error("--board socket:/tcp: not with --cooja"); }
     }
     if (o.ble_observe || o.ble_scan) && !o.ble_full { usage_error("BLE central/observer use requires --ble full"); }
     if o.ble_full && o.ble { usage_error("--ble full and --ble are mutually exclusive"); }
@@ -560,7 +561,10 @@ fn setup_s3(o: &Opts) -> esp32s3::Machine {
         m.bus.board = Box::new(board);
     } else {
         if !o.devices.is_empty() { usage_error("--device requires --board custom"); }
-        m.bus.board = esp32s3::board::make_board(&o.board).unwrap_or_else(|| { eprintln!("unknown board '{}' (atech14, waveshare-cam, waveshare-lcd4b, waveshare-amoled18-v2, stopwatch, none, custom)", o.board); std::process::exit(2) });
+        m.bus.board = match socket_board::Endpoint::parse(&o.board) {
+            Some(endpoint) => socket_board::<esp32s3::S3>(endpoint),
+            None => esp32s3::board::make_board(&o.board).unwrap_or_else(|| { eprintln!("unknown board '{}' (atech14, waveshare-cam, waveshare-lcd4b, waveshare-amoled18-v2, stopwatch, none, custom, socket:PATH, tcp:HOST:PORT)", o.board); std::process::exit(2) }),
+        };
     }
     if o.measured_te {
         assert_eq!(m.bus.board.name(), "waveshare-amoled18-v2", "--measured-te requires the AMOLED V2 board");
@@ -730,17 +734,21 @@ fn setup_c3(o: &Opts) -> esp32c3::Machine {
     m
 }
 
+/// `--board socket:` / `tcp:` on chip `S`: connected, with the `hello` exchanged, or the run ends
+/// here naming the peer; a peer failure later ends the run too.
+fn socket_board<S: Soc>(endpoint: Result<socket_board::Endpoint, String>) -> esp_soc::Board {
+    let endpoint = endpoint.unwrap_or_else(|e| usage_error(&e));
+    let b = socket_board::SocketBoard::connect(&endpoint, S::NAME, S::CPU_HZ).unwrap_or_else(|e| { eprintln!("{e}"); std::process::exit(1) });
+    Box::new(b.exit_on_failure())
+}
+
 fn setup_esp32(o: &Opts) -> esp32::Machine {
     let mut m = esp32::machine(o.mac.unwrap_or([0x24, 0x6f, 0x28, 0x00, 0x11, 0x22]), o.flash_mb.unwrap_or(4) << 20);
     m.bus.set_flash_size(o.flash_mb.unwrap_or(4) << 20);
     if !o.debug.is_empty() { let mut f = esp_soc::DebugFlags::from_env(); for d in &o.debug { f.parse(d); } m.set_debug(&f); }
     let board = if o.board == "atech14" { "none" } else { &o.board };
     m.bus.board = match socket_board::Endpoint::parse(board) {
-        Some(endpoint) => {
-            let endpoint = endpoint.unwrap_or_else(|e| usage_error(&e));
-            let b = socket_board::SocketBoard::connect(&endpoint, "esp32", <esp32::Esp32 as Soc>::CPU_HZ).unwrap_or_else(|e| { eprintln!("{e}"); std::process::exit(1) });
-            Box::new(b.exit_on_failure())
-        }
+        Some(endpoint) => socket_board::<esp32::Esp32>(endpoint),
         None => {
             let sim = esp32::board::sim_addr(board).unwrap_or_else(|e| usage_error(&format!("--board {board}: {e}")));
             // a physics simulation integrates its own clock: hold the run to 1x, as --uart-tcp does
@@ -769,7 +777,10 @@ fn setup_c6(o: &Opts) -> esp32c6::Machine {
     m.bus.set_flash_size(o.flash_mb.unwrap_or(4) << 20);   // the JEDEC capacity follows the size
     if !o.debug.is_empty() { let mut f = esp_soc::DebugFlags::from_env(); for d in &o.debug { f.parse(d); } m.set_debug(&f); }
     let name = if o.board == "atech14" { "none" } else { o.board.as_str() };   // the S3 default means "bare module" here
-    match esp32c6::board::make_board(name) { Some(b) => m.bus.board = b, None => { eprintln!("--board {}: none, waveshare-c6-lcd147 or xiao-esp32c6 on the C6", name); std::process::exit(2) } }
+    m.bus.board = match socket_board::Endpoint::parse(name) {
+        Some(endpoint) => socket_board::<esp32c6::C6>(endpoint),
+        None => esp32c6::board::make_board(name).unwrap_or_else(|| { eprintln!("--board {}: none, waveshare-c6-lcd147, xiao-esp32c6, socket:PATH or tcp:HOST:PORT on the C6", name); std::process::exit(2) }),
+    };
     m.bus.attach_board_devices();
     let net_log = m.bus.debug.has("net");
     if !o.wifi.is_empty() { attach_wifi(&mut m.bus, o, net_log); }

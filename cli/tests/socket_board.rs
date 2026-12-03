@@ -1038,3 +1038,300 @@ fn guest_reset_reaches_the_board_on_every_chip() {
     check!(esp32p4::machine_rev::<esp32p4::RevLt3>([0; 6], 16 << 20), true);
     check!(esp32s31::machine([0; 6], 2 << 20), false);
 }
+
+/// `link_s3.S`, for the S3: assembled with `xtensa-esp32s3-elf-as --text-section-literals` (binutils
+/// 2.43.1, esp-14.2.0_20260121) and linked at 0x40378000; nine literals, then `_start` at
+/// 0x40378024. Like `MODEM` and `POWER` together: UART1 on GPIO17 (TX) and GPIO18 (RX) at 115190
+/// baud sends `AT\r`, then echoes what it receives, while GPIO4 (pulled down) is copied to GPIO38,
+/// a pin in the second GPIO bank:
+/// ```text
+/// _start: l32r a2, 0x60009000      # IO_MUX
+///         l32r a3, 0x1000; s32i a3, a2, 0x48; s32i a3, a2, 0x9c   # GPIO17, 38: MCU_SEL 1 (GPIO)
+///         l32r a3, 0x1200; s32i a3, a2, 0x4c                      # GPIO18: FUN_IE, MCU_SEL 1
+///         l32r a3, 0x1280; s32i a3, a2, 0x14                      # GPIO4: FUN_IE, FUN_PD, MCU_SEL 1
+///         l32r a7, 0x60004000; addmi a8, a7, 0x500                # GPIO
+///         movi a3, 15; s32i a3, a8, 0x98                          # FUNC17_OUT_SEL = U1TXD (15)
+///         movi a3, 0x92; s32i a3, a7, 0x190                       # FUNC15_IN_SEL (U1RXD) = SIG_IN_SEL | 18
+///         l32r a3, 1 << 17; s32i a3, a7, 0x24                     # ENABLE_W1TS: GPIO17
+///         movi a3, 1 << 6; s32i a3, a7, 0x30                      # ENABLE1_W1TS: GPIO38
+///         l32r a2, 0x60010000      # UART1
+///         l32r a3, 0x03701000; s32i a3, a2, 0x78                  # CLK_CONF: its reset value, XTAL / 2
+///         l32r a3, 173 | 10 << 20; s32i a3, a2, 0x14              # CLKDIV: 20 MHz / 173.625 = 115190 baud
+///         movi a3, 'A'; s32i a3, a2, 0; movi a3, 'T'; s32i a3, a2, 0; movi a3, 13; s32i a3, a2, 0
+/// loop:   l32i a4, a2, 0x1c; extui a4, a4, 0, 10; beqz a4, pins   # STATUS.RXFIFO_CNT
+///         l32i a5, a2, 0; s32i a5, a2, 0                          # echo one byte
+/// pins:   l32i a4, a7, 0x3c; extui a4, a4, 4, 1                   # GPIO_IN: GPIO4
+///         slli a4, a4, 6; s32i a4, a7, 0x10; j loop               # GPIO_OUT1: to GPIO38
+/// ```
+/// Register offsets: IDF v5.5.5 components/soc/esp32s3/register/soc/io_mux_reg.h
+/// (PERIPHS_IO_MUX_GPIO4_U 0x14, GPIO17_U 0x48, GPIO18_U 0x4c, GPIO38_U 0x9c; FUN_PD bit 7, FUN_IE
+/// bit 9, MCU_SEL bits 12..14, FUNC_GPIOn_GPIOn 1), gpio_reg.h (GPIO_OUT1_REG 0x10,
+/// GPIO_ENABLE_W1TS_REG 0x24, GPIO_ENABLE1_W1TS_REG 0x30, GPIO_IN_REG 0x3c,
+/// GPIO_FUNC0_IN_SEL_CFG_REG 0x154 with GPIO_SIG0_IN_SEL bit 7, GPIO_FUNC0_OUT_SEL_CFG_REG 0x554),
+/// uart_reg.h (UART_CLKDIV_REG 0x14 with UART_CLKDIV_FRAG bits 20..23, UART_STATUS_REG 0x1c with
+/// RXFIFO_CNT bits 0..9, UART_CLK_CONF_REG 0x78: SCLK_DIV_NUM 1, SCLK_SEL 3 (XTAL), SCLK_EN,
+/// TX_SCLK_EN and RX_SCLK_EN at reset) and include/soc/gpio_sig_map.h (U1RXD_IN_IDX / U1TXD_OUT_IDX
+/// 15). The S3's IO_MUX pulls work on its RTC pads too (soc_caps.h SOC_GPIO_SUPPORT_RTC_INDEPENDENT).
+const LINK_S3: [u8; 136] = [
+    0x00, 0x90, 0x00, 0x60, 0x00, 0x10, 0x00, 0x00, 0x00, 0x12, 0x00, 0x00, 0x80, 0x12, 0x00, 0x00, 0x00, 0x40, 0x00, 0x60,
+    0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x01, 0x60, 0x00, 0x10, 0x70, 0x03, 0xad, 0x00, 0xa0, 0x00, 0x21, 0xf7, 0xff, 0x31,
+    0xf7, 0xff, 0x32, 0x62, 0x12, 0x32, 0x62, 0x27, 0x31, 0xf6, 0xff, 0x32, 0x62, 0x13, 0x31, 0xf5, 0xff, 0x39, 0x52, 0x71,
+    0xf5, 0xff, 0x82, 0xd7, 0x05, 0x0c, 0xf3, 0x32, 0x68, 0x26, 0x32, 0xa0, 0x92, 0x32, 0x67, 0x64, 0x31, 0xf2, 0xff, 0x39,
+    0x97, 0x4c, 0x03, 0x39, 0xc7, 0x21, 0xf0, 0xff, 0x31, 0xf1, 0xff, 0x32, 0x62, 0x1e, 0x31, 0xf0, 0xff, 0x39, 0x52, 0x4c,
+    0x13, 0x39, 0x02, 0x5c, 0x43, 0x39, 0x02, 0x0c, 0xd3, 0x39, 0x02, 0x48, 0x72, 0x40, 0x40, 0x94, 0x8c, 0x24, 0x58, 0x02,
+    0x59, 0x02, 0x48, 0xf7, 0x40, 0x44, 0x04, 0xa0, 0x44, 0x11, 0x49, 0x47, 0xc6, 0xf9, 0xff, 0x00,
+];
+const LINK_S3_BASE: u32 = 0x4037_8000;
+const LINK_S3_ENTRY: u32 = 0x4037_8024;
+
+/// `link_c6.S`, the same program for the C6: assembled with `riscv32-esp-elf-as
+/// -march=rv32imac_zicsr` (`.option norvc`; binutils 2.43.1, esp-14.2.0_20260121) and linked at
+/// 0x40810000. UART1 on GPIO5 (TX) and GPIO4 (RX), GPIO2 (pulled down) copied to GPIO3:
+/// ```text
+/// _start: li a0, 0x60090000        # IO_MUX
+///         li t0, 0x1000; sw t0, 0x18(a0); sw t0, 0x10(a0)          # GPIO5, 3: MCU_SEL 1 (GPIO)
+///         li t0, 0x1200; sw t0, 0x14(a0)                           # GPIO4: FUN_IE, MCU_SEL 1
+///         li t0, 0x1280; sw t0, 0x0c(a0)                           # GPIO2: FUN_IE, FUN_PD, MCU_SEL 1
+///         li a1, 0x60091000        # GPIO
+///         li t0, 9; sw t0, 0x568(a1)                               # FUNC5_OUT_SEL = U1TXD (9)
+///         li t0, 0x84; sw t0, 0x178(a1)                            # FUNC9_IN_SEL (U1RXD) = SIG_IN_SEL | 4
+///         li t0, 1 << 5 | 1 << 3; sw t0, 0x24(a1)                  # ENABLE_W1TS: GPIO5, GPIO3
+///         li a2, 0x60096000        # PCR
+///         li t0, 0x00701000; sw t0, 0x10(a2)                       # UART1_SCLK_CONF: XTAL / 2, SCLK_EN
+///         li a2, 0x60001000        # UART1
+///         li t0, 173 | 10 << 20; sw t0, 0x14(a2)                   # CLKDIV_SYNC: 115190 baud
+///         li t0, 1; sw t0, 0x98(a2)                                # REG_UPDATE
+///         li t0, 'A'; sw t0, 0(a2); li t0, 'T'; sw t0, 0(a2); li t0, 13; sw t0, 0(a2)
+/// loop:   lw t1, 0x1c(a2); andi t1, t1, 0xff; beqz t1, pins       # STATUS.RXFIFO_CNT
+///         lw t2, 0(a2); sw t2, 0(a2)                               # echo one byte
+/// pins:   lw t1, 0x3c(a1); srli t1, t1, 2; andi t1, t1, 1          # GPIO_IN: GPIO2
+///         slli t1, t1, 3; sw t1, 4(a1); j loop                     # GPIO_OUT: to GPIO3
+/// ```
+/// Register offsets: IDF v5.5.5 components/soc/esp32c6/register/soc/io_mux_reg.h
+/// (PERIPHS_IO_MUX_GPIO2_U 0xc, GPIO3_U 0x10, MTMS_U (GPIO4) 0x14, MTDI_U (GPIO5) 0x18; FUN_PD bit
+/// 7, FUN_IE bit 9, MCU_SEL bits 12..14, GPIO function 1), gpio_reg.h (GPIO_OUT_REG 0x4,
+/// GPIO_ENABLE_W1TS_REG 0x24, GPIO_IN_REG 0x3c, GPIO_FUNC0_IN_SEL_CFG_REG 0x154 with
+/// GPIO_SIG0_IN_SEL bit 7, GPIO_FUNC0_OUT_SEL_CFG_REG 0x554), pcr_reg.h (PCR_UART1_SCLK_CONF_REG
+/// 0x10: SCLK_DIV_NUM bits 12..19, SCLK_SEL bits 20..21 (3: XTAL), SCLK_EN bit 22), uart_reg.h
+/// (UART_CLKDIV_SYNC_REG 0x14, UART_STATUS_REG 0x1c with RXFIFO_CNT bits 0..7, UART_REG_UPDATE_REG
+/// 0x98) and include/soc/gpio_sig_map.h (U1RXD_IN_IDX / U1TXD_OUT_IDX 9). The C6 came with IDF
+/// v5.1, so there is no v4.4 to compare.
+const LINK_C6: [u8; 172] = [
+    0x37, 0x05, 0x09, 0x60, 0xb7, 0x12, 0x00, 0x00, 0x23, 0x2c, 0x55, 0x00, 0x23, 0x28, 0x55, 0x00, 0xb7, 0x12, 0x00, 0x00,
+    0x93, 0x82, 0x02, 0x20, 0x23, 0x2a, 0x55, 0x00, 0xb7, 0x12, 0x00, 0x00, 0x93, 0x82, 0x02, 0x28, 0x23, 0x26, 0x55, 0x00,
+    0xb7, 0x15, 0x09, 0x60, 0x93, 0x02, 0x90, 0x00, 0x23, 0xa4, 0x55, 0x56, 0x93, 0x02, 0x40, 0x08, 0x23, 0xac, 0x55, 0x16,
+    0x93, 0x02, 0x80, 0x02, 0x23, 0xa2, 0x55, 0x02, 0x37, 0x66, 0x09, 0x60, 0xb7, 0x12, 0x70, 0x00, 0x23, 0x28, 0x56, 0x00,
+    0x37, 0x16, 0x00, 0x60, 0xb7, 0x02, 0xa0, 0x00, 0x93, 0x82, 0xd2, 0x0a, 0x23, 0x2a, 0x56, 0x00, 0x93, 0x02, 0x10, 0x00,
+    0x23, 0x2c, 0x56, 0x08, 0x93, 0x02, 0x10, 0x04, 0x23, 0x20, 0x56, 0x00, 0x93, 0x02, 0x40, 0x05, 0x23, 0x20, 0x56, 0x00,
+    0x93, 0x02, 0xd0, 0x00, 0x23, 0x20, 0x56, 0x00, 0x03, 0x23, 0xc6, 0x01, 0x13, 0x73, 0xf3, 0x0f, 0x63, 0x06, 0x03, 0x00,
+    0x83, 0x23, 0x06, 0x00, 0x23, 0x20, 0x76, 0x00, 0x03, 0xa3, 0xc5, 0x03, 0x13, 0x53, 0x23, 0x00, 0x13, 0x73, 0x13, 0x00,
+    0x13, 0x13, 0x33, 0x00, 0x23, 0xa2, 0x65, 0x00, 0x6f, 0xf0, 0x9f, 0xfd,
+];
+const LINK_C6_ENTRY: u32 = 0x4081_0000;
+
+/// Where `LINK` is wired on a chip: UART1's RX pin, the ring indicator it reads, the LED it drives.
+struct Link { rx: u8, ri: u8, led: u8 }
+const LINK_S3_PINS: Link = Link { rx: 18, ri: 4, led: 38 };
+const LINK_C6_PINS: Link = Link { rx: 4, ri: 2, led: 3 };
+
+/// The peer for `LINK`: the AT modem answers on the chip's RX pin, watches the LED, and rings:
+/// RI high at 2 ms, low at 3 ms, high at 4 ms, released at 6 ms (the guest's pull-down takes it low).
+fn link_script(l: &Link) -> Script {
+    let pins = vec![(2 * MS, l.ri, Some(true)), (3 * MS, l.ri, Some(false)), (4 * MS, l.ri, Some(true)), (6 * MS, l.ri, None)];
+    Script { rx_pin: l.rx, gpio: vec![l.led], pins, ..Script::default() }
+}
+
+/// The board a chip's CLI path makes: `SocketBoard::connect` with the chip's name and clock.
+fn connect_for<S: Soc>(_: &esp_soc::Machine<S>, endpoint: &Endpoint) -> SocketBoard { SocketBoard::connect(endpoint, S::NAME, S::CPU_HZ).unwrap() }
+fn hz_of<S: Soc>(_: &esp_soc::Machine<S>) -> u64 { S::CPU_HZ }
+
+/// 8 ms of `LINK` on a fresh machine, a chip reset, the end of the run: the peer's view, the
+/// board's report and the levels it says the peer drives after the reset.
+macro_rules! link_session {
+    ($machine:expr, $code:expr, $base:expr, $entry:expr, $pins:expr) => {{
+        let (endpoint, handle) = peer(link_script(&$pins));
+        let mut m = $machine;
+        m.bus.board = Box::new(connect_for(&m, &endpoint));
+        m.bus.attach_board_devices();
+        esp_soc::SocBus::load_bytes(&mut m.bus, $base, &$code).unwrap();
+        emu_core::Core::set_pc(&mut m.cores[0], $entry);
+        m.max_cycles = hz_of(&m) * 8 / 1000;
+        assert!(matches!(m.run(u64::MAX), Stop::Halted));
+        m.reboot();
+        let driven = m.bus.board.input_levels();
+        let report = m.bus.board.report();
+        drop(m);
+        (handle.join().unwrap(), report, driven)
+    }};
+}
+
+fn s3_link() -> (Transcript, String, Vec<(u8, bool)>) { link_session!(esp32s3::machine([0x44, 0x1b, 0xf6, 0, 0xdc, 0xe0]), LINK_S3, LINK_S3_BASE, LINK_S3_ENTRY, LINK_S3_PINS) }
+fn c6_link() -> (Transcript, String, Vec<(u8, bool)>) { link_session!(esp32c6::machine([0xdc, 0x1e, 0xd5, 0, 0x8c, 0xdc], 4 << 20), LINK_C6, LINK_C6_ENTRY, LINK_C6_ENTRY, LINK_C6_PINS) }
+
+/// What the peer saw of `LINK` on a chip, checked as for `MODEM` and `POWER` on the classic ESP32:
+/// the `hello` names the chip; UART1 sends `AT\r` and echoes the answer, each byte one character
+/// after the one before it on the line; the LED follows the peer's drives on the ring indicator
+/// and goes low with the release (the pull-down); the reset releases the LED before `reset`.
+fn check_link(chip: &str, tx: u8, l: &Link, (tr, report, driven): (Transcript, String, Vec<(u8, bool)>), again: Transcript) {
+    if std::env::var("SOCKET_TEST_DUMP").is_ok() { for line in &tr.lines { eprintln!("{line:.200}"); } eprintln!("{report}"); }
+    assert_eq!(tr.lines, again.lines, "{chip}: the same peer must see the same session twice");
+    assert_eq!(tr.lines[0], format!("{{\"type\":\"hello\",\"version\":1,\"chip\":\"{chip}\"}}"));
+    assert!(tr.unknown.is_empty(), "{chip}: {:?}", tr.unknown);
+    let route = format!("\"port\":1,\"tx\":[{tx}],\"rx\":{},\"baud\":115190,", l.rx);
+    assert!(tr.lines.iter().filter(|line| line.starts_with("{\"type\":\"uart_tx\"")).all(|line| line.contains(&route)), "{chip}: every byte on {route}");
+
+    // UART1: the command at once, then the answer, which starts one latency after the command's \r,
+    // echoed a byte at a time as each one completes on the line.
+    let sent: Vec<u8> = tr.tx.iter().flat_map(|(_, _, port, d)| { assert_eq!(*port, 1); d.clone() }).collect();
+    assert_eq!(String::from_utf8_lossy(&sent), "AT\r\r\nOK\r\n", "{chip}");
+    assert_eq!(tr.commands, ["AT"], "{chip}");
+    assert_eq!(tr.tx[0].3, b"AT\r", "{chip}: one FIFO fill");
+    let answer = tr.tx[0].1 + MS;
+    for (k, (t, _, _, d)) in tr.tx[1..].iter().enumerate() {
+        let due = answer + (k as u64 + 1) * CHAR_NS;
+        assert!(d.len() == 1 && (due..due + SLACK).contains(t), "{chip}: echo of answer byte {k} at {t} ns, due {due}");
+    }
+
+    // GPIO: the LED enabled (low), then following RI; the release takes RI to its pull-down; the
+    // reset at the end of the run releases the LED, then the peer hears of the reset.
+    let led = 1u64 << l.led;
+    let changes: Vec<&[(u8, bool)]> = tr.gpio.iter().map(|g| g.1.as_slice()).collect();
+    assert_eq!(changes, [&[][..], &[(l.led, true)], &[(l.led, false)], &[(l.led, true)], &[(l.led, false)], &[]], "{chip}");
+    let masks: Vec<(u64, u64)> = tr.gpio.iter().map(|g| (g.2, g.3)).collect();
+    assert_eq!(masks, [(led, 0), (led, led), (led, 0), (led, led), (led, 0), (0, 0)], "{chip}: enable, out");
+    assert!(tr.gpio[0].0 < 10_000, "{chip}: the LED is enabled at once: {:?}", tr.gpio[0]);
+    for (i, due) in [(1, 2), (2, 3), (3, 4), (4, 6)] {
+        let (at, due) = (tr.gpio[i].0, due * MS);
+        assert!((due..due + SLACK).contains(&at), "{chip}: gpio_out {i} at {at} ns, due {due}");
+    }
+    let end = 8 * MS;
+    assert_eq!(tr.resets.len(), 1, "{chip}");
+    assert!((end..end + 10_000).contains(&tr.resets[0].0) && tr.gpio[5].0 == tr.resets[0].0, "{chip}: {:?} {:?}", tr.resets, tr.gpio[5]);
+    let reset_line = tr.lines.iter().position(|line| line.starts_with("{\"type\":\"reset\"")).unwrap();
+    assert!(tr.lines[reset_line - 1].starts_with("{\"type\":\"gpio_out\""), "{chip}: {:?}", tr.lines[reset_line - 1]);
+    assert!(driven.is_empty(), "{chip}: the peer released RI: {driven:?}");
+    assert!(report.contains(&format!("{} syncs, 9 bytes to it, 6 from it, 1 guest reset, 6 gpio_out to it, 4 gpio_in/release from it", tr.syncs)) && !report.contains('\n'), "{chip}: {report}");
+    assert!(tr.syncs < 10, "{chip}: one sync per event to answer and per time of its own: {}", tr.syncs);
+}
+
+#[test]
+fn the_s3_and_c6_link_the_same_way() {
+    check_link("esp32s3", 17, &LINK_S3_PINS, s3_link(), s3_link().0);
+    check_link("esp32c6", 5, &LINK_C6_PINS, c6_link(), c6_link().0);
+}
+
+/// On the S3 and C6, too, a release takes the pad straight to its pull: `LINK` pulls RI down, the
+/// peer drives it low at 1 ms and releases it at 2 ms, and a rising-edge interrupt set on it does
+/// not latch. IDF v5.5.5 components/soc/esp32{s3,c6}/register/soc/gpio_reg.h: GPIO_PIN0_REG 0x74
+/// (INT_TYPE bits 7..9), GPIO_STATUS_REG 0x44, GPIO_IN_REG 0x3c; the S3's as in v4.4.
+#[cfg(unix)]
+#[test]
+fn a_release_to_a_pull_down_raises_no_edge_on_the_s3_and_c6() {
+    use emu_core::Bus;
+    fn said(ri: u8) -> String {
+        format!("{HELLO_NOW}{{\"type\":\"gpio_in\",\"t\":1000000,\"pin\":{ri},\"level\":0}}\n\
+            {{\"type\":\"release\",\"t\":2000000,\"pin\":{ri}}}\n{{\"type\":\"done\",\"quiet_until\":null}}\n")
+    }
+    fn over<S: Soc>(_: &esp_soc::Machine<S>, conn: std::os::unix::net::UnixStream) -> SocketBoard {
+        SocketBoard::over("test".into(), Box::new(conn), S::NAME, S::CPU_HZ, TIMEOUT).unwrap()
+    }
+    macro_rules! check {
+        ($machine:expr, $code:expr, $base:expr, $entry:expr, $pins:expr, $gpio:expr) => {{
+            let (ri, gpio) = ($pins.ri, $gpio);
+            let (a, b) = std::os::unix::net::UnixStream::pair().unwrap();
+            std::io::Write::write_all(&mut &b, said(ri).as_bytes()).unwrap();
+            let mut m = $machine;
+            m.bus.board = Box::new(over(&m, a));
+            m.bus.attach_board_devices();
+            esp_soc::SocBus::load_bytes(&mut m.bus, $base, &$code).unwrap();
+            emu_core::Core::set_pc(&mut m.cores[0], $entry);
+            m.bus.write32(gpio + 0x74 + 4 * u32::from(ri), 1 << 7).unwrap();
+            for (ms, released) in [(1, false), (3, true)] {
+                m.max_cycles = hz_of(&m) * ms / 1000;
+                assert!(matches!(m.run(u64::MAX), Stop::Halted));
+                let name = m.bus.board.report();
+                assert_eq!(m.bus.read32(gpio + 0x3c).unwrap() & 1 << ri, 0, "GPIO{ri} low at {ms} ms: {name}");
+                assert_eq!(m.bus.read32(gpio + 0x44).unwrap() & 1 << ri, 0, "a rising edge latched on GPIO{ri} (released: {released}): {name}");
+            }
+            assert!(m.bus.board.report().contains(", 2 gpio_in/release from it"), "{}", m.bus.board.report());
+            drop(b);
+        }};
+    }
+    check!(esp32s3::machine([0x44, 0x1b, 0xf6, 0, 0xdc, 0xe0]), LINK_S3, LINK_S3_BASE, LINK_S3_ENTRY, LINK_S3_PINS, 0x6000_4000u32);
+    check!(esp32c6::machine([0xdc, 0x1e, 0xd5, 0, 0x8c, 0xdc], 4 << 20), LINK_C6, LINK_C6_ENTRY, LINK_C6_ENTRY, LINK_C6_PINS, 0x6009_1000u32);
+}
+
+/// Each chip refuses the GPIOs it does not have: 40 and up on the classic ESP32, 49 on the S3, 31
+/// on the C6 (`gpio_count`), in `hello`'s `gpio` and in a `gpio_in`.
+#[cfg(unix)]
+#[test]
+fn each_chip_knows_its_gpio_count() {
+    use esp_soc::BoardModel;
+    for (chip, count) in [("esp32", 40u8), ("esp32s3", 49), ("esp32c6", 31)] {
+        let hello = |pin: u8| format!("{{\"type\":\"hello\",\"version\":1,\"quiet_until\":0,\"latency\":null,\"gpio\":[{pin}]}}\n");
+        let board = |said: String| {
+            let (a, b) = std::os::unix::net::UnixStream::pair().unwrap();
+            std::io::Write::write_all(&mut &b, said.as_bytes()).unwrap();
+            (SocketBoard::over("test".into(), Box::new(a), chip, HZ, TIMEOUT), b)
+        };
+        let e = board(hello(count)).0.err().expect(chip);
+        assert!(e.contains(&format!("(this chip has {count})")), "{chip}: {e}");
+        let gpio_in = |pin: u8| format!("{}{{\"type\":\"gpio_in\",\"t\":0,\"pin\":{pin},\"level\":1}}\n{{\"type\":\"done\",\"quiet_until\":null}}\n", hello(count - 1));
+        let (b, _peer) = board(gpio_in(count - 1));
+        let mut b = b.unwrap();
+        b.advance_to(0);
+        assert_eq!((b.take_edges(), b.error()), (vec![edge(0, count - 1, true)], None), "{chip}");
+        let (b, _peer) = board(gpio_in(count));
+        let mut b = b.unwrap();
+        b.advance_to(0);
+        assert!(b.error().is_some_and(|e| e.contains(&format!("pin: expected an integer in 0..={}", count - 1))), "{chip}: {:?}", b.error());
+    }
+}
+
+/// The CLI connects `--board tcp:` on each chip it takes it for, with the chip's name in `hello`,
+/// prints the board's report and ends cleanly; it refuses the other chips and `--cooja`. The guest
+/// is the chip's mask ROM on blank flash (it reports an invalid header and waits), as CI has the ROMs.
+#[test]
+fn the_cli_takes_a_socket_board_on_the_classic_esp32_s3_and_c6() {
+    let esp32sim = |args: &[&str]| {
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_esp32sim")).args(args).output().unwrap();
+        (out.status.code(), String::from_utf8_lossy(&out.stderr).into_owned())
+    };
+    let dir = std::env::temp_dir().join(format!("esp32sim-socket-cli-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let blank = dir.join("blank.bin");
+    std::fs::write(&blank, vec![0xff; 64 << 10]).unwrap();
+    let hz = [<esp32::Esp32 as Soc>::CPU_HZ, <esp32s3::S3 as Soc>::CPU_HZ, <esp32c6::C6 as Soc>::CPU_HZ];
+    for ((chip, name), hz) in [("esp32", "esp32"), ("s3", "esp32s3"), ("c6", "esp32c6")].into_iter().zip(hz) {
+        let (endpoint, handle) = peer(Script::default());
+        let board = format!("{endpoint}");
+        let (code, stderr) = esp32sim(&["--chip", chip, "--board", &board, "--boot", "rom", "--flash-image", blank.to_str().unwrap(), "--max-insns", "100000", "--no-dump"]);
+        // before the join: a CLI that exits without connecting leaves the peer waiting to accept
+        assert_eq!(code, Some(0), "{chip}: {stderr}");
+        let tr = handle.join().unwrap();
+        assert_eq!(tr.lines[0], format!("{{\"type\":\"hello\",\"version\":1,\"chip\":\"{name}\"}}"), "{chip}");
+        // The board's clock is the chip's: the peer's `stop` is the run's last cycle in the report, or
+        // a few device ticks before it (the S3 defers its ticks, and the board sees the last flush).
+        let cycles: u64 = stderr.split(" cycles)").next().and_then(|s| s.rsplit('(').next()).and_then(|n| n.parse().ok()).unwrap_or_else(|| panic!("{chip}: {stderr}"));
+        let end = (cycles as u128 * 1_000_000_000 / hz as u128) as u64;
+        assert!(cycles > 100_000 && tr.stop.is_some_and(|t| (end - 5_000..=end).contains(&t)), "{chip}: stop {:?}, {cycles} cycles at {hz} Hz", tr.stop);
+        assert!(stderr.contains(&format!("[socket] peer {board} (at-peer): ")), "{chip}: {stderr}");
+        // A peer gone at its first sync (10 µs) ends the run with status 1 and an error naming it.
+        let (endpoint, handle) = peer(Script { hang_up: true, unprompted: vec![(10_000, b"$".to_vec())], ..Script::default() });
+        let board = format!("{endpoint}");
+        let (code, stderr) = esp32sim(&["--chip", chip, "--board", &board, "--boot", "rom", "--flash-image", blank.to_str().unwrap(), "--max-insns", "100000", "--no-dump"]);
+        handle.join().unwrap();
+        assert_eq!(code, Some(1), "{chip}: {stderr}");
+        assert!(stderr.contains(&format!("[socket] peer {board}: closed the connection")), "{chip}: {stderr}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+    for (args, why) in [
+        (&["--chip", "c3", "--board", "socket:/nonexistent.sock"][..], "the classic ESP32, the S3 and the C6 so far"),
+        (&["--chip", "p4", "--board", "tcp:127.0.0.1:1"][..], "the classic ESP32, the S3 and the C6 so far"),
+        (&["--chip", "c6", "--cooja", "--board", "socket:/nonexistent.sock"][..], "not with --cooja"),
+    ] {
+        let (code, stderr) = esp32sim(args);
+        assert_eq!(code, Some(2), "{args:?}: {stderr}");
+        assert!(stderr.contains(why), "{args:?}: {stderr}");
+    }
+}
