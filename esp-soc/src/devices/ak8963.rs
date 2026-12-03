@@ -81,7 +81,7 @@ impl I2cDevice for Ak8963 {
         let r = self.ptr; self.ptr = r.wrapping_add(1);
         match r {
             0x00 => 0x48, 0x01 => 0, 0x02 => self.st1,
-            0x03..=0x08 => { let i = usize::from(r - 3); self.data[i / 2].to_le_bytes()[i % 2] }
+            0x03..=0x08 => { self.st1 &= !3; let i = usize::from(r - 3); self.data[i / 2].to_le_bytes()[i % 2] }
             0x09 => { let v = self.st2; self.st1 &= !3; v }
             0x0a => self.cntl, 0x0b => 0, 0x0c => self.astc, 0x0f => self.i2cdis,
             0x10..=0x12 if self.cntl & 15 == 15 => 0xb0,
@@ -103,8 +103,11 @@ mod tests {
         let mut ak = Ak8963::new(m.clone(), 1_000_000, gate.clone());
         let mut imu = Mpu6500::with_bypass(MpuVariant::Mpu9250, m, 1_000_000, gate);
         assert!(!ak.start(false));
+        imu.start(false); imu.write(0x37); imu.write(0x20); assert!(!ak.start(false));
         imu.start(false); imu.write(0x37); imu.write(2);
         assert!(ak.start(false)); assert_eq!(rd(&mut ak, 0, 1), [0x48]);
+        imu.start(false); imu.write(0x6a); imu.write(0x20); assert!(!ak.start(false));
+        imu.start(false); imu.write(0x6a); imu.write(0); assert!(ak.start(false));
         imu.start(false); imu.write(0x6b); imu.write(0x80);
         assert!(!ak.start(false));
     }
@@ -137,7 +140,40 @@ mod tests {
         wr(&mut d, 0x0a, 1); m.cycle.store(7200, Relaxed); assert_eq!(rd(&mut d, 9, 1), [8]);
         d.field = [20.0, 0.0, -40.0]; m.mode.store(1, Relaxed); m.cycle.store(5_000_000, Relaxed);
         wr(&mut d, 0x0a, 0x11); m.cycle.store(5_007_200, Relaxed); let a = rd(&mut d, 3, 6);
-        assert_ne!(a, [0, 0, 112, 0, 224, 0]);
+        let f = rotate_screen(d.field, 5.0072);
+        let expected = [f[1], f[0], -f[2]].map(|v| (v / (0.15 * 1.1875)).round() as i16);
+        let actual: Vec<i16> = a.chunks(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect();
+        assert_eq!(actual, expected); assert_ne!(actual, [0, 112, 225]);
         for r in 0..=255 { wr(&mut d, r, 255); let _ = rd(&mut d, r, 2); }
     }
+    #[test]
+    fn ak8963_timing_scales_limits_and_data_read_clear() {
+        let (mut d, m, _) = device();
+        d.field = [23.4375, -11.71875, 35.15625];
+        m.cycle.store(100_000, Relaxed); wr(&mut d, 0x0a, 1);
+        m.cycle.store(107_199, Relaxed); assert_eq!(rd(&mut d, 2, 1), [0]);
+        m.cycle.store(107_200, Relaxed); assert_eq!(rd(&mut d, 2, 1), [1]);
+        let bytes = rd(&mut d, 3, 6);
+        let axes: Vec<i16> = bytes.chunks(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect();
+        assert_eq!(axes, [-16, 33, -49]); assert_eq!(rd(&mut d, 2, 1), [0]);
+        for (mode, limit) in [(1, 8190), (0x11, 32760)] {
+            d.field = [100_000.0, -100_000.0, 0.0]; wr(&mut d, 0x0a, mode);
+            let now = m.cycle.load(Relaxed) + 7200; m.cycle.store(now, Relaxed);
+            let b = rd(&mut d, 3, 4);
+            assert_eq!(i16::from_le_bytes([b[0], b[1]]), -limit);
+            assert_eq!(i16::from_le_bytes([b[2], b[3]]), limit);
+        }
+        wr(&mut d, 0x0a, 2); let now = m.cycle.load(Relaxed) + 7200;
+        m.cycle.store(now, Relaxed); assert_eq!(rd(&mut d, 2, 1), [1]);
+        m.cycle.store(now + 124_999, Relaxed); assert_eq!(rd(&mut d, 2, 1), [1]);
+        m.cycle.store(now + 125_000, Relaxed); assert_eq!(rd(&mut d, 2, 1), [3]);
+        let _ = rd(&mut d, 3, 1); assert_eq!(rd(&mut d, 2, 1), [0]);
+        for (mode, lo, hi) in [(8, -800.0, -200.0), (0x18, -3200.0, -800.0)] {
+            wr(&mut d, 0x0a, mode); m.cycle.store(m.cycle.load(Relaxed) + 7200, Relaxed);
+            let b = rd(&mut d, 3, 6);
+            let z = f64::from(i16::from_le_bytes([b[4], b[5]])) * 1.1875;
+            assert!((lo..=hi).contains(&z));
+        }
+    }
+
 }

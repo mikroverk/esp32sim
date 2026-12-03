@@ -49,6 +49,15 @@ fn custom_board_wires_mpu6500() {
 }
 
 #[test]
+fn custom_board_rejects_mpu9250_compass_address_collision() {
+    use esp_soc::board::{DeviceSpec, validate_specs};
+    let imu = DeviceSpec::parse("0:0x68:mpu9250").unwrap();
+    let other = DeviceSpec::parse("0:0x0c:bmp280").unwrap();
+    assert!(validate_specs(&[imu.clone(), other.clone()]).is_err());
+    assert!(validate_specs(&[other, imu]).is_err());
+}
+
+#[test]
 fn custom_board_wires_ak8963_with_mpu9250() {
     let args = ["esp32sim", "--board", "custom", "--device", "1:0x68:mpu9250"].map(String::from);
     let machine = setup_s3(&parse(&args, "esp32s3"));

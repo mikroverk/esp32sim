@@ -69,7 +69,8 @@ impl I2cDevice for Mpu6500 {
         let r = self.ptr;
         match r {
             0x6b if b & 0x80 != 0 => self.reset(),
-            0x37 => { self.regs[0x37] = b; self.bypass.store(b & 2 != 0, Ordering::Relaxed); }
+            // RM-MPU-9250A-00 rev 1.4 §4.19: bypass requires the auxiliary master disabled.
+            0x37 | 0x6a => { self.regs[usize::from(r)] = b; self.bypass.store(self.regs[0x37] & 2 != 0 && self.regs[0x6a] & 0x20 == 0, Ordering::Relaxed); }
             0x3a..=0x60 | 0x72..=0x73 | 0x75 => {},
             _ => self.regs[usize::from(r)] = b,
         }
