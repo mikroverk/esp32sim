@@ -33,6 +33,14 @@ impl SpiBitBang {
     /// Decoded transactions, each one CS-low pulse.
     pub fn frames(&self) -> &[Vec<u8>] { &self.frames }
 
+    /// Whether a GP-SPI transaction on `pins` reaches the device on these three wires: the host's
+    /// clock and data routed to SCLK and MOSI, with CS asserted. The same wires carry software or
+    /// hardware SPI, so a board hands such a transaction to the device this decoder feeds.
+    pub fn wired_to(&self, pins: crate::board::SpiPins) -> bool {
+        let on = |mask: u64, pin: u8| 1u64.checked_shl(pin.into()).is_some_and(|bit| mask & bit != 0);
+        on(pins.sclk, self.sclk_pin) && on(pins.mosi, self.mosi_pin) && on(pins.cs, self.cs_pin)
+    }
+
     /// Feed one GPIO output change, in order. Returns a byte when its last bit was clocked in.
     ///
     /// `#[inline]` matters: this is called three times per bit, and once for every edge a

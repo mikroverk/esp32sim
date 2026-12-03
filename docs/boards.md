@@ -397,10 +397,14 @@ Two rules the CLI enforces, because the board has one slot for each: no two devi
 (bus, address), and no second panel of a kind (a second `st7735`, `ili9341`, `nt7534`, `sh1106` or
 `co5300`) — a duplicate used to replace the first silently.
 
-**The panels are bit-banged only.** `st7735`, `ili9341` and `nt7534` are driven by software
-toggling SCLK/MOSI/CS (and D/C or RS) through the GPIO matrix, so a firmware using hardware SPI
-(`esp_lcd`, TFT_eSPI, SPI2 DMA) does not reach them: there is no SPI host behind those pins in this
-model. The same reason puts a strip on an RMT channel and a `co5300` on a GP-SPI host.
+**Software or hardware SPI, on the same wires.** `st7735`, `ili9341` and `nt7534` take their
+SCLK/MOSI/CS wires toggled by software, or a GP-SPI host routed onto them through the GPIO matrix or
+IO_MUX (Adafruit's two-pin hardware-SPI constructors, for one): a transaction
+reaches the panel when the host's clock and data land on its SCLK and MOSI and its CS is asserted,
+whether the controller drives CS or the sketch does with a GPIO. D/C (RS) is always a GPIO; the bus
+delivers its edges before each transaction. Nothing is read back on MISO.
+`examples/custom-ili9341-spi` draws on an `ili9341` over SPI2. A strip still needs an RMT channel and
+a `co5300` a GP-SPI host in quad mode.
 
 `--imu-motion 1` works on a bare board: the board stores the guest clock, and the sensor model
 samples the shared script at `cycle / CPU_HZ`, so a run is deterministic and a driver polling at any

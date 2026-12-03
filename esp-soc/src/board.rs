@@ -196,9 +196,9 @@ pub enum DeviceSpec {
     /// A 160×80 ST7735 module (132×162 of GRAM, of which the glass shows 160×80) behind
     /// bit-banged SPI — the same panel atech14 carries.
     St7735 { sclk: u8, mosi: u8, cs: u8, dc: u8 },
-    /// A 240×320 ILI9341 panel behind bit-banged SPI (the common 2.4" module).
+    /// A 240×320 ILI9341 panel on SPI (the common 2.4" module).
     Ili9341 { sclk: u8, mosi: u8, cs: u8, dc: u8 },
-    /// A 128×64 monochrome NT7534 LCD behind bit-banged SPI; RS high selects command or data.
+    /// A 128×64 monochrome NT7534 LCD on SPI; RS high selects command or data.
     Nt7534 { sclk: u8, mosi: u8, cs: u8, rs: u8 },
     Co5300 { host: u8, width: usize, height: usize, x_offset: u16 },
 }
@@ -306,7 +306,7 @@ pub fn validate_specs(specs: &[DeviceSpec]) -> Result<(), String> {
 pub struct ConfigurableBoard {
     specs: Vec<DeviceSpec>,
     motion: std::sync::Arc<crate::devices::imu_motion::ImuMotion>,
-    /// A DCS panel behind bit-banged SPI, with its D/C line kept out of the SPI model.
+    /// A DCS panel on SPI, with its D/C line kept out of the SPI model.
     tft: Option<crate::devices::DcsPanel>,
     /// What that panel is, for the page's caption: ST7735 and ILI9341 share the pixel path.
     tft_label: &'static str,
@@ -528,6 +528,22 @@ impl BoardModel for ConfigurableBoard {
     fn spi_transfer(&mut self, host: u8, tx: &[u8], rx_len: usize) -> Vec<u8> {
         self.spi_tx(host, tx);
         vec![0xff; rx_len]
+    }
+    /// A panel wired by `SCLK:MOSI:CS:DC` takes those wires from software or from a GP-SPI host
+    /// routed onto them, as on a breadboard: Adafruit's hardware-SPI constructors and TFT_eSPI use
+    /// the host. The routes are decoded only when such a panel is wired.
+    fn uses_spi_pins(&self) -> bool { self.bitbang.is_some() || self.nt7534_spi.is_some() }
+    /// D/C (RS) is a GPIO: the bus flushes its edges to `gpio_changes` before the transaction, so
+    /// the panel already holds the level these bytes are sent with.
+    fn spi_transfer_pins(&mut self, host: u8, pins: SpiPins, tx: &[u8], rx_len: usize) -> Vec<u8> {
+        let rx = self.spi_transfer(host, tx, rx_len);
+        if let (Some(tft), Some(spi)) = (self.tft.as_mut(), self.bitbang.as_ref()) {
+            if spi.wired_to(pins) { for &b in tx { tft.byte(b); } }
+        }
+        if let (Some(drv), Some(spi)) = (self.nt7534_driver.as_mut(), self.nt7534_spi.as_ref()) {
+            if spi.wired_to(pins) { for &b in tx { drv.byte(b); } }
+        }
+        rx
     }
 
     fn i2c_devices(&mut self) -> Vec<(u8, u8, Box<dyn I2cDevice>)> {
@@ -830,6 +846,73 @@ mod configurable_tests {
         }
         let d = board.display().unwrap();
         assert!(d.2.iter().any(|&p| p != 0), "the glass must show the written pixels");
+    }
+
+    /// Pins 1 (MOSI), 2 (SCLK) and 41 (CS) as the S3 bus reports a GP-SPI host routed onto them.
+    fn routed(cs: u64) -> SpiPins { SpiPins { sclk: 1 << 2, mosi: 1 << 1, miso: None, cs } }
+
+    #[test]
+    fn a_hardware_spi_host_on_a_panels_wires_drives_it() {
+        let specs = vec![DeviceSpec::parse("2:1:41:40:ili9341").unwrap()];
+        let mut board = ConfigurableBoard::new(specs, 1_000_000_000);
+        assert!(board.uses_spi_pins(), "a wired panel asks for the routes");
+        // Adafruit_SPITFT: D/C low for each command byte, high for its parameters and the pixels.
+        let send = |board: &mut ConfigurableBoard, dc: bool, cs: u64, bytes: &[u8]| {
+            board.gpio_changes(&[(40, dc)]);
+            assert_eq!(board.spi_transfer_pins(2, routed(cs), bytes, 0), Vec::<u8>::new());
+        };
+        send(&mut board, false, 1 << 41, &[0x11]);
+        send(&mut board, false, 1 << 41, &[0x2a]);
+        send(&mut board, true, 1 << 41, &[0x00, 0x00, 0x00, 0x01]);
+        send(&mut board, false, 1 << 41, &[0x2b]);
+        send(&mut board, true, 1 << 41, &[0x00, 0x00, 0x00, 0x00]);
+        send(&mut board, false, 1 << 41, &[0x2c]);
+        send(&mut board, true, 1 << 41, &[0xf8, 0x00, 0x07, 0xe0]);
+        let d = board.display().unwrap();
+        assert_eq!(&d.2[..2], [0xf800, 0x07e0], "two pixels from one transaction");
+        assert_eq!(d.3, 2);
+
+        // The same bytes with CS released, or on other wires, select nothing.
+        send(&mut board, true, 0, &[0x00, 0x1f]);
+        board.gpio_changes(&[(40, true)]);
+        let elsewhere = SpiPins { sclk: 1 << 12, mosi: 1 << 11, miso: None, cs: 1 << 41 };
+        board.spi_transfer_pins(2, elsewhere, &[0x00, 0x1f], 0);
+        for pins in [SpiPins { sclk: 1 << 12, ..routed(1 << 41) }, SpiPins { mosi: 1 << 11, ..routed(1 << 41) }] {
+            board.spi_transfer_pins(2, pins, &[0x00, 0x1f], 0);
+            assert_eq!(board.display().unwrap().3, 2, "a single mismatched wire must not select the panel");
+        }
+        assert_eq!(board.display().unwrap().3, 2, "nothing reached the panel");
+        assert_eq!(board.spi_transfer_pins(3, routed(1 << 41), &[0x00], 2), [0xff, 0xff], "MISO is not driven");
+    }
+
+    #[test]
+    fn routed_spi_keeps_plain_transfer_buslog() {
+        let specs = ["2:368:448:16:co5300", "12:11:10:9:ili9341"]
+            .iter().map(|s| DeviceSpec::parse(s).unwrap()).collect();
+        let mut board = ConfigurableBoard::new(specs, 1_000_000_000);
+        board.record_buslog();
+        board.spi_transfer_pins(2, routed(0), &[0x5a], 0);
+        assert_eq!(board.recorded_transactions(), 1);
+    }
+
+    #[test]
+    fn a_hardware_spi_host_drives_the_nt7534_with_rs_as_a_gpio() {
+        let specs = vec![DeviceSpec::parse("2:1:41:40:nt7534").unwrap()];
+        let mut board = ConfigurableBoard::new(specs, 1_000_000_000);
+        assert!(board.uses_spi_pins());
+        board.gpio_changes(&[(40, false)]);
+        board.spi_transfer_pins(2, routed(1 << 41), &[0xaf], 0);
+        board.gpio_changes(&[(40, true)]);
+        board.spi_transfer_pins(2, routed(1 << 41), &[0xff; 8], 0);
+        assert!(board.display().unwrap().2.iter().any(|&p| p != 0), "the glass shows the written column");
+    }
+
+    #[test]
+    fn boards_without_a_wired_panel_keep_the_plain_spi_path() {
+        for spec in ["0:0x3c:sh1106", "2:368:448:16:co5300", "8:12:ws2812"] {
+            let board = ConfigurableBoard::new(vec![DeviceSpec::parse(spec).unwrap()], 1_000_000_000);
+            assert!(!board.uses_spi_pins(), "{spec} has no SCLK/MOSI/CS wires");
+        }
     }
 
     #[test]

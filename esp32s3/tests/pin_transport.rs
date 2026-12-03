@@ -129,6 +129,40 @@ fn spi(bus: &mut esp32s3::bus::SocBus) -> u8 {
 }
 
 #[test]
+fn spi_registers_drive_custom_panel_via_matrix_and_iomux() {
+    use esp_soc::board::{ConfigurableBoard, DeviceSpec};
+    // ESP-IDF v5.5.4: esp32s3/include/soc/{gpio_reg,iomux_reg,spi_reg}.h.
+    for native in [false, true] {
+        let mut m = esp32s3::machine([0; 6]);
+        m.bus.board = Box::new(ConfigurableBoard::new(vec![DeviceSpec::parse("12:11:10:9:ili9341").unwrap()], 1_000_000_000));
+        let bus = &mut m.bus;
+        for (pin, sig) in [(12, 101), (11, 103)] {
+            bus.write32(0x6000_9004 + 4 * pin, (if native { 4 } else { 1 }) << 12 | 1 << 9).unwrap();
+            bus.write32(0x6000_4554 + 4 * pin, sig).unwrap();
+        }
+        for pin in [9, 10] {
+            bus.write32(0x6000_9004 + 4 * pin, 1 << 12 | 1 << 9).unwrap();
+            bus.write32(0x6000_4554 + 4 * pin, 256).unwrap();
+        }
+        bus.write32(0x6000_4024, 1 << 9 | 1 << 10).unwrap();
+        bus.write32(0x6000_400c, 1 << 10).unwrap();
+        bus.write32(0x6002_4020, 0x3f).unwrap();
+        for (dc, bytes) in [(false, &b"\x11"[..]), (false, &b"\x2a"[..]), (true, &b"\x00\x00\x00\x00"[..]),
+            (false, &b"\x2b"[..]), (true, &b"\x00\x00\x00\x00"[..]), (false, &b"\x2c"[..]), (true, &b"\xf8\x00"[..])] {
+            bus.write32(if dc { 0x6000_4008 } else { 0x6000_400c }, 1 << 9).unwrap();
+            let mut word = [0; 4]; word[..bytes.len()].copy_from_slice(bytes);
+            bus.write32(0x6002_4010, 1 << 27).unwrap();
+            bus.write32(0x6002_401c, (bytes.len() as u32 * 8) - 1).unwrap();
+            bus.write32(0x6002_4098, u32::from_le_bytes(word)).unwrap();
+            bus.write32(0x6002_4000, 1 << 24).unwrap();
+        }
+        let display = bus.board.display().unwrap();
+        assert_eq!(display.2[0], 0xf800, "native={native}");
+        assert_eq!(display.3, 1);
+    }
+}
+
+#[test]
 fn spi_native_matrix_and_software_chip_select_routes() {
     let mut m = esp32s3::machine([0; 6]);
     let state = Arc::new(Mutex::new(State::default()));
