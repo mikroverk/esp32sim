@@ -5,6 +5,7 @@
 pub mod aht20;
 pub mod ak8963;
 pub mod bmi160;
+pub mod bma400;
 pub mod bmi270;
 pub mod bmm150;
 pub mod bmp180;
