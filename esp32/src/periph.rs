@@ -398,11 +398,14 @@ impl ClassicGpio {
         self.refresh_level_status();
         irq
     }
+    /// The pad goes straight to its IO_MUX pull's level, high without one (as `sync_pull`
+    /// resolves it): setting it high first would latch an edge a pulled-down line never makes.
     pub fn release_input(&mut self, pin: u8) {
         if pin >= 40 { return; }
         self.external &= !(1 << pin);
-        self.gpio.set_input(pin, true);
-        self.sync_pull(pin as usize);
+        let (p, cfg) = (pin as usize, self.mux(pin as usize));
+        let low = p < 34 && self.rtc_pads & (1 << p) == 0 && cfg & (1 << 8) == 0 && cfg & (1 << 7) != 0;
+        self.gpio.set_input(pin, !low);
         self.refresh_level_status();
     }
     pub fn restore_inputs(&mut self, old: &Self) {

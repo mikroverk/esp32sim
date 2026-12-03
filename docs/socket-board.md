@@ -70,10 +70,10 @@ emulator writes for 30 s, the run stops with exit status 1, the board's line of 
 error naming the peer. So does a line longer than 16 MiB, or received bytes beyond 64 MiB held
 before they are on the line (97 minutes at 115200 baud), where each queued message (`uart_rx`,
 `gpio_in`, `release`) counts 128 bytes more (`RX_MESSAGE_COST`, an estimate of its bookkeeping),
-so many small messages are bounded by their memory too: what the queue holds stays within about twice what it
-counts, and a queue that drains gives its memory back. It never waits silently or carries on
-without the board. A board cannot stop the run cleanly, so the rest of the end-of-run report is
-skipped, and output files (`--vcd`, `--pcap`, `--wav`, profiles) may be incomplete.
+so many small messages are bounded by their memory too: what the queue holds stays within about
+twice what it counts, and a queue that drains gives its memory back. It never waits silently or
+carries on without the board. A board cannot stop the run cleanly, so the rest of the end-of-run
+report is skipped, and output files (`--vcd`, `--pcap`, `--wav`, profiles) may be incomplete.
 
 The queue keeps one byte of memory per received byte, plus each message's bookkeeping, and
 finding the next byte due costs the same however many messages are queued, so a replay can go
@@ -118,8 +118,8 @@ wire times captured from a device.
 | --- | --- |
 | `{"type":"hello","version":1,"name":"at-modem","quiet_until":0,"latency":1000000,"uarts":[1],"gpio":[25]}` | the answer to `hello`. `quiet_until` and `latency` are required (`null` where they do not apply); `uarts` (optional) lists the ports whose transmissions it wants, by default all of them, the console included; `gpio` (optional) lists the GPIOs whose output changes it wants as `gpio_out`, by default none |
 | `{"type":"uart_rx","t":T,"pin":26,"baud":115200,"data":"0d0a4f4b0d0a","bits":10}` | bytes on the line into chip GPIO `pin`, the first character starting at `t`; only after a `sync` |
-| `{"type":"gpio_in","t":T,"pin":4,"level":1}` | the peer drives chip GPIO `pin` to `level` (`0`/`1`, or `false`/`true`) from `t`; only after a `sync` |
-| `{"type":"release","t":T,"pin":4}` | the peer stops driving `pin` from `t`; only after a `sync` |
+| `{"type":"gpio_in","t":T,"pin":21,"level":1}` | the peer drives chip GPIO `pin` to `level` (`0`/`1`, or `false`/`true`) from `t`; only after a `sync` |
+| `{"type":"release","t":T,"pin":21}` | the peer stops driving `pin` from `t`; only after a `sync` |
 | `{"type":"log","line":"..."}` | a line for the emulator's stderr; only after a `sync` |
 | `{"type":"done","quiet_until":T,"latency":L}` | the end of the answer to a `sync`. `quiet_until` is required (`null`: nothing of its own any more); `latency` is optional (unchanged if absent) |
 
@@ -156,13 +156,15 @@ saw high going to `0`, and `enable` and `out` cleared.
 
 `gpio_in` drives the pad from `t`, as a button or another chip on the board would. The chip reads
 the level, and an edge raises the GPIO interrupt the guest configured. The drive holds until a
-`release`, across guest resets too (the peer is not reset), and after a `release` the pad takes
-its pull, or what the chip drives on it. Drives and releases take effect in time order at the
-device tick at or after `t`, never before the sync that brought them, and a later one on the same
-pin replaces an earlier one. A pin released and driven again within one device tick is driven at
-the chip's next delivery after the release (its next GPIO access or device tick, at most a cycle
-later), so the two keep their order; the drives and releases after it wait with it. A GPIO the
-chip does not have (40 and up on the classic ESP32) is ignored.
+`release`, across guest resets too (the peer is not reset), and after a `release` the pad takes its
+pull, or what the chip drives on it. It goes there directly: a pulled-down line the peer drove low
+and releases never rises, so it raises no edge interrupt. Drives and releases take effect in time
+order at the device tick at or after `t`, never before the sync that brought them, and a later one
+on the same pin replaces an earlier one. A pin released and driven again within one device tick is
+driven at the chip's next delivery after the release (its next GPIO access or device tick, at most
+a cycle later), so the two keep their order; the drives and releases after it wait with it. A GPIO
+the chip does not have (40 and up on the classic ESP32), in `uart_rx`, `gpio_in`, `release` or
+`hello`'s `gpio`, is a protocol error.
 
 On the classic ESP32 a released pad's pull comes from IO_MUX (`FUN_PU`, `FUN_PD`) only. Pads with
 RTC functions (GPIO 0, 2, 4, 12–15, 25–27, 32, 33) take their pulls from RTC_IO on silicon, which

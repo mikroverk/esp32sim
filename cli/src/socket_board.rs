@@ -158,6 +158,8 @@ pub struct SocketBoard {
     unanswered: Option<u64>,
     /// UART ports the peer listens to (bit n = port n).
     uarts: u32,
+    /// The chip's GPIO count: a pin the peer names must be below it.
+    pins: u8,
     tx: Option<TxRun>,
     /// Per pin, the messages on its line in order (runs on one pin never overlap), the pins with
     /// any, and the pin whose head byte is due first, and when: the board looks at it every tick.
@@ -195,6 +197,10 @@ pub struct SocketBoard {
     /// The CLI ends the run on a peer failure; a test inspects `report()` instead.
     exit_on_error: bool,
 }
+
+/// GPIOs of `chip`: IDF v5.5.5 (as v4.4) components/soc/esp32/include/soc/soc_caps.h
+/// SOC_GPIO_PIN_COUNT 40 for the classic ESP32; 64, what a pin mask holds, for a chip not listed.
+fn gpio_count(chip: &str) -> u8 { match chip { "esp32" => 40, _ => 64 } }
 
 /// The first cycle at or after `ns`, and the time of a cycle, at `hz` bus cycles per second.
 fn cycle_of_ns(ns: u64, hz: u64) -> VirtualCycle { (ns as u128 * hz as u128).div_ceil(1_000_000_000).min(u64::MAX as u128) as u64 }
@@ -244,7 +250,7 @@ impl SocketBoard {
         let output = BufWriter::new(conn.try_clone_conn().map_err(setup)?);
         let mut b = SocketBoard {
             peer, name: String::new(), input: conn, pending: Vec::new(), scanned: 0, output, timeout, warned_busy: false, hz: hz.max(1), now: 0,
-            quiet_until: None, quiet_promise: None, latency: None, unanswered: None, uarts: u32::MAX, tx: None,
+            quiet_until: None, quiet_promise: None, latency: None, unanswered: None, uarts: u32::MAX, pins: gpio_count(chip), tx: None,
             rx: (0..64).map(|_| VecDeque::new()).collect(), rx_pins: 0, rx_next: None, rx_seq: 0, rx_held: 0, line_max: LINE_MAX, rx_max: RX_QUEUE_MAX, last_sync: None, warned_late: false,
             gpio_watch: 0, gpio_high: 0, gpio_enable: 0, gpio_q: BinaryHeap::new(), edges: Vec::new(), releases: Vec::new(), releasing: 0, driven: 0, driven_high: 0,
             line_free: [0; 64], stats: Stats::default(), failed: None, exit_on_error: false,
@@ -285,7 +291,7 @@ impl SocketBoard {
         // `gpio_out` is a message type a v1 peer may not know, so it goes only to a peer that asks.
         if let Some(pins) = msg.get("gpio") {
             let pins = pins.as_arr().ok_or("gpio: expected an array of GPIO numbers")?;
-            for p in pins { match p { Json::Int(n @ 0..=63) => self.gpio_watch |= 1 << n, v => return Err(format!("gpio: bad GPIO {v:?}")) } }
+            for p in pins { match p { Json::Int(n) if (0..i64::from(self.pins)).contains(n) => self.gpio_watch |= 1 << n, v => return Err(format!("gpio: bad GPIO {v:?} (this chip has {})", self.pins)) } }
         }
         Ok(())
     }
@@ -426,7 +432,7 @@ impl SocketBoard {
     /// warned about once.
     fn schedule_rx(&mut self, msg: &Json, now: VirtualCycle, promised: u64) -> Result<(), String> {
         let t = time_field(msg, "t")?.ok_or("uart_rx without t")?;
-        let pin = int_field(msg, "pin", 0..=63)? as u8;
+        let pin = int_field(msg, "pin", 0..=i64::from(self.pins) - 1)? as u8;
         let baud = int_field(msg, "baud", 1..=20_000_000)? as u32;
         let bits = match msg.get("bits") { None => 10, Some(_) => int_field(msg, "bits", 1..=32)? as u8 };
         let mut data = msg.get("data").and_then(|d| d.as_str()).and_then(hex_decode).ok_or("uart_rx: data must be hex")?;
@@ -467,7 +473,7 @@ impl SocketBoard {
     /// delivered it; queued in time order, a tie in arrival order.
     fn schedule_gpio(&mut self, kind: &str, msg: &Json, now: VirtualCycle, promised: u64) -> Result<(), String> {
         let t = time_field(msg, "t")?.ok_or_else(|| format!("{kind} without t"))?;
-        let pin = int_field(msg, "pin", 0..=63)? as u8;
+        let pin = int_field(msg, "pin", 0..=i64::from(self.pins) - 1)? as u8;
         let level = match (kind, msg.get("level")) {
             ("release", _) => None,
             (_, Some(Json::Int(0)) | Some(Json::Bool(false))) => Some(false),

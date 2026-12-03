@@ -369,7 +369,7 @@ fn bad_peer_messages_are_errors() {
         ("{\"type\":\"hello\",\"version\":1,\"quiet_until\":null,\"latency\":-5}", "latency: expected nanoseconds or null"),
         ("{\"type\":\"hello\",\"version\":1,\"latency\":null}", "hello without quiet_until (null: never)"),
         ("{\"type\":\"hello\",\"version\":1,\"quiet_until\":null,\"latency\":null,\"uarts\":[40]}", "uarts: bad port"),
-        ("{\"type\":\"hello\",\"version\":1,\"quiet_until\":null,\"latency\":null,\"gpio\":[64]}", "gpio: bad GPIO"),
+        ("{\"type\":\"hello\",\"version\":1,\"quiet_until\":null,\"latency\":null,\"gpio\":[40]}", "(this chip has 40)"),
         ("{\"type\":\"hello\",\"version\":1,\"quiet_until\":null,\"latency\":null,\"gpio\":25}", "gpio: expected an array"),
         ("not json", "bad message"),
     ] {
@@ -379,13 +379,14 @@ fn bad_peer_messages_are_errors() {
         assert!(e.starts_with("[socket] peer test: ") && e.contains(expect), "{reply}: {e}");
     }
     for (rx, expect) in [
-        ("{\"type\":\"uart_rx\",\"t\":0,\"pin\":64,\"baud\":115200,\"data\":\"41\"}", "pin: expected an integer in 0..=63"),
+        ("{\"type\":\"uart_rx\",\"t\":0,\"pin\":40,\"baud\":115200,\"data\":\"41\"}", "pin: expected an integer in 0..=39"),
         ("{\"type\":\"uart_rx\",\"t\":0,\"pin\":26,\"baud\":0,\"data\":\"41\"}", "baud: expected an integer"),
         ("{\"type\":\"uart_rx\",\"t\":0,\"pin\":26,\"baud\":115200,\"data\":\"4\"}", "data must be hex"),
         ("{\"type\":\"spi_rx\",\"t\":0}", "unexpected message \"spi_rx\""),
         ("{\"type\":\"gpio_in\",\"t\":0,\"pin\":4,\"level\":2}", "level: expected 0 or 1"),
         ("{\"type\":\"gpio_in\",\"t\":0,\"pin\":4}", "level: expected 0 or 1"),
-        ("{\"type\":\"gpio_in\",\"t\":0,\"pin\":64,\"level\":1}", "pin: expected an integer in 0..=63"),
+        ("{\"type\":\"gpio_in\",\"t\":0,\"pin\":40,\"level\":1}", "pin: expected an integer in 0..=39"),
+        ("{\"type\":\"release\",\"t\":0,\"pin\":-1}", "pin: expected an integer in 0..=39"),
         ("{\"type\":\"release\",\"pin\":4}", "release without t"),
         ("{\"type\":\"done\",\"latency\":0}", "done without quiet_until (null: never)"),
     ] {
@@ -789,6 +790,34 @@ fn many_small_messages_are_cheap_and_bounded() {
 
 fn edge(cycle: u64, pin: u8, level: bool) -> esp_soc::board::BoardEdge { esp_soc::board::BoardEdge { cycle, pin, level } }
 
+/// A release takes a pad straight to its pull: a pulled-down line the peer drove low and then
+/// released never rises, so a rising-edge interrupt on it does not latch. `POWER` pulls GPIO21
+/// down; GPIO_PIN21's INT_TYPE is set to rising (1) before it runs. IDF v5.5.5 (as v4.4)
+/// components/soc/esp32/register/soc/gpio_reg.h: GPIO_PIN21_REG 0xdc, INT_TYPE bits 7..9,
+/// GPIO_STATUS_REG 0x44, GPIO_IN_REG 0x3c.
+#[cfg(unix)]
+#[test]
+fn a_release_to_a_pull_down_raises_no_edge() {
+    use emu_core::Bus;
+    let (gpio, status, input, bit) = (0x3ff4_4000u32, 0x44, 0x3c, 1u32 << RI);
+    let (board, _b) = scripted(&format!("{HELLO_NOW}\
+        {{\"type\":\"gpio_in\",\"t\":1000000,\"pin\":{RI},\"level\":0}}\n{{\"type\":\"release\",\"t\":2000000,\"pin\":{RI}}}\n\
+        {{\"type\":\"done\",\"quiet_until\":null}}\n"), TIMEOUT);
+    let mut m = esp32::machine([0x24, 0x6f, 0x28, 0, 0x11, 0x22], 4 << 20);
+    m.bus.board = Box::new(board);
+    m.bus.attach_board_devices();
+    m.bus.load_bytes(BASE, &POWER).unwrap();
+    m.cores[0].pc = POWER_ENTRY;
+    m.bus.write32(gpio + 0x88 + 4 * u32::from(RI), 1 << 7).unwrap();
+    for (ms, released) in [(1, false), (3, true)] {
+        m.max_cycles = HZ * ms / 1000;
+        assert!(matches!(m.run(u64::MAX), Stop::Halted));
+        assert_eq!(m.bus.read32(gpio + input).unwrap() & bit, 0, "GPIO{RI} low at {ms} ms");
+        assert_eq!(m.bus.read32(gpio + status).unwrap() & bit, 0, "a rising edge latched on GPIO{RI} (released: {released})");
+    }
+    assert!(m.bus.board.report().contains(", 2 gpio_in/release from it") && !m.bus.board.report().contains('\n'), "{}", m.bus.board.report());
+}
+
 /// The peer's drives and releases reach the bus at the cycles they name, in time order whatever
 /// order they arrived in, and in arrival order at one time. A pin released and driven again by
 /// one advance would come out in the wrong order (the bus applies edges, then releases), so the
@@ -833,7 +862,7 @@ fn gpio_in_and_release_reach_the_chip_in_order() {
 
 /// `gpio_out` goes only to a peer that asked for it in `hello`, for the pins it named; an enable
 /// that changes no level is a change; each is an event the peer has one latency to answer; and a
-/// guest reset releases what the peer saw driven before the `reset` itself.
+/// guest reset releases what the peer saw driven before the `reset` itself, a pin driven low too.
 #[cfg(unix)]
 #[test]
 fn gpio_out_goes_to_a_peer_that_asks_for_its_pins() {
@@ -866,6 +895,18 @@ fn gpio_out_goes_to_a_peer_that_asks_for_its_pins() {
         ]);
         assert_eq!((due, gpio_out), (Some(cyc(3000)), 3), "one latency after the first gpio_out");
     }
+    // A pin driven low, none high: the reset still tells the peer the chip stopped driving it.
+    let (mut board, b) = scripted("{\"type\":\"hello\",\"version\":1,\"quiet_until\":null,\"latency\":null,\"gpio\":[25]}\n", TIMEOUT);
+    board.gpio_output_at(cyc(1000), &[(25, false)], 1 << 25, 0);
+    board.guest_reset(cyc(2000), 12);
+    drop(board);
+    let lines: Vec<String> = BufReader::new(&b).lines().map(|l| l.unwrap()).skip(1).collect();
+    assert_eq!(lines, [
+        "{\"type\":\"gpio_out\",\"t\":1000,\"changes\":[[25,0]],\"enable\":33554432,\"out\":0}",
+        "{\"type\":\"gpio_out\",\"t\":2000,\"changes\":[],\"enable\":0,\"out\":0}",
+        "{\"type\":\"reset\",\"t\":2000,\"cause\":12}",
+        "{\"type\":\"stop\",\"t\":2000}",
+    ]);
 }
 
 /// A drive stamped before the peer's own promises allowed is delivered at the sync that brought
