@@ -36,19 +36,18 @@ impl Amg8833 {
         let t = (self.thermistor / 0.0625).round() as i16;
         let raw = t.unsigned_abs().min(0x7ff) | if t < 0 { 0x800 } else { 0 };
         self.regs[0x0e..0x10].copy_from_slice(&raw.to_le_bytes());
-        if self.regs[3] & 1 != 0 {
-            let value = if self.regs[3] & 2 != 0 { pixel } else { pixel - old.unwrap_or(pixel) };
-            let active = value > self.threshold(8) || value < self.threshold(10);
-            self.regs[0x10..0x18].fill(if active { 0xff } else { 0 });
-            if active { self.regs[4] |= 2; }
-        }
+        // Grid-EYE reference specification 2016, §4-11: INTEN controls the pin, not the table.
+        let value = if self.regs[3] & 2 != 0 { pixel } else { pixel - old.unwrap_or(pixel) };
+        let active = value > self.threshold(8) || value < self.threshold(10);
+        self.regs[0x10..0x18].fill(if active { 0xff } else { 0 });
+        if active { self.regs[4] |= 2; }
     }
     fn sync(&mut self) {
         let Some(next) = self.next else { return }; let now = self.now(); if now < next { return; }
         self.frame();
         let p = self.period().max(1); let count = ((now - next) / p).saturating_add(1);
         // Two frames suffice for a two-sample average with a constant scene.
-        for _ in 1..count.min(13) { self.frame(); }
+        for _ in 1..count.min(2) { self.frame(); }
         self.next = Some(next.saturating_add(count.saturating_mul(p)));
     }
     fn write_register(&mut self, r: u8, v: u8) {
@@ -67,6 +66,7 @@ impl Amg8833 {
     }
 }
 impl I2cDevice for Amg8833 {
+    // 2016 reference spec §4-11: reads in sleep are invalid; NACK is a conservative model, not a documented bus response.
     fn start(&mut self, read: bool) -> bool { self.sync(); if !read { self.first = true; } !read || self.regs[0] != 0x10 }
     fn write(&mut self, b: u8) -> bool {
         self.sync(); if self.first { self.ptr = b; self.first = false; } else { self.write_register(self.ptr, b); self.ptr = self.ptr.wrapping_add(1); } true
@@ -86,6 +86,29 @@ mod tests {
         assert_eq!(read(&mut d, 0x0e, 2), [4, 8]); assert!(read(&mut d, 0x80, 128).as_chunks::<2>().0.iter().all(|p| *p == [0x92, 0]));
         d.set_temperatures(0.0, 0.0); write(&mut d, 0x1f, 0x50); write(&mut d, 0x1f, 0x45); write(&mut d, 0x1f, 0x57); write(&mut d, 7, 0x20); write(&mut d, 0x1f, 0); clock.cycle.store(200_000, Relaxed);
         assert_eq!(read(&mut d, 0x80, 2), [0x49, 0]);
+    }
+    #[test]
+    fn review_standby_and_sleep_writes() {
+        for (mode, delay) in [(0x21, 10_000_000), (0x20, 60_000_000)] {
+            let clock = Arc::new(ImuMotion::default()); let mut d = Amg8833::new(clock.clone(), 1_000_000);
+            write(&mut d, 0, mode); d.set_temperatures(25.0, 30.0);
+            clock.cycle.store(delay - 1, Relaxed); assert_eq!(read(&mut d, 0x80, 2), [0, 0]);
+            clock.cycle.store(delay, Relaxed); assert_eq!(read(&mut d, 0x80, 2), [120, 0]);
+            write(&mut d, 0, 0x10); write(&mut d, 2, 1); write(&mut d, 0, 0); assert_eq!(read(&mut d, 2, 1), [0]);
+        }
+    }
+    #[test]
+    fn review_interrupt_modes_thresholds_and_clear() {
+        let clock = Arc::new(ImuMotion::default()); let mut d = Amg8833::new(clock.clone(), 1_000_000);
+        write(&mut d, 8, 4); write(&mut d, 3, 1); d.set_temperatures(25.0, 25.0);
+        clock.cycle.store(100_000, Relaxed); assert_eq!(read(&mut d, 4, 1), [0]);
+        d.set_temperatures(25.0, 27.0); clock.cycle.store(200_000, Relaxed); assert_eq!(read(&mut d, 4, 1), [2]);
+        write(&mut d, 5, 2); assert_eq!(read(&mut d, 4, 1), [0]); assert_eq!(read(&mut d, 0x10, 8), [0; 8]);
+        clock.cycle.store(300_000, Relaxed); assert_eq!(read(&mut d, 4, 1), [0]);
+        write(&mut d, 3, 2); write(&mut d, 8, 0xff); write(&mut d, 9, 7); write(&mut d, 10, 4);
+        d.set_temperatures(25.0, 0.0); clock.cycle.store(400_000, Relaxed); assert_eq!(read(&mut d, 4, 1), [2]);
+        write(&mut d, 5, 2); write(&mut d, 10, 0); write(&mut d, 8, 0xfc); write(&mut d, 9, 0x0f);
+        clock.cycle.store(500_000, Relaxed); assert_eq!(read(&mut d, 4, 1), [2]); assert_eq!(read(&mut d, 0x10, 8), [0xff; 8]);
     }
     #[test]
     fn alarm_sleep_and_frame_rate() {
