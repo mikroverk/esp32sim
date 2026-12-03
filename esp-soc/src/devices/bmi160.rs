@@ -114,7 +114,8 @@ mod tests {
             assert_eq!(i16::from_le_bytes([v[2], v[3]]), 0);
             assert_eq!(i16::from_le_bytes([v[4], v[5]]), z);
         }
-        let gyro = rd(&mut d, 0x0c, 6); wr(&mut d, 0x0c, &[0xff]); assert_eq!(rd(&mut d, 0x0c, 6), gyro);
+        let gyro = rd(&mut d, 0x0c, 6); wr(&mut d, 0x0c, &[0xff]);
+        assert_eq!(d.regs[0x0c], gyro[0]); assert_eq!(rd(&mut d, 0x0c, 6), gyro);
         wr(&mut d, 0x7e, &[0x10]); assert_eq!(rd(&mut d, 0x12, 6), [0; 6]); assert_ne!(rd(&mut d, 0x0c, 6), [0; 6]);
         wr(&mut d, 0x7e, &[0x12]); wr(&mut d, 0x7e, &[0x17]); assert_eq!(rd(&mut d, 0x03, 1), [0x2c]);
         assert_eq!(rd(&mut d, 0x0c, 6), [0; 6]); assert_ne!(rd(&mut d, 0x12, 6), [0; 6]);
