@@ -557,6 +557,9 @@ pub struct StationLink {
     /// frames from the relay that the virtual station could not carry: taken while it was joined,
     /// they came up after it had left the access point
     relay_lost: u64,
+    /// frames from the network that found the air queue full (`AIR_QUEUE_MAX`), as a real access
+    /// point drops what it cannot buffer
+    air_dropped: u64,
     /// the network monitor (`--pcap`, the board page's Network panel): every Ethernet frame the
     /// station sends and receives; it survives `attach` and a guest reboot
     tap: Option<crate::netcap::NetTap>,
@@ -595,6 +598,13 @@ const RX_STALL_US: u64 = 50_000;
 /// means syscalls: doing that every scheduling round costs more than emulating the CPU. This is
 /// well under any timeout the guest's TCP stack cares about.
 const NET_POLL_US: u64 = 500;
+/// Frames waiting for the station past which the network does not read the host's sockets: a
+/// host sending faster than the guest takes frames fills its own socket buffer (which drops UDP
+/// and closes the TCP window) instead of the emulator's memory.
+const AIR_BACKLOG: usize = 256;
+/// Frames the air holds for the guest at most; one read of the sockets can bring a batch past
+/// `AIR_BACKLOG`, and what is past this is dropped (`air_dropped`, `VirtualSta::air_dropped`).
+const AIR_QUEUE_MAX: usize = 1024;
 
 impl StationLink {
     /// Put an access point and the network behind it on the air, replacing any there were, and
@@ -769,6 +779,8 @@ impl StationLink {
     pub fn tx_dropped(&self) -> u64 { self.tx_dropped }
     /// Frames from the relay the virtual station could not carry, as it had left the access point.
     pub fn relay_lost(&self) -> u64 { self.relay_lost }
+    /// Frames from the network dropped because the air queue for the station was full.
+    pub fn air_dropped(&self) -> u64 { self.air_dropped }
     /// The networks around (beacon-only, not joinable), replacing the ones there were; `None`
     /// without an access point. A network with the access point's own SSID or BSSID would be that
     /// access point, so it is left out: the ones left out come back with the reason.
@@ -914,10 +926,12 @@ impl StationLink {
         } else { std::mem::take(&mut self.eth_rx) };
         // the network is behind whichever access point the station is associated with
         let cur = self.current().unwrap_or(0);
-        for e in eth_in { if let Some(f) = self.aps[cur].data_from_ds(&e) {
+        for e in eth_in {
+            if self.aps[cur].queue.len() + due.len() >= AIR_QUEUE_MAX { self.air_dropped += 1; continue; }
+            let Some(f) = self.aps[cur].data_from_ds(&e) else { continue };
             self.capture(crate::netcap::Dir::ToStation, now_us, &e);
             due.push((cur, AirFrame { at_us: now_us, frame: f }));
-        } }
+        }
         if due.is_empty() { return None; }
         due.sort_by_key(|(_, a)| (is_beacon(&a.frame), a.at_us));
         let (_, first) = due.remove(0);
@@ -951,7 +965,10 @@ impl StationLink {
         if out.is_empty() && !due { return; }
         if due { self.net_polled_us = now_us; }
         for e in out { self.eth_rx.extend(net.handle(&e, now_us)); }
-        self.eth_rx.extend(net.poll(now_us));
+        // the frames `next_rx` puts on the air, behind the access point it uses (`current`)
+        let cur = self.aps.iter().position(|a| a.state == StaState::Associated).unwrap_or(0);
+        let waiting = self.eth_rx.len() + self.aps.get(cur).map_or(0, |ap| ap.queue.len());
+        if waiting <= AIR_BACKLOG { self.eth_rx.extend(net.poll(now_us)); }
     }
 
     /// The NAT behind the virtual station: it follows the station's lease (`VirtualSta::peer`),
@@ -971,7 +988,10 @@ impl StationLink {
         }
         if now_us.wrapping_sub(self.sta_polled_us) < NET_POLL_US { return; }
         self.sta_polled_us = now_us;
-        // with a lease the station is joined (leaving ends the lease), so it carries every frame
+        // with a lease the station is joined (leaving ends the lease), so it carries every frame,
+        // as far as its air queue has room (`VirtualSta::air_dropped`); past `AIR_BACKLOG` waiting
+        // frames the host's sockets wait, as for the access points
+        if s.queue.len() > AIR_BACKLOG { return; }
         for e in nat.poll(now_us) { s.data_to_ds(&e, now_us); }
         for (at, e) in s.take_sent() { self.capture(crate::netcap::Dir::ToStation, at, &e); }
     }
@@ -1006,7 +1026,8 @@ impl StationLink {
         if self.tx_frames + self.rx_frames + self.rx_dropped + self.rx_unarmed > 0 {
             let unarmed = if self.rx_unarmed > 0 { format!(", {} before the receive ring was set up", self.rx_unarmed) } else { String::new() };
             let guest = match (&self.sta, self.aps.is_empty()) { (Some(_), true) => "the guest's access point", (Some(_), false) => "the guest's station and access point", _ => "the station" };
-            lines.push(format!("[emu] wifi: {} frames sent by {guest}, {} received ({} dropped: no descriptor{unarmed}){}", self.tx_frames, self.rx_frames, self.rx_dropped, self.aps.iter().map(|ap| {
+            let full = if self.air_dropped > 0 { format!(", {} from the network dropped: air queue full", self.air_dropped) } else { String::new() };
+            lines.push(format!("[emu] wifi: {} frames sent by {guest}, {} received ({} dropped: no descriptor{unarmed}{full}){}", self.tx_frames, self.rx_frames, self.rx_dropped, self.aps.iter().map(|ap| {
                 let name = if self.aps.len() > 1 { format!(" '{}'", ap.cfg.ssid) } else { String::new() };
                 format!("; AP{name}: {} beacons, {} probe responses, {} data frames from the station, state {:?}", ap.stats.0, ap.stats.1, ap.stats.2, ap.state)
             }).collect::<String>()));

@@ -387,7 +387,7 @@ impl SocBus {
             self.periph.gdma.out[ch].buf_pos += take as u32;
             need -= take;
         }
-        if !samples.is_empty() { let i2s = if which == 0 { &mut self.periph.i2s0 } else { &mut self.periph.i2s1 }; i2s.frames_out += samples.len() as u64; i2s.pcm.extend_from_slice(&samples); }
+        if !samples.is_empty() { let i2s = if which == 0 { &mut self.periph.i2s0 } else { &mut self.periph.i2s1 }; i2s.capture(&samples); }
     }
 
     fn fail_dma_out(&mut self, ch: usize) {

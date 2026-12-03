@@ -344,11 +344,14 @@ impl UsbS31 {
         self.usj.connected = on;
     }
 
+    /// A host transfer of any length: the shared queue splits it into packets and presents the
+    /// next one as the guest reads the last out (`UsbSerialJtag::host_input`), as a host's
+    /// NAKed bulk OUT packets are sent again on silicon. Refused while detached or unclocked.
     pub fn host_send(&mut self, data: &[u8]) -> Result<(), Fault> {
         if !self.attached || !self.clock_on() {
             return Err(Fault::Prohibited);
         }
-        if data.is_empty() || data.len() > 64 || !self.usj.rx.is_empty() {
+        if data.is_empty() {
             return Err(Fault::Prohibited);
         }
         self.usj.host_input(data);
