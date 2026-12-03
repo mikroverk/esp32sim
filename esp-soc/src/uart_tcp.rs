@@ -25,7 +25,9 @@ impl UartTcp {
     pub fn connected(&self) -> bool { self.client.is_some() }
 
     /// Take a waiting client when none is connected, append up to `budget` bytes of what it sent to `input`, and write
-    /// held output. A second client waits in the listen backlog until the first one closes.
+    /// held output. A second client waits in the listen backlog until the first one closes. While `budget` is 0 the
+    /// socket isn't read, so a close is noticed only when output to it fails or once the UART has room again: a hung
+    /// firmware that prints nothing keeps its client "connected" (and the next one in the backlog) until then.
     pub fn poll(&mut self, input: &mut Vec<u8>, budget: usize) {
         if self.client.is_none() {
             if let Ok((s, peer)) = self.listener.accept() {
