@@ -101,14 +101,11 @@ impl Bmp280 {
         self.regs[REG_TEMP as usize] = 0x80;
     }
 
-    /// Stage the samples the next measurement reports. In sleep and forced mode nothing reaches
-    /// the data registers until a measurement runs, so a guest that has not configured
-    /// `ctrl_meas` still reads 0x80000. Normal mode (mode bits 0b11) measures again every
-    /// `t_standby` by itself (3.6.3), so there the staged sample becomes visible at once.
+    /// Stage the samples the next measurement reports. In normal mode the model samples at the
+    /// start of a data read rather than modelling the periodic timing of datasheet 3.6.3.
     pub fn set_raw(&mut self, adc_t: u32, adc_p: u32) {
         self.raw_t = adc_t & 0x000F_FFFF;
         self.raw_p = adc_p & 0x000F_FFFF;
-        if self.regs[REG_CTRL_MEAS as usize] & 0x03 == 0x03 { self.publish(); }
     }
 
     /// Write the sample a measurement produced into the data registers, MSB first, low nibble of
@@ -203,6 +200,10 @@ impl Measured for Bmp280 {
 impl I2cDevice for Bmp280 {
     fn start(&mut self, read: bool) -> bool {
         if !read { self.first = true; }
+        // Deferring sampling to the next data read keeps a burst coherent without modelling
+        // the timed shadow-register transfer described in DS001 3.10.
+        if read && self.regs[REG_CTRL_MEAS as usize] & 3 == 3
+            && (REG_PRESS..=REG_TEMP + 2).contains(&self.ptr) { self.publish(); }
         true
     }
     fn write(&mut self, b: u8) -> bool {
@@ -228,9 +229,8 @@ impl I2cDevice for Bmp280 {
                     // mode bits set would hang it forever. status stays clear throughout.
                     self.regs[r as usize] = b & !0x03;
                 }
-                // mode 0b11 (normal, i.e. 0x03) keeps its mode bits and measures again every
-                // t_standby, which is why set_raw publishes at once in that mode. mode 0b00 does
-                // nothing above.
+                // mode 0b11 stays active; subsequent data reads sample normal mode.
+                // mode 0b00 does nothing above.
             }
             REG_CONFIG => self.regs[r as usize] = b,
             // Datasheet 4.3.2: 0xB6 triggers a full power-on reset; other values ignored.
@@ -423,6 +423,28 @@ mod tests {
     }
 
     #[test]
+    fn normal_mode_stages_until_guest_reads_and_keeps_bursts_coherent() {
+        let mut d = Bmp280::new();
+        d.start(false); d.write(REG_CTRL_MEAS); d.write(0x27);
+        assert_eq!((d.conversions(), d.measured(0)), (1, Some(25.08)));
+        d.set_raw(500_000, 400_000);
+        assert_eq!((d.conversions(), d.measured(0)), (1, Some(25.08)));
+        d.start(false); d.write(REG_PRESS); d.start(true);
+        let pressure: Vec<_> = (0..3).map(|_| d.read()).collect();
+        assert_eq!(d.conversions(), 2);
+        let current = d.measured(0);
+        assert_ne!(current, Some(25.08));
+        d.set_raw(ADC_T, ADC_P);
+        let temperature: Vec<_> = (0..3).map(|_| d.read()).collect();
+        assert_eq!(pressure, [0x61, 0xA8, 0x00]);
+        assert_eq!(temperature, [0x7A, 0x12, 0x00]);
+        assert_eq!((d.conversions(), d.measured(0)), (2, current));
+        d.stop();
+        read_at(&mut d, REG_PRESS, 6);
+        assert_eq!((d.conversions(), d.measured(0)), (3, Some(25.08)));
+    }
+
+    #[test]
     fn measured_follows_the_data_registers() {
         let mut d = Bmp280::new();
         assert_eq!((d.conversions(), d.measured(0), d.measured(1)), (0, None, None));
@@ -444,6 +466,9 @@ mod tests {
         d.start(false); d.write(REG_CTRL_MEAS); d.write(0x27);
         assert_eq!(d.conversions(), 3);
         assert_ne!(d.measured(0), Some(25.08));
+        // Pressure alone cannot be compensated without temperature.
+        d.start(false); d.write(REG_CTRL_MEAS); d.write(0x05);
+        assert_eq!((d.measured(0), d.measured(1)), (None, None));
         // A soft reset puts 0x80000 back in both channels.
         d.start(false); d.write(0xE0); d.write(0xB6);
         assert_eq!((d.measured(0), d.measured(1)), (None, None));

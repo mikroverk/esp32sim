@@ -117,7 +117,7 @@ impl Aht20 {
         self.humidity = humidity;
     }
 
-    /// The last conversion's reading, as a driver would decode it.
+    /// The staged reading the next conversion packs (in motion mode, the last drift sample).
     pub fn reading(&self) -> (f32, f32) { (self.temperature, self.humidity) }
 
     /// A conversion finishes at once in the model: a real part needs ~80 ms, but tying that to wall
