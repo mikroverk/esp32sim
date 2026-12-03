@@ -6,6 +6,9 @@ mod sources;
 pub use sources::{parse_wav, PcmPins, PcmSource, PcmSources, RxSignals};
 pub type PcmInput = PcmSource;
 
+/// Samples `pcm` keeps without `keep_pcm`: the web push sends what arrived since its last look
+/// (every 20 ms of emulated time), so 1.5 s at 44.1 kHz leaves it a wide margin.
+pub const PCM_TAIL: usize = 1 << 16;
 
 pub struct I2s {
     /// RX_CONF/TX_CONF change only through `write`, which keeps `streaming` current.
@@ -19,9 +22,12 @@ pub struct I2s {
     pub sample_rate: u32,
     pub bytes_per_frame: u32,
     acc: u64,
-    /// decoded left-channel samples (host sink)
+    /// decoded left-channel samples (host sink): all of them with `keep_pcm`, otherwise the most
+    /// recent (at least `PCM_TAIL` once that many were sent); `frames_out` counts every one
     pub pcm: Vec<i16>,
     pub frames_out: u64,
+    /// keep every sample in `pcm` (`--wav` writes them at the end of the run)
+    pub keep_pcm: bool,
     /// RX bytes a SoC pump delivered to DMA (diagnostics; the S31 counts here).
     pub bytes_in: u64,
     pub tx_started_log: bool,
@@ -48,7 +54,7 @@ impl I2s {
         let mut ram = RegRam::new();
         // RX_EOF_NUM resets to 0x40: esp32s3 i2s_reg.h:1059, esp32c3 i2s_reg.h:1005, esp32c6 i2s_reg.h:1226.
         ram.write(0x64, 0x40);
-        I2s { cpu_hz, streaming: false, rx: None, v2: false, v2_clock: (0, 0), v2_rx_clock: (0, 0), v2_sources: [0; 4], rx_conf: 0, tx_conf: 0, int_raw: 0, int_ena: 0, ram, tx_conf1: 0, tx_clkm_conf: 0, tx_clkm_div_conf: 0, tx_tdm_ctrl: 0xffff, sample_rate: 44100, bytes_per_frame: 1, acc: 0, pcm: Vec::new(), frames_out: 0, bytes_in: 0, tx_started_log: false }
+        I2s { cpu_hz, streaming: false, rx: None, v2: false, v2_clock: (0, 0), v2_rx_clock: (0, 0), v2_sources: [0; 4], rx_conf: 0, tx_conf: 0, int_raw: 0, int_ena: 0, ram, tx_conf1: 0, tx_clkm_conf: 0, tx_clkm_div_conf: 0, tx_tdm_ctrl: 0xffff, sample_rate: 44100, bytes_per_frame: 1, acc: 0, pcm: Vec::new(), frames_out: 0, keep_pcm: false, bytes_in: 0, tx_started_log: false }
     }
     /// The P4/S31 register layout (IDF master soc/esp32s31/register/soc/i2s_reg.h, IDF v5.5.4
     /// soc/esp32p4/register/hw_ver3/soc/i2s_reg.h): 0x30-0x40 are RX recombination registers there,
@@ -70,6 +76,17 @@ impl I2s {
     /// v2: the RX clock words as `i2s_ll_rx_set_raw_clk_div` and `i2s_ll_rx_clk_set_src` leave
     /// them (S31 HP_SYS_CLKRST I2Sn_RX_CTRL0 / I2Sn_RX_DIV_CTRL0, the TX words' layout).
     pub fn set_v2_rx_clock(&mut self, ctrl0: u32, div: u32) { self.v2_rx_clock = (ctrl0, div); }
+    /// TX samples on their way out: counted, and kept for the host; without `keep_pcm` the oldest
+    /// go once `pcm` holds twice `PCM_TAIL`, so a long run's audio stays bounded.
+    pub fn capture(&mut self, samples: &[i16]) {
+        self.frames_out += samples.len() as u64; self.pcm.extend_from_slice(samples);
+        if !self.keep_pcm && self.pcm.len() > 2 * PCM_TAIL { self.pcm.drain(..self.pcm.len() - PCM_TAIL); }
+    }
+    /// Carry the capture across a chip reset from the controller it replaces: the host's audio
+    /// is not the chip's state.
+    pub fn take_capture(&mut self, old: &mut I2s) {
+        self.pcm = std::mem::take(&mut old.pcm); self.frames_out = old.frames_out; self.keep_pcm = old.keep_pcm;
+    }
     fn tx_mono(&self) -> bool { self.tx_conf & (1 << if self.v2 { 6 } else { 5 }) != 0 }
     pub fn tx_running(&self) -> bool { self.tx_conf & (1 << 2) != 0 }
     /// TX or RX running.
