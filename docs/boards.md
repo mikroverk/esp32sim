@@ -383,6 +383,7 @@ Models, and where they answer:
 | `bmi270` | I2C 0x68 or 0x69 | IMU; follows `--imu-motion` |
 | `bmm150` | I2C 0x10 to 0x13 | magnetometer; follows `--imu-motion` |
 | `qmc5883l`, `qmc5883p` | I2C 0x0d, 0x2c | magnetometers; follow `--imu-motion` |
+| `lis2mdl` | I2C 0x1e | magnetometer; follows `--imu-motion` |
 | `aht10` | I2C 0x38 or 0x39 | temperature and humidity; E1 initialises, six-byte frame without a CRC; 0x39 is a breakout's ADR pin pulled high (the manual gives only 0x38) |
 | `aht20` | I2C 0x38 | temperature and humidity, CRC-checked frame |
 | `aht21` | I2C 0x38 | the AHT20's protocol and frame |

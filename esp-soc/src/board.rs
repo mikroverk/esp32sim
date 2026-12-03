@@ -219,7 +219,7 @@ impl DeviceSpec {
             u8::try_from(v).map_err(|_| format!("--device: {what} {v} outside 0..255"))
         };
         match kind.as_str() {
-            "bmp180" | "bmp280" | "bmp388" | "bmp390" | "bmi160" | "bma400" | "bmi270" | "bmm150" | "qmc5883l" | "qmc5883p" | "ft5x06" | "aht10" | "aht20" | "aht21" | "lsm6ds3" | "mpu6500" | "mpu6886" | "mpu9250" | "lis3dh" | "lis2dw12" | "sh1106" | "tcs34725" | "htu21d" | "sht21" | "si7021" => {
+            "bmp180" | "bmp280" | "bmp388" | "bmp390" | "bmi160" | "bma400" | "bmi270" | "bmm150" | "qmc5883l" | "qmc5883p" | "lis2mdl" | "ft5x06" | "aht10" | "aht20" | "aht21" | "lsm6ds3" | "mpu6500" | "mpu6886" | "mpu9250" | "lis3dh" | "lis2dw12" | "sh1106" | "tcs34725" | "htu21d" | "sht21" | "si7021" => {
                 if fields.len() != 2 {
                     return Err(format!("--device: I2C needs BUS:ADDR:{kind}, got {s:?}"));
                 }
@@ -266,7 +266,7 @@ impl DeviceSpec {
                 let x_offset = u16::try_from(n[3]).map_err(|_| format!("--device: x offset {} too large", n[3]))?;
                 Ok(DeviceSpec::Co5300 { host: byte(n[0], "host")?, width: n[1] as usize, height: n[2] as usize, x_offset })
             }
-            _ => Err(format!("--device: unknown model {kind:?} (bmp180, bmp280, bmp388, bmp390, bma400, bmi160, bmi270, bmm150, qmc5883l, qmc5883p, ft5x06, aht10, aht20, aht21, lsm6ds3, mpu6500, mpu6886, mpu9250, lis3dh, lis2dw12, sh1106, tcs34725, htu21d, sht21, si7021, ws2812, st7735, ili9341, nt7534, co5300)")),
+            _ => Err(format!("--device: unknown model {kind:?} (bmp180, bmp280, bmp388, bmp390, bma400, bmi160, bmi270, bmm150, qmc5883l, qmc5883p, lis2mdl, ft5x06, aht10, aht20, aht21, lsm6ds3, mpu6500, mpu6886, mpu9250, lis3dh, lis2dw12, sh1106, tcs34725, htu21d, sht21, si7021, ws2812, st7735, ili9341, nt7534, co5300)")),
         }
     }
 }
@@ -370,7 +370,7 @@ impl ConfigurableBoard {
     /// guest clock running on a board with no panels, since that is what `--imu-motion` rides on.
     pub fn has_motion_sensor(&self) -> bool {
         self.specs.iter().any(|s| matches!(s, DeviceSpec::I2c { model, .. }
-            if model == "bmi160" || model == "bma400" || model == "bmi270" || model == "bmm150" || model == "qmc5883l" || model == "qmc5883p" || model == "lsm6ds3" || model == "mpu6500" || model == "mpu6886" || model == "mpu9250" || model == "lis3dh" || model == "lis2dw12" || model == "aht10" || model == "aht20" || model == "aht21"))
+            if model == "bmi160" || model == "bma400" || model == "bmi270" || model == "bmm150" || model == "lis2mdl" || model == "qmc5883l" || model == "qmc5883p" || model == "lsm6ds3" || model == "mpu6500" || model == "mpu6886" || model == "mpu9250" || model == "lis3dh" || model == "lis2dw12" || model == "aht10" || model == "aht20" || model == "aht21"))
     }
 
     /// Keep the bit-banged panels' decoded transactions for `--buslog`. Off by default: a guest
@@ -565,6 +565,7 @@ impl BoardModel for ConfigurableBoard {
                     "bmp390" => Box::new(devices::Bmp3::new(devices::Bmp3Variant::Bmp390)),
                     "bmi160" => Box::new(devices::bmi160::Bmi160::new(self.motion.clone(), self.clock_hz)),
                     "bmi270" => Box::new(devices::Bmi270::new(self.motion.clone(), self.clock_hz)),
+                    "lis2mdl" => Box::new(devices::lis2mdl::Lis2mdl::with_motion(self.motion.clone(), self.clock_hz)),
                     "bmm150" => Box::new(devices::Bmm150::with_motion(devices::Bmm150Trim::default(), self.motion.clone(), self.clock_hz)),
                     "qmc5883l" => Box::new(devices::qmc5883::Qmc5883::new(devices::qmc5883::Variant::L, self.motion.clone(), self.clock_hz)),
                     "qmc5883p" => Box::new(devices::qmc5883::Qmc5883::new(devices::qmc5883::Variant::P, self.motion.clone(), self.clock_hz)),
@@ -1110,6 +1111,20 @@ mod configurable_tests {
                 if mode == 0 { assert_eq!(rest, later); } else { assert_ne!(rest, later, "{model} motion must advance"); }
             }
         }
+    }
+
+    #[test]
+    fn lis2mdl_board_clock_reaches_motion() {
+        let mut board = ConfigurableBoard::new(vec![DeviceSpec::parse("0:0x1e:lis2mdl").unwrap()], 1_000_000);
+        assert!(board.set_imu_motion(1)); assert!(board.uses_gpio_edges());
+        let mut dev = board.i2c_devices().pop().unwrap().2;
+        dev.start(false); dev.write(0x60); dev.write(0);
+        let sample = |d: &mut Box<dyn I2cDevice>| -> [u8; 6] {
+            d.start(false); d.write(0x68); d.start(true);
+            let mut out = [0; 6]; for b in &mut out { *b = d.read(); } out
+        };
+        board.advance_to(1_000_000); let rest = sample(&mut dev);
+        board.advance_to(5_000_000); assert_ne!(sample(&mut dev), rest);
     }
 
     /// `display_frames` divides bits by eight and bytes by 1024; a whole 128x64 frame is one frame,
