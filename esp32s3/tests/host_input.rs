@@ -85,6 +85,43 @@ fn ordinary_knob_deltas_preserve_edges_spacing_and_queue_order() {
     }
 }
 
+/// A knob turned for a long time: the applied detents are dropped as new ones come, so the
+/// action list stays bounded, and every detent still reaches the pins in order.
+#[test]
+fn a_long_knob_turn_keeps_the_action_list_bounded() {
+    let (mut machine, web, _) = fixture();
+    machine.cores[0].waiting = true;
+    machine.cores[0].ps = 0;
+    machine.script.log = false;
+    esp_soc::SocBus::observe_gpio(&mut machine.bus, true);
+    let mut most = 0;
+    for i in 1..=2000u64 {
+        web.push_incoming(r#"{"t":"knob","d":1}"#.into());
+        machine.run_until_cycle(i * 240_000_000 / 10);   // one message per 100 ms, as the page sends them
+        most = most.max(machine.script.events.len());
+    }
+    assert!(most <= esp_soc::Script::COMPACT_AT + 4, "{most} actions held");
+    let events = &machine.script.events[machine.script.pos..];
+    assert!(events.len() <= 4, "nothing applied is left behind the turn: {} pending", events.len());
+    let edges = esp_soc::SocBus::take_gpio_events(&mut machine.bus);
+    assert_eq!(edges.len(), 2000 * 4, "every detent's four edges");
+    assert!(edges.chunks(4).all(|d| d.iter().map(|&(_, pin, level)| (pin, level)).eq([(1, false), (2, false), (1, true), (2, true)])), "each a detent clockwise");
+    assert!(edges.windows(2).all(|w| w[0].0 < w[1].0), "in time order");
+}
+
+/// `--inject` adding to a script that has run a long way drops the applied actions too.
+#[test]
+fn injections_drop_the_applied_actions() {
+    let (mut machine, _, _) = fixture();
+    let n = esp_soc::Script::COMPACT_AT + 10;
+    machine.script.events = (0..n as u64).map(|t| (t, ScriptAction::Gpio(1, true))).collect();
+    machine.script.pos = n - 2;
+    machine.add_injections(&[(None, "x".into())]);
+    assert_eq!(machine.script.pos, 0);
+    assert!(matches!(&machine.script.events[..], [(0, ScriptAction::Uart(0, x)), (t1, ScriptAction::Gpio(1, true)), (t2, _)] if x == "x" && *t1 as usize == n - 2 && *t2 as usize == n - 1),
+        "{:?}", machine.script.events);
+}
+
 #[test]
 fn camera_plain_input_channel_needs_no_web_server() {
     let (mut machine, _, pictures) = fixture();
