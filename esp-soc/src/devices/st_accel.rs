@@ -137,11 +137,13 @@ impl I2cDevice for StAccel {
         if (0x28..=0x2d).contains(&r) {
             let byte = r - 0x28;
             self.read_mask |= 1 << byte;
-            if self.read_mask & (3 << (byte & !1)) == 3 << (byte & !1) {
-                match self.variant {
-                    StAccelVariant::Lis3dh => { self.regs[0x27] &= !(1 << (byte / 2)); if self.regs[0x27] & 7 == 0 { self.regs[0x27] &= !8; } }
-                    StAccelVariant::Lis2dw12 => if self.read_mask & 0x3f == 0x3f { self.regs[0x27] &= !1; },
-                }
+            match self.variant {
+                StAccelVariant::Lis3dh => if self.read_mask & (3 << (byte & !1)) == 3 << (byte & !1) {
+                    self.regs[0x27] &= !(1 << (byte / 2)); if self.regs[0x27] & 7 == 0 { self.regs[0x27] &= !8; }
+                },
+                // DRDY is latched until the high byte of any axis (29h, 2Bh, 2Dh) is read
+                // (AN5038 Rev 6 section 4.3, p. 14).
+                StAccelVariant::Lis2dw12 => if byte & 1 != 0 { self.regs[0x27] &= !1; },
             }
         }
         self.advance();
@@ -205,6 +207,9 @@ mod tests {
         assert_eq!(d.resolution(), (12, 7.808)); assert_eq!(d.period(), Some(5000));
         d.set_accel([0.7808, 0.0, 0.0]); d.motion.cycle.store(5000, Ordering::Relaxed);
         assert_eq!(read(&mut d, 0x28, 2), [0x40, 0x06]);
+        // High-performance mode at ±16 g: 14 bits at 1.952 mg/digit (DS11811 Rev 9 table 3, p. 6).
+        write(&mut d, 0x20, 0x74); assert_eq!(d.resolution(), (14, 1.952)); d.motion.cycle.store(7500, Ordering::Relaxed);
+        assert_eq!(read(&mut d, 0x28, 2), [0x40, 0x06]);
         write(&mut d, 0x20, 0x78); assert_eq!(d.period(), None);
     }
     #[test]
@@ -230,7 +235,10 @@ mod tests {
         write(&mut d, 0x20, 0x54); m.cycle.store(15_000, Ordering::Relaxed);
         assert_eq!(read(&mut d, 0x27, 1), [1]); assert_eq!(d.next, Some(20_000));
         read(&mut d, 0x28, 1); assert_eq!(read(&mut d, 0x27, 1), [1]);
-        read(&mut d, 0x29, 5); assert_eq!(read(&mut d, 0x27, 1), [0]);
+        read(&mut d, 0x29, 1); assert_eq!(read(&mut d, 0x27, 1), [0]);
+        m.cycle.store(20_000, Ordering::Relaxed); assert_eq!(read(&mut d, 0x27, 1), [1]);
+        read(&mut d, 0x28, 1); read(&mut d, 0x2c, 1); assert_eq!(read(&mut d, 0x27, 1), [1]);
+        read(&mut d, 0x2b, 1); assert_eq!(read(&mut d, 0x27, 1), [0]);
     }
     #[test]
     fn st_accel_reserved_odr_and_pointer_never_panic() {
