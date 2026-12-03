@@ -958,6 +958,17 @@ mod configurable_tests {
     /// The board has to store the guest clock: without it `--imu-motion 1` never left its first
     /// frame on a bare board, because the sensor samples `cycle / clock_hz`.
     #[test]
+    fn adxl345_bare_board_clock() {
+        let specs = vec![DeviceSpec::parse("0:0x53:adxl345").unwrap()];
+        let mut board = ConfigurableBoard::new(specs, 1_000_000);
+        assert!(board.uses_gpio_edges());
+        let mut sensor = board.i2c_devices().pop().unwrap().2;
+        sensor.start(false); sensor.write(0x2d); sensor.write(8);
+        board.advance_to(10_000);
+        sensor.start(false); sensor.write(0x30); sensor.start(true);
+        assert_eq!(sensor.read() & 0x80, 0x80);
+    }
+    #[test]
     fn the_guest_clock_reaches_the_sensors() {
         let specs = vec![DeviceSpec::parse("0:0x6a:lsm6ds3").unwrap()];
         let mut board = ConfigurableBoard::new(specs, 1_000_000_000);

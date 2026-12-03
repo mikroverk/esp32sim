@@ -11,7 +11,7 @@ pub struct Adxl345 {
 }
 impl Adxl345 {
     pub fn new(motion: Arc<ImuMotion>, hz: u64) -> Self {
-        let mut regs = [0; 256]; regs[0] = 0xe5; regs[0x2c] = 0x0a;
+        let mut regs = [0; 256]; regs[0] = 0xe5; regs[0x2c] = 0x0a; regs[0x30] = 0x02; // Rev. G, Table 19: FIFO watermark reset.
         Self { regs, ptr: 0, first: true, motion, hz: hz.max(1), next: None, input: [0.0, 0.0, 1.0] }
     }
     fn now(&self) -> u64 { self.motion.cycle.load(Relaxed) }
@@ -54,7 +54,7 @@ impl Adxl345 {
     fn write_register(&mut self, reg: u8, value: u8) {
         self.sync();
         match reg {
-            0x1d..=0x27 | 0x2a | 0x2e | 0x2f | 0x31 | 0x38 => self.regs[reg as usize] = value,
+            0x1d..=0x2a | 0x2e | 0x2f | 0x31 | 0x38 => self.regs[reg as usize] = value,
             0x2c | 0x2d => {
                 let old = self.regs[reg as usize]; self.regs[reg as usize] = value;
                 if old != value {
@@ -93,7 +93,7 @@ mod tests {
         let clock = Arc::new(ImuMotion::default()); let mut d = Adxl345::new(clock.clone(), 1_000_000);
         assert_eq!(read(&mut d, 0, 1), [0xe5]); assert_eq!(read(&mut d, 0x2c, 2), [10, 0]);
         write(&mut d, 0, 0); assert_eq!(read(&mut d, 0, 1), [0xe5]);
-        // Adafruit ADXL345 begin: read DEVID, set DATA_FORMAT range, then MEASURE.
+        // Adafruit begin checks DEVID and enables MEASURE; the sketch then sets the range.
         write(&mut d, 0x31, 0x0b); write(&mut d, 0x2d, 8);
         clock.cycle.store(10_000, Relaxed); assert_eq!(read(&mut d, 0x30, 1)[0] & 0x80, 0x80);
         assert_eq!(read(&mut d, 0x32, 6), [0, 0, 0, 0, 0, 1]);
@@ -120,13 +120,31 @@ mod tests {
         for (format, expected) in [(0, 6), (1, 3), (9, 6), (13, 192)] {
             write(&mut d, 0x31, format); clock.cycle.fetch_add(625, Relaxed); assert_eq!(raw(&mut d), expected);
         }
+        for (format, input, expected) in [(0, 7.0 / 256.0, 6), (0x0b, 7.0 / 256.0, 6), (1, 10.0 / 256.0, 5)] {
+            d.set_acceleration([input, 0.0, 0.0]); write(&mut d, 0x31, format); clock.cycle.fetch_add(625, Relaxed); assert_eq!(raw(&mut d), expected);
+        }
+    }
+    #[test]
+    fn adxl345_review_registers_timing_and_flags() {
+        let clock = Arc::new(ImuMotion::default()); let mut d = Adxl345::new(clock.clone(), 1_000_000);
+        assert_eq!(read(&mut d, 0x30, 1), [2]);
+        write(&mut d, 0x28, 7); write(&mut d, 0x29, 30); assert_eq!(read(&mut d, 0x28, 2), [7, 30]);
+        write(&mut d, 0x1e, 0xfc); write(&mut d, 0x2d, 8);
+        clock.cycle.store(20_001, Relaxed); assert_eq!(read(&mut d, 0x30, 1)[0] & 0x81, 0x81);
+        read(&mut d, 0x34, 1); assert_eq!(read(&mut d, 0x30, 1), [2]); assert_eq!(raw(&mut d), -16);
+        clock.cycle.store(30_000, Relaxed); assert_eq!(read(&mut d, 0x30, 1)[0] & 0x80, 0x80);
+        read(&mut d, 0x37, 1); assert_eq!(read(&mut d, 0x30, 1), [2]);
+        write(&mut d, 0x2d, 0x0c); d.set_acceleration([1.0, 0.0, 0.0]);
+        clock.cycle.store(154_999, Relaxed); assert_eq!(raw(&mut d), -16);
+        clock.cycle.store(155_000, Relaxed); assert_eq!(raw(&mut d), 240); assert_eq!(read(&mut d, 0x30, 1)[0] & 0x80, 0);
     }
     #[test]
     fn adxl345_standby_and_motion() {
         let clock = Arc::new(ImuMotion::default()); let mut d = Adxl345::new(clock.clone(), 1_000_000);
         clock.cycle.store(1_000_000, Relaxed); assert_eq!(read(&mut d, 0x32, 6), [0; 6]);
-        clock.mode.store(1, Relaxed); write(&mut d, 0x2d, 8); clock.cycle.store(1_010_000, Relaxed);
-        assert_ne!(read(&mut d, 0x32, 6), [0; 6]); write(&mut d, 0x2d, 0);
-        let before = read(&mut d, 0x32, 6); clock.cycle.store(2_000_000, Relaxed); assert_eq!(read(&mut d, 0x32, 6), before);
+        clock.mode.store(1, Relaxed); clock.cycle.store(6_000_000, Relaxed); write(&mut d, 0x2d, 8);
+        clock.cycle.store(6_010_000, Relaxed); let before = read(&mut d, 0x32, 6);
+        clock.cycle.store(8_000_000, Relaxed); let after = read(&mut d, 0x32, 6); assert_ne!(before, after);
+        write(&mut d, 0x2d, 0); clock.cycle.store(10_000_000, Relaxed); assert_eq!(read(&mut d, 0x32, 6), after);
     }
 }
