@@ -1,15 +1,15 @@
 //! A Bosch BMP180 barometric pressure and temperature sensor on I2C (0x77), modelled from
 //! datasheet BST-BMP180-DS000-09 revision 2.5. Section numbers below are that revision:
 //!
-//! - 3.4 and 5.4: the 11 calibration words at 0xAA..0xBF, MSB first (AC4..AC6 unsigned, the
-//!   rest two's complement).
-//! - 3.3 and 5.4: `ctrl_meas` at 0xF4 takes 0x2E (temperature) or 0x34 | oss << 6 (pressure).
-//!   Bit 5 (`sco`) reads set while a conversion runs; here it only ever reads clear, because
-//!   the conversion completes in the write that starts it.
-//! - 3.4 and 5.4: the result at 0xF6..0xF8, MSB first. UT is 16 bits; UP is 16 + oss bits,
-//!   left-aligned, so the 24-bit read is shifted right by 8 - oss.
-//! - 5.4: chip ID 0x55 at 0xD0; 0xB6 written to `soft_reset` at 0xE0 runs the power-on reset;
-//!   `out_msb` resets to 0x80.
+//! - 3.4 (Table 5) and 5.5: the 11 calibration words at 0xAA..0xBF, MSB first; 3.5 (Figure 4)
+//!   types AC4..AC6 unsigned and the rest two's complement.
+//! - 4 (Figure 6) and 5.4 (Table 8): `ctrl_meas` at 0xF4 takes 0x2E (temperature) or
+//!   0x34 | oss << 6 (pressure). Bit 5 (`sco`) reads set while a conversion runs; here it only
+//!   ever reads clear, because the conversion completes in the write that starts it.
+//! - 5.5 and 3.5 (Figure 4): the result at 0xF6..0xF8, MSB first. UT is 16 bits; UP is 16 + oss
+//!   bits, left-aligned, so the 24-bit read is shifted right by 8 - oss.
+//! - 4 (Figure 6): chip ID 0x55 at 0xD0; 0xB6 written to `soft_reset` at 0xE0 runs the power-on
+//!   reset; `out_msb` resets to 0x80.
 //! - 3.5: the integer compensation, reproduced verbatim.
 //!
 //! The calibration is the 3.5 worked example, and the default raw values are its UT 27898 and
@@ -145,8 +145,8 @@ impl Bmp180 {
         device
     }
 
-    /// Power-on register values (datasheet 5.4). The staged reading is the host's, not the
-    /// part's, so a reset keeps it.
+    /// Power-on register values (datasheet 4, Figure 6). The staged reading is the host's, not
+    /// the part's, so a reset keeps it.
     fn reset(&mut self) {
         self.regs = [0; 256];
         for (i, word) in CALIBRATION.iter().enumerate() {
@@ -307,7 +307,10 @@ mod tests {
                     let out = read(&mut d, 0xF6, 3);
                     let raw = ((out[0] as i64) << 16) | ((out[1] as i64) << 8) | out[2] as i64;
                     let up = raw >> (8 - oss);
-                    assert!((pressure(up, b5(ut), oss) - p as i64).abs() <= 2);
+                    let error = |up: i64| (pressure(up, b5(ut), oss) - p as i64).abs();
+                    assert!(error(up) <= 2);
+                    // The nearest code at this oss: a coarser setting's code is within 2 Pa too.
+                    assert!(error(up - 1) >= error(up) && error(up + 1) >= error(up), "{t} C {p} Pa oss {oss}: UP {up}");
                 }
             }
         }
