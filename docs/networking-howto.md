@@ -109,6 +109,10 @@ has been tried is one station on one open or WPA2 network; `examples/c6-wifi-sta
 
 - **`Send disconnect event, reason=210`** — the firmware has a passphrase compiled in and refuses an
   open AP (`NO_AP_FOUND_W_COMPATIBLE_SECURITY`). Pass a matching `psk=`.
+- **Disconnected with reason 15 (`4WAY_HANDSHAKE_TIMEOUT`) about 3 s after associating** — the
+  station's passphrase is not the access point's `psk=`: its message 2 does not verify, and the
+  access point gives up after four messages 1, as hostapd does. `ESP_EMU_DEBUG_WIFI_FRAMES=1` shows
+  "MISMATCH: dropped" for each message 2.
 - **No beacons seen / scan finds nothing** — check the SSID matches exactly, including case.
 - **Connects but no IP** — look for the DHCP exchange with `ESP_EMU_DEBUG_NET=1`; if the four-way
   handshake did not finish, the station is not yet decrypting anything.

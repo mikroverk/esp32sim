@@ -45,6 +45,30 @@ fn send_eapol(ap: &mut VirtualAp, body: &[u8]) {
     assert!(ap.on_station_tx(&station_frame(0x0108, &payload), 0).is_none());
 }
 
+/// Message 2 for `ap`'s handshake with the SNonce 0x5a.., its MIC made as a station holding
+/// `passphrase` makes it: under the KCK of the PTK that passphrase's PMK gives.
+fn message2(ap: &VirtualAp, passphrase: &str) -> Vec<u8> {
+    let mut m2 = eapol_message4();
+    m2[5..7].copy_from_slice(&0x010au16.to_be_bytes());
+    m2[17..49].fill(0x5a);
+    let mut pmk = [0u8; 32];
+    pmk.copy_from_slice(&esp_periph::crypto::pbkdf2_sha1(passphrase.as_bytes(), ap.cfg.ssid.as_bytes(), 4096, 32));
+    let ptk = pairwise_keys(&pmk, ap.cfg.bssid, [2, 3, 4, 5, 6, 7], ap.wpa.anonce, [0x5a; 32]);
+    let mic = esp_periph::crypto::hmac_sha1(&ptk[..16], &m2);
+    m2[81..97].copy_from_slice(&mic[..16]);
+    m2
+}
+
+/// A PSK access point the station has just associated with at 0: message 1 is queued for 30 ms.
+fn associated_psk_ap() -> VirtualAp {
+    let mut cfg = config();
+    cfg.psk = Some("esp32sim-pass".into());
+    let mut ap = VirtualAp::new(cfg, false);
+    ap.on_station_tx(&station_frame(11 << 4, &[0, 0, 1, 0, 0, 0]), 0);
+    ap.on_station_tx(&station_frame(0, &[1, 0, 0, 0]), 0);
+    ap
+}
+
 #[test]
 fn eapol_rejects_declared_lengths_shorter_than_key_header() {
     for len in 0..95u16 {
@@ -88,23 +112,17 @@ fn eapol_allows_bytes_after_declared_payload() {
 
 #[test]
 fn wpa_handshake_installs_keys_only_after_message4() {
-    let mut cfg = config();
-    cfg.psk = Some("esp32sim-pass".into());
-    let mut ap = VirtualAp::new(cfg, false);
-    assert_eq!(ap.wpa.state, WpaState::Idle);
-    ap.on_station_tx(&station_frame(11 << 4, &[0, 0, 1, 0, 0, 0]), 0);
-    ap.on_station_tx(&station_frame(0, &[1, 0, 0, 0]), 0);
+    let mut ap = associated_psk_ap();
     assert_eq!(ap.wpa.state, WpaState::AwaitingMessage2);
     let m1 = &ap.queue.last().unwrap().frame[32..];
     assert_eq!(&m1[5..7], &0x008au16.to_be_bytes());
     assert_eq!(&m1[81..97], &[0; 16]);
     ap.queue.clear();
 
-    let mut m2 = eapol_message4();
-    m2[5..7].copy_from_slice(&0x010au16.to_be_bytes());
-    m2[17..49].fill(0x5a);
+    let m2 = message2(&ap, "esp32sim-pass");
     send_eapol(&mut ap, &m2);
     assert_eq!(ap.wpa.state, WpaState::AwaitingMessage4);
+    assert_eq!(ap.eapol_timeout_us, u64::MAX, "a message 2 that verifies ends the wait for it");
     let m3 = &ap.queue.last().unwrap().frame[32..];
     assert_eq!(&m3[5..7], &0x13cau16.to_be_bytes());
     assert_ne!(&m3[81..97], &[0; 16]);
@@ -116,6 +134,46 @@ fn wpa_handshake_installs_keys_only_after_message4() {
     let protected = ap.data_from_ds(&ethernet).unwrap();
     assert_eq!(protected[1] & 0x40, 0x40);
     assert_eq!(protected.len(), 24 + 8 + 8 + 8); // MAC, CCMP, LLC/SNAP and MIC
+}
+
+#[test]
+fn wpa_drops_a_message2_signed_with_another_passphrase() {
+    let mut ap = associated_psk_ap();
+    ap.queue.clear();
+    let m2 = message2(&ap, "not-the-passphrase");
+    send_eapol(&mut ap, &m2);
+    assert_eq!(ap.wpa.state, WpaState::AwaitingMessage2);
+    assert!(ap.queue.is_empty(), "no message 3");
+    assert_eq!(ap.eapol_timeout_us, 130_000, "still waiting for a message 2 that verifies");
+}
+
+#[test]
+fn wpa_sends_message1_four_times_then_deauthenticates_with_reason_15() {
+    let mut ap = associated_psk_ap();
+    let mut sent = Vec::new();
+    for t in (0..5_000_000).step_by(1_000) {
+        let idle = ap.idle_at(t);
+        let attempts = ap.wpa.attempts;
+        let due = ap.step(t);
+        if idle { assert!(due.is_empty() && ap.wpa.attempts == attempts, "idle_at({t}) but step changed something"); }
+        sent.extend(due.into_iter().filter(|a| !is_beacon(&a.frame)).map(|a| (a.at_us, a.frame)));
+    }
+    let message1 = |f: &[u8]| f.len() > 39 && f[30..32] == [0x88, 0x8e] && f[37..39] == 0x008au16.to_be_bytes();
+    let times: Vec<_> = sent.iter().filter(|(_, f)| message1(f)).map(|(at, _)| *at).collect();
+    assert_eq!(times, [30_000, 130_000, 1_130_000, 2_130_000]);
+    let replays: Vec<_> = sent.iter().filter(|(_, f)| message1(f)).map(|(_, f)| f[41..49].to_vec()).collect();
+    assert!(replays.windows(2).all(|w| w[0] < w[1]), "each message 1 counts its replay counter up");
+    let (at, deauth) = sent.last().unwrap();
+    assert_eq!((*at, deauth[0], &deauth[24..26]), (3_130_000, 12 << 4, &15u16.to_le_bytes()[..]));
+    assert_eq!(deauth[4..10], [2, 3, 4, 5, 6, 7], "to the station");
+    assert_eq!((ap.state, ap.wpa.state, ap.eapol_timeout_us), (StaState::Idle, WpaState::Idle, u64::MAX));
+}
+
+#[test]
+fn wpa_stops_waiting_when_the_station_leaves() {
+    let mut ap = associated_psk_ap();
+    ap.on_station_tx(&station_frame(12 << 4, &[3, 0]), 50_000);
+    assert_eq!((ap.state, ap.wpa.state, ap.eapol_timeout_us), (StaState::Idle, WpaState::Idle, u64::MAX));
 }
 
 #[test]
@@ -543,10 +601,8 @@ fn the_psk_network_runs_the_wpa2_handshake() {
     assert_eq!(l.aps()[1].state, StaState::Associated);
     assert_eq!(l.aps()[1].wpa.state, WpaState::AwaitingMessage2);
     assert!(got.iter().any(|f| f[10..16] == psk && describe(f).contains("888e")), "message 1 from the PSK access point");
-    let mut m2 = eapol_message4();
-    m2[5..7].copy_from_slice(&0x010au16.to_be_bytes());
     let mut payload = vec![0xaa, 0xaa, 3, 0, 0, 0, 0x88, 0x8e];
-    payload.extend_from_slice(&m2);
+    payload.extend_from_slice(&message2(&l.aps()[1], "esp32sim-pass"));
     l.station_tx(&frame_to(0x0108, psk, &payload), 60_000);
     assert_eq!(l.aps()[1].wpa.state, WpaState::AwaitingMessage4);
     let mut payload = vec![0xaa, 0xaa, 3, 0, 0, 0, 0x88, 0x8e];

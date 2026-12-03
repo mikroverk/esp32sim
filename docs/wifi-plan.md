@@ -34,6 +34,9 @@ What is modelled:
   ([decisions](decisions.md), [receipt](evidence/wifi-rx-handover/README.md)).
 - A **virtual AP** (`esp-soc/src/wifi.rs`): beacons, probe responses, auth/assoc, and the WPA2
   four-way handshake (PMK from the passphrase, PTK derivation, MIC, GTK delivered AES-key-wrapped).
+  It checks the MIC of message 2 and drops one that does not verify, as hostapd does, so a station
+  with another passphrase gets message 1 again after 100 ms, then every second, and after the fourth
+  a deauthentication with reason 15 (4-way handshake timeout), about 3.1 s after association.
 - The **AES accelerator** (`Aes` in `esp-periph/src/aes.rs`, DMA and block mode) — the supplicant unwraps the
   group key with it, so without this peripheral WPA2 stops dead at message 3.
 - Crypto primitives (`esp-periph/src/crypto.rs`): SHA-1, HMAC-SHA1, PBKDF2, the 802.11 PRF, AES for
