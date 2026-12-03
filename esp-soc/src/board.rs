@@ -196,9 +196,9 @@ pub enum DeviceSpec {
     /// A 160×80 ST7735 module (132×162 of GRAM, of which the glass shows 160×80) behind
     /// bit-banged SPI — the same panel atech14 carries.
     St7735 { sclk: u8, mosi: u8, cs: u8, dc: u8 },
-    /// A 240×320 ILI9341 panel behind bit-banged SPI (the common 2.4" module).
+    /// A 240×320 ILI9341 panel on SPI (the common 2.4" module).
     Ili9341 { sclk: u8, mosi: u8, cs: u8, dc: u8 },
-    /// A 128×64 monochrome NT7534 LCD behind bit-banged SPI; RS high selects command or data.
+    /// A 128×64 monochrome NT7534 LCD on SPI; RS high selects command or data.
     Nt7534 { sclk: u8, mosi: u8, cs: u8, rs: u8 },
     Co5300 { host: u8, width: usize, height: usize, x_offset: u16 },
 }
@@ -219,7 +219,7 @@ impl DeviceSpec {
             u8::try_from(v).map_err(|_| format!("--device: {what} {v} outside 0..255"))
         };
         match kind.as_str() {
-            "bmp180" | "bmp280" | "bmi270" | "bmm150" | "ft5x06" | "aht10" | "aht20" | "aht21" | "lsm6ds3" | "sh1106" | "tcs34725" => {
+            "bmp180" | "bmp280" | "bmp388" | "bmp390" | "bmi270" | "bmm150" | "ft5x06" | "aht10" | "aht20" | "aht21" | "lsm6ds3" | "sh1106" | "tcs34725" | "htu21d" | "sht21" | "si7021" => {
                 if fields.len() != 2 {
                     return Err(format!("--device: I2C needs BUS:ADDR:{kind}, got {s:?}"));
                 }
@@ -266,7 +266,7 @@ impl DeviceSpec {
                 let x_offset = u16::try_from(n[3]).map_err(|_| format!("--device: x offset {} too large", n[3]))?;
                 Ok(DeviceSpec::Co5300 { host: byte(n[0], "host")?, width: n[1] as usize, height: n[2] as usize, x_offset })
             }
-            _ => Err(format!("--device: unknown model {kind:?} (bmp180, bmp280, bmi270, bmm150, ft5x06, aht10, aht20, aht21, lsm6ds3, sh1106, tcs34725, ws2812, st7735, ili9341, nt7534, co5300)")),
+            _ => Err(format!("--device: unknown model {kind:?} (bmp180, bmp280, bmp388, bmp390, bmi270, bmm150, ft5x06, aht10, aht20, aht21, lsm6ds3, sh1106, tcs34725, htu21d, sht21, si7021, ws2812, st7735, ili9341, nt7534, co5300)")),
         }
     }
 }
@@ -306,7 +306,7 @@ pub fn validate_specs(specs: &[DeviceSpec]) -> Result<(), String> {
 pub struct ConfigurableBoard {
     specs: Vec<DeviceSpec>,
     motion: std::sync::Arc<crate::devices::imu_motion::ImuMotion>,
-    /// A DCS panel behind bit-banged SPI, with its D/C line kept out of the SPI model.
+    /// A DCS panel on SPI, with its D/C line kept out of the SPI model.
     tft: Option<crate::devices::DcsPanel>,
     /// What that panel is, for the page's caption: ST7735 and ILI9341 share the pixel path.
     tft_label: &'static str,
@@ -555,12 +555,17 @@ impl BoardModel for ConfigurableBoard {
                     "tcs34725" => Box::new(devices::Tcs34725::new()),
                     "bmp180" => Box::new(devices::Bmp180::new()),
                     "bmp280" => Box::new(devices::Bmp280::new()),
+                    "bmp388" => Box::new(devices::Bmp3::new(devices::Bmp3Variant::Bmp388)),
+                    "bmp390" => Box::new(devices::Bmp3::new(devices::Bmp3Variant::Bmp390)),
                     "bmi270" => Box::new(devices::Bmi270::new(self.motion.clone(), self.clock_hz)),
                     "bmm150" => Box::new(devices::Bmm150::with_motion(devices::Bmm150Trim::default(), self.motion.clone(), self.clock_hz)),
                     "ft5x06" => Box::new(devices::Ft5x06::new(pts.clone())),
                     "aht10" => Box::new(devices::Aht20::with_variant_motion(devices::AhtVariant::Aht10, self.motion.clone(), self.clock_hz)),
                     "aht20" => Box::new(devices::Aht20::with_motion(self.motion.clone(), self.clock_hz)),
                     "aht21" => Box::new(devices::Aht20::with_motion(self.motion.clone(), self.clock_hz)),
+                    "htu21d" => Box::new(devices::Sht2x::new(devices::Sht2xVariant::Htu21d)),
+                    "sht21" => Box::new(devices::Sht2x::new(devices::Sht2xVariant::Sht21)),
+                    "si7021" => Box::new(devices::Sht2x::new(devices::Sht2xVariant::Si7021)),
                     "lsm6ds3" => Box::new(devices::Lsm6ds3::with_motion(self.motion.clone(), self.clock_hz)),
                     "sh1106" => {
                         let ram = self.sh1106.clone().unwrap_or_else(|| mono_ram(crate::devices::MonoPanel::new()));
@@ -683,6 +688,19 @@ mod configurable_tests {
     use super::*;
 
     #[test]
+    fn bmp3_variants_are_wired_with_distinct_chip_ids() {
+        let specs = vec![DeviceSpec::parse("0:0x76:bmp388").unwrap(), DeviceSpec::parse("1:0x77:bmp390").unwrap()];
+        let mut board = ConfigurableBoard::new(specs, 1_000_000_000);
+        let mut devices = board.i2c_devices();
+        assert_eq!(devices.len(), 2);
+        for (i, expected) in [(0, 0x50), (1, 0x60)] {
+            let d = &mut devices[i].2;
+            d.start(false); d.write(0); d.start(true);
+            assert_eq!(d.read(), expected);
+        }
+    }
+
+    #[test]
     fn parses_each_bus_into_its_own_shape() {
         assert_eq!(DeviceSpec::parse("0:0x76:bmp280").unwrap(),
                    DeviceSpec::I2c { bus: 0, addr: 0x76, model: "bmp280".into() });
@@ -747,6 +765,11 @@ mod configurable_tests {
         }).collect();
         assert_eq!(seventh[0], 0xff, "the AHT10 sends no CRC");
         assert_ne!(seventh[1], 0xff, "the AHT21 sends the AHT20's CRC");
+        // Both follow --imu-motion, so a board with only one of them must still run the clock.
+        for model in ["aht10", "aht21"] {
+            let board = ConfigurableBoard::new(vec![DeviceSpec::parse(&format!("0:0x38:{model}")).unwrap()], 1_000_000_000);
+            assert!(board.uses_gpio_edges(), "{model} drifts with --imu-motion");
+        }
     }
 
     #[test]
@@ -854,8 +877,22 @@ mod configurable_tests {
         board.gpio_changes(&[(40, true)]);
         let elsewhere = SpiPins { sclk: 1 << 12, mosi: 1 << 11, miso: None, cs: 1 << 41 };
         board.spi_transfer_pins(2, elsewhere, &[0x00, 0x1f], 0);
+        for pins in [SpiPins { sclk: 1 << 12, ..routed(1 << 41) }, SpiPins { mosi: 1 << 11, ..routed(1 << 41) }] {
+            board.spi_transfer_pins(2, pins, &[0x00, 0x1f], 0);
+            assert_eq!(board.display().unwrap().3, 2, "a single mismatched wire must not select the panel");
+        }
         assert_eq!(board.display().unwrap().3, 2, "nothing reached the panel");
         assert_eq!(board.spi_transfer_pins(3, routed(1 << 41), &[0x00], 2), [0xff, 0xff], "MISO is not driven");
+    }
+
+    #[test]
+    fn routed_spi_keeps_plain_transfer_buslog() {
+        let specs = ["2:368:448:16:co5300", "12:11:10:9:ili9341"]
+            .iter().map(|s| DeviceSpec::parse(s).unwrap()).collect();
+        let mut board = ConfigurableBoard::new(specs, 1_000_000_000);
+        board.record_buslog();
+        board.spi_transfer_pins(2, routed(0), &[0x5a], 0);
+        assert_eq!(board.recorded_transactions(), 1);
     }
 
     #[test]
