@@ -11,6 +11,7 @@ pub mod bmi270;
 pub mod qmc5883;
 pub mod bmm150;
 pub mod bmp180;
+pub mod ms56xx;
 pub mod bmp280;
 pub mod bmp3;
 pub mod co5300;

@@ -378,6 +378,7 @@ Models, and where they answer:
 | `ina226` | I2C 0x40 to 0x4f | current and power monitor |
 | `amg8833` | I2C 0x68 or 0x69 | 8 × 8 thermal array |
 | `bmp180` | I2C 0x77 | pressure and temperature |
+| `ms5611`, `ms5837` | I2C 0x77/0x76 (MS5611), 0x76 (MS5837) | pressure and temperature |
 | `bmp280` | I2C 0x76 or 0x77 | pressure and temperature, integer compensation path |
 | `bmp388`, `bmp390` | I2C 0x76 or 0x77 | pressure and temperature, floating-point compensation |
 | `bmi160` | I2C 0x68 or 0x69 | IMU; follows `--imu-motion` |

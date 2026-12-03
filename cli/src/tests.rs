@@ -146,6 +146,18 @@ fn custom_board_wires_max30102() {
 }
 
 #[test]
+fn custom_board_wires_ms56xx() {
+    for (model, addr) in [("ms5611", "0x77"), ("ms5837", "0x76")] {
+        let spec = format!("0:{addr}:{model}");
+        let args = ["esp32sim".to_string(), "--board".into(), "custom".into(), "--device".into(), spec];
+        let machine = setup_s3(&parse(&args, "esp32s3"));
+        let addr = u8::from_str_radix(&addr[2..], 16).unwrap();
+        assert!(machine.bus.periph.i2c[0].has_device(addr));
+        assert!(!machine.bus.periph.i2c[1].has_device(addr));
+    }
+}
+
+#[test]
 fn custom_board_wires_bmp180() {
     let args = ["esp32sim", "--board", "custom", "--device", "0:0x77:bmp180"].map(String::from);
     let machine = setup_s3(&parse(&args, "esp32s3"));
