@@ -7,6 +7,7 @@ pub mod ak8963;
 pub mod bmi160;
 pub mod bma400;
 pub mod bmi270;
+pub mod qmc5883;
 pub mod bmm150;
 pub mod bmp180;
 pub mod bmp280;
