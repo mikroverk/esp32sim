@@ -1148,6 +1148,7 @@ fn prepare<S: Soc>(m: &mut Machine<S>, o: &Opts) -> String {
         if let Err(e) = result { eprintln!("--mic-wav {spec}: {e}"); std::process::exit(2); }
     }
 
+    if o.wav.is_some() { m.bus.keep_audio(); }
     if let Some(sec) = o.max_seconds { m.max_cycles = (sec * S::CPU_HZ as f64) as u64; }
     boot
 }
