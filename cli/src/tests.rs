@@ -138,6 +138,14 @@ fn custom_board_wires_amg8833() {
 }
 
 #[test]
+fn custom_board_wires_max30102() {
+    let args = ["esp32sim", "--board", "custom", "--device", "0:0x57:max30102"].map(String::from);
+    let machine = setup_s3(&parse(&args, "esp32s3"));
+    assert!(machine.bus.periph.i2c[0].has_device(0x57));
+    assert!(!machine.bus.periph.i2c[1].has_device(0x57));
+}
+
+#[test]
 fn custom_board_wires_bmp180() {
     let args = ["esp32sim", "--board", "custom", "--device", "0:0x77:bmp180"].map(String::from);
     let machine = setup_s3(&parse(&args, "esp32s3"));
