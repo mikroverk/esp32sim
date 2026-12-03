@@ -1,7 +1,8 @@
 //! InvenSense MPU-6500, MPU-6886 and MPU-9250 I2C accelerometer/gyro (AD0: 0x68/0x69).
 //! MPU-6500 Register Map RM-MPU-6500A-00 rev 2.1 §3 and §4: configurable full scales,
 //! big-endian accel/temperature/gyro, sleep and software reset. PWR_MGMT_1 resets to 0x01
-//! (awake) on the MPU-6500 and MPU-9250; the MPU-6886 starts asleep (0x40), like the MPU-6050.
+//! (awake) on the MPU-6500 and MPU-9250; the MPU-6886 starts asleep (0x41) with CONFIG
+//! 0x80 (DS-000193 rev 1.1 §7). Its factory self-test registers are not modelled.
 //! MPU-9250 Register Map RM-MPU-9250A-00 rev 1.6 uses the same registers. The 9250's
 //! auxiliary magnetometer and master, FIFO, interrupts and sample timing are not modelled.
 use esp_periph::i2c::I2cDevice;
@@ -29,7 +30,8 @@ impl Mpu6500 {
         self.regs = [0; 128];
         self.regs[0x75] = self.variant.id();
         // DEVICE_RESET self-clears; §3 reset value of PWR_MGMT_1.
-        self.regs[0x6b] = match self.variant { MpuVariant::Mpu6886 => 0x40, _ => 0x01 };
+        self.regs[0x6b] = match self.variant { MpuVariant::Mpu6886 => 0x41, _ => 0x01 };
+        if matches!(self.variant, MpuVariant::Mpu6886) { self.regs[0x1a] = 0x80; }
     }
     fn latch(&mut self) {
         if self.regs[0x6b] & 0x40 != 0 { return; }
@@ -61,7 +63,7 @@ impl I2cDevice for Mpu6500 {
         let r = self.ptr;
         match r {
             0x6b if b & 0x80 != 0 => self.reset(),
-            0x3a..=0x60 | 0x75 => {},
+            0x3a..=0x60 | 0x72..=0x73 | 0x75 => {},
             _ => self.regs[usize::from(r)] = b,
         }
         self.ptr = r.wrapping_add(1) & 0x7f;
@@ -84,8 +86,9 @@ mod tests {
     fn dev(v: MpuVariant) -> Mpu6500 { Mpu6500::new(v, Arc::default(), 1_000_000) }
     #[test]
     fn mpu6500_ids_reset_sleep_and_read_only() {
-        for (v, id, pwr) in [(MpuVariant::Mpu6500, 0x70, 0x01), (MpuVariant::Mpu6886, 0x19, 0x40), (MpuVariant::Mpu9250, 0x71, 0x01)] {
+        for (v, id, pwr, config) in [(MpuVariant::Mpu6500, 0x70, 0x01, 0), (MpuVariant::Mpu6886, 0x19, 0x41, 0x80), (MpuVariant::Mpu9250, 0x71, 0x01, 0)] {
             let mut d = dev(v);
+            assert_eq!(rd(&mut d, 0x1a, 1), [config]);
             assert_eq!(rd(&mut d, 0x75, 1), [id]);
             assert_eq!(rd(&mut d, 0x6b, 1), [pwr]);
             wr(&mut d, 0x75, 0xff); wr(&mut d, 0x1c, 0x18);
@@ -113,6 +116,31 @@ mod tests {
         wr(&mut d, 0x1c, 0);
         let b = rd(&mut d, 0x3b, 14);
         assert_eq!(i16::from_be_bytes([b[4], b[5]]), 2048, "sleep holds last sample");
+    }
+    #[test]
+    fn mpu6500_interrupts_read_only_temperature_and_gyro() {
+        let m = Arc::new(ImuMotion::default());
+        m.mode.store(1, Ordering::Relaxed); m.cycle.store(10_057_000, Ordering::Relaxed);
+        let mut d = Mpu6500::new(MpuVariant::Mpu6500, m, 1_000_000);
+        for r in [0x3a, 0x49, 0x60, 0x72, 0x73, 0x75] {
+            let before = d.regs[r]; wr(&mut d, r as u8, 0xff); assert_eq!(d.regs[r], before);
+        }
+        d.start(true); assert_eq!(d.regs[0x3a] & 1, 1);
+        d.ptr = 0x3b; d.read(); assert_eq!(d.regs[0x3a] & 1, 1);
+        d.ptr = 0x3a; assert_eq!(d.read() & 1, 1); assert_eq!(d.regs[0x3a] & 1, 0);
+        wr(&mut d, 0x37, 0x10); d.start(true); d.ptr = 0x3b; d.read(); assert_eq!(d.regs[0x3a] & 1, 0);
+        wr(&mut d, 0x6b, 0x08); d.regs[0x41..0x43].copy_from_slice(&123i16.to_be_bytes());
+        assert_eq!(rd(&mut d, 0x41, 2), 123i16.to_be_bytes());
+        let (_, gyro) = motion_script_screen(10.057);
+        for (fs, scale) in [(0, 131.0), (1, 65.5), (2, 32.8), (3, 16.4)] {
+            wr(&mut d, 0x1b, fs << 3);
+            let bytes = rd(&mut d, 0x43, 6);
+            for i in 0..3 {
+                assert_eq!(i16::from_be_bytes([bytes[i * 2], bytes[i * 2 + 1]]), (gyro[i] * scale).round().clamp(-32768.0, 32767.0) as i16);
+            }
+        }
+        let mut d = dev(MpuVariant::Mpu6886); wr(&mut d, 0x6b, 1);
+        assert_eq!(rd(&mut d, 0x41, 2), [0, 0]);
     }
     #[test]
     fn mpu6500_motion_gyro_scaling_and_clamping() {
