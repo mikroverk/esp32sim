@@ -1092,17 +1092,22 @@ mod configurable_tests {
         assert_ne!(early, late, "the script must advance with guest time: {early:?} vs {late:?}");
     }
 
+    /// Each QMC part alone on a board must keep the guest clock running. L: continuous via 0x09,
+    /// data from 0x00. P: MODE<1:0> = 11 (continuous) in 0x0a (QST 13-52-19 Rev. A §9.2.3 Table 17),
+    /// data from 0x01.
     #[test]
-    fn qmc5883l_guest_clock_and_motion() {
-        let mut board = ConfigurableBoard::new(vec![DeviceSpec::parse("0:0x0d:qmc5883l").unwrap()], 1_000_000);
-        assert!(board.uses_gpio_edges()); assert!(board.set_imu_motion(1));
-        let mut dev = board.i2c_devices().pop().unwrap().2;
-        dev.start(false); dev.write(9); dev.write(0x0d); dev.stop();
-        let read = |dev: &mut Box<dyn I2cDevice>| -> Vec<u8> {
-            dev.start(false); dev.write(0); dev.start(true); let bytes = (0..6).map(|_| dev.read()).collect(); dev.stop(); bytes
-        };
-        board.advance_to(10_000); let rest = read(&mut dev);
-        board.advance_to(5_000_000); let moved = read(&mut dev); assert_ne!(rest, moved);
+    fn qmc5883_guest_clock_and_motion() {
+        for (spec, control, value, output) in [("0:0x0d:qmc5883l", 9, 0x0d, 0), ("0:0x2c:qmc5883p", 0x0a, 3, 1)] {
+            let mut board = ConfigurableBoard::new(vec![DeviceSpec::parse(spec).unwrap()], 1_000_000);
+            assert!(board.uses_gpio_edges(), "{spec}"); assert!(board.set_imu_motion(1));
+            let mut dev = board.i2c_devices().pop().unwrap().2;
+            dev.start(false); dev.write(control); dev.write(value); dev.stop();
+            let read = |dev: &mut Box<dyn I2cDevice>| -> Vec<u8> {
+                dev.start(false); dev.write(output); dev.start(true); let bytes = (0..6).map(|_| dev.read()).collect(); dev.stop(); bytes
+            };
+            board.advance_to(10_000); let rest = read(&mut dev);
+            board.advance_to(5_000_000); let moved = read(&mut dev); assert_ne!(rest, moved, "{spec}");
+        }
     }
 
     #[test]

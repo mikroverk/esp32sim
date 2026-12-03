@@ -168,11 +168,12 @@ mod tests {
         m.cycle.store(now + 124_999, Relaxed); assert_eq!(rd(&mut d, 2, 1), [1]);
         m.cycle.store(now + 125_000, Relaxed); assert_eq!(rd(&mut d, 2, 1), [3]);
         let _ = rd(&mut d, 3, 1); assert_eq!(rd(&mut d, 2, 1), [0]);
-        for (mode, lo, hi) in [(8, -800.0, -200.0), (0x18, -3200.0, -800.0)] {
+        // MS1356-E-02 §6.4.5 "Self-test Judgement" (p. 19): each axis after the §8.3.11 adjustment
+        // (fuse 0xb0 gives x1.1875) lies within ±50/±50/[-800, -200] at 14 bits, ±200/±200/[-3200, -800] at 16.
+        for (mode, xy, lo, hi) in [(8, 50.0, -800.0, -200.0), (0x18, 200.0, -3200.0, -800.0)] {
             wr(&mut d, 0x0a, mode); m.cycle.store(m.cycle.load(Relaxed) + 7200, Relaxed);
-            let b = rd(&mut d, 3, 6);
-            let z = f64::from(i16::from_le_bytes([b[4], b[5]])) * 1.1875;
-            assert!((lo..=hi).contains(&z));
+            let h: Vec<f64> = rd(&mut d, 3, 6).chunks(2).map(|b| f64::from(i16::from_le_bytes([b[0], b[1]])) * 1.1875).collect();
+            assert!((-xy..=xy).contains(&h[0]) && (-xy..=xy).contains(&h[1]) && (lo..=hi).contains(&h[2]), "mode {mode:#x}: {h:?}");
         }
     }
 
