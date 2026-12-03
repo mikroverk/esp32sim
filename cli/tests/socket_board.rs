@@ -1071,7 +1071,8 @@ fn guest_reset_reaches_the_board_on_every_chip() {
 /// uart_reg.h (UART_CLKDIV_REG 0x14 with UART_CLKDIV_FRAG bits 20..23, UART_STATUS_REG 0x1c with
 /// RXFIFO_CNT bits 0..9, UART_CLK_CONF_REG 0x78: SCLK_DIV_NUM 1, SCLK_SEL 3 (XTAL), SCLK_EN,
 /// TX_SCLK_EN and RX_SCLK_EN at reset) and include/soc/gpio_sig_map.h (U1RXD_IN_IDX / U1TXD_OUT_IDX
-/// 15). The S3's IO_MUX pulls work on its RTC pads too (soc_caps.h SOC_GPIO_SUPPORT_RTC_INDEPENDENT).
+/// 15), the same in v4.4.8, where the register headers are under include/soc/. The S3's IO_MUX
+/// pulls work on its RTC pads too (soc_caps.h SOC_GPIO_SUPPORT_RTC_INDEPENDENT, v5.5.5 and v4.4.8).
 const LINK_S3: [u8; 136] = [
     0x00, 0x90, 0x00, 0x60, 0x00, 0x10, 0x00, 0x00, 0x00, 0x12, 0x00, 0x00, 0x80, 0x12, 0x00, 0x00, 0x00, 0x40, 0x00, 0x60,
     0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x01, 0x60, 0x00, 0x10, 0x70, 0x03, 0xad, 0x00, 0xa0, 0x00, 0x21, 0xf7, 0xff, 0x31,
@@ -1157,6 +1158,7 @@ macro_rules! link_session {
         emu_core::Core::set_pc(&mut m.cores[0], $entry);
         m.max_cycles = hz_of(&m) * 8 / 1000;
         assert!(matches!(m.run(u64::MAX), Stop::Halted));
+        esp_soc::SocBus::request_reset(&mut m.bus, 12);   // RTC_SW_CPU_RESET, what esp_restart gives
         m.reboot();
         let driven = m.bus.board.input_levels();
         let report = m.bus.board.report();
@@ -1206,6 +1208,7 @@ fn check_link(chip: &str, tx: u8, l: &Link, (tr, report, driven): (Transcript, S
     }
     let end = 8 * MS;
     assert_eq!(tr.resets.len(), 1, "{chip}");
+    assert_eq!(tr.resets[0].1, 12, "{chip}: the reset cause, as the ROM reports it");
     assert!((end..end + 10_000).contains(&tr.resets[0].0) && tr.gpio[5].0 == tr.resets[0].0, "{chip}: {:?} {:?}", tr.resets, tr.gpio[5]);
     let reset_line = tr.lines.iter().position(|line| line.starts_with("{\"type\":\"reset\"")).unwrap();
     assert!(tr.lines[reset_line - 1].starts_with("{\"type\":\"gpio_out\""), "{chip}: {:?}", tr.lines[reset_line - 1]);
@@ -1288,15 +1291,18 @@ fn each_chip_knows_its_gpio_count() {
     }
 }
 
+/// `esp32sim` itself, as a test runs it: (exit status, stderr).
+fn esp32sim(args: &[&str]) -> (Option<i32>, String) {
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_esp32sim")).args(args).output().unwrap();
+    (out.status.code(), String::from_utf8_lossy(&out.stderr).into_owned())
+}
+
 /// The CLI connects `--board tcp:` on each chip it takes it for, with the chip's name in `hello`,
-/// prints the board's report and ends cleanly; it refuses the other chips and `--cooja`. The guest
-/// is the chip's mask ROM on blank flash (it reports an invalid header and waits), as CI has the ROMs.
+/// prints the board's report and ends cleanly, and ends the run with status 1 when the peer hangs
+/// up. The guest is the chip's mask ROM on blank flash (it reports an invalid header and waits).
 #[test]
+#[ignore = "needs the ESP32, ESP32-S3 and ESP32-C6 mask ROM ELFs (ESP32SIM_ROM_DIR, or ESP-IDF's esp-rom-elfs)"]
 fn the_cli_takes_a_socket_board_on_the_classic_esp32_s3_and_c6() {
-    let esp32sim = |args: &[&str]| {
-        let out = std::process::Command::new(env!("CARGO_BIN_EXE_esp32sim")).args(args).output().unwrap();
-        (out.status.code(), String::from_utf8_lossy(&out.stderr).into_owned())
-    };
     let dir = std::env::temp_dir().join(format!("esp32sim-socket-cli-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let blank = dir.join("blank.bin");
@@ -1320,11 +1326,18 @@ fn the_cli_takes_a_socket_board_on_the_classic_esp32_s3_and_c6() {
         let (endpoint, handle) = peer(Script { hang_up: true, unprompted: vec![(10_000, b"$".to_vec())], ..Script::default() });
         let board = format!("{endpoint}");
         let (code, stderr) = esp32sim(&["--chip", chip, "--board", &board, "--boot", "rom", "--flash-image", blank.to_str().unwrap(), "--max-insns", "100000", "--no-dump"]);
-        handle.join().unwrap();
         assert_eq!(code, Some(1), "{chip}: {stderr}");
+        handle.join().unwrap();
         assert!(stderr.contains(&format!("[socket] peer {board}: closed the connection")), "{chip}: {stderr}");
     }
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The CLI refuses a socket board on the other chips and with `--cooja`, and refuses a flag the chip
+/// does not take before it connects, so the peer never sees a `hello` for a run that cannot start.
+/// No ROM: all of this is decided before one is loaded.
+#[test]
+fn the_cli_refuses_a_socket_board_where_it_does_not_work() {
     for (args, why) in [
         (&["--chip", "c3", "--board", "socket:/nonexistent.sock"][..], "the classic ESP32, the S3 and the C6 so far"),
         (&["--chip", "p4", "--board", "tcp:127.0.0.1:1"][..], "the classic ESP32, the S3 and the C6 so far"),
@@ -1333,5 +1346,16 @@ fn the_cli_takes_a_socket_board_on_the_classic_esp32_s3_and_c6() {
         let (code, stderr) = esp32sim(args);
         assert_eq!(code, Some(2), "{args:?}: {stderr}");
         assert!(stderr.contains(why), "{args:?}: {stderr}");
+    }
+    for (chip, flag, why) in [("c6", "--psram-mb", "--psram-mb is not available on the C6"), ("esp32", "--flash-octal", "--flash-octal is not available on the classic ESP32")] {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let board = format!("tcp:{}", listener.local_addr().unwrap());
+        let mut args = vec!["--chip", chip, "--board", &board, flag];
+        if flag == "--psram-mb" { args.push("4"); }
+        let (code, stderr) = esp32sim(&args);
+        assert_eq!(code, Some(2), "{chip} {flag}: {stderr}");
+        assert!(stderr.contains(why), "{chip} {flag}: {stderr}");
+        listener.set_nonblocking(true).unwrap();
+        assert!(listener.accept().is_err_and(|e| e.kind() == std::io::ErrorKind::WouldBlock), "{chip} {flag}: the CLI connected before refusing");
     }
 }

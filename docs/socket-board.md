@@ -20,7 +20,10 @@ moment rather than as soon as it can.
 The peer in [`cli/tests/support/at_peer.rs`](../cli/tests/support/at_peer.rs) is the reference:
 CI runs it against small guests for each chip in
 [`cli/tests/socket_board.rs`](../cli/tests/socket_board.rs), and the example above serves it on a
-socket (`socket_at_peer PATH 1 RX_PIN 115200` answers on another chip GPIO).
+socket. Its AT modem answers on GPIO26 at 115200 baud by default; `socket_at_peer PATH 1 RX_PIN
+BAUD` puts it on another pin, such as GPIO18 on the S3 or GPIO4 on the C6, where the tests' UART1
+receives at 115190 baud (115200 is within the 3 % match below). Their GPIO side is not in the
+example.
 
 ## Time
 
