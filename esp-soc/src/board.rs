@@ -366,7 +366,7 @@ impl ConfigurableBoard {
     /// guest clock running on a board with no panels, since that is what `--imu-motion` rides on.
     pub fn has_motion_sensor(&self) -> bool {
         self.specs.iter().any(|s| matches!(s, DeviceSpec::I2c { model, .. }
-            if model == "bmi270" || model == "bmm150" || model == "lsm6ds3" || model == "aht10" || model == "aht20" || model == "aht21"))
+            if model == "max30102" || model == "bmi270" || model == "bmm150" || model == "lsm6ds3" || model == "aht10" || model == "aht20" || model == "aht21"))
     }
 
     /// Keep the bit-banged panels' decoded transactions for `--buslog`. Off by default: a guest
@@ -666,6 +666,12 @@ impl BoardModel for ConfigurableBoard {
 #[cfg(test)]
 mod configurable_tests {
     use super::*;
+
+    #[test]
+    fn max30102_only_board_runs_clock() {
+        let board = ConfigurableBoard::new(vec![DeviceSpec::parse("0:0x57:max30102").unwrap()], 1_000_000);
+        assert!(board.uses_gpio_edges());
+    }
 
     #[test]
     fn parses_each_bus_into_its_own_shape() {

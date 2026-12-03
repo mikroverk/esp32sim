@@ -1,6 +1,6 @@
 //! MAX30102 optical sensor on I2C, Maxim 19-7740 Rev 1 (10/18), register map pp. 11–21.
 //! FIFO timing is guest-clock based; optical coupling is an ideal linear approximation.
-//! Temperature conversion and averaging across changing inputs are not modelled.
+//! Averaging across changing inputs is not modelled.
 use std::sync::{Arc, atomic::Ordering::Relaxed};
 use esp_periph::i2c::I2cDevice;
 use super::imu_motion::ImuMotion;
@@ -10,17 +10,17 @@ const RATES: [u64; 8] = [50, 100, 200, 400, 800, 1000, 1600, 3200];
 /// MAX30102 with a guest-time FIFO and host-supplied red/IR photodiode current in nA.
 pub struct Max30102 {
     regs: [u8; 256], fifo: [[u8; 12]; 32], lens: [usize; 32], latch: [u8; 12], latch_len: usize, full: bool, pos: usize,
-    ptr: u8, address_next: bool, clock: Arc<ImuMotion>, hz: u64, next: Option<u64>,
+    ptr: u8, address_next: bool, clock: Arc<ImuMotion>, hz: u64, next: Option<u64>, temp_next: Option<u64>,
     red: f64, ir: f64,
 }
 impl Max30102 {
     pub fn new(clock: Arc<ImuMotion>, hz: u64) -> Self {
-        let mut d = Self { regs: [0; 256], fifo: [[0; 12]; 32], lens: [0; 32], latch: [0; 12], latch_len: 0, full: false, pos: 0, ptr: 0, address_next: true, clock, hz: hz.max(1), next: None, red: 1000.0, ir: 2000.0 };
+        let mut d = Self { regs: [0; 256], fifo: [[0; 12]; 32], lens: [0; 32], latch: [0; 12], latch_len: 0, full: false, pos: 0, ptr: 0, address_next: true, clock, hz: hz.max(1), next: None, temp_next: None, red: 1000.0, ir: 2000.0 };
         d.reset(); d.regs[0] = 1; d
     }
     fn reset(&mut self) {
         self.regs = [0; 256]; self.regs[0xfe] = 1; self.regs[0xff] = 0x15;
-        self.fifo = [[0; 12]; 32]; self.lens = [0; 32]; self.latch_len = 0; self.full = false; self.pos = 0; self.next = None;
+        self.fifo = [[0; 12]; 32]; self.lens = [0; 32]; self.latch_len = 0; self.full = false; self.pos = 0; self.next = None; self.temp_next = None;
     }
     fn active(&self) -> bool { self.regs[9] & 0x80 == 0 && matches!(self.regs[9] & 7, 2 | 3 | 7) && (self.regs[9] & 7 != 7 || self.regs[0x11] & 3 != 0) }
     fn period(&self) -> u64 {
@@ -71,7 +71,10 @@ impl Max30102 {
         self.regs[0] |= 0x40; if count >= 32 - (self.regs[8] & 15) { self.regs[0] |= 0x80; }
     }
     fn sync(&mut self) {
-        let Some(next) = self.next else { return }; let now = self.clock.cycle.load(Relaxed);
+        let now = self.clock.cycle.load(Relaxed);
+        // 19-7740 Rev 1, Electrical Characteristics: 29 ms temperature acquisition.
+        if self.temp_next.is_some_and(|t| now >= t) { self.temp_next = None; self.regs[0x21] = 0; self.regs[0x1f] = 25; self.regs[0x20] = 0; self.regs[1] |= 2; }
+        let Some(next) = self.next else { return };
         if now < next { return; }
         let period = self.period(); let count = (now - next) / period + 1;
         // Bounded work even when the guest clock jumps by hours.
@@ -94,10 +97,15 @@ impl I2cDevice for Max30102 {
             0x05 => self.regs[5] = value & 31,
             0x08 => { self.regs[8] = value; self.schedule(); }
             0x09 if value & 0x40 != 0 => self.reset(),
-            0x09 => { self.regs[9] = value & 0x87; self.schedule(); }
+            0x09 => { self.regs[9] = value & 0x87; if value & 0x80 != 0 { self.regs[0] = 0; self.regs[1] = 0; self.temp_next = None; self.regs[0x21] = 0; } self.schedule(); }
             0x0a => { self.regs[10] = value & 0x7f; self.schedule(); }
             0x0c | 0x0d => self.regs[self.ptr as usize] = value,
             0x11 | 0x12 => { self.regs[self.ptr as usize] = value & 0x77; self.schedule(); }
+            0x21 if value & 1 != 0 && self.regs[9] & 0x80 == 0 => {
+                self.regs[0x21] = 1;
+                let cycles = (u128::from(self.hz) * 29).div_ceil(1000).min(u128::from(u64::MAX)) as u64;
+                self.temp_next = Some(self.clock.cycle.load(Relaxed).saturating_add(cycles));
+            }
             _ => (),
         }
         self.ptr = self.ptr.wrapping_add(1); true
@@ -120,7 +128,8 @@ impl I2cDevice for Max30102 {
         } else {
             let reg = self.ptr; let value = self.regs[reg as usize];
             if reg == 0 || reg == 1 { self.regs[reg as usize] = 0; }
-            self.ptr = self.ptr.wrapping_add(1); value
+            if reg == 0x20 { self.regs[1] &= !2; }
+            if reg != 0xff { self.ptr += 1; } value
         }
     }
 }
@@ -130,6 +139,39 @@ mod tests {
     use super::*;
     fn write(d: &mut Max30102, r: u8, v: u8) { d.start(false); d.write(r); d.write(v); }
     fn read(d: &mut Max30102, r: u8, n: usize) -> Vec<u8> { d.start(false); d.write(r); d.start(true); (0..n).map(|_| d.read()).collect() }
+    #[test]
+    fn max30102_temperature_shutdown_and_address_end() {
+        let clock = Arc::new(ImuMotion::default()); let mut d = Max30102::new(clock.clone(), 1_000_000);
+        write(&mut d, 0x21, 1); clock.cycle.store(28_999, Relaxed); assert_eq!(read(&mut d, 1, 1), [0]);
+        clock.cycle.store(29_000, Relaxed); assert_eq!(read(&mut d, 1, 1), [2]); assert_eq!(read(&mut d, 1, 1), [0]);
+        assert_eq!(read(&mut d, 0x1f, 3), [25, 0, 0]);
+        write(&mut d, 0x21, 1); clock.cycle.store(58_000, Relaxed); assert_eq!(read(&mut d, 0x20, 1), [0]); assert_eq!(read(&mut d, 1, 1), [0]);
+        write(&mut d, 9, 3); clock.cycle.store(78_000, Relaxed); write(&mut d, 9, 0x83);
+        assert_eq!(read(&mut d, 9, 1), [0x83]); assert_eq!(read(&mut d, 0, 2), [0, 0]);
+        let count = read(&mut d, 4, 1); clock.cycle.store(200_000, Relaxed); assert_eq!(read(&mut d, 4, 1), count);
+        assert_eq!(read(&mut d, 0xfe, 3), [1, 0x15, 0x15]);
+    }
+    #[test]
+    fn max30102_threshold_average_status_and_long_jump() {
+        let clock = Arc::new(ImuMotion::default()); let mut d = Max30102::new(clock.clone(), 1_000_000);
+        assert_eq!(read(&mut d, 0, 1), [1]);
+        write(&mut d, 8, 0x2f); write(&mut d, 9, 2);
+        clock.cycle.store(40_000, Relaxed); assert_eq!(read(&mut d, 4, 1), [1]); assert_eq!(read(&mut d, 0, 1), [0x40]); assert_eq!(read(&mut d, 0, 1), [0]);
+        clock.cycle.store(640_000, Relaxed); assert_eq!(read(&mut d, 4, 1), [16]); assert_eq!(read(&mut d, 0, 1), [0x40]);
+        clock.cycle.store(680_000, Relaxed); assert_eq!(read(&mut d, 0, 1), [0xc0]);
+        clock.cycle.store(5_000_000, Relaxed); assert_eq!(read(&mut d, 5, 1), [31]);
+    }
+    #[test]
+    fn max30102_adc_ranges_resolution_and_hr_rate() {
+        let clock = Arc::new(ImuMotion::default()); let mut d = Max30102::new(clock, 1_000_000);
+        d.set_input(1000.0, 2000.0); write(&mut d, 12, 255);
+        for range in 0..4 {
+            write(&mut d, 10, (range << 5) | 3);
+            assert_eq!(d.raw(1000.0, 255), 128_000 >> range);
+        }
+        write(&mut d, 10, 0x60); let value = d.raw(1000.1, 255); assert_eq!(value, 16_000); assert_eq!(value & 7, 0);
+        write(&mut d, 9, 2); write(&mut d, 10, 0x1f); assert_eq!(read(&mut d, 10, 1), [0x17]);
+    }
     #[test]
     fn max30102_sparkfun_fifo_and_reset() {
         let clock = Arc::new(ImuMotion::default()); let mut d = Max30102::new(clock.clone(), 1_000_000);
