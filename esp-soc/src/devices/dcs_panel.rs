@@ -1,4 +1,4 @@
-/// A display controller of the ST77xx family driven over 4-wire SPI with a D/C line: the
+/// A DCS display controller (ST77xx and ILI panels) driven over 4-wire SPI with a D/C line: the
 /// MIPI DCS commands that place pixels are interpreted (column/page window, RAMWR, MADCTL,
 /// COLMOD, inversion, on/off, sleep, software reset, and on the ST7789 RAMCTRL's byte order); the
 /// panel-specific porch, gamma and voltage commands are accepted and ignored. The RAM is the controller's, not the glass's — a
@@ -13,7 +13,7 @@ pub struct DcsPanel {
     /// `LV_COLOR_16_SWAP`); Waveshare's driver for the 1.47" module does (`0xB0: 0x00, 0xE8`).
     pub little_endian: bool,
     ramctrl: bool,
-    /// ILI9488 SPI uses three bytes per pixel, including after an unsupported 0x55 COLMOD.
+    /// ILI9486 and ILI9488 SPI use three bytes per pixel, including after an unsupported 0x55 COLMOD.
     spi_rgb666: bool,
     pixel_green: Option<u8>,
     /// the D/C line: low = command, high = parameter or pixel data. Idles low, as the GPIO does.
@@ -39,9 +39,9 @@ impl DcsPanel {
     pub fn st7735() -> Self { Self::new(132, 162) }
     /// ST7789: 240 × 320 of RAM behind the 1.47", 1.69" and 2.0" modules.
     pub fn st7789() -> Self { let mut p = Self::new(240, 320); p.ramctrl = true; p }
-    /// ILI9486 module with an SPI-to-16-bit front end.
-    pub fn ili9486() -> Self { Self::new(320, 480) }
-    /// ILI9488, Ilitek V100 §4.7.2.2: SPI RGB666, one component per byte.
+    /// ILI9486_SPEC_V001 §7.7.2: SPI RGB666, one component per byte.
+    pub fn ili9486() -> Self { let mut p = Self::new(320, 480); p.spi_rgb666 = true; p }
+    /// ILI9488_IDT_V100_20121128 §4.7.2.2: SPI RGB666, one component per byte.
     pub fn ili9488() -> Self { let mut p = Self::new(320, 480); p.spi_rgb666 = true; p }
 
     /// A hardware or software reset: every register back to power-on, the RAM kept (as on silicon).
@@ -157,14 +157,25 @@ mod tests {
     }
 
     #[test]
-    fn ili9486_front_end_decodes_rgb565_and_clips_window() {
+    fn ili9486_spi_rgb666_clips_window() {
         let mut p = DcsPanel::ili9486();
         assert_eq!((p.cols, p.rows), (320, 480));
         cmd(&mut p, 0x3a, &[0x55]); cmd(&mut p, 0x11, &[]); cmd(&mut p, 0x29, &[]);
         cmd(&mut p, 0x2a, &[1, 0x3f, 1, 0x40]); cmd(&mut p, 0x2b, &[1, 0xdf, 1, 0xdf]);
-        cmd(&mut p, 0x2c, &[0xf8, 0, 0x07, 0xe0]);
+        cmd(&mut p, 0x2c, &[0xf8, 0, 0, 0, 0xfc, 0]);
         assert_eq!(p.gram[320 * 480 - 1], 0xf800);
         assert_eq!(p.pixels_written, 1);
+    }
+
+    #[test]
+    fn command_discards_partial_rgb666_pixel() {
+        for mut p in [DcsPanel::ili9486(), DcsPanel::ili9488()] {
+            cmd(&mut p, 0x2c, &[0xf8, 0xfc]);
+            cmd(&mut p, 0x36, &[0]);
+            cmd(&mut p, 0x2c, &[0, 0, 0xf8]);
+            assert_eq!(p.pixels_written, 1);
+            assert_eq!(p.gram[0], 0x001f);
+        }
     }
 
     #[test]
