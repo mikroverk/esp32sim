@@ -377,14 +377,16 @@ Models, and where they answer:
 | --- | --- | --- |
 | `bmp180` | I2C 0x77 | pressure and temperature |
 | `bmp280` | I2C 0x76 or 0x77 | pressure and temperature, integer compensation path |
+| `bmp388`, `bmp390` | I2C 0x76 or 0x77 | pressure and temperature, floating-point compensation |
 | `bmi270` | I2C 0x68 or 0x69 | IMU; follows `--imu-motion` |
 | `bmm150` | I2C 0x10 to 0x13 | magnetometer; follows `--imu-motion` |
-| `aht10` | I2C 0x38 or 0x39 | temperature and humidity; E1 initialises, six-byte frame without a CRC |
+| `aht10` | I2C 0x38 or 0x39 | temperature and humidity; E1 initialises, six-byte frame without a CRC; 0x39 is a breakout's ADR pin pulled high (the manual gives only 0x38) |
 | `aht20` | I2C 0x38 | temperature and humidity, CRC-checked frame |
 | `aht21` | I2C 0x38 | the AHT20's protocol and frame |
 | `tcs34725` | I2C 0x29 | RGBC counts, integration time and gain |
+| `htu21d`, `sht21`, `si7021` | I2C 0x40 | temperature and humidity, CRC-checked frame |
 | `lsm6ds3` | I2C 0x6A or 0x6B | IMU with a die temperature; follows `--imu-motion` |
-| `mpu6500`, `mpu6886`, `mpu9250` | I2C 0x68 or 0x69 | Accelerometer, gyro and die temperature; follows `--imu-motion`. MPU-9250 also attaches an AK8963 at 0x0c, reachable only with INT_PIN_CFG.BYPASS_EN; its auxiliary master is not modelled. |
+| `mpu6500`, `mpu6886`, `mpu9250` | I2C 0x68 or 0x69 | Accelerometer, gyro and die temperature; follows `--imu-motion`. MPU-6886 resets asleep with PWR_MGMT_1 = 0x41 and CONFIG = 0x80 (DS-000193 rev 1.1 §7). MPU-9250 also attaches an AK8963 at 0x0c, reachable with INT_PIN_CFG.BYPASS_EN; its auxiliary master and FIFO are not modelled. FIFO-based calibration in the SparkFun and hideakitai MPU-9250 libraries fails: the count stays zero, causing integer division by zero or NaN biases. |
 | `ft5x06` | I2C 0x38 to 0x3E | touch panel points |
 | `sh1106` | I2C 0x3C or 0x3D | 128×64 monochrome OLED; the glass shows GDDRAM columns 2..129 |
 | `ws2812` | any output pin | addressable strip on an RMT channel |

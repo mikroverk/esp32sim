@@ -4,12 +4,14 @@
 //! that status followed by a 20-bit humidity and a 20-bit temperature. The temperature's top
 //! nibble shares the humidity's last data byte, exactly as the datasheet packs them.
 //!
-//! The AHT21 speaks the same protocol (AHT21 manual §5.4: BE 08 00, AC 33 00, CRC-8 seventh
-//! byte), so it is this model. The AHT10 (v1.1 §5.3) differs on the wire in two places: its
-//! initialisation command is E1 08 00, and its measurement is the status and five data bytes
-//! with no CRC; a master that reads on gets the bus's idle 0xFF. Adafruit AHTX0 2.0.6
-//! (`Adafruit_AHTX0.cpp`, `begin`) sends E1 to every part and ignores the write's result ("may
-//! not 'succeed' on newer AHT20s"), then reads six bytes after AC 33 00.
+//! The AHT21 speaks the same protocol (AHT21 product manual V1.2 §5.4: BE 08 00, AC 33 00,
+//! CRC-8 seventh byte), so it is this model. The AHT10 (v1.1 §5.3, Table 9) differs on the wire
+//! in two places: its initialisation command is E1 (the manual gives only the opcode; drivers
+//! send it as E1 08 00), and its measurement is the status and five data bytes with no CRC;
+//! past them the part no longer drives SDA, so a master that reads on gets the pulled-up idle
+//! bus, 0xFF. Adafruit AHTX0 2.0.6 (`Adafruit_AHTX0.cpp`, `begin`) sends E1 to every part and
+//! ignores the write's result ("may not 'succeed' on newer AHT20s"), then reads six bytes after
+//! AC 33 00.
 //!
 //! Unlike a register-mapped part the AHT20 has no register pointer: each transaction is either a
 //! command or a read of the sensor's byte stream, so this model keeps a byte cursor rather than a
@@ -20,7 +22,9 @@ use std::sync::Arc;
 
 use super::imu_motion::{sin, ImuMotion};
 
-/// AHT10 and AHT20 share the fixed address.
+/// The AHT20's and AHT21's fixed address, and the AHT10's: its v1.1 manual names only 0x38 (§5.3),
+/// with ADR wired to ground (§3) and one AHT10 per bus (note 3 under Figure 11). Breakouts that
+/// pull the AHT10's ADR pin high answer at 0x39.
 pub const AHT20_ADDRESS: u8 = 0x38;
 
 /// Calibrated and idle: CAL (bit 3) set, busy (bit 7) clear. Bit 4 reads 1 on silicon too, so
@@ -36,7 +40,7 @@ const CMD_INIT_AHT10: u8 = 0xE1;
 const FULL_SCALE: f32 = 1_048_576.0;
 
 /// CRC-8 over the first six bytes of the frame, as the datasheet defines the seventh byte
-/// (v1.1 §5.4 step 4): initial value 0xFF, polynomial 0x31, no reflection, no final xor.
+/// (AHT20 manual V1.1 §5.4 step 4): initial value 0xFF, polynomial 0x31, no reflection, no final xor.
 /// esp-idf-lib's `aht` and Linux's `aht10` both reject a frame whose seventh byte does not match.
 fn crc8(bytes: &[u8]) -> u8 {
     let mut crc = 0xFFu8;
@@ -138,9 +142,7 @@ impl Aht20 {
         self.sample[5] = t as u8;
         // Byte 7 is a CRC over the six before it, not padding: the drivers named in the header
         // drop the frame when it does not match, so an all-zero byte fails every read.
-        // The AHT10 sends no CRC: its frame ends after six bytes.
-        let crc = crc8(&self.sample[..6]);
-        self.sample[6] = if self.variant == AhtVariant::Aht10 { 0xff } else { crc };
+        self.sample[6] = crc8(&self.sample[..6]);
         self.status = STATUS_READY;
         self.conversions += 1;
     }
@@ -167,7 +169,8 @@ impl I2cDevice for Aht20 {
     }
 
     fn read(&mut self) -> u8 {
-        let v = if self.rx_pos < self.sample.len() { self.sample[self.rx_pos] } else { 0 };
+        // The AHT10 sends no CRC: past its six bytes it no longer drives SDA, before its first conversion too.
+        let v = if self.variant == AhtVariant::Aht10 && self.rx_pos >= 6 { 0xff } else if self.rx_pos < self.sample.len() { self.sample[self.rx_pos] } else { 0 };
         self.rx_pos += 1;
         v
     }
@@ -192,8 +195,10 @@ mod tests {
     fn aht10_frame_is_six_bytes_without_crc() {
         let mut d = aht10();
         trigger(&mut d);
-        // 50 % and 25 °C, as the AHT20 packs them; the seventh byte is the idle bus, not a CRC.
-        assert_eq!(read_bytes(&mut d, 7), [0x18, 0x80, 0, 0x06, 0, 0, 0xff]);
+        // 50 % and 25 °C, as the AHT20 packs them; from the seventh byte on, the idle bus, not a CRC.
+        assert_eq!(read_bytes(&mut d, 9), [0x18, 0x80, 0, 0x06, 0, 0, 0xff, 0xff, 0xff]);
+        // Before any conversion as well.
+        assert_eq!(read_bytes(&mut aht10(), 9)[6..], [0xff; 3]);
         let mut d = Aht20::new();
         trigger(&mut d);
         assert_eq!(read_bytes(&mut d, 7)[6], crc8(&[0x18, 0x80, 0, 0x06, 0, 0]));

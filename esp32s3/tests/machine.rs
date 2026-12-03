@@ -276,6 +276,40 @@ fn quiet_display_publication_remains_live_during_continuous_changes() {
     assert!(web.take_outbox().iter().any(|(kind, data)| *kind == 2 && data == &[1, 1, 0, 1, 0, 7, 0]));
 }
 
+/// Without `--wav` the capture keeps only its recent samples, so hours of audio cost no memory, and
+/// the page still gets every sample once, in order; with it (`keep_audio`) every sample stays.
+#[test]
+fn captured_audio_stays_bounded_and_the_page_gets_every_sample() {
+    use esp_periph::i2s::PCM_TAIL;
+    const PUSH: u64 = 240_000_000 / 50;
+    for keep in [false, true] {
+        let mut m = machine();
+        if keep { esp_soc::SocBus::keep_audio(&mut m.bus); }
+        m.cores[0].waiting = true;
+        m.cores[0].ps = 0;
+        let web = esp_soc::web::WebServer::queued();
+        m.web = Some(web.clone());
+        let (mut made, mut heard) = (0i16, Vec::new());
+        for push in 1..=100 {
+            let burst: Vec<i16> = (0..3000).map(|_| { made = made.wrapping_add(1); made }).collect();
+            m.bus.periph.i2s0.capture(&burst);
+            m.run_until_cycle(push * PUSH);
+            for (_, data) in web.take_outbox().into_iter().filter(|(kind, data)| *kind == 2 && data[0] == 2) {
+                assert_eq!(&data[1..5], &44_100u32.to_le_bytes());
+                heard.extend(data[5..].as_chunks::<2>().0.iter().map(|&s| i16::from_le_bytes(s)));
+            }
+            let i2s = &m.bus.periph.i2s0;
+            if !keep { assert!(i2s.pcm.len() <= 2 * PCM_TAIL && i2s.pcm.capacity() <= 4 * PCM_TAIL, "{} samples kept, capacity {}", i2s.pcm.len(), i2s.pcm.capacity()); }
+        }
+        assert_eq!(m.bus.periph.i2s0.frames_out, 300_000);
+        assert_eq!(heard.len(), 300_000, "every sample reaches the page once");
+        assert!(heard.iter().enumerate().all(|(i, &s)| s == (i as i16).wrapping_add(1)), "in order");
+        let pcm = &m.bus.periph.i2s0.pcm;
+        assert!(if keep { pcm.len() == 300_000 } else { pcm.len() >= PCM_TAIL }, "{} samples kept", pcm.len());
+        assert_eq!(pcm[..], heard[heard.len() - pcm.len()..], "the most recent samples, for --wav all of them");
+    }
+}
+
 #[test]
 fn queued_display_output_does_not_build_an_unused_socket_snapshot() {
     use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
@@ -359,7 +393,7 @@ fn reboot_keeps_what_silicon_keeps() {
     m.bus.periph.gpio.strap = 0x7;
     m.bus.periph.rtc.ram.write(0x120, 0x1234);
     m.bus.periph.rtc.slow_ticks = 999;
-    m.bus.periph.i2s0.pcm = vec![1, 2, 3]; m.bus.periph.i2s0.frames_out = 3;
+    m.bus.periph.i2s0.pcm = vec![1, 2, 3]; m.bus.periph.i2s0.frames_out = 3; m.bus.periph.i2s1.keep_pcm = true;
     m.bus.periph.uart[0].tx_out = b"gone".to_vec();
     m.bus.periph.systimer.conf = 0xffff;
     m.bus.periph.spi0.jedec[2] = 0x18; m.bus.periph.spi1.jedec[2] = 0x18;   // a 16 MB flash chip
@@ -374,7 +408,7 @@ fn reboot_keeps_what_silicon_keeps() {
     assert_eq!(p.rtc.ram.read(0x38), cause | (cause << 6));
     assert_eq!(p.rtc.reset_cause, cause, "reset_cause() reports the cause, not POWERON");
     assert!(!p.usb.connected, "an unplugged USB cable stays unplugged");
-    assert_eq!(p.i2s0.pcm, vec![1, 2, 3]);
+    assert_eq!((&p.i2s0.pcm[..], p.i2s0.frames_out, p.i2s0.keep_pcm, p.i2s1.keep_pcm), (&[1, 2, 3][..], 3, false, true), "--wav's keep-everything survives too");
     assert_eq!((p.spi0.jedec[2], p.spi1.jedec[2]), (0x18, 0x18), "the flash chip keeps its capacity, or IDF finds it smaller than the image header");
     assert!(p.uart[0].tx_out.is_empty() && p.systimer.conf == 0x4600_0000, "digital peripherals are fresh");
     assert_eq!(m.cores[0].pc(), RESET); assert_eq!(m.reboots, 1);
@@ -498,6 +532,27 @@ fn console_capture_and_backlog() {
     assert_eq!(m.console.all, b"usb\nuart0\nuart2\n");
     assert_eq!(m.console.usb, b"usb\n"); assert_eq!(m.console.uart0, b"uart0\n");
     assert!(m.bus.periph.usb.tx_out.is_empty());
+}
+
+/// The aggregate keeps the most recent output, between half of `CONSOLE_ALL_MAX` and all of it,
+/// without growing past it: a guest printing for hours costs no more.
+#[test]
+fn console_aggregate_stays_bounded() {
+    use esp_soc::CONSOLE_ALL_MAX;
+    let mut m = machine();
+    let chunk = |n: u8| -> Vec<u8> { (0..925_000).map(|i: u32| n.wrapping_add((i >> 12) as u8)).collect() };
+    for n in 0..48u8 {
+        m.bus.periph.usb.tx_out = chunk(n);
+        m.drain_console();
+        let all = &m.console.all;
+        assert!(all.len() <= CONSOLE_ALL_MAX && all.capacity() <= CONSOLE_ALL_MAX, "{} bytes kept, capacity {}", all.len(), all.capacity());
+        assert!(all.ends_with(&chunk(n)));
+        if n >= 19 { assert!(all.len() >= CONSOLE_ALL_MAX / 2, "{} bytes kept after {} chunks", all.len(), n + 1); }
+    }
+    let all = &m.console.all;
+    assert!(all.len() >= CONSOLE_ALL_MAX / 2, "{} bytes kept", all.len());
+    let tail: Vec<u8> = (0..48u8).flat_map(chunk).collect();
+    assert_eq!(all[..], tail[tail.len() - all.len()..], "the latest bytes, in order");
 }
 
 /// With an observer that wants every instruction the machine single-steps; the block observer
