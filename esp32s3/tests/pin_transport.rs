@@ -131,7 +131,8 @@ fn spi(bus: &mut esp32s3::bus::SocBus) -> u8 {
 #[test]
 fn spi_registers_drive_custom_panel_via_matrix_and_iomux() {
     use esp_soc::board::{ConfigurableBoard, DeviceSpec};
-    // ESP-IDF v5.5.4: esp32s3/include/soc/{gpio_reg,iomux_reg,spi_reg}.h.
+    // ESP-IDF v5.5.4 components/soc/esp32s3: register/soc/{gpio_reg,io_mux_reg,spi_reg}.h; the signal
+    // numbers from include/soc/gpio_sig_map.h (FSPICLK_OUT_IDX 101, FSPID_OUT_IDX 103, SIG_GPIO_OUT_IDX 256).
     for native in [false, true] {
         let mut m = esp32s3::machine([0; 6]);
         m.bus.board = Box::new(ConfigurableBoard::new(vec![DeviceSpec::parse("12:11:10:9:ili9341").unwrap()], 1_000_000_000));
