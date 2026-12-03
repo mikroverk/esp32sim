@@ -137,9 +137,27 @@ prints 20 000 lines through `uart_write_bytes`. Counted in the emulator (`--debu
 Instruction counts are the same: the driver enables the interrupt inside a critical section, and
 the hold has ended when it leaves it.
 
+Host instructions retired, which vary less than CPU time: `speed/insns.sh BIN_DIR ROM_DIR FW_DIR
+ROUNDS BUILDS...` (`/usr/bin/time -l`, classic hello `--max-seconds 30` and softap `--max-seconds 6`
+with `--wifi-sta`), 5 rounds in `speed/insns.txt`. `main` is `bb37b84c`, `held-chain` is `8c5b5a97`
+(the hold tested as a third `chain` in `next_deadline`), `final` tests it first and returns.
+Emulated instruction counts are identical in every run.
+
+| build | hello | softap |
+|---|---|---|
+| main | 12.011–12.045 G | 8.362–8.375 G |
+| held-chain | 12.087–12.110 G (+0.63%) | 8.402–8.416 G (+0.48%) |
+| final | 12.042–12.053 G (+0.26%) | 8.384–8.393 G (+0.26%) |
+
+Percentages compare minima. Making the `refresh_irq` hold path a cold function, or dropping the
+`irq_sources` mask, did not lower the rest (diagnostic builds, not kept).
+
 ## Not covered
 
 No ECO3 board, no IDF 4.4 build of the probe. The probe measures a source raised before the store.
 In the model a newly enabled bit is held for the whole window, whenever its source rises; a source
 that rises after the window, or on a bit that was already enabled, is presented at once, as
-before. On silicon only the raised-before case was measured.
+before. On silicon only the raised-before case was measured. The hold's count is shared by the UARTs
+and by the cores: a busy core 1 re-derives the lines too, so a store that ends core 0's quantum can
+find the hold used up by core 1 and get no delay, as without the hold (the download ROM holds core 1
+in reset; the dual-core probe's core 1 idles).

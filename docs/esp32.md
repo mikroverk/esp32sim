@@ -43,7 +43,10 @@ CPU clock, and 12 to 15 at 160 and 240 MHz
 probe the model gives 8 or 9 in most runs at every clock. Where a round
 boundary falls inside the hold it gives fewer: down to 6 with `Machine::run`,
 down to 2 with `Machine::run_until_cycle`, which bounds rounds by
-`next_deadline`. The ROM's download loop runs at 40 MHz and needs one.
+`next_deadline`. The ROM's download loop runs at 40 MHz and needs one. The
+count is shared by the UARTs and by the cores: a busy core 1 re-derives the
+lines too, so a store that ends core 0's quantum can find its hold used up by
+core 1 and get no delay, as before; the download ROM holds core 1 in reset.
 
 ```sh
 cargo build --release -p esp32sim

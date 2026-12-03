@@ -84,8 +84,10 @@ pub struct SocBus {
 /// the interrupt arrives 8 or 9 instructions after the INT_ENA store at 40 and 80 MHz, 12 to 15 at 160 and 240 MHz
 /// (docs/evidence/classic-uart-int-ena-latency). On the same probe nine re-derivations give 8 or 9 in most runs at
 /// every clock, fewer where a round boundary falls inside the hold: down to 6 with `run`, 2 with `run_until_cycle`,
-/// which bounds rounds by `next_deadline`. The count is shared by the three UARTs: an enable on one restarts it, and
-/// the release frees every held bit.
+/// which bounds rounds by `next_deadline`. The count is shared by the three UARTs (an enable on one restarts it, and
+/// the release frees every held bit) and by the two cores: while it lasts a busy core 1 also re-derives after every
+/// instruction, so if core 0's enabling store ends its quantum, core 1 can use up the hold and core 0 takes the
+/// interrupt at its next instruction, as without the hold. The download ROM holds core 1 in reset.
 pub const ENA_HOLD: u8 = 9;
 
 impl SocBus {

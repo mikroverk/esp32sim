@@ -119,13 +119,15 @@ impl esp_soc::SocBus for SocBus {
         cycles.saturating_mul(2).saturating_sub(self.clock_half).div_ceil(self.periph.cpu_scale_half())
     }
     fn next_deadline(&self) -> Option<u64> {
+        // A held UART interrupt is released by re-derivations: an idle core advances one cycle per round meanwhile.
+        // Tested first, so the common case pays one compare and no extra `chain` (the idle loop asks every round).
+        if self.ena_hold != 0 { return Some(1); }
         let timer = match self.periph.cycles_until_timer() {
             u32::MAX => None,
             n => Some(self.cpu_cycles_for_bus(u64::from(n)).max(1)),
         };
         let uart = self.periph.uart_input_deadline().map(|n| self.cpu_cycles_for_bus(n).max(1));
-        // A held UART interrupt is released by re-derivations: an idle core advances one cycle per round meanwhile.
-        let timer = timer.into_iter().chain(uart).chain((self.ena_hold != 0).then_some(1)).min();
+        let timer = timer.into_iter().chain(uart).min();
         if !self.pins_active { return timer; }
         timer.into_iter().chain(self.board.next_deadline().map(|n| self.cpu_cycles_for_bus(n.saturating_sub(self.cycles)).max(1))).min()
     }

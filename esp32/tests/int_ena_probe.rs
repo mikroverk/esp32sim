@@ -1,10 +1,16 @@
 //! The INT_ENA latency probe of docs/evidence/classic-uart-int-ena-latency under `Machine::run_until_cycle` (the CLI
 //! runs it under `Machine::run`). `run_until_cycle` schedules core 0 only, so it needs the probe's unicore build
-//! (`sdkconfig.unicore.defaults`). Prints the probe's histograms; fails if any run took the interrupt before the first
-//! marker store, the classic bus's behaviour before `bus::ENA_HOLD`.
+//! (`sdkconfig.unicore.defaults`). Prints the probe's histograms; fails if any run took the interrupt before
+//! `MIN_MARKER` (marker 0 was the classic bus's behaviour before `bus::ENA_HOLD`).
 use emu_core::core::Core as _;
 use esp_soc::SocBus as _;
 use std::path::PathBuf;
+
+/// The floor `ENA_HOLD` = 9 guarantees under `run_until_cycle`: the writing step uses one re-derivation and every
+/// later instruction at most three (`finish_step`, `after_round`, the loop-top `refresh_irq`), so (9 - 1) / 3 = 2
+/// instructions retire before the interrupt, which store markers 1 and 2. Written out rather than derived from
+/// `ENA_HOLD`, so that a smaller hold fails here.
+const MIN_MARKER: u32 = 2;
 
 #[test]
 #[ignore = "needs the unicore build of the INT_ENA probe: set ENA_PROBE_BUILD to its build directory"]
@@ -36,7 +42,10 @@ fn external_int_ena_probe_under_run_until_cycle() {
             println!("jit {jit}: {line}");
             assert!(line.contains("no_irq=0 "), "jit {jit}: an interrupt was not taken: {line}");
             let markers = line.split("markers:").nth(1).unwrap_or("");
-            assert!(markers.split_whitespace().all(|e| !e.starts_with("0:")), "jit {jit}: interrupt before the first marker: {line}");
+            for entry in markers.split_whitespace() {
+                let marker: u32 = entry.split(':').next().and_then(|m| m.parse().ok()).unwrap_or_else(|| panic!("jit {jit}: bad entry {entry:?}: {line}"));
+                assert!(marker >= MIN_MARKER, "jit {jit}: interrupt before marker {MIN_MARKER}: {line}");
+            }
         }
     }
 }
