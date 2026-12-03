@@ -132,3 +132,26 @@ fn p4_host_input_reaches_the_core_through_the_clic() {
     assert_eq!(pending, [Some(3 | 0x3f << 8 | 1 << 16), None]);
     assert_eq!(bus.irq_sources_of(0, 3), [source as usize]);
 }
+
+/// `uart_input_room` answers for the UART that `uart_input` feeds, on every chip that queues host input: what
+/// `--uart-tcp` and `--uart1-tcp` read from their socket depends on it.
+#[test]
+fn uart_input_room_follows_the_uart_that_is_fed() {
+    const ROOM: usize = (64 << 10) + 128; // esp_periph::uart's HOST_QUEUE_MAX plus the 128-byte RX FIFO
+    let buses: [(&str, Box<dyn SocBus>); 5] = [
+        ("esp32", Box::new(esp32::bus::SocBus::new(FLASH_SIZE, [0; 6]))),
+        ("c3", Box::new(esp32c3::bus::SocBus::new(FLASH_SIZE, [0; 6]))),
+        ("c6", Box::new(esp32c6::bus::SocBus::new(FLASH_SIZE, [0; 6]))),
+        ("p4", Box::new(esp32p4::bus::SocBus::new(FLASH_SIZE, [0; 6], (1, 0)))),
+        ("s3", Box::new(esp32s3::bus::SocBus::new(FLASH_SIZE, 0, [0; 6]))),
+    ];
+    for (chip, mut bus) in buses {
+        let room = |bus: &dyn SocBus| (bus.uart_input_room(0), bus.uart_input_room(1));
+        assert_eq!(room(&*bus), (ROOM, ROOM), "{chip}: empty");
+        assert_eq!(bus.uart_input_room(7), 0, "{chip}: no UART 7");
+        bus.uart_input(1, &[0x55; 1000]);
+        assert_eq!(room(&*bus), (ROOM, ROOM - 1000), "{chip}: 1000 bytes into UART1");
+        bus.uart_input(0, &[0x55; 300]);
+        assert_eq!(room(&*bus), (ROOM - 300, ROOM - 1000), "{chip}: then 300 into UART0");
+    }
+}

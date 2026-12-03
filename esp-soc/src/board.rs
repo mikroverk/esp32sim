@@ -731,6 +731,11 @@ mod configurable_tests {
         }).collect();
         assert_eq!(seventh[0], 0xff, "the AHT10 sends no CRC");
         assert_ne!(seventh[1], 0xff, "the AHT21 sends the AHT20's CRC");
+        // Both follow --imu-motion, so a board with only one of them must still run the clock.
+        for model in ["aht10", "aht21"] {
+            let board = ConfigurableBoard::new(vec![DeviceSpec::parse(&format!("0:0x38:{model}")).unwrap()], 1_000_000_000);
+            assert!(board.uses_gpio_edges(), "{model} drifts with --imu-motion");
+        }
     }
 
     #[test]
