@@ -1,6 +1,7 @@
 //! MAX30102 optical sensor on I2C, Maxim 19-7740 Rev 1 (10/18), register map pp. 11–21.
 //! FIFO timing is guest-clock based; optical coupling is an ideal linear approximation.
-//! Averaging across changing inputs is not modelled.
+//! Averaging across changing inputs is not modelled. The die temperature always reads 25 °C
+//! (TINT 25, TFRAC 0), 29 ms after TEMP_EN.
 use std::sync::{Arc, atomic::Ordering::Relaxed};
 use esp_periph::i2c::I2cDevice;
 use super::imu_motion::ImuMotion;
@@ -97,6 +98,9 @@ impl I2cDevice for Max30102 {
             0x05 => self.regs[5] = value & 31,
             0x08 => { self.regs[8] = value; self.schedule(); }
             0x09 if value & 0x40 != 0 => self.reset(),
+            // Shutdown drops a pending die-temperature conversion and clears TEMP_EN, and TEMP_EN is
+            // ignored while shut down (below). The datasheet says only that registers keep their values
+            // in power-save mode, not what a conversion does there: this is a modelling choice.
             0x09 => { self.regs[9] = value & 0x87; if value & 0x80 != 0 { self.regs[0] = 0; self.regs[1] = 0; self.temp_next = None; self.regs[0x21] = 0; } self.schedule(); }
             0x0a => { self.regs[10] = value & 0x7f; self.schedule(); }
             0x0c | 0x0d => self.regs[self.ptr as usize] = value,
