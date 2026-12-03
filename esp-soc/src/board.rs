@@ -219,7 +219,7 @@ impl DeviceSpec {
             u8::try_from(v).map_err(|_| format!("--device: {what} {v} outside 0..255"))
         };
         match kind.as_str() {
-            "bmp180" | "bmp280" | "bmp388" | "bmp390" | "bmi270" | "bmm150" | "ft5x06" | "aht10" | "aht20" | "aht21" | "lsm6ds3" | "sh1106" | "tcs34725" | "htu21d" | "sht21" | "si7021" => {
+            "bmp180" | "bmp280" | "bmp388" | "bmp390" | "bmi270" | "bmm150" | "ft5x06" | "aht10" | "aht20" | "aht21" | "lsm6ds3" | "mpu6500" | "mpu6886" | "mpu9250" | "sh1106" | "tcs34725" | "htu21d" | "sht21" | "si7021" => {
                 if fields.len() != 2 {
                     return Err(format!("--device: I2C needs BUS:ADDR:{kind}, got {s:?}"));
                 }
@@ -266,7 +266,7 @@ impl DeviceSpec {
                 let x_offset = u16::try_from(n[3]).map_err(|_| format!("--device: x offset {} too large", n[3]))?;
                 Ok(DeviceSpec::Co5300 { host: byte(n[0], "host")?, width: n[1] as usize, height: n[2] as usize, x_offset })
             }
-            _ => Err(format!("--device: unknown model {kind:?} (bmp180, bmp280, bmp388, bmp390, bmi270, bmm150, ft5x06, aht10, aht20, aht21, lsm6ds3, sh1106, tcs34725, htu21d, sht21, si7021, ws2812, st7735, ili9341, nt7534, co5300)")),
+            _ => Err(format!("--device: unknown model {kind:?} (bmp180, bmp280, bmp388, bmp390, bmi270, bmm150, ft5x06, aht10, aht20, aht21, lsm6ds3, mpu6500, mpu6886, mpu9250, sh1106, tcs34725, htu21d, sht21, si7021, ws2812, st7735, ili9341, nt7534, co5300)")),
         }
     }
 }
@@ -366,7 +366,7 @@ impl ConfigurableBoard {
     /// guest clock running on a board with no panels, since that is what `--imu-motion` rides on.
     pub fn has_motion_sensor(&self) -> bool {
         self.specs.iter().any(|s| matches!(s, DeviceSpec::I2c { model, .. }
-            if model == "bmi270" || model == "bmm150" || model == "lsm6ds3" || model == "aht10" || model == "aht20" || model == "aht21"))
+            if model == "bmi270" || model == "bmm150" || model == "lsm6ds3" || model == "mpu6500" || model == "mpu6886" || model == "mpu9250" || model == "aht10" || model == "aht20" || model == "aht21"))
     }
 
     /// Keep the bit-banged panels' decoded transactions for `--buslog`. Off by default: a guest
@@ -567,6 +567,9 @@ impl BoardModel for ConfigurableBoard {
                     "sht21" => Box::new(devices::Sht2x::new(devices::Sht2xVariant::Sht21)),
                     "si7021" => Box::new(devices::Sht2x::new(devices::Sht2xVariant::Si7021)),
                     "lsm6ds3" => Box::new(devices::Lsm6ds3::with_motion(self.motion.clone(), self.clock_hz)),
+                    "mpu6500" => Box::new(devices::mpu6500::Mpu6500::new(devices::mpu6500::MpuVariant::Mpu6500, self.motion.clone(), self.clock_hz)),
+                    "mpu6886" => Box::new(devices::mpu6500::Mpu6500::new(devices::mpu6500::MpuVariant::Mpu6886, self.motion.clone(), self.clock_hz)),
+                    "mpu9250" => Box::new(devices::mpu6500::Mpu6500::new(devices::mpu6500::MpuVariant::Mpu9250, self.motion.clone(), self.clock_hz)),
                     "sh1106" => {
                         let ram = self.sh1106.clone().unwrap_or_else(|| mono_ram(crate::devices::MonoPanel::new()));
                         Box::new(devices::Sh1106::new(ram))
