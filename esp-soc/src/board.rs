@@ -977,6 +977,27 @@ mod configurable_tests {
         assert_ne!(early, late, "the script must advance with guest time: {early:?} vs {late:?}");
     }
 
+    #[test]
+    fn lsm303dlhc_guest_clock_reaches_both_dies() {
+        for (spec, control, value, output) in [
+            ("0:0x19:lsm303dlhc-accel", 0x20, 0x57, 0xa8),
+            ("0:0x1e:lsm303dlhc-mag", 0x02, 0, 0x03),
+        ] {
+            let mut board = ConfigurableBoard::new(vec![DeviceSpec::parse(spec).unwrap()], 1_000_000);
+            assert!(board.uses_gpio_edges());
+            assert!(board.set_imu_motion(1));
+            let mut dev = board.i2c_devices().pop().unwrap().2;
+            dev.start(false); dev.write(control); dev.write(value); dev.stop();
+            let read = |dev: &mut Box<dyn I2cDevice>| -> Vec<u8> {
+                dev.start(false); dev.write(output); dev.start(true);
+                let result = (0..6).map(|_| dev.read()).collect(); dev.stop(); result
+            };
+            board.advance_to(5_000_000); let early = read(&mut dev);
+            board.advance_to(18_000_000); let late = read(&mut dev);
+            assert_ne!(early, late, "{spec}");
+        }
+    }
+
     /// `display_frames` divides bits by eight and bytes by 1024; a whole 128x64 frame is one frame,
     /// not 128. Nothing caught the divisor before.
     #[test]

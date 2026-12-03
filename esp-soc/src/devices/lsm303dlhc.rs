@@ -73,7 +73,10 @@ impl I2cDevice for Lsm303dlhc {
     }
     fn read(&mut self) -> u8 {
         let r = self.ptr;
-        let v = if self.mag { match r { 0x0a => b'H', 0x0b => b'4', 0x0c => b'3', _ => self.regs[usize::from(r)] } } else { self.regs[usize::from(r)] };
+        // WHO_AM_I at 0x0f is undocumented in ST DocID018771 Rev 2, but
+        // Adafruit's accelerometer and Pololu's magnetometer drivers rely on it.
+        let v = if r == 0x0f { if self.mag { 0x3c } else { 0x33 } }
+            else if self.mag { match r { 0x0a => b'H', 0x0b => b'4', 0x0c => b'3', _ => self.regs[usize::from(r)] } } else { self.regs[usize::from(r)] };
         if self.mag && r == 8 { self.regs[9] &= !1; }
         if !self.mag && r == 0x2d { self.regs[0x27] = 0; }
         self.advance(); v
@@ -89,7 +92,7 @@ mod tests {
     fn lsm303dlhc_accel_arduino_sequence_and_ranges() {
         let mut d = Lsm303dlhc::accel(Arc::default(), 1_000_000);
         assert_eq!(rd(&mut d, 0x20, 1), [7]);
-        assert_eq!(rd(&mut d, 0x0f, 1), [0], "no accel WHO_AM_I");
+        assert_eq!(rd(&mut d, 0x0f, 1), [0x33]);
         wr(&mut d, 0x20, &[0x57]); wr(&mut d, 0x23, &[0x08]);
         d.accel = [0.5, -0.5, 1.];
         let data = rd(&mut d, 0xa8, 6);
@@ -100,10 +103,45 @@ mod tests {
         d.accel[0] = f64::INFINITY; let v = rd(&mut d, 0xa8, 2); assert_eq!(i16::from_le_bytes([v[0], v[1]]) >> 4, 2047);
     }
     #[test]
+    fn lsm303dlhc_accel_modes_status_and_axes() {
+        let mut d = Lsm303dlhc::accel(Arc::default(), 1_000_000);
+        d.accel = [0.123, 0.456, 0.789];
+        assert_eq!(rd(&mut d, 0xa8, 6), [0; 6]); // powered down
+        wr(&mut d, 0x20, &[0x51]); // normal, X only
+        assert_eq!(rd(&mut d, 0xa8, 6), [0x80, 0x07, 0, 0, 0, 0]);
+        assert_eq!(rd(&mut d, 0x27, 1), [9]);
+        assert_eq!(rd(&mut d, 0x27, 1), [0x89]);
+        wr(&mut d, 0x20, &[0x59]); // low power
+        assert_eq!(rd(&mut d, 0xa8, 2), [0, 7]);
+        wr(&mut d, 0x20, &[0x51]); wr(&mut d, 0x23, &[0x78]); // BLE, ±16 g, HR
+        d.accel[0] = 1.2;
+        assert_eq!(rd(&mut d, 0xa8, 2), [6, 0x40]);
+        wr(&mut d, 0x20, &[7]);
+        assert_eq!(rd(&mut d, 0x27, 1), [0x89]);
+        let _ = rd(&mut d, 0xad, 1);
+        assert_eq!(rd(&mut d, 0x27, 1), [0]);
+    }
+    #[test]
+    fn lsm303dlhc_mag_masks_gains_wrap_and_status() {
+        let mut d = Lsm303dlhc::mag(Arc::default(), 1_000_000);
+        wr(&mut d, 0, &[0xff]); assert_eq!(rd(&mut d, 0, 1), [0x9c]);
+        d.field = [10., 20., 100.]; wr(&mut d, 2, &[0]);
+        for (gain, z) in [(0x40, 760i16), (0xe0, 205)] {
+            wr(&mut d, 1, &[gain]);
+            let v = rd(&mut d, 3, 8);
+            assert_eq!(i16::from_be_bytes([v[2], v[3]]), z);
+            assert_eq!(&v[0..2], &v[6..8]);
+        }
+        assert_eq!(rd(&mut d, 9, 1), [1]);
+        wr(&mut d, 2, &[3]); let _ = rd(&mut d, 8, 1);
+        assert_eq!(rd(&mut d, 9, 1), [0]);
+    }
+    #[test]
     fn lsm303dlhc_mag_identity_gain_and_order() {
         let mut d = Lsm303dlhc::mag(Arc::default(), 1_000_000);
         assert_eq!(rd(&mut d, 0, 3), [0x10, 0x20, 3]);
         assert_eq!(rd(&mut d, 0x0a, 3), b"H43");
+        assert_eq!(rd(&mut d, 0x0f, 1), [0x3c]);
         d.field = [20., -10., 40.]; wr(&mut d, 2, &[0]);
         let v = rd(&mut d, 3, 6);
         assert_eq!(v.chunks(2).map(|x| i16::from_be_bytes([x[0], x[1]])).collect::<Vec<_>>(), [220, 392, -110]);
