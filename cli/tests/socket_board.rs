@@ -177,7 +177,8 @@ fn a_peer_that_hangs_up_is_named_in_the_error() {
 /// A connection whose peer is gone: it reads `data` a line at a time, as a peer writes it, then
 /// ends (`fail` `None`) or fails as `fail`; setting its timeouts fails after `timeouts_ok` calls
 /// as `refuse`: `InvalidInput` is how macOS refuses it (EINVAL) on a socket the peer has closed or
-/// reset.
+/// reset. Once an ending peer's data is used up, writes fail with `BrokenPipe`, as on a Unix
+/// socket whose peer has closed; a failing (TCP) peer takes writes until the reset arrives.
 #[derive(Clone)]
 struct Gone { data: std::rc::Rc<std::cell::RefCell<Vec<u8>>>, fail: Option<std::io::ErrorKind>, timeouts_ok: std::rc::Rc<std::cell::Cell<u32>>, refuse: std::io::ErrorKind }
 impl Gone {
@@ -196,7 +197,10 @@ impl std::io::Read for Gone {
     }
 }
 impl std::io::Write for Gone {
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> { Ok(buf.len()) }
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        if self.fail.is_none() && self.data.borrow().is_empty() { return Err(std::io::ErrorKind::BrokenPipe.into()); }
+        Ok(buf.len())
+    }
     fn flush(&mut self) -> std::io::Result<()> { Ok(()) }
 }
 impl esp32sim::socket_board::Conn for Gone {
@@ -227,7 +231,8 @@ fn a_reset_connection_is_named_as_closed() {
 }
 
 /// A peer that sends its last answer and exits is heard: what it sent before closing is read, on
-/// macOS too, where setting a timeout on the closed socket fails. The next sync finds it gone.
+/// macOS too, where setting a timeout on the closed socket fails. The next sync's write finds it
+/// gone.
 #[test]
 fn a_peer_that_answers_and_closes_is_heard() {
     use esp_soc::BoardModel;
@@ -238,7 +243,7 @@ fn a_peer_that_answers_and_closes_is_heard() {
     assert_eq!(board.stats().rx_bytes, 1);
     board.advance_to(cyc(20_000));
     let e = board.error().unwrap_or("no error");
-    assert_eq!(e, "[socket] peer test: closed the connection while the emulator waited for done after sync t=20000");
+    assert!(e.starts_with("[socket] peer test: closed the connection while the emulator wrote to it ("), "{e}");
 }
 
 /// Only the refusal a closed socket gets (EINVAL) is read past: any other failure to set the
@@ -591,8 +596,13 @@ fn a_delivered_message_gives_back_its_count() {
     board.set_limits(esp32sim::socket_board::LINE_MAX, n * (1 + cost));
     board.advance_to(0);
     assert_eq!(board.error(), None, "the first batch fills the limit exactly");
-    let mut got = 0;
-    while let Some(due) = board.next_deadline().filter(|&d| d < cyc(next)) { got += board.uart_rx(due).iter().map(|i| i.data.len()).sum::<usize>(); }
+    // One delivery per message (twice that allowed); a deadline that doesn't move on fails here rather than spinning.
+    let (mut got, mut calls) = (0, 0);
+    while let Some(due) = board.next_deadline().filter(|&d| d < cyc(next)) {
+        calls += 1;
+        assert!(calls <= 2 * n, "the deadline stays at {due} after {got} bytes");
+        got += board.uart_rx(due).iter().map(|i| i.data.len()).sum::<usize>();
+    }
     assert_eq!(got, n, "the first batch is on the line before the next sync");
     board.advance_to(cyc(next));
     let (error, rx_bytes) = (board.error().map(str::to_string), board.stats().rx_bytes);

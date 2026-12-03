@@ -219,7 +219,7 @@ impl DeviceSpec {
             u8::try_from(v).map_err(|_| format!("--device: {what} {v} outside 0..255"))
         };
         match kind.as_str() {
-            "bmp180" | "bmp280" | "bmi270" | "bmm150" | "ft5x06" | "aht10" | "aht20" | "aht21" | "lsm6ds3" | "lis3dh" | "lis2dw12" | "sh1106" | "tcs34725" => {
+            "bmp180" | "bmp280" | "bmp388" | "bmp390" | "bmi270" | "bmm150" | "ft5x06" | "aht10" | "aht20" | "aht21" | "lsm6ds3" | "lis3dh" | "lis2dw12" | "sh1106" | "tcs34725" | "htu21d" | "sht21" | "si7021" => {
                 if fields.len() != 2 {
                     return Err(format!("--device: I2C needs BUS:ADDR:{kind}, got {s:?}"));
                 }
@@ -266,7 +266,7 @@ impl DeviceSpec {
                 let x_offset = u16::try_from(n[3]).map_err(|_| format!("--device: x offset {} too large", n[3]))?;
                 Ok(DeviceSpec::Co5300 { host: byte(n[0], "host")?, width: n[1] as usize, height: n[2] as usize, x_offset })
             }
-            _ => Err(format!("--device: unknown model {kind:?} (bmp180, bmp280, bmi270, bmm150, ft5x06, aht10, aht20, aht21, lsm6ds3, lis3dh, lis2dw12, sh1106, tcs34725, ws2812, st7735, ili9341, nt7534, co5300)")),
+            _ => Err(format!("--device: unknown model {kind:?} (bmp180, bmp280, bmp388, bmp390, bmi270, bmm150, ft5x06, aht10, aht20, aht21, lsm6ds3, lis3dh, lis2dw12, sh1106, tcs34725, htu21d, sht21, si7021, ws2812, st7735, ili9341, nt7534, co5300)")),
         }
     }
 }
@@ -539,12 +539,17 @@ impl BoardModel for ConfigurableBoard {
                     "tcs34725" => Box::new(devices::Tcs34725::new()),
                     "bmp180" => Box::new(devices::Bmp180::new()),
                     "bmp280" => Box::new(devices::Bmp280::new()),
+                    "bmp388" => Box::new(devices::Bmp3::new(devices::Bmp3Variant::Bmp388)),
+                    "bmp390" => Box::new(devices::Bmp3::new(devices::Bmp3Variant::Bmp390)),
                     "bmi270" => Box::new(devices::Bmi270::new(self.motion.clone(), self.clock_hz)),
                     "bmm150" => Box::new(devices::Bmm150::with_motion(devices::Bmm150Trim::default(), self.motion.clone(), self.clock_hz)),
                     "ft5x06" => Box::new(devices::Ft5x06::new(pts.clone())),
                     "aht10" => Box::new(devices::Aht20::with_variant_motion(devices::AhtVariant::Aht10, self.motion.clone(), self.clock_hz)),
                     "aht20" => Box::new(devices::Aht20::with_motion(self.motion.clone(), self.clock_hz)),
                     "aht21" => Box::new(devices::Aht20::with_motion(self.motion.clone(), self.clock_hz)),
+                    "htu21d" => Box::new(devices::Sht2x::new(devices::Sht2xVariant::Htu21d)),
+                    "sht21" => Box::new(devices::Sht2x::new(devices::Sht2xVariant::Sht21)),
+                    "si7021" => Box::new(devices::Sht2x::new(devices::Sht2xVariant::Si7021)),
                     "lsm6ds3" => Box::new(devices::Lsm6ds3::with_motion(self.motion.clone(), self.clock_hz)),
                     "lis3dh" => Box::new(devices::st_accel::StAccel::with_motion(devices::st_accel::StAccelVariant::Lis3dh, self.motion.clone(), self.clock_hz)),
                     "lis2dw12" => Box::new(devices::st_accel::StAccel::with_motion(devices::st_accel::StAccelVariant::Lis2dw12, self.motion.clone(), self.clock_hz)),
@@ -669,6 +674,19 @@ mod configurable_tests {
     use super::*;
 
     #[test]
+    fn bmp3_variants_are_wired_with_distinct_chip_ids() {
+        let specs = vec![DeviceSpec::parse("0:0x76:bmp388").unwrap(), DeviceSpec::parse("1:0x77:bmp390").unwrap()];
+        let mut board = ConfigurableBoard::new(specs, 1_000_000_000);
+        let mut devices = board.i2c_devices();
+        assert_eq!(devices.len(), 2);
+        for (i, expected) in [(0, 0x50), (1, 0x60)] {
+            let d = &mut devices[i].2;
+            d.start(false); d.write(0); d.start(true);
+            assert_eq!(d.read(), expected);
+        }
+    }
+
+    #[test]
     fn parses_each_bus_into_its_own_shape() {
         assert_eq!(DeviceSpec::parse("0:0x76:bmp280").unwrap(),
                    DeviceSpec::I2c { bus: 0, addr: 0x76, model: "bmp280".into() });
@@ -733,6 +751,11 @@ mod configurable_tests {
         }).collect();
         assert_eq!(seventh[0], 0xff, "the AHT10 sends no CRC");
         assert_ne!(seventh[1], 0xff, "the AHT21 sends the AHT20's CRC");
+        // Both follow --imu-motion, so a board with only one of them must still run the clock.
+        for model in ["aht10", "aht21"] {
+            let board = ConfigurableBoard::new(vec![DeviceSpec::parse(&format!("0:0x38:{model}")).unwrap()], 1_000_000_000);
+            assert!(board.uses_gpio_edges(), "{model} drifts with --imu-motion");
+        }
     }
 
     #[test]
@@ -952,6 +975,27 @@ mod configurable_tests {
         board.advance_to(18_000_000_000);
         let late = read_xl(&mut imu);
         assert_ne!(early, late, "the script must advance with guest time: {early:?} vs {late:?}");
+    }
+
+    #[test]
+    fn st_accel_board_clock_reaches_rest_and_motion() {
+        for (model, ctrl, output) in [("lis3dh", 0x57, 0xa8), ("lis2dw12", 0x54, 0x28)] {
+            for mode in [0, 1] {
+                let mut board = ConfigurableBoard::new(vec![DeviceSpec::parse(&format!("0:0x18:{model}")).unwrap()], 1_000_000);
+                assert!(board.set_imu_motion(mode));
+                assert!(board.uses_gpio_edges());
+                let mut dev = board.i2c_devices().pop().unwrap().2;
+                dev.start(false); dev.write(0x20); dev.write(ctrl);
+                let sample = |d: &mut Box<dyn I2cDevice>| -> [u8; 6] {
+                    d.start(false); d.write(output); d.start(true);
+                    let mut out = [0; 6]; for b in &mut out { *b = d.read(); } out
+                };
+                board.advance_to(1_000_000); let rest = sample(&mut dev);
+                if mode == 0 { assert!(i16::from_le_bytes([rest[4], rest[5]]) > 0, "{model} must sample positive gravity at rest"); }
+                board.advance_to(5_000_000); let later = sample(&mut dev);
+                if mode == 0 { assert_eq!(rest, later); } else { assert_ne!(rest, later, "{model} motion must advance"); }
+            }
+        }
     }
 
     /// `display_frames` divides bits by eight and bytes by 1024; a whole 128x64 frame is one frame,

@@ -41,7 +41,7 @@ impl StAccel {
     /// Set a static acceleration in g; finite values are saturated on conversion.
     pub fn set_accel(&mut self, accel: [f64; 3]) { self.accel = accel.map(|v| if v.is_finite() { v } else { 0.0 }); }
     fn now(&self) -> u64 { self.motion.cycle.load(Ordering::Relaxed) }
-    // LIS3DH DocID17530 Rev 2 tables 4, 10, 27 and 38; LIS2DW12 DS11811 Rev 9 tables 3, 29-31, 40.
+    // LIS3DH DocID17530 Rev 2 tables 4, 10, 31 and 38; LIS2DW12 DS11811 Rev 9 tables 3, 29-31, 40.
     fn resolution(&self) -> (u32, f64) {
         match self.variant {
             StAccelVariant::Lis3dh => {
@@ -121,6 +121,10 @@ impl I2cDevice for StAccel {
                 self.regs[r as usize] = b;
                 if r == 0x20 { self.schedule(); }
             }
+            // Configuration is retained without modelling FIFO and interrupt behaviour (register maps:
+            // LIS3DH DocID17530 Rev 2 table 21; LIS2DW12 DS11811 Rev 9 table 21).
+            (StAccelVariant::Lis3dh, 0x1f | 0x2e | 0x30 | 0x32..=0x34 | 0x36..=0x38 | 0x3a..=0x3f)
+            | (StAccelVariant::Lis2dw12, 0x2e | 0x30..=0x36 | 0x3c..=0x3f) => self.regs[r as usize] = b,
             _ => {}
         }
         self.advance();
@@ -187,6 +191,46 @@ mod tests {
         d.set_accel([-168.0 * 0.000244, 30.0 * 0.000244, 4287.0 * 0.000244]);
         write(&mut d, 0x20, 0x54); m.cycle.store(10_000, Ordering::Relaxed);
         assert_eq!(read(&mut d, 0x28, 6), [0x60, 0xfd, 0x78, 0, 0xfc, 0x42]);
+    }
+    #[test]
+    fn st_accel_registers_and_rates() {
+        let (mut d, _) = sensor(StAccelVariant::Lis3dh);
+        assert_eq!(read(&mut d, 0x1e, 1), [0x10]);
+        for r in [0x1f, 0x2e, 0x30, 0x32, 0x38, 0x3a] { write(&mut d, r, 0xa5); assert_eq!(read(&mut d, r, 1), [0xa5]); }
+        write(&mut d, 0x20, 0x9f); assert_eq!(d.period(), Some(186));
+        write(&mut d, 0x20, 0x97); assert_eq!(d.period(), Some(744));
+        let (mut d, _) = sensor(StAccelVariant::Lis2dw12);
+        for r in [0x2e, 0x34, 0x3f] { write(&mut d, r, 0xa5); assert_eq!(read(&mut d, r, 1), [0xa5]); }
+        write(&mut d, 0x25, 0x30); write(&mut d, 0x20, 0x70);
+        assert_eq!(d.resolution(), (12, 7.808)); assert_eq!(d.period(), Some(5000));
+        d.set_accel([0.7808, 0.0, 0.0]); d.motion.cycle.store(5000, Ordering::Relaxed);
+        assert_eq!(read(&mut d, 0x28, 2), [0x40, 0x06]);
+        write(&mut d, 0x20, 0x78); assert_eq!(d.period(), None);
+    }
+    #[test]
+    fn st_accel_bdu_ble_axes_and_status() {
+        let (mut d, m) = sensor(StAccelVariant::Lis3dh);
+        d.set_accel([0.5, 0.25, 1.0]); write(&mut d, 0x23, 0xc8); write(&mut d, 0x20, 0x57);
+        m.cycle.store(10_000, Ordering::Relaxed);
+        assert_eq!(read(&mut d, 0x27, 1), [0x0f]);
+        assert_eq!(read(&mut d, 0x28, 1), [0x1f]);
+        d.set_accel([1.0, 0.5, 0.25]); m.cycle.store(20_000, Ordering::Relaxed);
+        assert_eq!(read(&mut d, 0x29, 1), [0x40]);
+        assert_eq!(read(&mut d, 0x27, 1), [0x0e]);
+        assert_eq!(read(&mut d, 0xaa, 4), [0x1f, 0x40, 0x0f, 0xa0]);
+        assert_eq!(read(&mut d, 0x27, 1), [0]);
+        write(&mut d, 0x23, 0x40); write(&mut d, 0x20, 0x56);
+        m.cycle.store(30_000, Ordering::Relaxed);
+        assert_eq!(read(&mut d, 0xa8, 2), [0x1f, 0x40]);
+        assert_eq!(read(&mut d, 0xaa, 2), [0x40, 0x1f]);
+    }
+    #[test]
+    fn st_accel_dw_drdy_and_grid() {
+        let (mut d, m) = sensor(StAccelVariant::Lis2dw12);
+        write(&mut d, 0x20, 0x54); m.cycle.store(15_000, Ordering::Relaxed);
+        assert_eq!(read(&mut d, 0x27, 1), [1]); assert_eq!(d.next, Some(20_000));
+        read(&mut d, 0x28, 1); assert_eq!(read(&mut d, 0x27, 1), [1]);
+        read(&mut d, 0x29, 5); assert_eq!(read(&mut d, 0x27, 1), [0]);
     }
     #[test]
     fn st_accel_reserved_odr_and_pointer_never_panic() {
