@@ -4,12 +4,10 @@ use emu_core::Bus;
 use std::io::Write;
 use std::net::TcpStream;
 
-#[test]
-fn uart_tcp_client_faster_than_the_line_loses_nothing() {
+fn client_faster_than_the_line_loses_nothing(uart: usize, base: u32) {
     const TOTAL: usize = 256 << 10;
-    const UART0: u32 = 0x6000_0000;
     let mut m = esp32c3::machine([0; 6], 4 << 20);
-    let b = esp_soc::uart_tcp::UartTcp::bind("127.0.0.1:0", 0).unwrap();
+    let b = esp_soc::uart_tcp::UartTcp::bind("127.0.0.1:0", uart).unwrap();
     let addr = b.local_addr().unwrap();
     m.host.uart_tcp.push(b);
     let sent: Vec<u8> = (0..TOTAL).map(|i| (i * 7 + i / 256) as u8).collect();
@@ -20,16 +18,24 @@ fn uart_tcp_client_faster_than_the_line_loses_nothing() {
     // Firmware that reads every byte the moment it lands, and one poll per emulated millisecond.
     let mut got = Vec::with_capacity(TOTAL);
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
-    while got.len() < TOTAL && std::time::Instant::now() < deadline {
+    // A lost byte is final (RXFIFO_OVF): stop there rather than wait for the deadline.
+    while got.len() < TOTAL && std::time::Instant::now() < deadline && m.bus.read32(base + 0x4).unwrap() & (1 << 4) == 0 {
         m.poll_uart_tcp();
         m.bus.tick(160_000);
-        while m.bus.read32(UART0 + 0x1c).unwrap() & 0x3ff != 0 {
-            got.push(m.bus.read32(UART0).unwrap() as u8);
+        while m.bus.read32(base + 0x1c).unwrap() & 0x3ff != 0 {
+            got.push(m.bus.read32(base).unwrap() as u8);
         }
     }
     m.host.uart_tcp.clear();
     assert!(writer.join().unwrap(), "the client sent everything");
     assert_eq!(got.len(), TOTAL);
     assert!(got == sent, "every byte, in order");
-    assert_eq!(m.bus.read32(UART0 + 0x4).unwrap() & (1 << 4), 0, "no RXFIFO_OVF");
+    assert_eq!(m.bus.read32(base + 0x4).unwrap() & (1 << 4), 0, "no RXFIFO_OVF");
 }
+
+#[test]
+fn uart_tcp_client_faster_than_the_line_loses_nothing() { client_faster_than_the_line_loses_nothing(0, 0x6000_0000); }
+
+/// `--uart1-tcp`: the room asked is UART1's, not UART0's.
+#[test]
+fn uart1_tcp_client_faster_than_the_line_loses_nothing() { client_faster_than_the_line_loses_nothing(1, 0x6001_0000); }

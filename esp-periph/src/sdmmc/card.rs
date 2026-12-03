@@ -47,8 +47,23 @@ impl SdStore for MemStore {
 
 /// An image file. Copy-on-write keeps written blocks, and erased ranges, in memory and never
 /// modifies the file; write-through writes them to it.
-pub struct FileStore { file: std::fs::File, len: u64, overlay: Option<HashMap<u64, Box<[u8; BLOCK]>>>, erased: Vec<(u64, u64)>, path: String }
+pub struct FileStore { file: std::fs::File, len: u64, overlay: Option<HashMap<u64, Box<[u8; BLOCK]>>>,
+                       /// copy-on-write: the erased blocks as `lo..=hi` runs, sorted, none touching another
+                       erased: Vec<(u64, u64)>, path: String }
 impl FileStore {
+    /// Add `lo..=hi` to `erased`, merged with the runs it overlaps or touches: a file system that
+    /// erases block by block leaves one run, not a range per erase for every read to scan.
+    fn mark_erased(&mut self, lo: u64, hi: u64) {
+        if lo > hi { return; }
+        let e = &mut self.erased;
+        let (a, b) = (e.partition_point(|&(_, h)| h.saturating_add(1) < lo), e.partition_point(|&(l, _)| l <= hi.saturating_add(1)));
+        let run = if a < b { (lo.min(e[a].0), hi.max(e[b - 1].1)) } else { (lo, hi) };
+        e.splice(a..b, [run]);
+    }
+    fn is_erased(&self, lba: u64) -> bool {
+        let i = self.erased.partition_point(|&(_, h)| h < lba);
+        self.erased.get(i).is_some_and(|&(lo, _)| lo <= lba)
+    }
     pub fn copy_on_write(path: &str) -> std::io::Result<Self> { Self::open(path, false) }
     pub fn write_through(path: &str) -> std::io::Result<Self> { Self::open(path, true) }
     fn open(path: &str, write: bool) -> std::io::Result<Self> {
@@ -61,7 +76,7 @@ impl SdStore for FileStore {
     fn len(&self) -> u64 { self.len }
     fn read(&mut self, lba: u64, buf: &mut [u8; BLOCK]) -> std::io::Result<()> {
         if let Some(b) = self.overlay.as_ref().and_then(|o| o.get(&lba)) { buf.copy_from_slice(&b[..]); return Ok(()); }
-        if self.erased.iter().any(|&(lo, hi)| (lo..=hi).contains(&lba)) { buf.fill(0); return Ok(()); }
+        if self.is_erased(lba) { buf.fill(0); return Ok(()); }
         self.file.seek(SeekFrom::Start(lba * BLOCK as u64))?;
         self.file.read_exact(buf)
     }
@@ -73,7 +88,7 @@ impl SdStore for FileStore {
     fn erase(&mut self, lo: u64, hi: u64) -> std::io::Result<()> {
         if let Some(o) = &mut self.overlay {
             o.retain(|lba, _| !(lo..=hi).contains(lba));
-            self.erased.push((lo, hi));
+            self.mark_erased(lo, hi);
             return Ok(());
         }
         let zeros = [0u8; 64 << 10];
@@ -542,4 +557,39 @@ pub fn crc7(data: &[u8]) -> u8 {
         }
     }
     crc
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A copy-on-write image erased many times over, in adjacent and overlapping ranges between
+    /// writes: the erased runs stay merged (sorted, none touching another), and every block
+    /// reads what an in-memory image given the same commands holds.
+    #[test]
+    fn copy_on_write_erases_merge_and_read_back_right() {
+        const BLOCKS: u64 = 2048;
+        let path = std::env::temp_dir().join(format!("esp32sim-erase-{}.img", std::process::id()));
+        std::fs::write(&path, (0..BLOCKS as usize * BLOCK).map(|i| (i / BLOCK) as u8 ^ 0x5a).collect::<Vec<u8>>()).unwrap();
+        let mut f = FileStore::copy_on_write(path.to_str().unwrap()).unwrap();
+        let mut m = MemStore(std::fs::read(&path).unwrap());
+        std::fs::remove_file(&path).unwrap();
+        for lba in 0..1000 { f.erase(lba, lba).unwrap(); m.erase(lba, lba).unwrap(); }
+        assert_eq!(f.erased, [(0, 999)], "block-by-block erases are one run");
+        let mut seed = 1u64;
+        let mut next = |n: u64| { seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407); (seed >> 33) % n };
+        for i in 0..20_000u32 {
+            let lba = next(BLOCKS);
+            if next(4) == 0 { let data = [i as u8; BLOCK]; f.write(lba, &data).unwrap(); m.write(lba, &data).unwrap(); }
+            else { let hi = (lba + next(24)).min(BLOCKS - 1); f.erase(lba, hi).unwrap(); m.erase(lba, hi).unwrap(); }
+            assert!(f.erased.windows(2).all(|w| w[0].0 <= w[0].1 && w[0].1 + 1 < w[1].0), "sorted, disjoint, apart: {:?}", f.erased);
+        }
+        assert!(f.erased.len() < 100, "{} runs after 20,000 commands", f.erased.len());
+        let (mut a, mut b) = ([0u8; BLOCK], [0u8; BLOCK]);
+        for lba in 0..BLOCKS { f.read(lba, &mut a).unwrap(); m.read(lba, &mut b).unwrap(); assert!(a == b, "block {lba}"); }
+        f.erase(0, BLOCKS - 1).unwrap();
+        assert_eq!(f.erased, [(0, BLOCKS - 1)]);
+        f.erase(5, 4).unwrap();
+        assert_eq!(f.erased, [(0, BLOCKS - 1)], "an empty range changes nothing");
+    }
 }
