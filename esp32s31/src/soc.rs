@@ -255,6 +255,8 @@ impl BoardInputs {
 }
 
 impl SocBus {
+    /// The I2S controller that has sent the most frames (the Mosaico's speaker codec is on I2S0).
+    fn audio_i2s(&self) -> &esp_periph::I2s { let i = &self.inner.i2s; if i[1].frames_out > i[0].frames_out { &i[1] } else { &i[0] } }
     pub fn new(flash_size: usize, mac: [u8; 6]) -> Self {
         let mut inner = S31Bus::new();
         // USB console peer so Machine can drain EP1 IN packets like a connected host.
@@ -743,6 +745,7 @@ impl esp_soc::SocBus for SocBus {
         inner.periph.efuse = efuse;
         inner.pads.strap = strap;
         inner.periph.usb.attach_host(usb_attached);
+        inner.periph.usb.usj.rx_dropped = self.inner.periph.usb.usj.rx_dropped; // counted for the whole run
         inner.spi2.log = self.inner.spi2.log;
         // Publish the cause the ROM reads (HPCOREn_RESET_CAUSE[6:1]).
         inner.interrupts.reset_cause = [cause << 1; 2];
@@ -755,6 +758,8 @@ impl esp_soc::SocBus for SocBus {
             let _ = inner.load(bus::ROM_BASE, image, image.len());
         }
         if let Some(b) = &self.board_inputs { let _ = b.apply(&mut inner, mac); }
+        // the host's audio is not the chip's: keep the capture continuous, as the S3 and P4 do
+        for (i, old) in inner.i2s.iter_mut().zip(self.inner.i2s.iter_mut()) { i.take_capture(old); }
         // The virtual AP is outside the chip: it survives the reset, as on the C6 (surviving_reboot).
         inner.wifi_mac.link = std::mem::take(&mut self.inner.wifi_mac.link).surviving_reboot();
         self.inner = inner;
@@ -805,13 +810,14 @@ impl esp_soc::SocBus for SocBus {
 
     fn serial_input(&mut self, data: &[u8]) {
         self.inner.periph.usb.attach_host(true);
-        for chunk in data.chunks(64) {
-            if chunk.is_empty() {
-                continue;
-            }
-            if self.inner.periph.usb.host_send(chunk).is_ok() {
-                self.irq_dirty = true;
-            }
+        if data.is_empty() {
+            return;
+        }
+        if self.inner.periph.usb.host_send(data).is_ok() {
+            self.irq_dirty = true;
+        } else {
+            // the guest has the controller's clock off: nothing takes the bytes, and they are counted
+            self.inner.periph.usb.usj.rx_dropped += data.len() as u64;
         }
     }
 
@@ -864,12 +870,9 @@ impl esp_soc::SocBus for SocBus {
         &*self.board
     }
 
-    /// The I2S controller that has sent the most frames (the Mosaico's speaker codec is on I2S0).
-    fn audio(&self) -> (&[i16], u32) {
-        let i = &self.inner.i2s;
-        let a = if i[1].frames_out > i[0].frames_out { &i[1] } else { &i[0] };
-        (&a.pcm, a.sample_rate)
-    }
+    fn audio(&self) -> (&[i16], u32) { let a = self.audio_i2s(); (&a.pcm, a.sample_rate) }
+    fn audio_frames(&self) -> u64 { self.audio_i2s().frames_out }
+    fn keep_audio(&mut self) { for i in &mut self.inner.i2s { i.keep_pcm = true; } }
 
     fn irq_sources_of(&self, core: usize, line: u32) -> Vec<usize> {
         let id = line + CLIC_EXT_OFFSET;
@@ -919,6 +922,7 @@ impl esp_soc::SocBus for SocBus {
         ) + &format!("\nesp32s31: GP-SPI2 {} transfers", self.inner.spi2.transfers) + &self.inner.i2s.iter().enumerate().filter(|(_, i)| i.frames_out != 0 || i.bytes_in != 0 || i.rx_running())
             .map(|(n, i)| format!("\nesp32s31: I2S{n} TX {} frames at {} Hz, RX {} bytes to DMA (RX rate {:?}, RX_CONF {:#x}, RX_CONF1 {:#x})", i.frames_out, i.sample_rate, i.bytes_in, i.rx_rate(), i.read(0x20), i.read(0x28))).collect::<String>() + if board.is_empty() { "" } else { "\n" } + &board
             + if wifi.is_empty() { "" } else { "\n" } + &wifi
+            + &self.inner.periph.usb.usj.report().map_or(String::new(), |u| format!("\n{u}"))
     }
 }
 
@@ -1292,6 +1296,23 @@ mod tests {
         assert_eq!(bus.reset_cause, esp_periph::RST_SW_CPU);
         let raw = bus.read32(crate::interrupts::RESET_CAUSE0).unwrap();
         assert_eq!((raw >> 1) & 0x3f, esp_periph::RST_SW_CPU);
+    }
+
+    /// A chip reset keeps the host's audio capture (`--wav` writes what came before it too) and
+    /// `keep_audio`, as on the S3 and P4; the controllers themselves are fresh.
+    #[test]
+    fn a_reset_keeps_the_audio_capture() {
+        let mut bus = SocBus::new(1 << 20, [0; 6]);
+        esp_soc::SocBus::keep_audio(&mut bus);
+        bus.inner.i2s[0].capture(&[1, 2, 3]); bus.inner.i2s[1].capture(&[4]);
+        bus.inner.i2s[0].int_ena = 0xf;
+        esp_soc::SocBus::reboot(&mut bus, [0; 6]);
+        assert_eq!(esp_soc::SocBus::audio(&bus).0, [1, 2, 3]);
+        assert_eq!(esp_soc::SocBus::audio_frames(&bus), 3);
+        let i = &bus.inner.i2s;
+        assert_eq!((&i[1].pcm[..], i[1].frames_out), (&[4][..], 1));
+        assert!(i[0].keep_pcm && i[1].keep_pcm, "--wav still keeps everything");
+        assert_eq!(i[0].int_ena, 0, "the controller itself is reset");
     }
 
     #[test]
