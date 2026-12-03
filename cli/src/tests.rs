@@ -112,6 +112,16 @@ fn custom_board_wires_st_accel() {
 }
 
 #[test]
+fn custom_board_wires_lsm303dlhc() {
+    let args = ["esp32sim", "--board", "custom", "--device", "0:0x19:lsm303dlhc-accel", "--device", "0:0x1e:lsm303dlhc-mag"].map(String::from);
+    let machine = setup_s3(&parse(&args, "esp32s3"));
+    assert!(machine.bus.periph.i2c[0].has_device(0x19));
+    assert!(machine.bus.periph.i2c[0].has_device(0x1e));
+    assert!(!machine.bus.periph.i2c[1].has_device(0x19));
+    assert!(!machine.bus.periph.i2c[1].has_device(0x1e));
+}
+
+#[test]
 fn custom_board_wires_bmp180() {
     let args = ["esp32sim", "--board", "custom", "--device", "0:0x77:bmp180"].map(String::from);
     let machine = setup_s3(&parse(&args, "esp32s3"));

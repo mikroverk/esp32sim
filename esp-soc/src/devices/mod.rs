@@ -19,6 +19,7 @@ pub mod icm20948;
 pub mod imu_motion;
 pub mod ina219;
 pub mod lis2mdl;
+pub mod lsm303dlhc;
 pub mod lsm6ds3;
 pub mod mpu6500;
 pub mod st_accel;
