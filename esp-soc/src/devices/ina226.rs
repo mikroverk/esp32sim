@@ -98,6 +98,49 @@ mod tests {
     fn read(d: &mut Ina226, r: u8) -> u16 { d.start(false); d.write(r); d.start(true); u16::from_be_bytes([d.read(), d.read()]) }
     fn write(d: &mut Ina226, r: u8, v: u16) { d.start(false); d.write(r); d.write((v >> 8) as u8); d.write(v as u8); }
     #[test]
+    fn config_ready_and_reserved_writes() {
+        let clock = Arc::new(ImuMotion::default()); let mut d = Ina226::new(clock.clone(), 1_000_000);
+        write(&mut d, 5, 0xffff); assert_eq!(read(&mut d, 5), 0x7fff); write(&mut d, 5, 2048);
+        write(&mut d, 0, 0x4123); clock.cycle.store(2200, Relaxed);
+        write(&mut d, 6, 0xffff); assert_eq!(read(&mut d, 6) & 0x1c, 8);
+        write(&mut d, 0, 0x4123); clock.cycle.store(4400, Relaxed);
+        assert_eq!(read(&mut d, 6) & 8, 8);
+        write(&mut d, 0, 0x4123); clock.cycle.store(6600, Relaxed);
+        write(&mut d, 0, 0x4123); assert_eq!(read(&mut d, 6) & 8, 0);
+        clock.cycle.store(8800, Relaxed); write(&mut d, 0, 0x4120);
+        assert_eq!(read(&mut d, 6) & 8, 8);
+    }
+    #[test]
+    fn negative_shunt_current_and_unsigned_power() {
+        let clock = Arc::new(ImuMotion::default()); let mut d = Ina226::new(clock.clone(), 1_000_000);
+        d.set_input(11.98, -80.0); write(&mut d, 5, 2560); write(&mut d, 0, 0x4123);
+        clock.cycle.store(2200, Relaxed);
+        assert_eq!(read(&mut d, 1), 0x8300); assert_eq!(read(&mut d, 4) as i16, -32768);
+        assert_eq!(read(&mut d, 3), 15702);
+    }
+    #[test]
+    fn single_channel_timing_and_registers() {
+        for (mode, shunt, bus) in [(1, 4000, 0), (2, 0, 4000)] {
+            let clock = Arc::new(ImuMotion::default()); let mut d = Ina226::new(clock.clone(), 1_000_000);
+            d.set_input(5.0, 10.0); write(&mut d, 0, 0x4120 | mode);
+            clock.cycle.store(1099, Relaxed); assert_eq!(read(&mut d, 6) & 8, 0);
+            clock.cycle.store(1100, Relaxed); assert_eq!(read(&mut d, 6) & 8, 8);
+            assert_eq!(read(&mut d, 1), shunt); assert_eq!(read(&mut d, 2), bus);
+        }
+    }
+    #[test]
+    fn alert_functions_and_priority() {
+        for (mask, limit, expected) in [(0x4000, 5000, true), (0x4000, 3000, false),
+            (0x2000, 3000, true), (0x2000, 5000, false),
+            (0x1000, 5000, true), (0x1000, 3000, false),
+            (0x0800, 500, true), (0x0800, 1000, false), (0x6000, 3000, false)] {
+            let clock = Arc::new(ImuMotion::default()); let mut d = Ina226::new(clock.clone(), 1_000_000);
+            d.set_input(5.0, 10.0); write(&mut d, 5, 2048); write(&mut d, 7, limit); write(&mut d, 6, mask);
+            write(&mut d, 0, 0x4123); clock.cycle.store(2200, Relaxed);
+            assert_eq!(read(&mut d, 6) & 0x10 != 0, expected, "mask {mask:04x} limit {limit}");
+        }
+    }
+    #[test]
     fn alert_latch_averaging_and_reserved_registers() {
         let clock = Arc::new(ImuMotion::default()); let mut d = Ina226::new(clock.clone(), 1_000_000);
         write(&mut d, 5, 0x7fff); write(&mut d, 7, 1000); write(&mut d, 6, 0x8001);
