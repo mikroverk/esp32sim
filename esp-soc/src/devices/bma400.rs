@@ -114,7 +114,7 @@ mod tests {
         clock.mode.store(1, Relaxed); wr(&mut d, 0x19, 2); clock.cycle.store(10_315_000, Relaxed);
         let sample = rd(&mut d, 4, 6); assert_ne!(sample, rest);
         for msb in [sample[1], sample[3], sample[5]] { assert_eq!(msb & 0xf0, 0); }
-        assert!(sample.chunks_exact(2).any(|p| u16::from_le_bytes([p[0], p[1]]) == 0x800 || u16::from_le_bytes([p[0], p[1]]) == 0x7ff));
+        assert!(sample.as_chunks::<2>().0.iter().any(|p| u16::from_le_bytes(*p) == 0x800 || u16::from_le_bytes(*p) == 0x7ff));
     }
     #[test]
     fn bma400_ranges_modes_clamping_and_time() {
