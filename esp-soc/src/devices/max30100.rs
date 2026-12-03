@@ -156,6 +156,26 @@ mod tests {
         write(&mut d, 2, 255); write(&mut d, 4, 255); assert_eq!(read(&mut d, 2, 3), [15, 0, 15]);
     }
     #[test]
+    fn max30100_rate_pointer_shutdown_and_temperature_boundaries() {
+        let (c, mut d) = device();
+        assert_eq!(read(&mut d, 0xfe, 3), [1, 0x11, 0x11]);
+        write(&mut d, 6, 2); write(&mut d, 7, 0x1d);
+        assert_eq!(read(&mut d, 7, 1), [0x1d]); // HR: 1000 Hz, 400 us
+        write(&mut d, 6, 3); assert_eq!(read(&mut d, 7, 1), [0x11]); // SpO2: 400 Hz
+        write(&mut d, 6, 2); let _ = read(&mut d, 0, 1);
+        c.cycle.store(3_000, Relaxed); // HR_RDY has arrived
+        write(&mut d, 6, 0x82); assert_eq!(read(&mut d, 0, 1), [0]);
+        write(&mut d, 6, 0x0a); let _ = read(&mut d, 0, 1);
+        c.cycle.store(31_000, Relaxed);
+        assert_eq!(read(&mut d, 0, 1)[0] & 0x40, 0);
+        c.cycle.store(32_000, Relaxed);
+        assert_ne!(read(&mut d, 0, 1)[0] & 0x40, 0);
+        write(&mut d, 6, 0x0a);
+        c.cycle.store(61_000, Relaxed);
+        let _ = read(&mut d, 0x17, 1);
+        assert_eq!(read(&mut d, 0, 1)[0] & 0x40, 0);
+    }
+    #[test]
     fn max30100_temperature_and_reset() {
         let (c, mut d) = device(); d.set_reading(1., 1., -12.3125); write(&mut d, 6, 0x0a);
         c.cycle.store(29_000, Relaxed); assert_eq!(read(&mut d, 0x16, 2), [243, 11]);
