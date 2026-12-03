@@ -398,29 +398,28 @@ impl ClassicGpio {
         self.refresh_level_status();
         irq
     }
-    /// The pad goes straight to its IO_MUX pull's level, high without one (as `sync_pull`
-    /// resolves it): setting it high first would latch an edge a pulled-down line never makes.
+    /// The pad goes straight to its pull's level, high without one: setting it high first would
+    /// latch an edge a pulled-down line never makes.
     pub fn release_input(&mut self, pin: u8) {
         if pin >= 40 { return; }
         self.external &= !(1 << pin);
-        let (p, cfg) = (pin as usize, self.mux(pin as usize));
-        let low = p < 34 && self.rtc_pads & (1 << p) == 0 && cfg & (1 << 8) == 0 && cfg & (1 << 7) != 0;
-        self.gpio.set_input(pin, !low);
+        self.gpio.set_input(pin, self.pull_level(pin as usize).unwrap_or(true));
         self.refresh_level_status();
     }
     pub fn restore_inputs(&mut self, old: &Self) {
         for pin in 0..40 { if old.external & (1 << pin) != 0 { self.set_input(pin, old.gpio.input & (1 << pin) != 0); } }
     }
-    fn sync_pull(&mut self, pin: usize) {
-        if pin >= 34 || (self.external | self.rtc_pads) & (1 << pin) != 0 {
-            return;
-        }
+    /// The level an IO_MUX pull holds an undriven pad at, a pull-up winning over a pull-down
+    /// (FUN_PU bit 8, FUN_PD bit 7). `None` without a pull, on an RTC pad (whose pulls are
+    /// RTC_IO's, not modelled) and on GPIO 34 and up (no pulls).
+    fn pull_level(&self, pin: usize) -> Option<bool> {
+        if pin >= 34 || self.rtc_pads & (1 << pin) != 0 { return None; }
         let cfg = self.mux(pin);
-        if cfg & (1 << 8) != 0 {
-            self.gpio.set_input(pin as u8, true);
-        } else if cfg & (1 << 7) != 0 {
-            self.gpio.set_input(pin as u8, false);
-        }
+        if cfg & (1 << 8) != 0 { Some(true) } else if cfg & (1 << 7) != 0 { Some(false) } else { None }
+    }
+    fn sync_pull(&mut self, pin: usize) {
+        if self.external & (1 << pin) != 0 { return; }
+        if let Some(level) = self.pull_level(pin) { self.gpio.set_input(pin as u8, level); }
     }
     /// Physical matrix input, retaining inversion. IDF v4.4.7 gpio_reg.h:
     /// GPIO_FUNCm_IN_SEL_CFG source bits 0..5, invert bit 6, matrix-select bit 7.
