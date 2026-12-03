@@ -58,7 +58,7 @@ impl PointerThermometer {
             first: true,
             index: 0,
             config: if kind == ThermometerKind::Tmp102 {
-                0x00a0
+                0x0080
             } else {
                 0
             },
@@ -77,6 +77,7 @@ impl PointerThermometer {
             self.temperature = temperature;
             if !self.shutdown() {
                 self.convert();
+                self.settle_alert();
             }
         }
     }
@@ -143,6 +144,16 @@ impl PointerThermometer {
         }
     }
 
+    // SBOS397I §§6.4.1, 6.5.4: continuous conversions settle the fault queue.
+    fn settle_alert(&mut self) {
+        if self.kind != ThermometerKind::Tmp102 || self.shutdown() { return; }
+        let mask = if self.config & 0x10 != 0 { 0xfff8 } else { 0xfff0 };
+        let sample = (self.temperature_word() & mask) as i16;
+        if sample >= (self.thresholds[1] & mask) as i16 { self.alert_active = true; }
+        else if sample < (self.thresholds[0] & mask) as i16 { self.alert_active = false; }
+        self.faults = 0;
+    }
+
     fn register(&self) -> u16 {
         match self.pointer {
             REG_TEMP => self.temperature_word(),
@@ -207,6 +218,7 @@ impl PointerThermometer {
             }
             _ => {}
         }
+        if matches!(self.pointer, REG_CONFIG | REG_LOW | REG_HIGH) { self.settle_alert(); }
         self.index = self.index.wrapping_add(1);
     }
 }
@@ -257,34 +269,63 @@ mod tests {
     }
 
     #[test]
-    fn tmp102_alert_hysteresis_fault_queue_polarity_and_tm() {
+    fn tmp102_continuous_alert_settles_and_hysteresis() {
         let mut d = PointerThermometer::tmp102();
         write(&mut d, &[2, 15, 0]);
         write(&mut d, &[3, 20, 0]);
-        // Four consecutive faults, in interrupt mode; AL is independent of TM.
-        write(&mut d, &[1, 0x72, 0xa0]);
-        for _ in 0..3 {
-            d.set_temperature(25.0);
-            assert_ne!(read(&mut d, 1, 2)[1] & 0x20, 0);
-        }
-        d.set_temperature(25.0);
         assert_eq!(read(&mut d, 1, 2)[1] & 0x20, 0);
+        write(&mut d, &[1, 0x64]);
+        assert_ne!(read(&mut d, 1, 2)[1] & 0x20, 0);
+        write(&mut d, &[1, 0x60]);
         d.set_temperature(17.0);
         assert_eq!(read(&mut d, 1, 2)[1] & 0x20, 0);
-        write(&mut d, &[1, 0x76]); // invert polarity
+        d.set_temperature(15.0);
+        assert_eq!(read(&mut d, 1, 2)[1] & 0x20, 0);
+        d.set_temperature(14.9375);
         assert_ne!(read(&mut d, 1, 2)[1] & 0x20, 0);
-        for _ in 0..4 {
-            d.set_temperature(14.0);
+        d.set_temperature(20.0);
+        assert_eq!(read(&mut d, 1, 2)[1] & 0x20, 0);
+    }
+
+    #[test]
+    fn tmp102_alert_hysteresis_fault_queue_polarity_and_tm() {
+        let mut d = PointerThermometer::tmp102();
+        write(&mut d, &[1, 0x69]); // shutdown; two faults per transition
+        write(&mut d, &[2, 15, 0]);
+        write(&mut d, &[3, 20, 0]);
+        d.set_temperature(25.0);
+        write(&mut d, &[1, 0xe9]);
+        assert_ne!(read(&mut d, 1, 2)[1] & 0x20, 0);
+        d.set_temperature(17.0);
+        write(&mut d, &[1, 0xe9]); // non-fault resets the queue
+        d.set_temperature(25.0);
+        write(&mut d, &[1, 0xe9]);
+        assert_ne!(read(&mut d, 1, 2)[1] & 0x20, 0);
+        write(&mut d, &[1, 0xe9]);
+        assert_eq!(read(&mut d, 1, 2)[1] & 0x20, 0);
+        write(&mut d, &[1, 0x75]); // invert polarity
+        assert_ne!(read(&mut d, 1, 2)[1] & 0x20, 0);
+    }
+
+    #[test]
+    fn tmp102_six_oneshots_required() {
+        let mut d = PointerThermometer::tmp102();
+        write(&mut d, &[1, 0x79]);
+        write(&mut d, &[3, 20, 0]);
+        for _ in 0..5 {
+            write(&mut d, &[1, 0xf9]);
+            assert_ne!(read(&mut d, 1, 2)[1] & 0x20, 0);
         }
+        write(&mut d, &[1, 0xf9]);
         assert_eq!(read(&mut d, 1, 2)[1] & 0x20, 0);
     }
 
     #[test]
     fn alert_updates_on_one_shot_and_leaving_shutdown() {
         let mut d = PointerThermometer::tmp102();
+        write(&mut d, &[1, 0x61]);
         write(&mut d, &[2, 15, 0]);
         write(&mut d, &[3, 20, 0]);
-        write(&mut d, &[1, 0x61]);
         d.set_temperature(25.0);
         assert_ne!(read(&mut d, 1, 2)[1] & 0x20, 0);
         write(&mut d, &[1, 0xe1]);
