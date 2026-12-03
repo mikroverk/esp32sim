@@ -219,7 +219,7 @@ impl DeviceSpec {
             u8::try_from(v).map_err(|_| format!("--device: {what} {v} outside 0..255"))
         };
         match kind.as_str() {
-            "bmp180" | "bmp280" | "bmp388" | "bmp390" | "bmi270" | "bmm150" | "ft5x06" | "aht10" | "aht20" | "aht21" | "lsm6ds3" | "sh1106" | "tcs34725" | "htu21d" | "sht21" | "si7021" => {
+            "ina226" | "amg8833" | "ms5611" | "ms5837" | "max30100" | "bmp180" | "bmp280" | "bmp388" | "bmp390" | "bmi160" | "bma400" | "bmi270" | "bmm150" | "qmc5883l" | "qmc5883p" | "lis2mdl" | "lsm303dlhc-accel" | "lsm303dlhc-mag" | "ft5x06" | "aht10" | "aht20" | "aht21" | "lsm6ds3" | "mpu6500" | "mpu6886" | "mpu9250" | "lis3dh" | "lis2dw12" | "sh1106" | "tcs34725" | "htu21d" | "sht21" | "si7021" | "max30102" => {
                 if fields.len() != 2 {
                     return Err(format!("--device: I2C needs BUS:ADDR:{kind}, got {s:?}"));
                 }
@@ -266,7 +266,7 @@ impl DeviceSpec {
                 let x_offset = u16::try_from(n[3]).map_err(|_| format!("--device: x offset {} too large", n[3]))?;
                 Ok(DeviceSpec::Co5300 { host: byte(n[0], "host")?, width: n[1] as usize, height: n[2] as usize, x_offset })
             }
-            _ => Err(format!("--device: unknown model {kind:?} (bmp180, bmp280, bmp388, bmp390, bmi270, bmm150, ft5x06, aht10, aht20, aht21, lsm6ds3, sh1106, tcs34725, htu21d, sht21, si7021, ws2812, st7735, ili9341, nt7534, co5300)")),
+            _ => Err(format!("--device: unknown model {kind:?} (ina226, amg8833, ms5611, ms5837, max30100, bmp180, bmp280, bmp388, bmp390, bma400, bmi160, bmi270, bmm150, qmc5883l, qmc5883p, lis2mdl, lsm303dlhc-accel, lsm303dlhc-mag, ft5x06, aht10, aht20, aht21, lsm6ds3, mpu6500, mpu6886, mpu9250, lis3dh, lis2dw12, sh1106, tcs34725, htu21d, sht21, si7021, max30102, ws2812, st7735, ili9341, nt7534, co5300)")),
         }
     }
 }
@@ -288,6 +288,10 @@ pub fn validate_specs(specs: &[DeviceSpec]) -> Result<(), String> {
                     return Err(format!("--device: another device already answers on bus {bus} at address {addr:#04x}"));
                 }
                 addrs.push((*bus, *addr));
+                if model == "mpu9250" {
+                    if addrs.contains(&(*bus, 0x0c)) { return Err(format!("--device: MPU-9250 magnetometer conflicts on bus {bus} at address 0x0c")); }
+                    addrs.push((*bus, 0x0c));
+                }
                 if model == "sh1106" { Some("an sh1106 panel") } else { None }
             }
         };
@@ -366,7 +370,7 @@ impl ConfigurableBoard {
     /// guest clock running on a board with no panels, since that is what `--imu-motion` rides on.
     pub fn has_motion_sensor(&self) -> bool {
         self.specs.iter().any(|s| matches!(s, DeviceSpec::I2c { model, .. }
-            if model == "bmi270" || model == "bmm150" || model == "lsm6ds3" || model == "aht10" || model == "aht20" || model == "aht21"))
+            if model == "bmi160" || model == "bma400" || model == "ina226" || model == "amg8833" || model == "max30102" || model == "bmi270" || model == "bmm150" || model == "lsm303dlhc-accel" || model == "lsm303dlhc-mag" || model == "lis2mdl" || model == "qmc5883l" || model == "qmc5883p" || model == "lsm6ds3" || model == "mpu6500" || model == "mpu6886" || model == "mpu9250" || model == "lis3dh" || model == "lis2dw12" || model == "aht10" || model == "aht20" || model == "aht21" || model == "max30100"))
     }
 
     /// Keep the bit-banged panels' decoded transactions for `--buslog`. Off by default: a guest
@@ -549,24 +553,46 @@ impl BoardModel for ConfigurableBoard {
     fn i2c_devices(&mut self) -> Vec<(u8, u8, Box<dyn I2cDevice>)> {
         use crate::devices;
         let pts: devices::Ft5x06Points = std::sync::Arc::new(std::sync::Mutex::new([None; devices::ft5x06::FT5X06_POINTS]));
-        self.specs.iter().filter_map(|s| match s {
+        let mut extras: Vec<(u8, u8, Box<dyn I2cDevice>)> = Vec::new();
+        let mut devices: Vec<_> = self.specs.iter().filter_map(|s| match s {
             DeviceSpec::I2c { bus, addr, model } => {
                 let dev: Box<dyn I2cDevice> = match model.as_str() {
+                    "max30102" => Box::new(devices::max30102::Max30102::new(self.motion.clone(), self.clock_hz)),
                     "tcs34725" => Box::new(devices::Tcs34725::new()),
+                    "ina226" => Box::new(devices::ina226::Ina226::new(self.motion.clone(), self.clock_hz)),
+                    "amg8833" => Box::new(devices::amg8833::Amg8833::new(self.motion.clone(), self.clock_hz)),
+                    "ms5611" | "ms5837" => Box::new(devices::ms56xx::Ms56xx::new(model == "ms5837")),
+                    "max30100" => Box::new(devices::max30100::Max30100::new(self.motion.clone(), self.clock_hz)),
                     "bmp180" => Box::new(devices::Bmp180::new()),
                     "bmp280" => Box::new(devices::Bmp280::new()),
+                    "bma400" => Box::new(devices::bma400::Bma400::new(self.motion.clone(), self.clock_hz)),
                     "bmp388" => Box::new(devices::Bmp3::new(devices::Bmp3Variant::Bmp388)),
                     "bmp390" => Box::new(devices::Bmp3::new(devices::Bmp3Variant::Bmp390)),
+                    "bmi160" => Box::new(devices::bmi160::Bmi160::new(self.motion.clone(), self.clock_hz)),
                     "bmi270" => Box::new(devices::Bmi270::new(self.motion.clone(), self.clock_hz)),
+                    "lis2mdl" => Box::new(devices::lis2mdl::Lis2mdl::with_motion(self.motion.clone(), self.clock_hz)),
                     "bmm150" => Box::new(devices::Bmm150::with_motion(devices::Bmm150Trim::default(), self.motion.clone(), self.clock_hz)),
+                    "qmc5883l" => Box::new(devices::qmc5883::Qmc5883::new(devices::qmc5883::Variant::L, self.motion.clone(), self.clock_hz)),
+                    "qmc5883p" => Box::new(devices::qmc5883::Qmc5883::new(devices::qmc5883::Variant::P, self.motion.clone(), self.clock_hz)),
                     "ft5x06" => Box::new(devices::Ft5x06::new(pts.clone())),
                     "aht10" => Box::new(devices::Aht20::with_variant_motion(devices::AhtVariant::Aht10, self.motion.clone(), self.clock_hz)),
                     "aht20" => Box::new(devices::Aht20::with_motion(self.motion.clone(), self.clock_hz)),
                     "aht21" => Box::new(devices::Aht20::with_motion(self.motion.clone(), self.clock_hz)),
+                    "lsm303dlhc-accel" => Box::new(devices::lsm303dlhc::Lsm303dlhc::accel(self.motion.clone(), self.clock_hz)),
+                    "lsm303dlhc-mag" => Box::new(devices::lsm303dlhc::Lsm303dlhc::mag(self.motion.clone(), self.clock_hz)),
                     "htu21d" => Box::new(devices::Sht2x::new(devices::Sht2xVariant::Htu21d)),
                     "sht21" => Box::new(devices::Sht2x::new(devices::Sht2xVariant::Sht21)),
                     "si7021" => Box::new(devices::Sht2x::new(devices::Sht2xVariant::Si7021)),
                     "lsm6ds3" => Box::new(devices::Lsm6ds3::with_motion(self.motion.clone(), self.clock_hz)),
+                    "mpu6500" => Box::new(devices::mpu6500::Mpu6500::new(devices::mpu6500::MpuVariant::Mpu6500, self.motion.clone(), self.clock_hz)),
+                    "mpu6886" => Box::new(devices::mpu6500::Mpu6500::new(devices::mpu6500::MpuVariant::Mpu6886, self.motion.clone(), self.clock_hz)),
+                    "mpu9250" => {
+                        let bypass = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+                        extras.push((*bus, devices::ak8963::AK8963_ADDRESS, Box::new(devices::ak8963::Ak8963::new(self.motion.clone(), self.clock_hz, bypass.clone()))));
+                        Box::new(devices::mpu6500::Mpu6500::with_bypass(devices::mpu6500::MpuVariant::Mpu9250, self.motion.clone(), self.clock_hz, bypass))
+                    }
+                    "lis3dh" => Box::new(devices::st_accel::StAccel::with_motion(devices::st_accel::StAccelVariant::Lis3dh, self.motion.clone(), self.clock_hz)),
+                    "lis2dw12" => Box::new(devices::st_accel::StAccel::with_motion(devices::st_accel::StAccelVariant::Lis2dw12, self.motion.clone(), self.clock_hz)),
                     "sh1106" => {
                         let ram = self.sh1106.clone().unwrap_or_else(|| mono_ram(crate::devices::MonoPanel::new()));
                         Box::new(devices::Sh1106::new(ram))
@@ -576,7 +602,9 @@ impl BoardModel for ConfigurableBoard {
                 Some((*bus, *addr, dev))
             }
             _ => None,
-        }).collect()
+        }).collect();
+        devices.extend(extras);
+        devices
     }
 
     fn display(&self) -> Option<(u32, u32, Vec<u16>, u64)> {
@@ -686,6 +714,12 @@ impl BoardModel for ConfigurableBoard {
 #[cfg(test)]
 mod configurable_tests {
     use super::*;
+
+    #[test]
+    fn max30102_only_board_runs_clock() {
+        let board = ConfigurableBoard::new(vec![DeviceSpec::parse("0:0x57:max30102").unwrap()], 1_000_000);
+        assert!(board.uses_gpio_edges());
+    }
 
     #[test]
     fn bmp3_variants_are_wired_with_distinct_chip_ids() {
@@ -1056,6 +1090,81 @@ mod configurable_tests {
         board.advance_to(18_000_000_000);
         let late = read_xl(&mut imu);
         assert_ne!(early, late, "the script must advance with guest time: {early:?} vs {late:?}");
+    }
+
+    #[test]
+    fn qmc5883l_guest_clock_and_motion() {
+        let mut board = ConfigurableBoard::new(vec![DeviceSpec::parse("0:0x0d:qmc5883l").unwrap()], 1_000_000);
+        assert!(board.uses_gpio_edges()); assert!(board.set_imu_motion(1));
+        let mut dev = board.i2c_devices().pop().unwrap().2;
+        dev.start(false); dev.write(9); dev.write(0x0d); dev.stop();
+        let read = |dev: &mut Box<dyn I2cDevice>| -> Vec<u8> {
+            dev.start(false); dev.write(0); dev.start(true); let bytes = (0..6).map(|_| dev.read()).collect(); dev.stop(); bytes
+        };
+        board.advance_to(10_000); let rest = read(&mut dev);
+        board.advance_to(5_000_000); let moved = read(&mut dev); assert_ne!(rest, moved);
+    }
+
+    #[test]
+    fn st_accel_board_clock_reaches_rest_and_motion() {
+        for (model, ctrl, output) in [("lis3dh", 0x57, 0xa8), ("lis2dw12", 0x54, 0x28)] {
+            for mode in [0, 1] {
+                let mut board = ConfigurableBoard::new(vec![DeviceSpec::parse(&format!("0:0x18:{model}")).unwrap()], 1_000_000);
+                assert!(board.set_imu_motion(mode));
+                assert!(board.uses_gpio_edges());
+                let mut dev = board.i2c_devices().pop().unwrap().2;
+                dev.start(false); dev.write(0x20); dev.write(ctrl);
+                let sample = |d: &mut Box<dyn I2cDevice>| -> [u8; 6] {
+                    d.start(false); d.write(output); d.start(true);
+                    let mut out = [0; 6]; for b in &mut out { *b = d.read(); } out
+                };
+                board.advance_to(1_000_000); let rest = sample(&mut dev);
+                if mode == 0 { assert!(i16::from_le_bytes([rest[4], rest[5]]) > 0, "{model} must sample positive gravity at rest"); }
+                board.advance_to(5_000_000); let later = sample(&mut dev);
+                if mode == 0 { assert_eq!(rest, later); } else { assert_ne!(rest, later, "{model} motion must advance"); }
+            }
+        }
+    }
+
+    #[test]
+    fn lis2mdl_board_clock_reaches_motion() {
+        let mut board = ConfigurableBoard::new(vec![DeviceSpec::parse("0:0x1e:lis2mdl").unwrap()], 1_000_000);
+        assert!(board.set_imu_motion(1)); assert!(board.uses_gpio_edges());
+        let mut dev = board.i2c_devices().pop().unwrap().2;
+        dev.start(false); dev.write(0x60); dev.write(0);
+        let sample = |d: &mut Box<dyn I2cDevice>| -> [u8; 6] {
+            d.start(false); d.write(0x68); d.start(true);
+            let mut out = [0; 6]; for b in &mut out { *b = d.read(); } out
+        };
+        board.advance_to(1_000_000); let rest = sample(&mut dev);
+        board.advance_to(5_000_000); assert_ne!(sample(&mut dev), rest);
+    }
+
+    #[test]
+    fn lsm303dlhc_guest_clock_reaches_both_dies() {
+        for (spec, control, value, output) in [
+            ("0:0x19:lsm303dlhc-accel", 0x20, 0x57, 0xa8),
+            ("0:0x1e:lsm303dlhc-mag", 0x02, 0, 0x03),
+        ] {
+            let mut board = ConfigurableBoard::new(vec![DeviceSpec::parse(spec).unwrap()], 1_000_000);
+            assert!(board.uses_gpio_edges());
+            assert!(board.set_imu_motion(1));
+            let mut dev = board.i2c_devices().pop().unwrap().2;
+            dev.start(false); dev.write(control); dev.write(value); dev.stop();
+            let read = |dev: &mut Box<dyn I2cDevice>| -> Vec<u8> {
+                dev.start(false); dev.write(output); dev.start(true);
+                let result = (0..6).map(|_| dev.read()).collect(); dev.stop(); result
+            };
+            board.advance_to(5_000_000); let early = read(&mut dev);
+            board.advance_to(18_000_000); let late = read(&mut dev);
+            assert_ne!(early, late, "{spec}");
+        }
+    }
+
+    #[test]
+    fn max30100_board_needs_guest_clock() {
+        let board = ConfigurableBoard::new(vec![DeviceSpec::parse("0:0x57:max30100").unwrap()], 1_000_000);
+        assert!(board.uses_gpio_edges());
     }
 
     /// `display_frames` divides bits by eight and bytes by 1024; a whole 128x64 frame is one frame,
