@@ -66,6 +66,15 @@ fn custom_board_wires_ak8963_with_mpu9250() {
 }
 
 #[test]
+fn custom_board_wires_bmi160() {
+    let args = ["esp32sim", "--board", "custom", "--device", "0:0x68:bmi160", "--device", "1:0x69:bmi160"].map(String::from);
+    let machine = setup_s3(&parse(&args, "esp32s3"));
+    assert!(machine.bus.periph.i2c[0].has_device(0x68));
+    assert!(machine.bus.periph.i2c[1].has_device(0x69));
+    assert!(!machine.bus.periph.i2c[0].has_device(0x69));
+}
+
+#[test]
 fn custom_board_wires_bmp180() {
     let args = ["esp32sim", "--board", "custom", "--device", "0:0x77:bmp180"].map(String::from);
     let machine = setup_s3(&parse(&args, "esp32s3"));
