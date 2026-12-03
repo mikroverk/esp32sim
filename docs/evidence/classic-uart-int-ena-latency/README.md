@@ -114,8 +114,9 @@ attempts answered, 47 of them from the first packet). That difference is left as
 `speed/hello.sh BIN_DIR ROM_DIR FW_DIR PAIRS` alternates two builds on the S3, C3, C6 and classic
 hello demos (`web/wasm/fw/public`, `--max-seconds 30`); `speed/hello.txt` holds the 11 pairs, one
 line per run: demo, build, `user` seconds, instructions. Both builds are `cargo build --release
---bins` of `bb37b84c` (the `main` build) and of `6a3b5dda` (this change; later commits on the
-branch change comments, docs and tests only), on Apple silicon (M-series), one run at a time.
+--bins` of `bb37b84c` (the `main` build) and of `6a3b5dda` (this change, before `9832eb75` moved
+the hold's test to the top of `next_deadline`; measured below), rustc 1.100.1, on Apple silicon
+(M-series), one run at a time.
 
 | demo | median main | median branch | branch slower / equal / faster |
 |---|---|---|---|
@@ -139,8 +140,9 @@ the hold has ended when it leaves it.
 
 Host instructions retired, which vary less than CPU time: `speed/insns.sh BIN_DIR ROM_DIR FW_DIR
 ROUNDS BUILDS...` (`/usr/bin/time -l`, classic hello `--max-seconds 30` and softap `--max-seconds 6`
-with `--wifi-sta`), 5 rounds in `speed/insns.txt`. `main` is `bb37b84c`, `held-chain` is `8c5b5a97`
-(the hold tested as a third `chain` in `next_deadline`), `final` tests it first and returns.
+with `--wifi-sta`), 5 rounds in `speed/insns.txt`, rustc 1.100.1. `main` is `bb37b84c`, `held-chain`
+is `8c5b5a97` (the hold tested as a third `chain` in `next_deadline`), `final` is `9832eb75`, which
+tests it first and returns.
 Emulated instruction counts are identical in every run.
 
 | build | hello | softap |

@@ -9,7 +9,7 @@ use std::path::PathBuf;
 /// The floor `ENA_HOLD` = 9 guarantees under `run_until_cycle`: the writing step uses one re-derivation and every
 /// later instruction at most three (`finish_step`, `after_round`, the loop-top `refresh_irq`), so (9 - 1) / 3 = 2
 /// instructions retire before the interrupt, which store markers 1 and 2. Written out rather than derived from
-/// `ENA_HOLD`, so that a smaller hold fails here.
+/// `ENA_HOLD`: by the same formula 7 and 8 also give 2, so a hold of 6 or less fails here.
 const MIN_MARKER: u32 = 2;
 
 #[test]
