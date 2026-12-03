@@ -977,6 +977,19 @@ mod configurable_tests {
         assert_ne!(early, late, "the script must advance with guest time: {early:?} vs {late:?}");
     }
 
+    #[test]
+    fn qmc5883l_guest_clock_and_motion() {
+        let mut board = ConfigurableBoard::new(vec![DeviceSpec::parse("0:0x0d:qmc5883l").unwrap()], 1_000_000);
+        assert!(board.uses_gpio_edges()); assert!(board.set_imu_motion(1));
+        let mut dev = board.i2c_devices().pop().unwrap().2;
+        dev.start(false); dev.write(9); dev.write(0x0d); dev.stop();
+        let read = |dev: &mut Box<dyn I2cDevice>| -> Vec<u8> {
+            dev.start(false); dev.write(0); dev.start(true); let bytes = (0..6).map(|_| dev.read()).collect(); dev.stop(); bytes
+        };
+        board.advance_to(10_000); let rest = read(&mut dev);
+        board.advance_to(5_000_000); let moved = read(&mut dev); assert_ne!(rest, moved);
+    }
+
     /// `display_frames` divides bits by eight and bytes by 1024; a whole 128x64 frame is one frame,
     /// not 128. Nothing caught the divisor before.
     #[test]

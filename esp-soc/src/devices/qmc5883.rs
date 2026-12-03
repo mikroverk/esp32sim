@@ -22,6 +22,8 @@ impl Qmc5883 {
     fn now(&self) -> u64 { self.motion.cycle.load(Relaxed) }
     fn reset(&mut self) {
         self.regs = [0; 256]; self.locked = false; self.next = None;
+        // QST 13-52-04 Rev. B §9.2.6 Table 19 specifies 0x0d = 0xff; §9.1 Table 12
+        // reserves 0x0c without a value. 0x01 is a compatibility assumption, not a specified reset.
         if self.variant == Variant::L { self.regs[0x0c] = 1; self.regs[0x0d] = 0xff; } else { self.regs[0] = 0x80; }
     }
     /// Stage a physical field, clamping finite values to the sensor's operating range.
@@ -70,7 +72,7 @@ impl Qmc5883 {
                 if b & 3 == 0 { self.next = None; } else if old & 3 == 0 || (old ^ b) & 0x0c != 0 { self.schedule(); }
             }
             (Variant::L, 0x0a) if b & 0x3e == 0 => { if b & 0x80 != 0 { self.reset(); } else { self.regs[10] = b; } }
-            (Variant::L, 0x0b) => self.regs[11] = b,
+            (Variant::L, 0x0b | 0x20 | 0x21) => self.regs[usize::from(r)] = b, // DFRobot_QMC5883 init reads back 0x20/0x21; function undocumented.
             (Variant::P, 0x0a) => {
                 let old = self.regs[10]; self.regs[10] = b;
                 if b & 3 == 0 { self.next = None; } else if old & 3 != b & 3 || (b & 3 == 1 && (old ^ b) & 0x0c != 0) { self.schedule(); }
@@ -100,6 +102,31 @@ mod tests {
     use super::*;
     fn wr(d: &mut Qmc5883, r: u8, v: u8) { d.start(false); d.write(r); d.write(v); d.stop(); }
     fn rd(d: &mut Qmc5883, r: u8, n: usize) -> Vec<u8> { d.start(false); d.write(r); d.start(true); let v = (0..n).map(|_| d.read()).collect(); d.stop(); v }
+    #[test]
+    fn qmc5883l_dfrobot_init() {
+        let mut d = Qmc5883::new(Variant::L, Arc::new(ImuMotion::default()), 1_000_000);
+        for (r, v) in [(0x0b, 1), (0x20, 0x40), (0x21, 1), (9, 0x1d)] { wr(&mut d, r, v); }
+        assert_eq!(rd(&mut d, 0x0b, 1), [1]); assert_eq!(rd(&mut d, 0x20, 2), [0x40, 1]);
+    }
+    #[test]
+    fn qmc5883l_timing_rollover_temperature_and_motion() {
+        let clock = Arc::new(ImuMotion::default()); let mut d = Qmc5883::new(Variant::L, clock.clone(), 1_000_000);
+        d.set_temperature(25.0); wr(&mut d, 9, 0x0d); clock.cycle.store(10000, Relaxed);
+        assert_eq!(rd(&mut d, 7, 2), 2500i16.to_le_bytes());
+        clock.cycle.store(20000, Relaxed); assert_eq!(rd(&mut d, 6, 1), [5]); assert_eq!(rd(&mut d, 6, 1), [1]);
+        wr(&mut d, 10, 0x40); let seq = rd(&mut d, 5, 3); assert_eq!(seq[2], 0x60);
+        let rest = rd(&mut d, 0, 6); clock.mode.store(1, Relaxed); clock.cycle.store(5_000_000, Relaxed);
+        let moved = rd(&mut d, 0, 6); assert_ne!(rest, moved);
+    }
+    #[test]
+    fn qmc5883p_rate_overflow_single_and_selftest() {
+        let clock = Arc::new(ImuMotion::default()); let mut d = Qmc5883::new(Variant::P, clock.clone(), 1_000_000);
+        wr(&mut d, 11, 0x4c); d.set_field([200.0, 0.0, 0.0]); wr(&mut d, 10, 3);
+        clock.cycle.store(666, Relaxed); assert_eq!(rd(&mut d, 9, 1), [0]);
+        clock.cycle.store(667, Relaxed); assert_eq!(rd(&mut d, 9, 1), [1]); assert_eq!(rd(&mut d, 11, 1)[0] & 0x40, 0);
+        d.set_field([200.01, 0.0, 0.0]); clock.cycle.store(1334, Relaxed); assert_eq!(rd(&mut d, 9, 1), [3]);
+        wr(&mut d, 10, 2); clock.cycle.store(2001, Relaxed); assert_eq!(rd(&mut d, 9, 1), [3]); assert_eq!(rd(&mut d, 10, 1)[0] & 3, 0);
+    }
     #[test]
     fn qmc5883l_compass_sequence_and_protection() {
         let clock = Arc::new(ImuMotion::default()); let mut d = Qmc5883::new(Variant::L, clock.clone(), 1_000_000);
