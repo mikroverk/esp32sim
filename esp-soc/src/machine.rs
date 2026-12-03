@@ -23,9 +23,11 @@ pub enum ScriptAction { Gpio(u8, bool), Serial(String), Uart(usize, String), Sto
 /// The stop conditions that are not observers.
 pub struct Debug { pub stop_on_unimplemented: bool, pub stop_after_exceptions: u64 }
 
-/// Guest console output: everything ever printed (`all`), the per-source backlogs the web UI
+/// Guest console output: what all streams printed lately (`all`), the per-source backlogs the web UI
 /// replays to a late client, and what goes to stdout.
 pub struct Console {
+    /// every stream's output in order, the most recent `CONSOLE_ALL_MAX / 2` to `CONSOLE_ALL_MAX`
+    /// bytes of it: a guest that prints for hours would otherwise fill the host's memory
     pub all: Vec<u8>,
     pub usb: Vec<u8>,
     pub uart0: Vec<u8>,
@@ -36,10 +38,20 @@ pub struct Console {
     pub capture: bool,
 }
 
+/// What `Console::all` holds at most; past it the older half goes.
+pub const CONSOLE_ALL_MAX: usize = 16 << 20;
+
 /// Host actions scheduled at emulated times (`--script`, and the UI's encoder detents).
 pub struct Script { pub events: Vec<(u64, ScriptAction)>, pub pos: usize, pub log: bool, knob_next: u64,
                    /// UART0 text seen so far (capped) and where the pending wait started looking
                    uart0_seen: Vec<u8>, wait_mark: Option<usize> }
+
+impl Script {
+    /// Applied actions this many or more are dropped before more are added: the page's knob adds
+    /// four per detent for as long as it is turned, and `events[pos..]` is all that is still used.
+    pub const COMPACT_AT: usize = 1024;
+    fn compact(&mut self) { if self.pos >= Self::COMPACT_AT { self.events.drain(..self.pos); self.pos = 0; } }
+}
 
 /// Host conditions and links around a run (`--exit-on`, `--timeout`, `--uart-tcp`, `--uart1-tcp`). The stop
 /// conditions are tested where the console is drained, the sockets polled from the real-time pacing step: a run
@@ -77,7 +89,7 @@ pub struct Realtime {
 }
 
 struct WebState { last_push_cycles: u64, /// EX170: `CPU_HZ / display_push_hz()` as of the last evaluation (0 = not evaluated yet); boards are fixed once booted.
-    push_interval: u64, audio_sent: usize, ring_updates: u64, grid_updates: Vec<u64>, px_pending: u64, px_sent: u64, px_deferred: bool,
+    push_interval: u64, audio_sent: u64, ring_updates: u64, grid_updates: Vec<u64>, px_pending: u64, px_sent: u64, px_deferred: bool,
     /// Change counters of the extra panels (a bare board can show several), and how many display
     /// slots the page has been told about.
     px_sent_extra: Vec<u64>, panels_announced: usize, cam_pushed: u64, cam_sent: bool }
@@ -367,6 +379,10 @@ impl<S: Soc> Machine<S> {
         let (mask, prefix, capture) = (self.console.mask, self.console.prefix, self.console.capture);
         let mut emit = |bit: u32, tag: &str, d: Vec<u8>, all: &mut Vec<u8>| {
             if d.is_empty() { return; }
+            if all.len() + d.len() > CONSOLE_ALL_MAX { let cut = (all.len() + d.len() - CONSOLE_ALL_MAX / 2).min(all.len()); all.drain(..cut); }
+            // grow as a Vec does, doubling, but not past the cap
+            let need = all.len() + d.len();
+            if need > all.capacity() { all.reserve_exact(need.max(2 * all.capacity()).min(CONSOLE_ALL_MAX).saturating_sub(all.len())); }
             all.extend_from_slice(&d);
             if mask & bit == 0 || capture { return; }
             if prefix { for line in d.split_inclusive(|&b| b == b'\n') { let _ = o.write_all(tag.as_bytes()); let _ = o.write_all(line); } } else { let _ = o.write_all(&d); }
@@ -409,14 +425,16 @@ impl<S: Soc> Machine<S> {
     }
 
     /// `--uart-tcp`, `--uart1-tcp`: what each socket's client sent goes into its UART's receive path, which releases it
-    /// at the line rate (`Uart::host_input_queued`); held output is written.
+    /// at the line rate (`Uart::host_input_queued`), up to the room that path has left: the rest waits in the socket.
+    /// Held output is written.
     #[cold]
     #[inline(never)]
     pub fn poll_uart_tcp(&mut self) {
         let mut input = Vec::new();
         for i in 0..self.host.uart_tcp.len() {
             input.clear();
-            self.host.uart_tcp[i].poll(&mut input);
+            let room = self.bus.uart_input_room(self.host.uart_tcp[i].uart);
+            self.host.uart_tcp[i].poll(&mut input, room);
             if !input.is_empty() { let n = self.host.uart_tcp[i].uart; self.bus.uart_input(n, &input); }
         }
     }
@@ -1258,12 +1276,15 @@ impl<S: Soc> Machine<S> {
         let untriggered = plan.iter().filter(|(t, _)| t.is_none()).map(|(_, d)| (0, ScriptAction::Uart(0, d.clone())));
         let chain = plan.iter().filter_map(|(t, d)| Some([(0, ScriptAction::WaitUart0(t.clone()?, u64::MAX, 0)), (0, ScriptAction::Uart(0, d.clone()))])).flatten();
         let ev: Vec<_> = untriggered.chain(chain).collect();
+        self.script.compact();
         self.script.events.extend(ev);
         self.script.events[self.script.pos..].sort_by_key(|e| e.0);
     }
 
     // ------------------------------------------------------------------ reports and captures
-    /// Write captured I2S audio (left channel) as a 16-bit mono WAV.
+    /// Write captured I2S audio (left channel) as a 16-bit mono WAV: all of it after
+    /// `SocBus::keep_audio` (the CLI calls it for `--wav`), otherwise only the recent samples the
+    /// capture still holds (`esp_periph::i2s::PCM_TAIL` or more).
     pub fn write_wav(&self, path: &str) -> std::io::Result<usize> {
         let (pcm, rate) = self.bus.audio();
         let mut out = Vec::with_capacity(44 + pcm.len() * 2);

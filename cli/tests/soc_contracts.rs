@@ -132,3 +132,64 @@ fn p4_host_input_reaches_the_core_through_the_clic() {
     assert_eq!(pending, [Some(3 | 0x3f << 8 | 1 << 16), None]);
     assert_eq!(bus.irq_sources_of(0, 3), [source as usize]);
 }
+
+/// Host bytes the USB-Serial/JTAG console had no room for are counted and named on the end-of-run
+/// report, on every chip that has it; a run that dropped none prints nothing about it. The count
+/// is for the whole run: a chip reset keeps it.
+#[test]
+fn dropped_usb_serial_input_shows_in_the_report() {
+    let s31: Box<dyn SocBus> = Box::new(esp32s31::SocBus::new(FLASH_SIZE, [0; 6]));
+    for mut bus in buses().into_iter().chain([s31]) {
+        bus.serial_input(b"a");
+        assert!(!bus.report().contains("usb-serial-jtag"), "{}", bus.report());
+        bus.serial_input(&vec![b'x'; esp_periph::usb_serial_jtag::RX_QUEUE_MAX * 2]);
+        let report = bus.report();
+        let line = report.lines().find(|l| l.starts_with("[emu] usb-serial-jtag: ")).unwrap_or_else(|| panic!("no drop line in:\n{report}"));
+        let n: u64 = line["[emu] usb-serial-jtag: ".len()..].split(' ').next().unwrap().parse().unwrap();
+        assert!(n > 0 && n <= esp_periph::usb_serial_jtag::RX_QUEUE_MAX as u64 * 2, "{line}");
+        let line = line.to_string();
+        bus.reboot([0; 6]);
+        assert!(bus.report().lines().any(|l| l == line), "{line} gone after a reset:\n{}", bus.report());
+    }
+}
+
+/// A host line longer than one USB packet reaches the guest whole on every chip, packet after
+/// packet as the guest reads them out, and nothing about it shows on the report. The S31 used to
+/// refuse every packet but the first, since the host sends them all before the guest can read.
+#[test]
+fn a_long_usb_serial_line_arrives_whole() {
+    let s31: Box<dyn SocBus> = Box::new(esp32s31::SocBus::new(FLASH_SIZE, [0; 6]));
+    let bases = [0x6004_3000, 0x6000_f000, 0x6003_8000, 0x500d_2000, 0x2039_1000];
+    for (mut bus, base) in buses().into_iter().chain([s31]).zip(bases) {
+        let mut line: Vec<u8> = (0..200).map(|i| b'a' + (i % 26) as u8).collect();
+        line.push(b'\n');
+        bus.serial_input(&line);
+        let mut got = Vec::new();
+        while bus.read32(base + 4).unwrap() & 1 << 2 != 0 && got.len() < 1000 { got.push(bus.read32(base).unwrap() as u8); }
+        assert_eq!(String::from_utf8_lossy(&got), String::from_utf8_lossy(&line), "base {base:#x}");
+        assert!(!bus.report().contains("usb-serial-jtag"), "base {base:#x}: {}", bus.report());
+    }
+}
+
+/// `uart_input_room` answers for the UART that `uart_input` feeds, on every chip that queues host input: what
+/// `--uart-tcp` and `--uart1-tcp` read from their socket depends on it.
+#[test]
+fn uart_input_room_follows_the_uart_that_is_fed() {
+    const ROOM: usize = (64 << 10) + 128; // esp_periph::uart's HOST_QUEUE_MAX plus the 128-byte RX FIFO
+    let buses: [(&str, Box<dyn SocBus>); 5] = [
+        ("esp32", Box::new(esp32::bus::SocBus::new(FLASH_SIZE, [0; 6]))),
+        ("c3", Box::new(esp32c3::bus::SocBus::new(FLASH_SIZE, [0; 6]))),
+        ("c6", Box::new(esp32c6::bus::SocBus::new(FLASH_SIZE, [0; 6]))),
+        ("p4", Box::new(esp32p4::bus::SocBus::new(FLASH_SIZE, [0; 6], (1, 0)))),
+        ("s3", Box::new(esp32s3::bus::SocBus::new(FLASH_SIZE, 0, [0; 6]))),
+    ];
+    for (chip, mut bus) in buses {
+        let room = |bus: &dyn SocBus| (bus.uart_input_room(0), bus.uart_input_room(1));
+        assert_eq!(room(&*bus), (ROOM, ROOM), "{chip}: empty");
+        assert_eq!(bus.uart_input_room(7), 0, "{chip}: no UART 7");
+        bus.uart_input(1, &[0x55; 1000]);
+        assert_eq!(room(&*bus), (ROOM, ROOM - 1000), "{chip}: 1000 bytes into UART1");
+        bus.uart_input(0, &[0x55; 300]);
+        assert_eq!(room(&*bus), (ROOM - 300, ROOM - 1000), "{chip}: then 300 into UART0");
+    }
+}

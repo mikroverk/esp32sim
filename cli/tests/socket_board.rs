@@ -174,48 +174,90 @@ fn a_peer_that_hangs_up_is_named_in_the_error() {
     assert!(report.contains(&format!("[socket] peer {endpoint}: closed the connection while the emulator waited for done after sync t=")), "{report}");
 }
 
+/// A connection whose peer is gone: it reads `data` a line at a time, as a peer writes it, then
+/// ends (`fail` `None`) or fails as `fail`; setting its timeouts fails after `timeouts_ok` calls
+/// as `refuse`: `InvalidInput` is how macOS refuses it (EINVAL) on a socket the peer has closed or
+/// reset. Once an ending peer's data is used up, writes fail with `BrokenPipe`, as on a Unix
+/// socket whose peer has closed; a failing (TCP) peer takes writes until the reset arrives.
+#[derive(Clone)]
+struct Gone { data: std::rc::Rc<std::cell::RefCell<Vec<u8>>>, fail: Option<std::io::ErrorKind>, timeouts_ok: std::rc::Rc<std::cell::Cell<u32>>, refuse: std::io::ErrorKind }
+impl Gone {
+    fn new(data: &str, fail: Option<std::io::ErrorKind>, timeouts_ok: u32) -> Box<Self> {
+        Box::new(Gone { data: std::rc::Rc::new(std::cell::RefCell::new(data.as_bytes().to_vec())), fail, timeouts_ok: std::rc::Rc::new(std::cell::Cell::new(timeouts_ok)), refuse: std::io::ErrorKind::InvalidInput })
+    }
+}
+impl std::io::Read for Gone {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let mut d = self.data.borrow_mut();
+        if d.is_empty() { return self.fail.map_or(Ok(0), |k| Err(k.into())); }
+        let n = buf.len().min(d.iter().position(|&b| b == b'\n').map_or(d.len(), |i| i + 1));
+        buf[..n].copy_from_slice(&d[..n]);
+        d.drain(..n);
+        Ok(n)
+    }
+}
+impl std::io::Write for Gone {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        if self.fail.is_none() && self.data.borrow().is_empty() { return Err(std::io::ErrorKind::BrokenPipe.into()); }
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> { Ok(()) }
+}
+impl esp32sim::socket_board::Conn for Gone {
+    fn set_timeouts(&self, _: Option<std::time::Duration>, _: Option<std::time::Duration>) -> std::io::Result<()> {
+        let n = self.timeouts_ok.get();
+        if n == 0 { return Err(self.refuse.into()); }
+        self.timeouts_ok.set(n - 1);
+        Ok(())
+    }
+    fn try_clone_conn(&self) -> std::io::Result<Box<dyn esp32sim::socket_board::Conn>> { Ok(Box::new(self.clone())) }
+}
+const HELLO_NOW: &str = "{\"type\":\"hello\",\"version\":1,\"quiet_until\":0,\"latency\":null}\n";
+
 /// A TCP peer that hung up resets the connection once the board writes to it. The read that
-/// follows then fails, or, on macOS, already setting its timeout does (EINVAL). Both are named as
-/// the peer closing the connection, like an end of stream.
+/// follows fails, and on macOS setting its timeout fails first. Either way the peer is named as
+/// having closed the connection, like an end of stream.
 #[test]
 fn a_reset_connection_is_named_as_closed() {
     use esp_soc::BoardModel;
-    use std::{cell::RefCell, io::ErrorKind, rc::Rc};
-    /// Reads `hello`, then fails as `fail`; setting timeouts fails after `timeouts_ok` calls.
-    #[derive(Clone)]
-    struct Gone { read: Rc<RefCell<Vec<u8>>>, fail: ErrorKind, timeouts_ok: Rc<RefCell<u32>> }
-    impl std::io::Read for Gone {
-        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-            let mut r = self.read.borrow_mut();
-            if r.is_empty() { return Err(self.fail.into()); }
-            let n = buf.len().min(r.len());
-            buf[..n].copy_from_slice(&r[..n]);
-            r.drain(..n);
-            Ok(n)
-        }
-    }
-    impl std::io::Write for Gone {
-        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> { Ok(buf.len()) }
-        fn flush(&mut self) -> std::io::Result<()> { Ok(()) }
-    }
-    impl esp32sim::socket_board::Conn for Gone {
-        fn set_timeouts(&self, _: Option<std::time::Duration>, _: Option<std::time::Duration>) -> std::io::Result<()> {
-            let mut n = self.timeouts_ok.borrow_mut();
-            if *n == 0 { return Err(ErrorKind::InvalidInput.into()); }
-            *n -= 1;
-            Ok(())
-        }
-        fn try_clone_conn(&self) -> std::io::Result<Box<dyn esp32sim::socket_board::Conn>> { Ok(Box::new(self.clone())) }
-    }
+    use std::io::ErrorKind;
     // `over` and the read of `hello` set timeouts twice; the sync's read is the third.
-    for (fail, timeouts_ok) in [(ErrorKind::ConnectionReset, u32::MAX), (ErrorKind::ConnectionAborted, u32::MAX), (ErrorKind::Other, 2)] {
-        let hello = b"{\"type\":\"hello\",\"version\":1,\"quiet_until\":0,\"latency\":null}\n".to_vec();
-        let conn = Gone { read: Rc::new(RefCell::new(hello)), fail, timeouts_ok: Rc::new(RefCell::new(timeouts_ok)) };
-        let mut board = SocketBoard::over("test".into(), Box::new(conn), "esp32", HZ, TIMEOUT).unwrap();
+    for (fail, timeouts_ok) in [(ErrorKind::ConnectionReset, u32::MAX), (ErrorKind::ConnectionAborted, u32::MAX), (ErrorKind::ConnectionReset, 2)] {
+        let mut board = SocketBoard::over("test".into(), Gone::new(HELLO_NOW, Some(fail), timeouts_ok), "esp32", HZ, TIMEOUT).unwrap();
         board.advance_to(0);
         let e = board.error().unwrap_or("no error");
         assert!(e.starts_with("[socket] peer test: closed the connection while the emulator waited for done after sync t=0 ("), "{fail:?} {timeouts_ok}: {e}");
     }
+}
+
+/// A peer that sends its last answer and exits is heard: what it sent before closing is read, on
+/// macOS too, where setting a timeout on the closed socket fails. The next sync's write finds it
+/// gone.
+#[test]
+fn a_peer_that_answers_and_closes_is_heard() {
+    use esp_soc::BoardModel;
+    let says = format!("{HELLO_NOW}{{\"type\":\"uart_rx\",\"t\":0,\"pin\":26,\"baud\":115200,\"data\":\"41\"}}\n{{\"type\":\"done\",\"quiet_until\":20000}}\n");
+    let mut board = SocketBoard::over("test".into(), Gone::new(&says, None, 2), "esp32", HZ, TIMEOUT).unwrap();
+    board.advance_to(0);
+    assert_eq!(board.error(), None);
+    assert_eq!(board.stats().rx_bytes, 1);
+    board.advance_to(cyc(20_000));
+    let e = board.error().unwrap_or("no error");
+    assert!(e.starts_with("[socket] peer test: closed the connection while the emulator wrote to it ("), "{e}");
+}
+
+/// Only the refusal a closed socket gets (EINVAL) is read past: any other failure to set the
+/// timeout ends the wait, rather than reading under whatever timeout was set before.
+#[test]
+fn a_timeout_refused_otherwise_ends_the_wait() {
+    use esp_soc::BoardModel;
+    let says = format!("{HELLO_NOW}{{\"type\":\"done\",\"quiet_until\":null}}\n");
+    let mut conn = Gone::new(&says, None, 2);
+    conn.refuse = std::io::ErrorKind::Other;
+    let mut board = SocketBoard::over("test".into(), conn, "esp32", HZ, TIMEOUT).unwrap();
+    board.advance_to(0);
+    let e = board.error().unwrap_or("no error");
+    assert!(e.starts_with("[socket] peer test: closed the connection while the emulator waited for done after sync t=0 ("), "{e}");
 }
 
 /// Malformed peer output is a protocol error naming the field, not a panic.
@@ -512,6 +554,62 @@ fn a_tie_between_pins_goes_to_the_earlier_message() {
     let due = board.next_deadline().unwrap();
     let got: Vec<(u8, Vec<u8>)> = board.uart_rx(due).into_iter().map(|i| (i.pin, i.data)).collect();
     assert_eq!(got, [(27, b"A".to_vec()), (26, b"B".to_vec())]);
+}
+
+/// A message that arrives while another pin's byte is the next one due, and is due before it,
+/// comes out first: the board's cached next byte follows every arrival.
+#[cfg(unix)]
+#[test]
+fn a_later_message_due_sooner_comes_out_first() {
+    use esp_soc::BoardModel;
+    let (mut board, _b) = scripted(&format!("{HELLO_NOW}\
+        {{\"type\":\"uart_rx\",\"t\":1000000,\"pin\":27,\"baud\":115200,\"data\":\"41\"}}\n{{\"type\":\"done\",\"quiet_until\":100000}}\n\
+        {{\"type\":\"uart_rx\",\"t\":100000,\"pin\":26,\"baud\":115200,\"data\":\"42\"}}\n{{\"type\":\"done\",\"quiet_until\":null}}\n"), TIMEOUT);
+    let char_cycles = (10 * HZ).div_ceil(115_200);
+    board.advance_to(0);
+    assert_eq!(board.next_deadline(), Some(cyc(100_000)), "the sync before GPIO27's byte");
+    board.advance_to(cyc(100_000));
+    assert_eq!(board.stats().syncs, 2);
+    let first = cyc(100_000) + char_cycles;
+    assert_eq!(board.next_deadline(), Some(first), "GPIO26's byte, not GPIO27's at {}", cyc(1_000_000) + char_cycles);
+    let got: Vec<(u8, Vec<u8>)> = board.uart_rx(first).into_iter().map(|i| (i.pin, i.data)).collect();
+    assert_eq!(got, [(26, b"B".to_vec())]);
+    assert_eq!(board.next_deadline(), Some(cyc(1_000_000) + char_cycles));
+}
+
+/// What a message counts against the receive limit comes back once it is on the line: a peer that
+/// sends a long replay a batch per sync is held to what is queued, not to what it ever sent.
+#[cfg(unix)]
+#[test]
+fn a_delivered_message_gives_back_its_count() {
+    use esp_soc::BoardModel;
+    let (n, cost) = (1000usize, esp32sim::socket_board::RX_MESSAGE_COST);
+    let batch = |from: u64| (0..n as u64).map(|i| format!("{{\"type\":\"uart_rx\",\"t\":{},\"pin\":26,\"baud\":115200,\"data\":\"{:02x}\"}}\n", from + i * 2 * CHAR_NS, i as u8)).collect::<String>();
+    let next = 200 * MS;
+    let (a, b) = std::os::unix::net::UnixStream::pair().unwrap();
+    let text = format!("{HELLO_NOW}{}{{\"type\":\"done\",\"quiet_until\":{next}}}\n{}{{\"type\":\"done\",\"quiet_until\":null}}\n", batch(0), batch(next));
+    // The feeder keeps its end open until the board is done with it (a peer that went away would
+    // break the board's next write). It gives up if the board stops reading: dropping the board
+    // below closes the other end, so a refused batch fails the test rather than hangs it.
+    let feeder = std::thread::spawn(move || { let _ = std::io::Write::write_all(&mut &b, text.as_bytes()); b });
+    let mut board = SocketBoard::over("test".into(), Box::new(a), "esp32", HZ, std::time::Duration::from_secs(10)).unwrap();
+    board.set_limits(esp32sim::socket_board::LINE_MAX, n * (1 + cost));
+    board.advance_to(0);
+    assert_eq!(board.error(), None, "the first batch fills the limit exactly");
+    // One delivery per message (twice that allowed); a deadline that doesn't move on fails here rather than spinning.
+    let (mut got, mut calls) = (0, 0);
+    while let Some(due) = board.next_deadline().filter(|&d| d < cyc(next)) {
+        calls += 1;
+        assert!(calls <= 2 * n, "the deadline stays at {due} after {got} bytes");
+        got += board.uart_rx(due).iter().map(|i| i.data.len()).sum::<usize>();
+    }
+    assert_eq!(got, n, "the first batch is on the line before the next sync");
+    board.advance_to(cyc(next));
+    let (error, rx_bytes) = (board.error().map(str::to_string), board.stats().rx_bytes);
+    drop(board);
+    drop(feeder.join().unwrap());
+    assert_eq!(error, None, "the second batch fits again");
+    assert_eq!(rx_bytes, 2 * n as u64);
 }
 
 /// Bytes written at line rate, one character apart give or take a device tick (an echo, or an ISR

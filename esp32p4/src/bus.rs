@@ -445,7 +445,7 @@ impl SocBus {
         let samples: Vec<i16> = stream.chunks_exact(bpf)
             .map(|f| if sample_bytes == 1 { (f[0] as i8 as i16) << 8 } else { i16::from_le_bytes([f[sample_bytes - 2], f[sample_bytes - 1]]) })
             .collect();
-        if !samples.is_empty() { let i = &mut self.periph.i2s1; i.frames_out += samples.len() as u64; i.pcm.extend_from_slice(&samples); }
+        if !samples.is_empty() { self.periph.i2s1.capture(&samples); }
     }
 
     /// GPSPI2's transmit DMA through the AXI-GDMA (trigger 1): one finite gather per transaction,

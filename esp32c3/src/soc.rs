@@ -84,7 +84,8 @@ impl esp_soc::SocBus for SocBus {
     }
     fn cycles(&self) -> u64 { self.cycles }
     fn report(&self) -> String {
-        self.periph.wifi.link.report()
+        let wifi = self.periph.wifi.link.report();
+        [(!wifi.is_empty()).then_some(wifi), self.periph.usb.report()].into_iter().flatten().collect::<Vec<_>>().join("\n")
     }
     fn next_deadline(&self) -> Option<u64> {
         let timer = if self.pins_active { self.pin_deadline() } else {
@@ -159,6 +160,7 @@ impl esp_soc::SocBus for SocBus {
         p.adc.analog.set_stream_clock_offset(self.cycles); // the new peripheral clock starts at zero
         p.misc.log_unknown = old.misc.log_unknown;
         p.usb.connected = old.usb.connected;
+        p.usb.rx_dropped = old.usb.rx_dropped;
         p.rtc.reset_cause = cause;
         // The flash chip is on the board, not in the chip: its JEDEC capacity survives a reset.
         // (Real silicon reported 4 MB on every boot; without this the emulator re-detected the
@@ -196,6 +198,7 @@ impl esp_soc::SocBus for SocBus {
         u.host_input_queued(data);
         self.irq_dirty |= before != u.irq();
     }
+    fn uart_input_room(&self, n: usize) -> usize { self.periph.uart.get(n).map_or(0, |u| u.input_room()) }
     fn analog_set(&mut self, pin: u8, src: esp_periph::AnalogSource) {
         let offset = self.peripheral_clock_offset();
         self.periph.adc.analog.set(pin, src);

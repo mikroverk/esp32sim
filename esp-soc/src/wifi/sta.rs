@@ -117,6 +117,8 @@ pub struct VirtualSta {
     pub renewals: u64,
     /// joins completed, frames sent to the access point, frames taken from it
     pub stats: (u64, u64, u64),
+    /// data frames dropped because the air already held `AIR_QUEUE_MAX` for the access point
+    pub air_dropped: u64,
     /// join attempts started, from a beacon
     pub attempts: u64,
     /// why the station is not joined, the last reason it had: a refusal, a network it cannot join
@@ -148,7 +150,7 @@ impl VirtualSta {
                      snonce, anonce: [0; 32], ptk: Vec::new(), keys: false, pn: 0, deadline_us: None, rejoin_after_us: 0,
                      dhcp: Dhcp::Idle, xid, offered: [0; 4], server: [0; 4], server_mac: [0; 6], lease: None, request_us: None, t1_us: u64::MAX,
                      t2_us: u64::MAX, lease_end_us: u64::MAX, last_tx_us: 0, keepalive_us: KEEPALIVE_US, protected_keepalive: false,
-                     keepalives: 0, renewals: 0, stats: (0, 0, 0), attempts: 0,
+                     keepalives: 0, renewals: 0, stats: (0, 0, 0), air_dropped: 0, attempts: 0,
                      problem: None, last_beacon_us: 0, last_tsf: 0, sent: Vec::new(), rsn: Vec::new(), refusals: (0, 0), group_tkip: false }
     }
 
@@ -169,8 +171,8 @@ impl VirtualSta {
     /// The guest rebooted: its access point and everything it knew of the station are gone.
     pub fn restart(&mut self) {
         let (cfg, log, host, stats, attempts) = (self.cfg.clone(), self.log, self.host, self.stats, self.attempts);
-        let (keepalives, renewals) = (self.keepalives, self.renewals);
-        *self = VirtualSta { host, stats, attempts, keepalives, renewals, ..VirtualSta::new(cfg, log) };
+        let (keepalives, renewals, air_dropped) = (self.keepalives, self.renewals, self.air_dropped);
+        *self = VirtualSta { host, stats, attempts, keepalives, renewals, air_dropped, ..VirtualSta::new(cfg, log) };
     }
 
     fn note(&self, s: &str) { if self.log { eprintln!("[wifi-sta] {s}"); } }
@@ -462,6 +464,9 @@ impl VirtualSta {
 
     /// `payload` of `ethertype` to `dst` through the access point, as a data frame to the DS.
     fn send_data(&mut self, at_us: u64, dst: [u8; 6], ethertype: u16, payload: &[u8]) {
+        // a host faster than the guest takes frames (the NAT's poll brings a batch at a time)
+        // would otherwise fill the queue without limit; a real station out of buffers drops too
+        if self.queue.len() >= super::AIR_QUEUE_MAX { self.air_dropped += 1; return; }
         let f = self.data_frame(dst, ethertype, payload);
         self.send(at_us, f);
         if self.host && ethertype != 0x888e {
@@ -664,6 +669,7 @@ impl VirtualSta {
         let mut more = String::new();
         if self.keepalives > 0 { more += &format!(", {} keep-alives", self.keepalives); }
         if self.renewals > 0 { more += &format!(", {} lease renewals", self.renewals); }
+        if self.air_dropped > 0 { more += &format!(", {} data frames dropped: air queue full", self.air_dropped); }
         format!("[emu] wifi-sta: '{}' {:?}, {} joins in {} attempts, lease {}, {} frames to the access point, {} data frames from it{more}{problem}",
             self.cfg.ssid, self.state, self.stats.0, self.attempts, self.lease.map_or("none".into(), dotted), self.stats.1, self.stats.2)
     }

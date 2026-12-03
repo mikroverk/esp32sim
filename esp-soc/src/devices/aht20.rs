@@ -4,6 +4,15 @@
 //! that status followed by a 20-bit humidity and a 20-bit temperature. The temperature's top
 //! nibble shares the humidity's last data byte, exactly as the datasheet packs them.
 //!
+//! The AHT21 speaks the same protocol (AHT21 product manual V1.2 §5.4: BE 08 00, AC 33 00,
+//! CRC-8 seventh byte), so it is this model. The AHT10 (v1.1 §5.3, Table 9) differs on the wire
+//! in two places: its initialisation command is E1 (the manual gives only the opcode; drivers
+//! send it as E1 08 00), and its measurement is the status and five data bytes with no CRC;
+//! past them the part no longer drives SDA, so a master that reads on gets the pulled-up idle
+//! bus, 0xFF. Adafruit AHTX0 2.0.6 (`Adafruit_AHTX0.cpp`, `begin`) sends E1 to every part and
+//! ignores the write's result ("may not 'succeed' on newer AHT20s"), then reads six bytes after
+//! AC 33 00.
+//!
 //! Unlike a register-mapped part the AHT20 has no register pointer: each transaction is either a
 //! command or a read of the sensor's byte stream, so this model keeps a byte cursor rather than a
 //! memory map.
@@ -14,7 +23,9 @@ use std::sync::Arc;
 use super::imu_motion::{sin, ImuMotion};
 use super::Measured;
 
-/// AHT10 and AHT20 share the fixed address.
+/// The AHT20's and AHT21's fixed address, and the AHT10's: its v1.1 manual names only 0x38 (§5.3),
+/// with ADR wired to ground (§3) and one AHT10 per bus (note 3 under Figure 11). Breakouts that
+/// pull the AHT10's ADR pin high answer at 0x39.
 pub const AHT20_ADDRESS: u8 = 0x38;
 
 /// Calibrated and idle: CAL (bit 3) set, busy (bit 7) clear. Bit 4 reads 1 on silicon too, so
@@ -23,12 +34,14 @@ const STATUS_READY: u8 = 0x18;
 
 const CMD_TRIGGER: u8 = 0xAC;
 const CMD_RESET: u8 = 0xBE;
+/// The AHT10's initialisation command (v1.1 §5.3), where the AHT20 takes 0xBE.
+const CMD_INIT_AHT10: u8 = 0xE1;
 
 /// 2^20: both channels are 20-bit.
 const FULL_SCALE: f32 = 1_048_576.0;
 
 /// CRC-8 over the first six bytes of the frame, as the datasheet defines the seventh byte
-/// (v1.1 §5.4 step 4): initial value 0xFF, polynomial 0x31, no reflection, no final xor.
+/// (AHT20 manual V1.1 §5.4 step 4): initial value 0xFF, polynomial 0x31, no reflection, no final xor.
 /// esp-idf-lib's `aht` and Linux's `aht10` both reject a frame whose seventh byte does not match.
 fn crc8(bytes: &[u8]) -> u8 {
     let mut crc = 0xFFu8;
@@ -41,7 +54,12 @@ fn crc8(bytes: &[u8]) -> u8 {
     crc
 }
 
+/// Which part answers: the AHT10's commands and frame, or the AHT20/AHT21's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AhtVariant { Aht10, Aht20 }
+
 pub struct Aht20 {
+    variant: AhtVariant,
     /// Bytes written in the current transaction: a trigger/reset is three, a status read one.
     cmd: [u8; 8],
     cmd_len: usize,
@@ -70,7 +88,13 @@ impl Aht20 {
     /// Share the board's motion selector so the same `--imu-motion` switch that moves an IMU also
     /// drifts this sensor. Deterministic by construction: the phase is guest time, not wall clock.
     pub fn with_motion(motion: Arc<ImuMotion>, clock_hz: u64) -> Self {
+        Self::with_variant_motion(AhtVariant::Aht20, motion, clock_hz)
+    }
+
+    /// The same, for the AHT10 or the AHT20/AHT21.
+    pub fn with_variant_motion(variant: AhtVariant, motion: Arc<ImuMotion>, clock_hz: u64) -> Self {
         Self {
+            variant,
             cmd: [0; 8],
             cmd_len: 0,
             rx_pos: 0,
@@ -119,8 +143,7 @@ impl Aht20 {
         self.sample[5] = t as u8;
         // Byte 7 is a CRC over the six before it, not padding: the drivers named in the header
         // drop the frame when it does not match, so an all-zero byte fails every read.
-        let crc = crc8(&self.sample[..6]);
-        self.sample[6] = crc;
+        self.sample[6] = crc8(&self.sample[..6]);
         self.status = STATUS_READY;
         self.conversions += 1;
     }
@@ -157,7 +180,7 @@ impl I2cDevice for Aht20 {
         }
         if self.cmd_len == 3 && self.cmd[0] == CMD_TRIGGER {
             self.pack();
-        } else if self.cmd_len == 1 && self.cmd[0] == CMD_RESET {
+        } else if self.cmd_len == 1 && self.cmd[0] == if self.variant == AhtVariant::Aht10 { CMD_INIT_AHT10 } else { CMD_RESET } {
             // Recalibration is instantaneous here; the next status read already reports ready.
             self.status = STATUS_READY;
         }
@@ -165,7 +188,8 @@ impl I2cDevice for Aht20 {
     }
 
     fn read(&mut self) -> u8 {
-        let v = if self.rx_pos < self.sample.len() { self.sample[self.rx_pos] } else { 0 };
+        // The AHT10 sends no CRC: past its six bytes it no longer drives SDA, before its first conversion too.
+        let v = if self.variant == AhtVariant::Aht10 && self.rx_pos >= 6 { 0xff } else if self.rx_pos < self.sample.len() { self.sample[self.rx_pos] } else { 0 };
         self.rx_pos += 1;
         v
     }
@@ -182,6 +206,51 @@ mod tests {
     fn read_bytes(d: &mut Aht20, n: usize) -> Vec<u8> {
         d.start(true);
         (0..n).map(|_| d.read()).collect()
+    }
+
+    fn aht10() -> Aht20 { Aht20::with_variant_motion(AhtVariant::Aht10, Arc::new(ImuMotion::default()), 1_000_000_000) }
+
+    #[test]
+    fn aht10_frame_is_six_bytes_without_crc() {
+        let mut d = aht10();
+        trigger(&mut d);
+        // 50 % and 25 °C, as the AHT20 packs them; from the seventh byte on, the idle bus, not a CRC.
+        assert_eq!(read_bytes(&mut d, 9), [0x18, 0x80, 0, 0x06, 0, 0, 0xff, 0xff, 0xff]);
+        // Before any conversion as well.
+        assert_eq!(read_bytes(&mut aht10(), 9)[6..], [0xff; 3]);
+        let mut d = Aht20::new();
+        trigger(&mut d);
+        assert_eq!(read_bytes(&mut d, 7)[6], crc8(&[0x18, 0x80, 0, 0x06, 0, 0]));
+    }
+
+    #[test]
+    fn aht10_initialises_with_e1_and_aht20_with_be() {
+        for (mut d, init, other) in [(aht10(), 0xE1, 0xBE), (Aht20::new(), 0xBE, 0xE1)] {
+            d.status = 0;
+            d.start(false);
+            for b in [other, 0x08, 0x00] { assert!(d.write(b)); }
+            assert_eq!(d.status, 0, "{other:#x} is not this part's initialisation");
+            d.start(false);
+            for b in [init, 0x08, 0x00] { assert!(d.write(b)); }
+            assert_eq!(d.status, STATUS_READY);
+        }
+    }
+
+    /// Adafruit AHTX0 2.0.6 `begin`: BA soft reset, status poll, E1 08 00, status poll, then
+    /// `getEvent`'s AC 33 00 and a six-byte read.
+    #[test]
+    fn adafruit_ahtx0_sequence_on_aht10() {
+        let mut d = aht10();
+        d.set_reading(21.5, 40.0);
+        d.start(false); assert!(d.write(0xBA));
+        assert_eq!(read_bytes(&mut d, 1)[0] & 0x88, 0x08);
+        d.start(false); for b in [0xE1, 0x08, 0x00] { assert!(d.write(b)); }
+        assert_eq!(read_bytes(&mut d, 1)[0] & 0x88, 0x08);
+        trigger(&mut d);
+        let f = read_bytes(&mut d, 6);
+        let h = (u32::from(f[1]) << 12 | u32::from(f[2]) << 4 | u32::from(f[3]) >> 4) as f32 * 100.0 / 1_048_576.0;
+        let t = ((u32::from(f[3]) & 0x0f) << 16 | u32::from(f[4]) << 8 | u32::from(f[5])) as f32 * 200.0 / 1_048_576.0 - 50.0;
+        assert!((h - 40.0).abs() < 0.001 && (t - 21.5).abs() < 0.001, "{h} {t}");
     }
 
     #[test]
