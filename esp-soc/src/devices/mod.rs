@@ -20,6 +20,7 @@ pub mod imu_motion;
 pub mod ina219;
 pub mod lsm6ds3;
 pub mod mpu6500;
+pub mod st_accel;
 pub mod mono_lcd;
 pub mod sht2x;
 pub mod spi_bitbang;

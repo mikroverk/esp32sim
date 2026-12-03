@@ -219,7 +219,7 @@ impl DeviceSpec {
             u8::try_from(v).map_err(|_| format!("--device: {what} {v} outside 0..255"))
         };
         match kind.as_str() {
-            "bmp180" | "bmp280" | "bmp388" | "bmp390" | "bmi160" | "bma400" | "bmi270" | "bmm150" | "qmc5883l" | "qmc5883p" | "ft5x06" | "aht10" | "aht20" | "aht21" | "lsm6ds3" | "mpu6500" | "mpu6886" | "mpu9250" | "sh1106" | "tcs34725" | "htu21d" | "sht21" | "si7021" => {
+            "bmp180" | "bmp280" | "bmp388" | "bmp390" | "bmi160" | "bma400" | "bmi270" | "bmm150" | "qmc5883l" | "qmc5883p" | "ft5x06" | "aht10" | "aht20" | "aht21" | "lsm6ds3" | "mpu6500" | "mpu6886" | "mpu9250" | "lis3dh" | "lis2dw12" | "sh1106" | "tcs34725" | "htu21d" | "sht21" | "si7021" => {
                 if fields.len() != 2 {
                     return Err(format!("--device: I2C needs BUS:ADDR:{kind}, got {s:?}"));
                 }
@@ -266,7 +266,7 @@ impl DeviceSpec {
                 let x_offset = u16::try_from(n[3]).map_err(|_| format!("--device: x offset {} too large", n[3]))?;
                 Ok(DeviceSpec::Co5300 { host: byte(n[0], "host")?, width: n[1] as usize, height: n[2] as usize, x_offset })
             }
-            _ => Err(format!("--device: unknown model {kind:?} (bmp180, bmp280, bmp388, bmp390, bma400, bmi160, bmi270, bmm150, qmc5883l, qmc5883p, ft5x06, aht10, aht20, aht21, lsm6ds3, mpu6500, mpu6886, mpu9250, sh1106, tcs34725, htu21d, sht21, si7021, ws2812, st7735, ili9341, nt7534, co5300)")),
+            _ => Err(format!("--device: unknown model {kind:?} (bmp180, bmp280, bmp388, bmp390, bma400, bmi160, bmi270, bmm150, qmc5883l, qmc5883p, ft5x06, aht10, aht20, aht21, lsm6ds3, mpu6500, mpu6886, mpu9250, lis3dh, lis2dw12, sh1106, tcs34725, htu21d, sht21, si7021, ws2812, st7735, ili9341, nt7534, co5300)")),
         }
     }
 }
@@ -370,7 +370,7 @@ impl ConfigurableBoard {
     /// guest clock running on a board with no panels, since that is what `--imu-motion` rides on.
     pub fn has_motion_sensor(&self) -> bool {
         self.specs.iter().any(|s| matches!(s, DeviceSpec::I2c { model, .. }
-            if model == "bmi160" || model == "bma400" || model == "bmi270" || model == "bmm150" || model == "qmc5883l" || model == "qmc5883p" || model == "lsm6ds3" || model == "mpu6500" || model == "mpu6886" || model == "mpu9250" || model == "aht10" || model == "aht20" || model == "aht21"))
+            if model == "bmi160" || model == "bma400" || model == "bmi270" || model == "bmm150" || model == "qmc5883l" || model == "qmc5883p" || model == "lsm6ds3" || model == "mpu6500" || model == "mpu6886" || model == "mpu9250" || model == "lis3dh" || model == "lis2dw12" || model == "aht10" || model == "aht20" || model == "aht21"))
     }
 
     /// Keep the bit-banged panels' decoded transactions for `--buslog`. Off by default: a guest
@@ -583,6 +583,8 @@ impl BoardModel for ConfigurableBoard {
                         extras.push((*bus, devices::ak8963::AK8963_ADDRESS, Box::new(devices::ak8963::Ak8963::new(self.motion.clone(), self.clock_hz, bypass.clone()))));
                         Box::new(devices::mpu6500::Mpu6500::with_bypass(devices::mpu6500::MpuVariant::Mpu9250, self.motion.clone(), self.clock_hz, bypass))
                     }
+                    "lis3dh" => Box::new(devices::st_accel::StAccel::with_motion(devices::st_accel::StAccelVariant::Lis3dh, self.motion.clone(), self.clock_hz)),
+                    "lis2dw12" => Box::new(devices::st_accel::StAccel::with_motion(devices::st_accel::StAccelVariant::Lis2dw12, self.motion.clone(), self.clock_hz)),
                     "sh1106" => {
                         let ram = self.sh1106.clone().unwrap_or_else(|| mono_ram(crate::devices::MonoPanel::new()));
                         Box::new(devices::Sh1106::new(ram))
@@ -1087,6 +1089,27 @@ mod configurable_tests {
         };
         board.advance_to(10_000); let rest = read(&mut dev);
         board.advance_to(5_000_000); let moved = read(&mut dev); assert_ne!(rest, moved);
+    }
+
+    #[test]
+    fn st_accel_board_clock_reaches_rest_and_motion() {
+        for (model, ctrl, output) in [("lis3dh", 0x57, 0xa8), ("lis2dw12", 0x54, 0x28)] {
+            for mode in [0, 1] {
+                let mut board = ConfigurableBoard::new(vec![DeviceSpec::parse(&format!("0:0x18:{model}")).unwrap()], 1_000_000);
+                assert!(board.set_imu_motion(mode));
+                assert!(board.uses_gpio_edges());
+                let mut dev = board.i2c_devices().pop().unwrap().2;
+                dev.start(false); dev.write(0x20); dev.write(ctrl);
+                let sample = |d: &mut Box<dyn I2cDevice>| -> [u8; 6] {
+                    d.start(false); d.write(output); d.start(true);
+                    let mut out = [0; 6]; for b in &mut out { *b = d.read(); } out
+                };
+                board.advance_to(1_000_000); let rest = sample(&mut dev);
+                if mode == 0 { assert!(i16::from_le_bytes([rest[4], rest[5]]) > 0, "{model} must sample positive gravity at rest"); }
+                board.advance_to(5_000_000); let later = sample(&mut dev);
+                if mode == 0 { assert_eq!(rest, later); } else { assert_ne!(rest, later, "{model} motion must advance"); }
+            }
+        }
     }
 
     /// `display_frames` divides bits by eight and bytes by 1024; a whole 128x64 frame is one frame,
