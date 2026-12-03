@@ -77,6 +77,16 @@ fn custom_board_wires_aht20_and_lsm6ds3_on_their_buses() {
 }
 
 #[test]
+fn custom_board_wires_sht2x_variants() {
+    for model in ["htu21d", "sht21", "si7021"] {
+        let device = format!("0:0x40:{model}");
+        let args = ["esp32sim", "--board", "custom", "--device", &device].map(String::from);
+        let machine = setup_s3(&parse(&args, "esp32s3"));
+        assert!(machine.bus.periph.i2c[0].has_device(0x40), "{model} not attached");
+    }
+}
+
+#[test]
 fn custom_board_wires_aht_variants() {
     for (model, address) in [("aht10", "0x38"), ("aht10", "0x39"), ("aht21", "0x38")] {
         let spec = format!("0:{address}:{model}");
