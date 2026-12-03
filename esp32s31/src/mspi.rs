@@ -184,7 +184,9 @@ impl Mspi {
                 self.flash_generation = self.flash_generation.wrapping_add(1);
                 let mosi = self.spi1.regs.read(0x18) & (1 << 27) != 0; let w0 = self.spi1.w[0];
                 let bits = (self.spi1.regs.read(0x24) & 0x3ff) + 1;
-                self.spi1.write(0, value); self.spi1.execute(flash, &mut []);
+                // the engine lists the ranges it changed for a bus that versions its pages; this
+                // one counts `flash_generation` instead, so the list would only grow
+                self.spi1.write(0, value); self.spi1.execute(flash, &mut []); self.spi1.dirty.clear();
                 // SR2 QE (bit 9 of the 16-bit status) follows what WRSR2 / two-byte WRSR wrote.
                 let sr2 = match opcode { Some(0x31) if mosi => Some(w0 as u8), Some(0x01) if mosi && bits >= 16 => Some((w0 >> 8) as u8), _ => None };
                 if let Some(sr2) = sr2 { self.spi1.status = (self.spi1.status & !0x200) | (u32::from(sr2 & 2) << 8); }
@@ -542,5 +544,20 @@ mod tests {
         assert!(flash[0x1000..].iter().all(|&b| b == 0xff)); assert!(flash[..0x1000].iter().all(|&b| b == 0xa5));
         // An unknown vendor gets no fallback.
         m.attach_flash([0x20, 0x40, 0x18], 0x2).unwrap(); assert_eq!(user(&mut m, &mut flash, 0x8800_0000, 0x31, 8, 2), Err(Fault::Prohibited));
+    }
+
+    /// The shared engine's list of changed ranges is for buses that version their pages; this one
+    /// counts `flash_generation`, so the list is emptied after each command instead of growing.
+    #[test]
+    fn shared_engine_commands_leave_no_changed_ranges_behind() {
+        let mut m = Mspi::default(); let mut flash = vec![0xa5; 0x2000]; m.attach_flash([0xc8, 0x40, 0x18], 0).unwrap();
+        let generation = m.flash_generation;
+        for _ in 0..30_000 {
+            m.write(1, 0, 1 << 30, &mut flash).unwrap();                                           // WREN
+            m.write(1, 4, 0x1000, &mut flash).unwrap(); m.write(1, 0, 1 << 23, &mut flash).unwrap();   // BE through the shared engine
+            assert!(m.spi1.dirty.is_empty());
+        }
+        assert_eq!(m.flash_generation, generation.wrapping_add(30_000), "every erase still counted");
+        assert!(flash.iter().all(|&b| b == 0xff));
     }
 }

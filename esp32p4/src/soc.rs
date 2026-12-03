@@ -207,6 +207,7 @@ impl esp_soc::SocBus for SocBus {
         p.efuse = old.efuse;
         p.misc.log_unknown = old.misc.log_unknown;
         p.usb.connected = old.usb.connected;
+        p.usb.rx_dropped = old.usb.rx_dropped;
         p.lp = old.lp;
         p.lp.sw_reset = false;
         p.lp.reset_cause = cause;
@@ -225,7 +226,7 @@ impl esp_soc::SocBus for SocBus {
         p.psram1.psram_mr = old.psram1.psram_mr;      // the PSRAM keeps its mode registers
         p.gpio.g.strap = old.gpio.g.strap;
         p.gpio.g.restore_external(&old.gpio.g);         // the board still drives its inputs
-        p.i2s1.pcm = std::mem::take(&mut old.i2s1.pcm); p.i2s1.frames_out = old.i2s1.frames_out;   // keep the captured audio continuous
+        p.i2s1.take_capture(&mut old.i2s1);   // keep the captured audio continuous
         // The card in the socket keeps its power and its state; IDF's init resets it with CMD0.
         p.sdmmc.devices = old.sdmmc.devices;
         p.sdmmc.stats = old.sdmmc.stats;
@@ -291,6 +292,8 @@ impl esp_soc::SocBus for SocBus {
     fn board(&mut self) -> &mut dyn BoardModel { &mut *self.board }
     fn board_ref(&self) -> &dyn BoardModel { &*self.board }
     fn audio(&self) -> (&[i16], u32) { (&self.periph.i2s1.pcm, self.periph.i2s1.sample_rate) }
+    fn audio_frames(&self) -> u64 { self.periph.i2s1.frames_out }
+    fn keep_audio(&mut self) { self.periph.i2s1.keep_pcm = true; }
     /// `line` is the CPU interrupt line, CLIC ID - 16.
     fn irq_sources_of(&self, core: usize, line: u32) -> Vec<usize> { self.periph.sources_of(core, line + CLIC_EXT_OFFSET) }
     /// The card goes in the reference board's socket, on slot 0's IO MUX pins; firmware reaches
@@ -316,6 +319,7 @@ impl esp_soc::SocBus for SocBus {
                              d.setups, d.packets_in, d.bytes_in, d.packets_out, d.bytes_out, d.naks, d.stalls, k.transfers, k.resets, k.toggle_errors, d.dma_faults, d.fifo_errors));
         }
         if self.periph.spi2.transfers > 0 { out.push(format!("[emu] spi2: {} transfers", self.periph.spi2.transfers)); }
+        out.extend(self.periph.usb.report());
         let b = self.board.report(); if !b.is_empty() { out.push(b); }
         out.join("\n")
     }
