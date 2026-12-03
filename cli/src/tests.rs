@@ -30,6 +30,13 @@ fn custom_board_wires_devices_from_flags() {
 }
 
 #[test]
+fn custom_board_wires_lis2mdl() {
+    let args = ["esp32sim", "--board", "custom", "--device", "0:0x1e:lis2mdl"].map(String::from);
+    let machine = setup_s3(&parse(&args, "esp32s3"));
+    assert!(machine.bus.periph.i2c[0].has_device(0x1e));
+}
+
+#[test]
 fn custom_board_wires_tcs34725() {
     let args = ["esp32sim", "--board", "custom", "--device", "0:0x29:tcs34725"].map(String::from);
     let machine = setup_s3(&parse(&args, "esp32s3"));
@@ -81,6 +88,37 @@ fn custom_board_wires_bma400() {
     assert!(machine.bus.periph.i2c[0].has_device(0x14));
     assert!(machine.bus.periph.i2c[1].has_device(0x15));
     assert!(!machine.bus.periph.i2c[0].has_device(0x15));
+}
+
+#[test]
+fn custom_board_wires_qmc5883() {
+    let args = ["esp32sim", "--board", "custom", "--device", "0:0x0d:qmc5883l", "--device", "1:0x2c:qmc5883p"].map(String::from);
+    let machine = setup_s3(&parse(&args, "esp32s3"));
+    assert!(machine.bus.periph.i2c[0].has_device(0x0d));
+    assert!(machine.bus.periph.i2c[1].has_device(0x2c));
+}
+
+#[test]
+fn custom_board_wires_st_accel() {
+    for model in ["lis3dh", "lis2dw12"] {
+        for addr in [0x18, 0x19] {
+            let spec = format!("0:{addr:#x}:{model}");
+            let args = ["esp32sim", "--board", "custom", "--device", &spec].map(String::from);
+            let machine = setup_s3(&parse(&args, "esp32s3"));
+            assert!(machine.bus.periph.i2c[0].has_device(addr));
+            assert!(!machine.bus.periph.i2c[1].has_device(addr));
+        }
+    }
+}
+
+#[test]
+fn custom_board_wires_lsm303dlhc() {
+    let args = ["esp32sim", "--board", "custom", "--device", "0:0x19:lsm303dlhc-accel", "--device", "0:0x1e:lsm303dlhc-mag"].map(String::from);
+    let machine = setup_s3(&parse(&args, "esp32s3"));
+    assert!(machine.bus.periph.i2c[0].has_device(0x19));
+    assert!(machine.bus.periph.i2c[0].has_device(0x1e));
+    assert!(!machine.bus.periph.i2c[1].has_device(0x19));
+    assert!(!machine.bus.periph.i2c[1].has_device(0x1e));
 }
 
 #[test]
