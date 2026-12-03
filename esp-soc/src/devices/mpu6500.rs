@@ -4,7 +4,8 @@
 //! (awake) on the MPU-6500 and MPU-9250; the MPU-6886 starts asleep (0x41) with CONFIG
 //! 0x80 (DS-000193 rev 1.1 §7). Its factory self-test registers are not modelled.
 //! MPU-9250 Register Map RM-MPU-9250A-00 rev 1.6 uses the same registers. The 9250's
-//! auxiliary magnetometer and master, FIFO, interrupts and sample timing are not modelled.
+//! auxiliary master, FIFO, interrupts and sample timing are not modelled. On custom boards the
+//! AK8963 is attached separately and gated by INT_PIN_CFG.BYPASS_EN.
 use esp_periph::i2c::I2cDevice;
 use std::sync::{atomic::Ordering, Arc};
 use super::imu_motion::{motion_script_screen, ImuMotion};
@@ -19,15 +20,20 @@ impl MpuVariant {
 pub struct Mpu6500 {
     regs: [u8; 128], ptr: u8, first: bool, variant: MpuVariant,
     motion: Arc<ImuMotion>, clock_hz: u64,
+    bypass: Arc<std::sync::atomic::AtomicBool>,
 }
 impl Mpu6500 {
     pub fn new(variant: MpuVariant, motion: Arc<ImuMotion>, clock_hz: u64) -> Self {
-        let mut d = Self { regs: [0; 128], ptr: 0, first: true, variant, motion, clock_hz: clock_hz.max(1) };
+        Self::with_bypass(variant, motion, clock_hz, Arc::default())
+    }
+    pub fn with_bypass(variant: MpuVariant, motion: Arc<ImuMotion>, clock_hz: u64, bypass: Arc<std::sync::atomic::AtomicBool>) -> Self {
+        let mut d = Self { regs: [0; 128], ptr: 0, first: true, variant, motion, clock_hz: clock_hz.max(1), bypass };
         d.reset();
         d
     }
     fn reset(&mut self) {
         self.regs = [0; 128];
+        self.bypass.store(false, Ordering::Relaxed);
         self.regs[0x75] = self.variant.id();
         // DEVICE_RESET self-clears; §3 reset value of PWR_MGMT_1.
         self.regs[0x6b] = match self.variant { MpuVariant::Mpu6886 => 0x41, _ => 0x01 };
@@ -63,6 +69,8 @@ impl I2cDevice for Mpu6500 {
         let r = self.ptr;
         match r {
             0x6b if b & 0x80 != 0 => self.reset(),
+            // RM-MPU-9250A-00 rev 1.4 §4.19: bypass requires the auxiliary master disabled.
+            0x37 | 0x6a => { self.regs[usize::from(r)] = b; self.bypass.store(self.regs[0x37] & 2 != 0 && self.regs[0x6a] & 0x20 == 0, Ordering::Relaxed); }
             0x3a..=0x60 | 0x72..=0x73 | 0x75 => {},
             _ => self.regs[usize::from(r)] = b,
         }
