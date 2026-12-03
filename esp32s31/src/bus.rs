@@ -449,8 +449,7 @@ impl S31Bus {
         let samples: Vec<i16> = stream.chunks_exact(bpf)
             .map(|f| if sample_bytes == 1 { (f[0] as i8 as i16) << 8 } else { i16::from_le_bytes([f[sample_bytes - 2], f[sample_bytes - 1]]) })
             .collect();
-        let i = &mut self.i2s[n];
-        i.frames_out += samples.len() as u64; i.pcm.extend_from_slice(&samples);
+        self.i2s[n].capture(&samples);
         true
     }
     /// I2Sn's receive DMA through the AHB-GDMA: the frames due since the last call (the RX clock,

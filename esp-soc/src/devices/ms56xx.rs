@@ -142,14 +142,33 @@ mod tests {
     }
 
     #[test]
+    fn ms56xx_second_order_reference_vectors() {
+        // Independent vectors from the review, in hundredths of °C and Pa. MS5837
+        // pressure in Figure 10 (rev C5) is in 10 Pa units.
+        for (model, d1, d2, expected) in [
+            (false, 9085466, 7700000, (-1274, 93606)),
+            (false, 9085466, 7400000, (-2570, 90942)),
+            (true, 4958179, 7200000, (3178, 406230)),
+            (true, 4958179, 6300000, (281, 391810)),
+            (true, 4958179, 5500000, (-2727, 378270)),
+        ] {
+            let c = if model { &MS5837_C } else { &MS5611_C };
+            assert_eq!(compensate(model, c, d1, d2), expected);
+        }
+    }
+
+    #[test]
     fn ms56xx_datasheet_examples_and_crc() {
         assert_eq!(compensate(false, &MS5611_C, 9085466, 8569150), (2007, 100009));
+        // MS5837-30BA rev C5 Figure 9 floors TEMP to 1981; Rust and the Blue Robotics
+        // driver truncate the negative division toward zero, giving 1982 instead.
         assert_eq!(compensate(true, &MS5837_C, 4958179, 6815414), (1982, 399980));
         assert_eq!(crc4(&[0x3132, 0x3334, 0x3536, 0x3738, 0x3940, 0x4142, 0x4344, 0x4500]), 0xb);
         for model in [false, true] {
             let mut d = Ms56xx::new(model);
             let mut prom = std::array::from_fn(|i| if model && i == 7 { 0 } else { read(&mut d, 0xa0 + i as u8 * 2, 2) as u16 });
             assert_eq!(&prom[1..7], &d.coefficients);
+            if model { assert_eq!((prom[0] >> 5) & 0x7f, 0x1a); }
             let crc = if model { let c = prom[0] >> 12; prom[0] &= 0x0fff; c } else { let c = prom[7] & 15; prom[7] &= 0xff00; c };
             assert_eq!(crc4(&prom), crc);
         }
