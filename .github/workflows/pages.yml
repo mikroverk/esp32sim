@@ -35,6 +35,8 @@ jobs:
       # from GitHub.
       - name: Fetch the pocket-tank model (MIT, mediacutlet/pocket-tank, pinned by SHA-256)
         run: tools/fetch-pocket-tank.sh
+      - name: Fetch the unchanged Web Bluetooth demo for web/webble (Apache-2.0, WebBluetoothCG/demos, pinned by SHA-256)
+        run: tools/fetch-webble-demo.sh
       - name: Version-stamp the script and module URLs (Pages caches for 10 minutes)
         run: |
           v=${GITHUB_SHA::8}

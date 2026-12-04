@@ -339,7 +339,9 @@ use seconds like the other script actions. For example:
 ```
 
 Use handles reported by discovery. `ble subscribe CCC_HANDLE` writes notification
-enable to a discovered client configuration descriptor. Commands are validated when
+enable to a discovered client configuration descriptor. `ble write-cmd HANDLE HEX` sends an ATT
+Write Command, which has no response, so the next command does not wait for one (`[ble] write command
+handle=…`). Commands are validated when
 CLI arguments are parsed, before loading the ROM, and require `--ble`. `connect` waits for guest advertising;
 ATT commands wait for the connection and run in order, with one request outstanding.
 At exit, the CLI reports the number of queued or in-flight commands still pending.

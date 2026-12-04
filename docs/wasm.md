@@ -374,7 +374,8 @@ with the application ELF before boot: its symbols locate the guest's controller 
 returns 0, or 1 after boot, for a bad ELF, a chip without the controller or an ELF it cannot use;
 the reason goes to `host_log`. `esp32sim_ble_virtual_command(emu, ptr, len)` gives the peer one of
 the CLI script's `ble` commands (`connect`, `discover`, `read HANDLE`, `write HANDLE HEX`,
-`subscribe CCC_HANDLE`) at the current emulated time; 0, or 1 with the reason on `host_log`.
+`write-cmd HANDLE HEX`, `subscribe CCC_HANDLE`, `disconnect`) at the current emulated time; 0, or 1
+with the reason on `host_log`.
 The controller's `[ble]` lines (`t=<s>s ...`: advertising, discovery, reads, writes,
 notifications) are kept rather than printed: after each run slice call
 `esp32sim_ble_virtual_take(emu)` until it returns zero. Each nonzero return is the UTF-8 byte
@@ -391,3 +392,8 @@ them from then on, a running scan at once, as the option's devices ([EX246](evid
 0, or 1 without the virtual controller or for text the option would refuse (an unknown key, two
 devices on one address, more than 32), with the reason on `host_log` and the devices unchanged
 ([EX266](evidence/ble-nearby-wasm/README.md)).
+
+The page's worker (`web/wasm/worker.js`) takes `{ op: 'ble-virtual', elf }` before `start` and
+`{ op: 'ble', id, command }` (answered by `{ bleDone: id, ok }`), and posts each `[ble]` line as
+`{ ble }` after a run slice. `web/webble/` builds a `navigator.bluetooth` on them, so an unchanged
+Web Bluetooth page drives the guest as a peripheral: [web-bluetooth.md](web-bluetooth.md).

@@ -18,9 +18,11 @@ function withBytes(bytes, f) { const p = put(bytes); try { return f(p, bytes.len
 const blockJit = createJitHost(() => wasm);
 let experiments = [], setupError = null, smoothDisplay = false, imuMotion = 0;
 let frameAck = false, framesInFlight = 0, pendingFrame = null;
+let bleVirtual = false;   // the virtual BLE controller (`ble-virtual`): its [ble] lines go to the page as { ble }
 const imports = { env: { ...blockJit.imports, host_log: (p, n) => postMessage({ log: dec.decode(mem().subarray(p, p + n)) }) } };
 
 function drain() {
+  if (bleVirtual) for (let len; (len = wasm.esp32sim_ble_virtual_take(emu));) { const p = wasm.esp32sim_ble_ptr(emu); postMessage({ ble: dec.decode(mem().subarray(p, p + len)) }); }
   const n = wasm.esp32sim_out_take(emu);
   for (let i = 0; i < n; i++) {
     const kind = wasm.esp32sim_out_kind(emu, i), p = wasm.esp32sim_out_ptr(emu, i), len = wasm.esp32sim_out_len(emu, i);
@@ -136,6 +138,7 @@ onmessage = async (ev) => {
       experiments = m.experiments === undefined ? [] : m.experiments;
       smoothDisplay = m.smoothDisplay === true;
       imuMotion = m.imuMotion | 0;
+      bleVirtual = false;
       if (emu !== 0 && wasm.esp32sim_cpu_hz) CPU_HZ = wasm.esp32sim_cpu_hz(emu);
       postMessage({ created: emu !== 0 });
     }
@@ -145,6 +148,16 @@ onmessage = async (ev) => {
       if (withBytes(enc.encode(m.spec), (p, n) => wasm.esp32sim_wifi(emu, p, n)) !== 0) setupError ||= 'invalid WiFi configuration (see console)';
       // the Network panel: the station's frames as type-5 messages (a module without the export has none)
       else if (m.netmon && wasm.esp32sim_netmon) wasm.esp32sim_netmon(emu);
+    }
+    // The virtual BLE controller and its peer (docs/wasm.md): enabled from the application ELF before
+    // boot; `ble` gives the peer one command and answers { bleDone: id, ok }, the reason on `log`.
+    else if (m.op === 'ble-virtual') {
+      if (withBytes(new Uint8Array(m.elf), (p, n) => wasm.esp32sim_ble_virtual(emu, p, n)) !== 0) setupError ||= 'cannot enable the virtual BLE controller (see console)';
+      else bleVirtual = true;
+    }
+    else if (m.op === 'ble') {
+      const ok = bleVirtual && withBytes(enc.encode(m.command), (p, n) => wasm.esp32sim_ble_virtual_command(emu, p, n)) === 0;
+      postMessage({ bleDone: m.id, ok });
     }
     else if (m.op === 'wifi-nearby') { if (withBytes(enc.encode(m.spec), (p, n) => wasm.esp32sim_wifi_nearby(emu, p, n)) !== 0) setupError ||= 'invalid networks around the station (see console)'; }
     else if (m.op === 'start') {
