@@ -144,7 +144,7 @@ fn wpa_drops_a_message2_signed_with_another_passphrase() {
     send_eapol(&mut ap, &m2);
     assert_eq!(ap.wpa.state, WpaState::AwaitingMessage2);
     assert!(ap.queue.is_empty(), "no message 3");
-    assert_eq!(ap.eapol_timeout_us, 130_000, "still waiting for a message 2 that verifies");
+    assert_eq!(ap.eapol_timeout_us, 1_030_000, "still waiting for a message 2 that verifies");
 }
 
 #[test]
@@ -160,11 +160,11 @@ fn wpa_sends_message1_four_times_then_deauthenticates_with_reason_15() {
     }
     let message1 = |f: &[u8]| f.len() > 39 && f[30..32] == [0x88, 0x8e] && f[37..39] == 0x008au16.to_be_bytes();
     let times: Vec<_> = sent.iter().filter(|(_, f)| message1(f)).map(|(at, _)| *at).collect();
-    assert_eq!(times, [30_000, 130_000, 1_130_000, 2_130_000]);
+    assert_eq!(times, [30_000, 1_030_000, 2_030_000, 3_030_000]);
     let replays: Vec<_> = sent.iter().filter(|(_, f)| message1(f)).map(|(_, f)| f[41..49].to_vec()).collect();
     assert!(replays.windows(2).all(|w| w[0] < w[1]), "each message 1 counts its replay counter up");
     let (at, deauth) = sent.last().unwrap();
-    assert_eq!((*at, deauth[0], &deauth[24..26]), (3_130_000, 12 << 4, &15u16.to_le_bytes()[..]));
+    assert_eq!((*at, deauth[0], &deauth[24..26]), (4_030_000, 12 << 4, &15u16.to_le_bytes()[..]));
     assert_eq!(deauth[4..10], [2, 3, 4, 5, 6, 7], "to the station");
     assert_eq!((ap.state, ap.wpa.state, ap.eapol_timeout_us), (StaState::Idle, WpaState::Idle, u64::MAX));
 }
@@ -795,7 +795,8 @@ fn station_with_the_wrong_passphrase_never_joins_and_starts_again() {
     assert_ne!(ap.wpa.state, WpaState::Installed);
     assert_ne!(sta.state, sta::StaLink::Joined);
     assert_eq!((sta.stats.0, sta.lease), (0, None));
-    // message 3 fails its MIC, the handshake times out, and the next beacon starts another attempt
+    // its message 2 does not verify, so no message 3 comes; its handshake times out, and the next
+    // beacon starts another attempt
     assert!(sta.attempts >= 2, "{} attempts", sta.attempts);
 }
 

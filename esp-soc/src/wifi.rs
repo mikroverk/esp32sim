@@ -145,16 +145,19 @@ pub struct Wpa {
     pub attempts: u8,
 }
 
-/// How long the access point waits for a message 2 that verifies before it sends message 1 again
-/// (after the first message 1, then after each later one), and how many messages 1 it sends
-/// before it deauthenticates the station with reason 15 (4-way handshake timeout), as hostapd
-/// does: `eapol_key_timeout_first` and `eapol_key_timeout_subseq` in `src/ap/wpa_auth.c`, the
+/// How long the access point waits for a message 2 that verifies before it sends message 1 again,
+/// and how many messages 1 it sends before it deauthenticates the station with reason 15 (4-way
+/// handshake timeout), as hostapd does: `eapol_key_timeout_subseq` in `src/ap/wpa_auth.c`, the
 /// default `wpa_pairwise_update_count` in `src/ap/ap_config.c`, and the `WPA_PTK_PTKSTART` step
-/// that disconnects once `TimeoutCtr` exceeds it (hostap 96e58ea, 2.13-devel). hostapd drops a
-/// message 2 whose MIC does not verify (a station with another passphrase, "invalid MIC in msg
-/// 2/4"), so a wrong passphrase ends this way, about 3.1 s after association, instead of message
-/// 3 going out under a key the station does not have.
-const EAPOL_TIMEOUT_FIRST_US: u64 = 100_000;
+/// that disconnects once `TimeoutCtr` exceeds it (hostap 96e58ea, 2.13-devel). hostapd waits only
+/// `eapol_key_timeout_first`, 100 ms, for a message 1 the driver reported unacknowledged
+/// (`wpa_send_eapol`, `wpa_auth_eapol_key_tx_status`); the virtual air always delivers, so every
+/// wait here is the 1 s hostapd starts once message 1 is acknowledged. hostapd drops a message 2
+/// whose MIC does not verify (a station with another passphrase, "invalid MIC in msg 2/4"), so
+/// for a station that keeps waiting a wrong passphrase ends this way, about 4 s after association,
+/// instead of message 3 going out under a key the station does not have. An ESP-IDF station gives
+/// up before that, when the fourth message 1 arrives, about 3 s after association (its
+/// `MAX_EAPOL_RETRIES` in `rsn_supp/wpa.c`): it deauthenticates itself with reason 15.
 const EAPOL_TIMEOUT_US: u64 = 1_000_000;
 const EAPOL_ATTEMPTS: u8 = 4;
 /// IEEE 802.11-2020 Table 9-49, reason code 15: 4-way handshake timeout.
@@ -381,8 +384,7 @@ impl VirtualAp {
         self.send(at_us, m1);
         self.wpa.state = WpaState::AwaitingMessage2;
         self.wpa.attempts += 1;
-        let wait = if self.wpa.attempts == 1 { EAPOL_TIMEOUT_FIRST_US } else { EAPOL_TIMEOUT_US };
-        self.eapol_timeout_us = at_us + wait;
+        self.eapol_timeout_us = at_us + EAPOL_TIMEOUT_US;
         self.wake_us = self.wake_us.min(self.eapol_timeout_us);
     }
     /// The station transmitted `f` at `now_us`. Returns data frames (as 802.11) for the network backend.
