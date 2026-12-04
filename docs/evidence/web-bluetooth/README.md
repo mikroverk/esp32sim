@@ -60,6 +60,9 @@ byte.
   for a guest that has not advertised), allowed services, ATT error mapping, notifications,
   a guest-initiated disconnect, `disconnect()` while connecting, the 1–20 byte write bound and stale
   objects after a reconnect. (14 tests after the review follow-up.)
+- `tools/webble-worker.test.mjs` (from the review follow-up; 8 tests after the regression follow-up):
+  `worker.js`'s BLE messages, and two tests of the whole page stack (see
+  [the regression follow-up](#regression-follow-up-the-combined-race)).
 - `tools/webble-browser-test.mjs`: the run above; in CI after the wasm module is built.
 
 ## Limits
@@ -200,3 +203,62 @@ base-URL check, committed with this receipt), rustc 1.100.1, Node v26.12.1:
   slice (`dropped=N`), a `connected` or `disconnected` could be lost with them.
 - No GATT blocklist beyond the client configuration descriptor; `connect()` waits for as long as
   the guest does not advertise.
+
+## Regression follow-up: the combined race
+
+Requested after `755145a2`: "two overlapping connect calls dispatch one peer connect; start
+notifications and a pending read, stop or reset the worker, and deliver a late command rejection.
+Require the read to settle, stale completion to leave newer operations alone, notification state to
+clear, and reconnect to succeed."
+
+Checked before adding anything: on `755145a2` each piece had a test of its own, but none ran them
+together, and none ran the adapter over `emulator.mjs` and `worker.js`:
+- `tools/webble-adapter.test.mjs`, against a scripted transport: overlapping connects, a late
+  refusal, overlapping notification calls and a guest that stops;
+- `tools/webble-worker.test.mjs`, without the adapter: the worker's no-link refusal.
+
+The combined scenario passed on `755145a2`'s code, so this follow-up adds tests and documents only.
+
+Two tests in `tools/webble-worker.test.mjs` run the page's whole stack:
+- `bluetooth.mjs`;
+- over `emulator.mjs`'s transport, with a stand-in `Worker` and `fetch`;
+- over `worker.js` and its fake module, whose guest has the adapter tests' GATT layout behind the
+  queueing peer.
+
+Messages cross one per task, in the order posted. Both tests open the same way: two overlapping
+`connect()` calls (the peer gets one `connect`), discovery, and `startNotifications()` (one event).
+
+- **The guest reboots.**
+  - The reboot ends the link in one run slice, and the page, not yet told, sends a read.
+  - The page gets the guest's `disconnected` first. The read fails with `NetworkError`, and the
+    `gattserverdisconnected` handler reconnects with two overlapping calls.
+  - The worker had already drained that line, so it refuses the read (`no link`). The refusal
+    reaches the page after the reconnect went out, and the reconnect stays pending.
+  - The guest advertises again and the peer runs one `connect`, two in the run. The refused read
+    never reached the peer. Both calls resolve.
+  - Afterwards, a notification on the old handle raises no event. The old characteristic's
+    `stopNotifications()` and `readValue()` fail with `InvalidStateError` and send nothing. A new
+    characteristic writes the CCCD again, gets events and reads.
+- **The guest stops** (the run ends).
+  - The read the page sends before it hears of the stop fails once, with the stop's reason, when
+    the transport closes. The worker's later refusal of it answers nothing.
+  - `gattserverdisconnected` fires once.
+  - `startNotifications()`, `connect()` and `requestDevice()` are refused at once.
+  - A stopped guest has nothing to reconnect to (the page is reloaded to start another), so the
+    requirement here is that everything settles.
+
+What the tests catch: each row is a copy of the tree with one change.
+
+| Change | Guest reboots | Guest stops |
+| --- | --- | --- |
+| `840d668c`'s `bluetooth.mjs`, `emulator.mjs` and `worker.js` | fails: a promise not settled within 1 s | fails: not settled |
+| `840d668c`'s `bluetooth.mjs` only | fails: not settled | fails: not settled |
+| `840d668c`'s `emulator.mjs` only | passes | fails: the read gets the worker's refusal, not the stop |
+| `840d668c`'s `worker.js` only | fails: not settled (the read, queued ahead of the reconnect, holds it up) | fails: the worker takes the read for the stopped guest |
+| `pump()` no longer checks that a refusal is its own operation's | fails: the reconnect never settles | passes |
+| the subscription kept when the guest ends the link | fails: an event after the reboot | passes |
+| overlapping `connect()` calls not shared | fails: not settled | fails: not settled |
+| the worker's no-link refusal removed | fails: not settled | passes |
+
+The whole-stack tests use a fake module. The real module and Chrome are covered by the browser test,
+which neither reboots nor stops the guest.

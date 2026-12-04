@@ -69,6 +69,7 @@
     "esp32sim --chip s3 --boot rom --board none --flash-mb 4 --psram-mb 0 --bootloader s3-ble-candle-bootloader.bin --ptable s3-ble-candle-ptable.bin --app s3-ble-candle.bin --elf s3-ble-candle.symbols.elf --ble --script cli-script.txt --console uart0 --max-seconds 3 --no-dump  (runs/cli-s3.txt: the [ble], candle: and [script] lines)",
     "review follow-up: node --test tools/webble-adapter.test.mjs tools/webble-worker.test.mjs",
     "review follow-up: ESP32SIM_ROM_DIR=web/wasm/fw node tools/webble-browser-test.mjs OUT  (runs/browser-chrome-review.json is OUT/webble-result.json, at the commit of the review follow-up's code)",
-    "review follow-up: esp32sim (same arguments as the CLI run) --script cli-race-script.txt --max-seconds 4  (runs/cli-race.txt: a command given while no link is up holds up the next connect in the peer)"
+    "review follow-up: esp32sim (same arguments as the CLI run) --script cli-race-script.txt --max-seconds 4  (runs/cli-race.txt: a command given while no link is up holds up the next connect in the peer)",
+    "regression follow-up: node --test tools/webble-adapter.test.mjs tools/webble-worker.test.mjs  (the worker file's two whole-stack tests: adapter, emulator.mjs transport, worker.js)"
   ]
 }

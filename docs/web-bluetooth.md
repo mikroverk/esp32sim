@@ -154,4 +154,8 @@ node --test tools/webble-adapter.test.mjs tools/webble-worker.test.mjs
 The adapter against a scripted peer (filters, errors, link ends, overlapping connects, late results,
 notifications, `forget()`, a guest that stops), and the worker's `ble` messages against a fake module
 whose peer queues commands as esp-soc's does (refusals without a running emulator or a link, lines
-before the answer, a new emulator).
+before the answer, a new emulator). Two of the worker file's tests run the page's whole stack, the
+adapter over `emulator.mjs`'s transport over the worker. Each starts with notifications on and a
+read racing the link's end; one guest then reboots and the other stops. With the reboot, the read
+must fail with the link, the worker's late refusal of it must leave the reconnect alone, and the old
+subscription must be gone. Two overlapping reconnects then get one guest connection.
