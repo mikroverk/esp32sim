@@ -442,6 +442,11 @@ mod tests {
         d.stop();
         read_at(&mut d, REG_PRESS, 6);
         assert_eq!((d.conversions(), d.measured(0)), (3, Some(25.08)));
+        // Adafruit readTemperature starts a separate transaction at 0xFA.
+        d.set_raw(500_000, 400_000);
+        assert_eq!(read_at(&mut d, REG_TEMP, 3), [0x7A, 0x12, 0x00]);
+        assert_eq!(d.conversions(), 4);
+        assert_eq!(d.measured(0), current);
     }
 
     #[test]
