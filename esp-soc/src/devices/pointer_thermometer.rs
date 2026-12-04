@@ -33,6 +33,7 @@ pub struct PointerThermometer {
     sample: f64,
     alert_active: bool,
     faults: u8,
+    settle: bool,
 }
 
 impl PointerThermometer {
@@ -67,6 +68,7 @@ impl PointerThermometer {
             sample: temperature,
             alert_active: false,
             faults: 0,
+            settle: false,
         }
     }
 
@@ -218,18 +220,24 @@ impl PointerThermometer {
             }
             _ => {}
         }
-        if matches!(self.pointer, REG_CONFIG | REG_LOW | REG_HIGH) { self.settle_alert(); }
+        // Compare complete writes at STOP or repeated START (SBOS397I §6.5.4).
+        if matches!(self.pointer, REG_CONFIG | REG_LOW | REG_HIGH) { self.settle = true; }
         self.index = self.index.wrapping_add(1);
     }
 }
 
 impl I2cDevice for PointerThermometer {
     fn start(&mut self, read: bool) -> bool {
+        if std::mem::take(&mut self.settle) { self.settle_alert(); }
         self.index = 0;
         if !read {
             self.first = true;
         }
         true
+    }
+
+    fn stop(&mut self) {
+        if std::mem::take(&mut self.settle) { self.settle_alert(); }
     }
 
     fn write(&mut self, byte: u8) -> bool {
@@ -266,6 +274,35 @@ mod tests {
         write(d, &[reg]);
         assert!(d.start(true));
         (0..count).map(|_| d.read()).collect()
+    }
+
+    #[test]
+    fn tmp102_limit_write_settles_at_transaction_boundary() {
+        let mut d = PointerThermometer::tmp102();
+        write(&mut d, &[2, 15, 0]);
+        write(&mut d, &[3, 0x19, 0x80]); // 25.5 °C at a 25 °C sample
+        d.stop();
+        assert_ne!(read(&mut d, 1, 2)[1] & 0x20, 0);
+        write(&mut d, &[3, 25, 0]); // exact equality, using repeated start
+        assert_eq!(read(&mut d, 1, 2)[1] & 0x20, 0);
+    }
+
+    #[test]
+    fn tmp102_settle_boundaries_and_oneshot_equality() {
+        let mut d = PointerThermometer::tmp102();
+        write(&mut d, &[2, 15, 0]);
+        assert_ne!(read(&mut d, 1, 2)[1] & 0x20, 0);
+        write(&mut d, &[1, 0x78]); // continuous, six faults
+        d.set_temperature(85.0);
+        assert_eq!(read(&mut d, 1, 2)[1] & 0x20, 0);
+        write(&mut d, &[1, 0x79]); // shutdown
+        d.set_temperature(10.0);
+        write(&mut d, &[1, 0x78]); // resume continuous
+        assert_ne!(read(&mut d, 1, 2)[1] & 0x20, 0);
+        write(&mut d, &[1, 0x61]); // shutdown, one fault
+        d.set_temperature(80.0);
+        write(&mut d, &[1, 0xe1]); // one-shot at THIGH
+        assert_eq!(read(&mut d, 1, 2)[1] & 0x20, 0);
     }
 
     #[test]
