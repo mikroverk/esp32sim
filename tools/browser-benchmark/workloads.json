@@ -203,12 +203,24 @@
     "serialSource": "uart0",
     "checks": [
       {
+        "name": "boot",
+        "pattern": "Hello world!",
+        "min": 1,
+        "max": 1
+      },
+      {
         "name": "countdown",
-        "pattern": "Restarting in [0-9]+ seconds",
-        "min": 7
+        "pattern": "Restarting in ([0-9]+) seconds",
+        "min": 8,
+        "max": 8,
+        "sequence": {
+          "first": 10,
+          "step": -1
+        }
       }
     ],
-    "expectedInstructions": 6541650
+    "expectedInstructions": 6541650,
+    "expectedConsoleSha256": "f8ba71b485a6e674cc8a0af0f1753bfec9daa72404027884cd9c1c497364bb7f"
   },
   "hello-s3": {
     "schema": "idf-hello-v1",
@@ -225,12 +237,24 @@
     "serialSource": "uart0",
     "checks": [
       {
+        "name": "boot",
+        "pattern": "Hello world!",
+        "min": 1,
+        "max": 1
+      },
+      {
         "name": "countdown",
-        "pattern": "Restarting in [0-9]+ seconds",
-        "min": 7
+        "pattern": "Restarting in ([0-9]+) seconds",
+        "min": 8,
+        "max": 8,
+        "sequence": {
+          "first": 10,
+          "step": -1
+        }
       }
     ],
-    "expectedInstructions": 5674938
+    "expectedInstructions": 5674938,
+    "expectedConsoleSha256": "ec36d903293379d77300114df8089f2eb26b5c278b7055a4a1372b4e9733b7d9"
   },
   "busy-poll-esp32": {
     "schema": "arduino-busy-poll-v1",
@@ -247,12 +271,28 @@
     "serialSource": "uart0",
     "checks": [
       {
+        "name": "start",
+        "pattern": "busy-poll: start",
+        "min": 1,
+        "max": 1
+      },
+      {
         "name": "ticks",
-        "pattern": "busy-poll: tick [0-9]+ at [0-9]+ ms",
-        "min": 19
+        "pattern": "busy-poll: tick ([0-9]+) at ([0-9]+) ms",
+        "min": 19,
+        "max": 19,
+        "sequence": {
+          "first": 1,
+          "step": 1,
+          "timeStepMs": [
+            999,
+            1001
+          ]
+        }
       }
     ],
-    "expectedInstructions": 4823762982
+    "expectedInstructions": 4823762982,
+    "expectedConsoleSha256": "af1f2716896a1d299606d297247110271e15688ea10c7b5d38e596cc15ed35cf"
   },
   "delay-esp32": {
     "schema": "arduino-busy-poll-v1",
@@ -269,12 +309,28 @@
     "serialSource": "uart0",
     "checks": [
       {
+        "name": "start",
+        "pattern": "delay: start",
+        "min": 1,
+        "max": 1
+      },
+      {
         "name": "ticks",
-        "pattern": "delay: tick [0-9]+ at [0-9]+ ms",
-        "min": 19
+        "pattern": "delay: tick ([0-9]+) at ([0-9]+) ms",
+        "min": 19,
+        "max": 19,
+        "sequence": {
+          "first": 1,
+          "step": 1,
+          "timeStepMs": [
+            1000,
+            1001
+          ]
+        }
       }
     ],
-    "expectedInstructions": 55664891
+    "expectedInstructions": 55664891,
+    "expectedConsoleSha256": "72721082d318526f2540d2539d12a9555e6db1633b2847e059be6bbf30038043"
   },
   "busy-poll-s3": {
     "schema": "arduino-busy-poll-v1",
@@ -291,12 +347,28 @@
     "serialSource": "uart0",
     "checks": [
       {
+        "name": "start",
+        "pattern": "busy-poll: start",
+        "min": 1,
+        "max": 1
+      },
+      {
         "name": "ticks",
-        "pattern": "busy-poll: tick [0-9]+ at [0-9]+ ms",
-        "min": 19
+        "pattern": "busy-poll: tick ([0-9]+) at ([0-9]+) ms",
+        "min": 19,
+        "max": 19,
+        "sequence": {
+          "first": 1,
+          "step": 1,
+          "timeStepMs": [
+            999,
+            1001
+          ]
+        }
       }
     ],
-    "expectedInstructions": 4833647442
+    "expectedInstructions": 4833647442,
+    "expectedConsoleSha256": "60b04087493b4bc8dee201fad6a3863dd387f1e8a4a98ac33c775737913fe2df"
   },
   "delay-s3": {
     "schema": "arduino-busy-poll-v1",
@@ -313,11 +385,27 @@
     "serialSource": "uart0",
     "checks": [
       {
+        "name": "start",
+        "pattern": "delay: start",
+        "min": 1,
+        "max": 1
+      },
+      {
         "name": "ticks",
-        "pattern": "delay: tick [0-9]+ at [0-9]+ ms",
-        "min": 19
+        "pattern": "delay: tick ([0-9]+) at ([0-9]+) ms",
+        "min": 19,
+        "max": 19,
+        "sequence": {
+          "first": 1,
+          "step": 1,
+          "timeStepMs": [
+            1000,
+            1001
+          ]
+        }
       }
     ],
-    "expectedInstructions": 58114511
+    "expectedInstructions": 58114511,
+    "expectedConsoleSha256": "dc2458edaa450c44cfc6ed0f29558d46599c887f633b32be805a96ea4627c6de"
   }
 }

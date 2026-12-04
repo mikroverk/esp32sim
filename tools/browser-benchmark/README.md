@@ -113,30 +113,53 @@ The realtime milestone ([#302](https://github.com/mikroverk/esp32sim/issues/302)
 emulated over wall time per chip for hello, a busy-poll Arduino sketch and the same
 sketch with `delay()`. `workloads.json` has six fixed-duration workloads for it:
 
-| Workload | Firmware | Guest seconds | Console check |
+| Workload | Firmware | Guest seconds | Console checks |
 | --- | --- | --- | --- |
-| `hello-esp32`, `hello-s3` | committed public IDF hello images | 8 | 7 countdown lines |
-| `busy-poll-esp32`, `busy-poll-s3` | [arduino-busy-poll](../../examples/arduino-busy-poll/README.md) | 20 | 19 ticks |
-| `delay-esp32`, `delay-s3` | the same sketch built with `-DWORKLOAD_DELAY` | 20 | 19 ticks |
+| `hello-esp32`, `hello-s3` | committed public IDF hello images | 8 | one `Hello world!`; countdown 10 to 3, exactly 8 lines |
+| `busy-poll-esp32`, `busy-poll-s3` | [arduino-busy-poll](../../examples/arduino-busy-poll/README.md) | 20 | one start line; ticks 1 to 19, 999–1001 ms apart |
+| `delay-esp32`, `delay-s3` | the same sketch built with `-DWORKLOAD_DELAY` | 20 | one start line; ticks 1 to 19, 1000–1001 ms apart |
 
 A workload's `board`, `flashMb` and `psramMb` select the chip; without them the page
-creates the S3 AMOLED board as before. The hello runs stop before the IDF example
-restarts. Build the Arduino images, then time one build on all six:
+creates the S3 AMOLED board as before. A check may give `max` besides `min`, and a
+`sequence`: the first capture group must count from `first` by `step`, and with
+`timeStepMs` the second (a millisecond clock) must advance within that range. Each
+workload pins its instruction total and the SHA-256 of its console
+(`expectedConsoleSha256`). The hello runs stop before the IDF example restarts. Build the
+Arduino images, then time one build on all six:
 
 ```sh
 pio run -d examples/arduino-busy-poll
-python3 tools/browser-benchmark/run-realtime.py target/realtime --rounds 5 --max-load 6
+python3 tools/browser-benchmark/run-realtime.py target/realtime --rounds 6 --max-load 6
 ```
 
 `run-realtime.py` builds this checkout's WASM with the production policy (or takes
-`--wasm`), then runs every workload once per round, each in a fresh headless Chrome
-process, through run-pairs.py's capture and checks. Each workload's runs must retire the
-same instruction total (the pinned one, or the first run's while none is pinned) and print
-the same console. `summary.json` gives median, minimum, maximum and standard deviation of
-wall time and realtime ratio per workload, input hashes, browser and host. `--max-load`
-holds each capture until the 1-minute load average is below the limit and records the wait
-and the load before and after; on a shared host this matters more than the round count.
-ROMs come from `--rom-dir`, `ESP32SIM_ROM_DIR`, `web/wasm/fw` or an esp-rom-elfs install.
+`--wasm`) and checks it with `node tools/check-wasm-sections.mjs --timing` (no DWARF, name
+section kept, none of the exports diagnostic builds add). It identifies every input before
+timing: the ROMs against `tools/fetch-rom-elfs.sh`, the hello images against this
+checkout's committed files, the sketch images against the example's `SHA256SUMS`. Then it
+runs every workload once per round, each in a fresh headless Chrome process, through
+run-pairs.py's capture and checks, rotating the order by one place per round (six rounds
+put every workload in every position once).
+
+By default each run must retire the pinned instruction total and print the pinned console,
+and unidentified inputs are refused. `--candidate` is for a build that is meant to change
+the instruction total, such as an exact time-skip: the total may differ and is reported
+with its difference, but the console must still equal the pin byte for byte and every run
+of a workload must retire the same total. `--unpinned` explores without pins. In every mode
+the whole campaign must run in one browser version and one WASM.
+
+`summary.json` gives median, minimum, maximum and standard deviation of wall time and
+realtime ratio per workload, the board, memory and clock each run used, the JIT's
+instruction count, input identities, browser, host and build provenance: the harness
+commit, whether the tree had uncommitted changes (and which), and the commit the WASM is
+known to come from (none for a dirty tree or a supplied WASM without a matching clean build
+record). `receipt.json` is the same record without local paths, for evidence. Guest seconds
+are modeled: cycles counted by the emulator's timing model over the chip clock.
+`--max-load` holds each capture until the 1-minute load average is below the limit, for at
+most `--max-wait` seconds (default 900, then the campaign stops), and the load is sampled
+during each capture (`--load-interval`); on a shared host this matters more than the round
+count. ROMs come from `--rom-dir`, `ESP32SIM_ROM_DIR`, `web/wasm/fw` or an esp-rom-elfs
+install.
 
 ## CPU sampling
 

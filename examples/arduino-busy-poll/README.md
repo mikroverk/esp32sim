@@ -30,7 +30,9 @@ The four environments are `esp32-busy-poll`, `esp32-delay`, `s3-busy-poll` and
 [the December 4 receipt](../../docs/evidence/realtime-302-2026-12-04/README.md).
 The recipe maps the PlatformIO package and project directories to `/platformio` and `/project`
 (`-ffile-prefix-map`), and `reproducible.py` fixes `SOURCE_DATE_EPOCH` for the app descriptor's
-compile date and time. Two clean builds from different directories produced identical images.
+compile date and time. Two clean builds from different directories produced identical images,
+and so did a build of a fresh clone; all on macOS arm64 with PlatformIO's darwin-arm64
+toolchains. Other hosts' toolchain builds were not compared.
 
 ## Run natively
 
@@ -43,8 +45,10 @@ target/release/esp32sim --chip esp32 --rom $R/esp32_rev300_rom.elf --board esp32
   --app $B/esp32-busy-poll/firmware.bin
 ```
 
-Use `--chip s3 --rom $R/esp32s3_rev0_rom.elf --board none` and the `s3-*`
-environments for the S3.
+Use `--chip s3 --rom $R/esp32s3_rev0_rom.elf --board none --psram-mb 0` and the `s3-*`
+environments for the S3: the `esp32-s3-devkitc-1` has 8 MB of flash (the CLI's S3 default)
+and no PSRAM, and the browser workloads use the same. Without `--psram-mb 0` the CLI adds
+2 MB; these images retire the same instructions either way (December 4 receipt).
 
 ## Time it in Chrome
 
