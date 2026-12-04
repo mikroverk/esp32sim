@@ -370,7 +370,7 @@ impl ConfigurableBoard {
     /// guest clock running on a board with no panels, since that is what `--imu-motion` rides on.
     pub fn has_motion_sensor(&self) -> bool {
         self.specs.iter().any(|s| matches!(s, DeviceSpec::I2c { model, .. }
-            if model == "bmi160" || model == "bma400" || model == "ina226" || model == "amg8833" || model == "max30102" || model == "bmi270" || model == "bmm150" || model == "lsm303dlhc-accel" || model == "lsm303dlhc-mag" || model == "lis2mdl" || model == "qmc5883l" || model == "qmc5883p" || model == "lsm6ds3" || model == "mpu6500" || model == "mpu6886" || model == "mpu9250" || model == "lis3dh" || model == "lis2dw12" || model == "aht10" || model == "aht20" || model == "aht21" || model == "max30100"))
+            if model == "adxl345" || model == "bmi160" || model == "bma400" || model == "ina226" || model == "amg8833" || model == "max30102" || model == "bmi270" || model == "bmm150" || model == "lsm303dlhc-accel" || model == "lsm303dlhc-mag" || model == "lis2mdl" || model == "qmc5883l" || model == "qmc5883p" || model == "lsm6ds3" || model == "mpu6500" || model == "mpu6886" || model == "mpu9250" || model == "lis3dh" || model == "lis2dw12" || model == "aht10" || model == "aht20" || model == "aht21" || model == "max30100"))
     }
 
     /// Keep the bit-banged panels' decoded transactions for `--buslog`. Off by default: a guest
