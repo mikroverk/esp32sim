@@ -125,7 +125,7 @@ try {
 
   await until('the demo frame with the adapter', `${F}?.navigator.bluetooth && ${F}.document.readyState === 'complete' && ${F}.getComputedStyle(${F}.document.querySelector('#connect')).display !== 'none'`);
   const base = await evaluate(`${F}.document.baseURI`);
-  assert.equal(base, `${origin}/webble/demos/playbulb-candle/index.html`);
+  assert.equal(base, `${origin}/webble/demos/playbulb-candle/`, 'the redirected URL, which the server answers with index.html');
   step('the unchanged demo, loaded through a redirect, sees navigator.bluetooth and shows CONNECT', { base: base.slice(origin.length) });
   await until('the guest advertising', `window.esp32simWebBle.record.ble.some((l) => / advertising service=ff02 name="esp32sim candle"/.test(l))`, 120000);
   step('the emulated S3 advertises the candle service');
