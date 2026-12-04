@@ -356,6 +356,50 @@ and its storage stay allocated until reboot. C6 initializes the guest NPL suppor
 and a heap-backed mbuf pool; it uses no controller BSS reservation. Cost-model execution
 does not support function substitutions; reported cycle time is not radio timing.
 
+#### Raw ATT for an external client
+
+`ble att PDU` sends one ATT PDU (1 to 517 bytes, hex) unchanged to a guest
+peripheral. The first one starts a raw ATT session on the link: from then on
+everything the guest sends on the ATT channel goes to the external client as it
+was sent, including errors such as Insufficient Authentication and requests of
+the guest's own (an MTU exchange, which the client answers). The client runs the
+GATT procedures. The peer keeps one request outstanding (Core 5.4 Vol 3 Part F
+3.3.2): commands queue behind it and the next request waits for the guest's
+response, while `att 1e` (Handle Value Confirmation) goes out at once. Raw mode
+does not confirm indications for the client, so the guest sends its next
+indication only after the client confirms. PDUs above the 251-byte ACL data
+length reach the guest as HCI fragments. `ble disconnect` ends the link from
+the peer (Remote User Terminated Connection), the raw session and its queued
+commands. A new link starts in the ordinary scripted mode with MTU 23. The peer's
+security manager still answers Pairing Not Supported. The raw seam adds no keys,
+no encryption and no authentication bypass: what a guest requires of its client
+it still requires, over ATT.
+
+The guest's side arrives in order as `ble::peer::AttEvent`: a PDU, the end of
+the link, or a count of events lost. A host takes them with `Session::take_att`
+(`Soc::ble_att_take`). From the first take, the events wait for that host:
+while 32 wait, the controller withholds the guest's ACL buffer credits (Number
+Of Completed Packets), so its host stack congests as on a busy link, and its
+next notification fails for lack of buffers rather than being lost here. A
+guest that ignores its credits is bounded at 64 waiting events, past which
+events are dropped and counted. Without a host, as in a CLI script, the events
+are `[ble] att-rx HEX` lines and never congest the guest.
+
+With `--web`, a page sends `{"t":"ble","command":"att 0a0300"}` (any `ble`
+script command) and gets `{"t":"ble-command","ok":true,"error":""}`. After
+its first accepted `att` it receives the guest's ATT as
+`{"t":"ble-att","pdu":"0b68656c6c6f"}`,
+`{"t":"ble-att","event":"disconnected"}` or
+`{"t":"ble-att","event":"dropped","count":N}`. The web server listens on the
+loopback interface only.
+
+`ble::fixture::GattGuest` (feature `ble-fixture`) is a firmware-free guest for
+these tests: a small GATT server that drives the controller through H4 packets
+and sends only against its ACL credits, as NimBLE does. Its service
+`7a3f0001-5e1d-4c2b-9a8e-0f1e2d3c4b5a` has a readable and writable value, a
+notifying and an indicating characteristic with their CCCs, and a characteristic
+that answers Insufficient Authentication.
+
 `--ble full` selects the experimental C3 link-controller register model and excludes
 `--ble` HCI substitution. It runs the original guest controller without ELF hooks.
 It implements initialization, clock capture, timer IRQs and legacy advertising on

@@ -126,6 +126,8 @@ fn uuid(b: &[u8]) -> String {
 
 #[derive(Clone, Copy, PartialEq)]
 enum Request {
+    /// A raw ATT request (`att HEX`) waiting for the guest's response.
+    Raw,
     Services,
     Characteristics,
     Descriptors,
@@ -135,6 +137,8 @@ enum Request {
 
 #[derive(Debug, PartialEq)]
 pub enum Command {
+    /// `att HEX`: one ATT PDU from an external client, sent unchanged (raw ATT mode).
+    Att(Vec<u8>),
     Connect,
     CentralStop,
     Disconnect,
@@ -153,8 +157,10 @@ impl std::str::FromStr for Command {
             ["disconnect"] => return Ok(Self::Disconnect),
             ["discover"] => return Ok(Self::Discover),
             ["read-uuid", service, characteristic] => return Ok(Self::ReadUuid(parse_uuid(service)?, parse_uuid(characteristic)?)),
+            ["att", pdu] => return crate::web::hex_decode(pdu).filter(|p| (1..=ATT_PDU_MAX).contains(&p.len())).map(Self::Att)
+                .ok_or_else(|| format!("ATT requires 1 to {ATT_PDU_MAX} bytes of hexadecimal data")),
             ["read" | "subscribe", _] | ["write", _, _] => {}
-            _ => return Err("expected connect, central-stop, disconnect, discover, read HANDLE, read-uuid SERVICE CHARACTERISTIC, write HANDLE HEX, subscribe CCC_HANDLE".into()),
+            _ => return Err("expected connect, central-stop, disconnect, discover, read HANDLE, read-uuid SERVICE CHARACTERISTIC, write HANDLE HEX, subscribe CCC_HANDLE, att PDU".into()),
         }
         let handle =
             if let Some(h) = parts[1].strip_prefix("0x") { u16::from_str_radix(h, 16) } else { parts[1].parse() }
@@ -236,6 +242,34 @@ impl UuidRead {
 }
 pub fn att_read(handle: u16) -> [u8; 3] { [0x0a, handle as u8, (handle >> 8) as u8] }
 
+/// The largest ATT PDU: ATT_MTU 517 (Core 5.4 Vol 3 Part F 3.2.9).
+pub const ATT_PDU_MAX: usize = 517;
+/// Commands the peer queues at most; more are refused instead of growing without bound.
+pub const COMMANDS_MAX: usize = 128;
+/// Raw ATT events waiting for their host before the peer reports itself busy and the guest's
+/// ACL credits wait (`LinkQueues::peer_busy`).
+pub const ATT_RX_WINDOW: usize = 32;
+/// Raw ATT events kept at most. A guest honoring its credits stays below `ATT_RX_WINDOW` plus
+/// its 8 ACL buffers; past this bound, events are dropped and counted.
+pub const ATT_RX_MAX: usize = 64;
+
+/// What the guest's side of a raw ATT session produced, in order (`Session::take_att`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AttEvent {
+    /// One ATT PDU from the guest: a response, notification, indication or a request of its own.
+    Pdu(Vec<u8>),
+    /// The link ended (either side, or a controller reset); the raw session ends with it.
+    Disconnected,
+    /// This many events were lost to `ATT_RX_MAX` before the next one.
+    Dropped(u64),
+}
+
+/// An ATT response opcode (Core 5.4 Vol 3 Part F 3.4.8): it completes the client's request.
+fn att_response(opcode: u8) -> bool { matches!(opcode, 0x01 | 0x03 | 0x05 | 0x07 | 0x09 | 0x0b | 0x0d | 0x0f | 0x11 | 0x13 | 0x17 | 0x19 | 0x21) }
+/// An ATT request: neither a command (bit 6) nor a confirmation, so it has a response and the
+/// client may have only one outstanding (Vol 3 Part F 3.3.2).
+fn att_request(opcode: u8) -> bool { opcode & 0x40 == 0 && opcode != 0x1e && opcode & 1 == 0 }
+
 pub struct Peer {
     link: Link,
     log: Vec<String>,
@@ -247,6 +281,11 @@ pub struct Peer {
     pending: Option<Request>,
     discovery_start: u16,
     value: Vec<u8>,
+    /// A raw ATT session on this link: `att` sent a PDU, and the guest's ATT goes to `att_rx`
+    /// unchanged instead of to the scripted central. It ends with the link.
+    raw: bool,
+    att_rx: VecDeque<AttEvent>,
+    att_dropped: u64,
     /// The devices around (`set_nearby`), and the guest's scan, active or passive, while it runs.
     nearby: Vec<Nearby>,
     scanning: Option<bool>,
@@ -264,6 +303,9 @@ impl Peer {
             pending: None,
             discovery_start: 1,
             value: vec![100],
+            raw: false,
+            att_rx: VecDeque::new(),
+            att_dropped: 0,
             nearby: Vec::new(),
             scanning: None,
         }
@@ -288,7 +330,24 @@ impl Peer {
     }
     pub fn command(&mut self, command: &str) -> Result<(), String> {
         let command = command.parse()?;
-        if matches!(command, Command::CentralStop | Command::Disconnect | Command::ReadUuid(..)) { return Err("central-stop/disconnect/read-uuid requires full BLE".into()) }
+        if matches!(command, Command::CentralStop | Command::ReadUuid(..)) { return Err("central-stop/read-uuid requires full BLE".into()) }
+        if command == Command::Disconnect {
+            if !self.connected { return Err("disconnect requires a connection".into()) }
+            // Work queued for this link ends with it; Remote User Terminated Connection.
+            self.commands.clear();
+            self.pending = None;
+            self.link.borrow_mut().to_controller.push_back(LinkAction::Disconnect(0x13));
+            return Ok(());
+        }
+        if let Command::Att(p) = &command {
+            if self.connected && self.guest_central { return Err("raw ATT requires the guest as peripheral".into()) }
+            // A confirmation answers the guest's indication: it neither waits for nor holds up a request.
+            if p[0] == 0x1e && self.raw && self.connected {
+                self.att(&[0x1e]);
+                return Ok(());
+            }
+        }
+        if self.commands.len() >= COMMANDS_MAX { return Err("BLE command queue is full".into()) }
         self.commands.push_back(command);
         self.run_commands();
         Ok(())
@@ -307,6 +366,11 @@ impl Peer {
             if !self.connected || self.guest_central { break; }
             match self.commands.pop_front().unwrap() {
                 Command::Connect | Command::CentralStop | Command::Disconnect | Command::ReadUuid(..) => unreachable!(),
+                Command::Att(p) => {
+                    self.raw = true;
+                    if att_request(p[0]) { self.pending = Some(Request::Raw); }
+                    self.att(&p);
+                }
                 Command::Discover => self.discover(Request::Services, 1),
                 Command::Read(handle) => {
                     self.pending = Some(Request::Read(handle));
@@ -354,6 +418,7 @@ impl Peer {
                     self.connecting = false;
                     self.connected = false;
                     self.pending = None;
+                    self.end_raw();
                     self.log.push("disconnected".into());
                 }
                 LinkEvent::Reset => {
@@ -361,6 +426,7 @@ impl Peer {
                     self.connected = false;
                     self.advertising = false;
                     self.pending = None;
+                    self.end_raw();
                 }
                 LinkEvent::Data(cid, p) => match cid {
                     4 => self.receive_att(&p),
@@ -400,9 +466,39 @@ impl Peer {
             _ => {}
         }
     }
+    /// A raw session's queued commands belonged to its link; a scripted reconnect (no raw ATT) keeps its own.
+    fn end_raw(&mut self) {
+        if !std::mem::take(&mut self.raw) { return }
+        self.commands.clear();
+        self.push_att(AttEvent::Disconnected);
+    }
+    fn push_att(&mut self, event: AttEvent) {
+        if self.att_rx.len() >= ATT_RX_MAX {
+            self.att_dropped += 1;
+        } else {
+            if self.att_dropped > 0 { self.att_rx.push_back(AttEvent::Dropped(std::mem::take(&mut self.att_dropped))); }
+            self.att_rx.push_back(event);
+        }
+        self.update_busy();
+    }
+    fn update_busy(&mut self) { self.link.borrow_mut().peer_busy = self.att_rx.len() >= ATT_RX_WINDOW; }
+    /// The oldest raw ATT event; taking one can release the guest's withheld ACL credits.
+    pub fn take_att(&mut self) -> Option<AttEvent> {
+        let event = self.att_rx.pop_front();
+        if event.is_none() && self.att_dropped > 0 { return Some(AttEvent::Dropped(std::mem::take(&mut self.att_dropped))); }
+        self.update_busy();
+        event
+    }
     fn receive_att(&mut self, p: &[u8]) {
         if p.is_empty() {
             self.log.push("empty ATT packet".into());
+            return;
+        }
+        if self.raw {
+            // Everything goes to the external client unchanged: it answers the guest's requests,
+            // confirms indications, and sees errors such as Insufficient Authentication as sent.
+            if att_response(p[0]) && self.pending == Some(Request::Raw) { self.pending = None; }
+            self.push_att(AttEvent::Pdu(p.to_vec()));
             return;
         }
         if p[0] == 2 && p.len() == 3 {
@@ -557,6 +653,9 @@ pub struct Session {
     pub controller: Box<dyn HciController>,
     pub peer: Peer,
     cycles: u64,
+    /// A host takes the raw ATT events (`take_att`). Until one does, they become log lines, so a
+    /// script's `att` exchange is visible and never congests the guest.
+    att_host: bool,
 }
 impl Default for Session {
     fn default() -> Self {
@@ -565,7 +664,7 @@ impl Default for Session {
     }
 }
 impl Session {
-    pub fn new(controller: Box<dyn HciController>, link: Link) -> Self { Self { controller, peer: Peer::new(link), cycles: 0 } }
+    pub fn new(controller: Box<dyn HciController>, link: Link) -> Self { Self { controller, peer: Peer::new(link), cycles: 0, att_host: false } }
     /// A guest reset; the devices around stay, as they are not the chip's.
     pub fn reset(&mut self) {
         self.controller.reset();
@@ -598,7 +697,30 @@ impl Session {
     pub fn pending_commands(&self) -> usize {
         self.peer.commands.len() + usize::from(self.peer.pending.is_some()) + usize::from(self.peer.connecting)
     }
-    pub fn drain_log(&mut self) -> Vec<String> { std::mem::take(&mut self.peer.log) }
+    pub fn drain_log(&mut self) -> Vec<String> {
+        if !self.att_host && !self.peer.att_rx.is_empty() {
+            while let Some(event) = self.peer.take_att() {
+                let line = match event {
+                    AttEvent::Pdu(p) => format!("att-rx {}", hex(&p)),
+                    AttEvent::Disconnected => "att-rx disconnected".into(),
+                    AttEvent::Dropped(n) => format!("att-rx dropped={n}"),
+                };
+                self.peer.log.push(line);
+            }
+            self.advance_to(self.cycles);
+        }
+        std::mem::take(&mut self.peer.log)
+    }
+    /// The oldest raw ATT event (`Peer::take_att`); what it releases goes out. The first call
+    /// makes the caller the events' host: from then on they wait for it instead of being logged,
+    /// and while `ATT_RX_WINDOW` of them wait the guest's ACL credits do too.
+    pub fn take_att(&mut self) -> Option<AttEvent> {
+        self.att_host = true;
+        let event = self.peer.take_att();
+        self.advance_to(self.cycles);
+        event
+    }
+    pub fn is_connected(&self) -> bool { self.peer.connected }
     /// `Peer::set_nearby`, then what it sent goes out.
     pub fn set_nearby(&mut self, list: Vec<Nearby>) {
         self.peer.set_nearby(list);
@@ -619,6 +741,7 @@ mod tests {
         packet.extend_from_slice(p);
         c.send(&packet);
     }
+    const ACL_DATA_MAX_TEST: usize = 251;
     fn connect(c: &mut Session) {
         cmd(c, 0x200a, &[1]);
         c.command("connect").unwrap();
@@ -627,10 +750,84 @@ mod tests {
     #[test]
     fn full_controller_commands_do_not_queue_in_hci_mode() {
         let mut session = Session::default();
-        for command in ["central-stop", "disconnect", "read-uuid 4fafc201-1fb5-459e-8fcc-c5c9c331914b beb5483e-36e1-4688-b7f5-ea07361b26a8"] {
+        for command in ["central-stop", "read-uuid 4fafc201-1fb5-459e-8fcc-c5c9c331914b beb5483e-36e1-4688-b7f5-ea07361b26a8"] {
             assert!(session.command(command).unwrap_err().contains("requires full BLE"));
             assert_eq!(session.pending_commands(), 0);
         }
+    }
+
+    #[test]
+    fn raw_att_commands_are_bounded() {
+        assert_eq!("att 0a0300".parse::<Command>().unwrap(), Command::Att(vec![0x0a, 3, 0]));
+        assert!(format!("att {}", "00".repeat(ATT_PDU_MAX)).parse::<Command>().is_ok());
+        for bad in ["att", "att 0", "att zz", &format!("att {}", "00".repeat(ATT_PDU_MAX + 1))] { assert!(bad.parse::<Command>().is_err(), "{bad}"); }
+        let mut c = Session::default();
+        for _ in 0..COMMANDS_MAX { c.command("att 0a0300").unwrap(); }
+        assert!(c.command("att 0a0300").unwrap_err().contains("full"));
+        assert!(c.command("disconnect").unwrap_err().contains("connection"));
+    }
+
+    #[test]
+    fn raw_att_fragments_fit_the_acl_data_length_including_the_l2cap_header() {
+        let mut c = Session::default(); connect(&mut c);
+        for len in [246usize, 247, 248, 251, ATT_PDU_MAX] {
+            let mut p = vec![0x52, 7, 0]; p.extend((0..len - 3).map(|n| n as u8));
+            c.command(&format!("att {}", hex(&p))).unwrap();
+            let mut data = Vec::new();
+            for i in 0..(len + 4).div_ceil(ACL_DATA_MAX_TEST) {
+                let packet = c.pop_packet().unwrap();
+                assert_eq!(packet[2], if i == 0 { 0x20 } else { 0x10 });
+                assert_eq!(word(&packet[3..]) as usize, packet.len() - 5);
+                assert!(packet.len() - 5 <= ACL_DATA_MAX_TEST);
+                data.extend_from_slice(&packet[5..]);
+            }
+            assert!(c.pop_packet().is_none());
+            assert_eq!((word(&data) as usize, word(&data[2..])), (len, 4));
+            assert_eq!(&data[4..], p);
+        }
+    }
+
+    #[test]
+    fn a_guest_ignoring_its_credits_is_bounded_and_the_loss_counted() {
+        let mut c = Session::default(); connect(&mut c);
+        c.command("att 0a0300").unwrap();
+        assert!(c.take_att().is_none());
+        for i in 0..ATT_RX_MAX + 3 { acl(&mut c, &[0x1b, 5, 0, i as u8]); }
+        assert!(c.peer.link.borrow().peer_busy);
+        let mut events = Vec::new();
+        while let Some(e) = c.take_att() { events.push(e); }
+        assert_eq!(events.len(), ATT_RX_MAX + 1);
+        assert_eq!(events.last(), Some(&AttEvent::Dropped(3)));
+        assert!(!c.peer.link.borrow().peer_busy);
+        // The withheld credits all come back in one Number Of Completed Packets.
+        let credits: Vec<u16> = std::iter::from_fn(|| c.pop_packet()).filter(|p| p[1] == 0x13).map(|p| word(&p[6..])).collect();
+        assert_eq!(credits.iter().map(|&n| n as usize).sum::<usize>(), ATT_RX_MAX + 3, "every packet is credited once");
+        assert_eq!(*credits.last().unwrap() as usize, ATT_RX_MAX + 3 - ATT_RX_WINDOW);
+    }
+
+    #[test]
+    fn a_reset_ends_a_raw_session_but_keeps_pre_boot_script_commands() {
+        let mut c = Session::default(); connect(&mut c);
+        c.command("att 0a0300").unwrap();
+        c.command("att 0a0300").unwrap();
+        cmd(&mut c, 0x0c03, &[]);
+        assert_eq!(c.pending_commands(), 0, "the raw session's queued request ended with the link");
+        assert_eq!(c.take_att(), Some(AttEvent::Disconnected));
+        c.command("connect").unwrap();
+        c.command("read 3").unwrap();
+        cmd(&mut c, 0x0c03, &[]);
+        assert_eq!(c.pending_commands(), 2, "no raw session: an ordinary script survives NimBLE's reset");
+        c.command("att 0a0300").unwrap();
+        assert_eq!(c.pending_commands(), 3);
+    }
+
+    #[test]
+    fn raw_att_refuses_a_guest_central() {
+        let mut c = Session::default();
+        let mut p = [0; 25];
+        p[6..12].copy_from_slice(&PEER);
+        cmd(&mut c, 0x200d, &p);
+        assert!(c.command("att 0a0300").unwrap_err().contains("peripheral"));
     }
 
     #[test]
