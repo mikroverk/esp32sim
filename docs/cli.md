@@ -438,7 +438,9 @@ Use script commands `ble connect`, `ble read-uuid SERVICE CHARACTERISTIC`,
 `ble central-stop`, and `ble disconnect`. The last sends LL_TERMINATE_IND;
 `central-stop` silences the central so the guest supervision timer can expire.
 A `read-uuid` sent between `central-stop` and that timeout is queued on the
-silent link and lost; send it after the next `connect`.
+silent link and lost; send it after the next `connect`. The other `ble` commands (`discover`, `read`,
+`write`, `write-cmd`, `subscribe`, `att`) are HCI `--ble`'s: with `--ble full` a script that has one
+is refused when the arguments are parsed (`command requires HCI --ble`).
 For example, pass this file with `--ble full --script connection.txt`:
 
 ```text
