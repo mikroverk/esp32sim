@@ -559,7 +559,7 @@ impl BoardModel for ConfigurableBoard {
                 let dev: Box<dyn I2cDevice> = match model.as_str() {
                     "max30102" => Box::new(devices::max30102::Max30102::new(self.motion.clone(), self.clock_hz)),
                     "tcs34725" => Box::new(devices::Tcs34725::new()),
-                    "vl6180x" => Box::new(devices::vl6180x::Vl6180x::new()),
+                    "vl6180x" => Box::new(devices::vl6180x::Vl6180x::with_address(*addr)),
                     "ina226" => Box::new(devices::ina226::Ina226::new(self.motion.clone(), self.clock_hz)),
                     "amg8833" => Box::new(devices::amg8833::Amg8833::new(self.motion.clone(), self.clock_hz)),
                     "ms5611" | "ms5837" => Box::new(devices::ms56xx::Ms56xx::new(model == "ms5837")),
@@ -715,6 +715,18 @@ impl BoardModel for ConfigurableBoard {
 #[cfg(test)]
 mod configurable_tests {
     use super::*;
+
+    #[test]
+    fn vl6180x_configured_and_reprogrammed_address() {
+        let mut board = ConfigurableBoard::new(vec![DeviceSpec::parse("0:0x30:vl6180x").unwrap()], 1_000_000);
+        let mut devices = board.i2c_devices();
+        let (_, configured, device) = &mut devices[0];
+        assert!(device.start_address(*configured, 0x30, false));
+        assert!(!device.start_address(*configured, 0x29, false));
+        for byte in [0x02, 0x12, 0xb1] { assert!(device.write(byte)); }
+        assert!(!device.start_address(*configured, 0x30, false));
+        assert!(device.start_address(*configured, 0x31, false));
+    }
 
     #[test]
     fn max30102_only_board_runs_clock() {

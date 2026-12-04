@@ -21,6 +21,10 @@ impl Vl6180x {
             (0x10a, 48), (0x119, 1), (0x120, 1), (0x212, 0x29)] { d.regs[r] = v; }
         d
     }
+    /// Seed the configured bus address; guest writes to I2C_SLAVE__DEVICE_ADDRESS (§6.2) may change it.
+    pub fn with_address(address: u8) -> Self {
+        let mut d = Self::new(); d.regs[0x212] = address & 0x7f; d
+    }
     /// Stage distance in mm and illumination in lux. Non-finite values leave both unchanged.
     pub fn set_reading(&mut self, distance: f64, lux: f64) {
         if distance.is_finite() && lux.is_finite() {
