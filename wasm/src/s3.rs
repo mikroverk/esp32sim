@@ -350,7 +350,8 @@ pub unsafe extern "C" fn esp32sim_approximate_cache_counter(e: *mut Emu, counter
         .map(|s| match counter { 0 => s.hits, 1 => s.line_fills, 2 => s.dirty_writebacks, _ => s.extra_cycles } as f64).unwrap_or(0.0)
 }
 
-/// Guest instructions retired by compiled blocks, including interpreter helpers.
+/// Guest instructions retired by compiled blocks, including interpreter helpers, on the two Xtensa
+/// chips (the S3 and the classic ESP32). The RISC-V block JIT keeps no such count: 0 there.
 ///
 /// # Safety
 /// `e` must be a live exclusively borrowed emulator.
@@ -358,9 +359,7 @@ pub unsafe extern "C" fn esp32sim_approximate_cache_counter(e: *mut Emu, counter
 pub unsafe extern "C" fn esp32sim_block_jit_insns(e: *mut Emu) -> f64 {
     // SAFETY: The ABI caller guarantees a live exclusive handle.
     let e = unsafe { &mut *e };
-    e.m.s3_mut()
-        .map(|m| m.cores.iter().map(|c| c.blocks.jit_instructions).sum::<u64>() as f64)
-        .unwrap_or(0.0)
+    e.m.xtensa_jit_instructions().map_or(0.0, |n| n as f64)
 }
 
 /// Emit the optional statistical block profile through host_log.
@@ -422,6 +421,38 @@ mod imu_motion_tests {
                 assert_eq!(status0(e), 3, "motion first: {motion_first}");
                 esp32sim_delete(e);
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod block_jit_insns_tests {
+    use super::*;
+    use crate::machine::MachineKind;
+    use crate::{esp32sim_delete, esp32sim_new};
+
+    /// The counter reads the classic ESP32's cores as well as the S3's (it read only the S3's, so
+    /// the classic always reported 0), and stays 0 on a chip without one.
+    #[test]
+    fn counts_both_xtensa_chips() {
+        for (board, counted) in [("none", true), ("esp32", true), ("c3", false)] {
+            // SAFETY: the board name is readable for the call; the emulator is deleted below.
+            let e = unsafe { esp32sim_new(board.as_ptr(), board.len(), 4, 0) };
+            assert!(!e.is_null(), "{board}");
+            {
+                // SAFETY: the test owns the live emulator.
+                let emu = unsafe { &mut *e };
+                match &mut emu.m {
+                    MachineKind::S3(m) => { m.cores[0].blocks.jit_instructions = 5; m.cores[1].blocks.jit_instructions = 2; }
+                    MachineKind::Esp32(m) => { m.cores[0].blocks.jit_instructions = 5; m.cores[1].blocks.jit_instructions = 2; }
+                    _ => {}
+                }
+            }
+            // SAFETY: the test owns the live emulator.
+            let n = unsafe { esp32sim_block_jit_insns(e) };
+            assert_eq!(n, if counted { 7.0 } else { 0.0 }, "{board}");
+            // SAFETY: created above, not used again.
+            unsafe { esp32sim_delete(e) };
         }
     }
 }
