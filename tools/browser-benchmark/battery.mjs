@@ -16,7 +16,8 @@ export async function runBattery(load, emit, jit = true, chain = false, workload
   const wasmBytes = await load('wasm');
   w = (await WebAssembly.instantiate(wasmBytes, {env:{...blockJit.imports,host_log:hostLog,host_profile_now:()=>performance.now()}})).instance.exports;
   const withBytes = (b,f) => {const p=w.esp32sim_alloc(b.length);mem().set(b,p);try{return f(p,b.length);}finally{w.esp32sim_free(p,b.length);}};
-  const emu = withBytes(enc.encode('waveshare-amoled18-v2'),(p,n)=>w.esp32sim_new(p,n,16,8));
+  // The S3 board, flash and PSRAM default to the AMOLED workloads'; `board` selects another chip.
+  const emu = withBytes(enc.encode(workload.board ?? 'waveshare-amoled18-v2'),(p,n)=>w.esp32sim_new(p,n,workload.flashMb ?? 16,workload.psramMb ?? 8));
   if (!emu) throw Error('create failed');
   const kinds = [['rom',0],['bootloader',1],['ptable',2],['app',3],['elf',4]].filter(([name]) => !fixedDuration || (workload.assets || []).includes(name));
   for (const [name,kind] of kinds) {
@@ -55,7 +56,7 @@ export async function runBattery(load, emit, jit = true, chain = false, workload
     const checks=fixedDuration?(workload.checks||[]).map(c=>({name:c.name,min:c.min,count:(serial.match(new RegExp(c.pattern,'g'))||[]).length})):null;
     const verdict=fixedDuration?null:completedVerdict(serial, schema);
     const verdictValidation=fixedDuration?{schema:workload.schema,valid:true,passed:checks.length>0&&checks.every(c=>c.count>=c.min),error:null}:validateVerdict(verdict, schema);
-    const result={workload:workload.key ?? workload.name,workloadAlias:workload.name,appliedExports,checks,status,stopCode,verdict,verdictValidation,instrumented:typeof w.esp32sim_profile_report==='function'||typeof w.esp32sim_test_block_jit==='function',passed:status==='completed'&&verdictValidation.passed,guestSeconds:w.esp32sim_cycles(emu)/hz,wallSeconds:(performance.now()-executionStart)/1000,setupSeconds:(executionStart-started)/1000,instructions:w.esp32sim_insns(emu),frames,chainedBackedges:optionalCounter(w, 'esp32sim_chained_backedges', emu),jit:{...blockJit.stats,instructions:w.esp32sim_block_jit_insns(emu)},logs};
+    const result={workload:workload.key ?? workload.name,board:workload.board ?? 'waveshare-amoled18-v2',cpuHz:hz,workloadAlias:workload.name,appliedExports,checks,status,stopCode,verdict,verdictValidation,instrumented:typeof w.esp32sim_profile_report==='function'||typeof w.esp32sim_test_block_jit==='function',passed:status==='completed'&&verdictValidation.passed,guestSeconds:w.esp32sim_cycles(emu)/hz,wallSeconds:(performance.now()-executionStart)/1000,setupSeconds:(executionStart-started)/1000,instructions:w.esp32sim_insns(emu),frames,chainedBackedges:optionalCounter(w, 'esp32sim_chained_backedges', emu),jit:{...blockJit.stats,instructions:w.esp32sim_block_jit_insns(emu)},logs};
     w.esp32sim_profile_report?.(emu);emit({type:'result',...result});return result;
   }finally{w.esp32sim_delete(emu);}
 }

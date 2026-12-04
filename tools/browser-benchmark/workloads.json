@@ -187,5 +187,137 @@
         1
       ]
     ]
+  },
+  "hello-esp32": {
+    "schema": "idf-hello-v1",
+    "board": "esp32dev",
+    "flashMb": 4,
+    "psramMb": 0,
+    "assets": [
+      "rom",
+      "bootloader",
+      "ptable",
+      "app"
+    ],
+    "guestSeconds": 8,
+    "serialSource": "uart0",
+    "checks": [
+      {
+        "name": "countdown",
+        "pattern": "Restarting in [0-9]+ seconds",
+        "min": 7
+      }
+    ],
+    "expectedInstructions": 6541650
+  },
+  "hello-s3": {
+    "schema": "idf-hello-v1",
+    "board": "none",
+    "flashMb": 8,
+    "psramMb": 2,
+    "assets": [
+      "rom",
+      "bootloader",
+      "ptable",
+      "app"
+    ],
+    "guestSeconds": 8,
+    "serialSource": "uart0",
+    "checks": [
+      {
+        "name": "countdown",
+        "pattern": "Restarting in [0-9]+ seconds",
+        "min": 7
+      }
+    ],
+    "expectedInstructions": 5674938
+  },
+  "busy-poll-esp32": {
+    "schema": "arduino-busy-poll-v1",
+    "board": "esp32dev",
+    "flashMb": 4,
+    "psramMb": 0,
+    "assets": [
+      "rom",
+      "bootloader",
+      "ptable",
+      "app"
+    ],
+    "guestSeconds": 20,
+    "serialSource": "uart0",
+    "checks": [
+      {
+        "name": "ticks",
+        "pattern": "busy-poll: tick [0-9]+ at [0-9]+ ms",
+        "min": 19
+      }
+    ],
+    "expectedInstructions": 4823762982
+  },
+  "delay-esp32": {
+    "schema": "arduino-busy-poll-v1",
+    "board": "esp32dev",
+    "flashMb": 4,
+    "psramMb": 0,
+    "assets": [
+      "rom",
+      "bootloader",
+      "ptable",
+      "app"
+    ],
+    "guestSeconds": 20,
+    "serialSource": "uart0",
+    "checks": [
+      {
+        "name": "ticks",
+        "pattern": "delay: tick [0-9]+ at [0-9]+ ms",
+        "min": 19
+      }
+    ],
+    "expectedInstructions": 55664891
+  },
+  "busy-poll-s3": {
+    "schema": "arduino-busy-poll-v1",
+    "board": "none",
+    "flashMb": 8,
+    "psramMb": 0,
+    "assets": [
+      "rom",
+      "bootloader",
+      "ptable",
+      "app"
+    ],
+    "guestSeconds": 20,
+    "serialSource": "uart0",
+    "checks": [
+      {
+        "name": "ticks",
+        "pattern": "busy-poll: tick [0-9]+ at [0-9]+ ms",
+        "min": 19
+      }
+    ],
+    "expectedInstructions": 4833647442
+  },
+  "delay-s3": {
+    "schema": "arduino-busy-poll-v1",
+    "board": "none",
+    "flashMb": 8,
+    "psramMb": 0,
+    "assets": [
+      "rom",
+      "bootloader",
+      "ptable",
+      "app"
+    ],
+    "guestSeconds": 20,
+    "serialSource": "uart0",
+    "checks": [
+      {
+        "name": "ticks",
+        "pattern": "delay: tick [0-9]+ at [0-9]+ ms",
+        "min": 19
+      }
+    ],
+    "expectedInstructions": 58114511
   }
 }

@@ -107,6 +107,37 @@ the matched-pair rules are the same as for TinyDraw. `tools/bench.py` and
 `ESP32SIM_WASM=... node tools/wasm-test.mjs pocket-tank` time the same workload natively and
 under Node.
 
+## Realtime workloads
+
+The realtime milestone ([#302](https://github.com/mikroverk/esp32sim/issues/302)) reports
+emulated over wall time per chip for hello, a busy-poll Arduino sketch and the same
+sketch with `delay()`. `workloads.json` has six fixed-duration workloads for it:
+
+| Workload | Firmware | Guest seconds | Console check |
+| --- | --- | --- | --- |
+| `hello-esp32`, `hello-s3` | committed public IDF hello images | 8 | 7 countdown lines |
+| `busy-poll-esp32`, `busy-poll-s3` | [arduino-busy-poll](../../examples/arduino-busy-poll/README.md) | 20 | 19 ticks |
+| `delay-esp32`, `delay-s3` | the same sketch built with `-DWORKLOAD_DELAY` | 20 | 19 ticks |
+
+A workload's `board`, `flashMb` and `psramMb` select the chip; without them the page
+creates the S3 AMOLED board as before. The hello runs stop before the IDF example
+restarts. Build the Arduino images, then time one build on all six:
+
+```sh
+pio run -d examples/arduino-busy-poll
+python3 tools/browser-benchmark/run-realtime.py target/realtime --rounds 5 --max-load 6
+```
+
+`run-realtime.py` builds this checkout's WASM with the production policy (or takes
+`--wasm`), then runs every workload once per round, each in a fresh headless Chrome
+process, through run-pairs.py's capture and checks. Each workload's runs must retire the
+same instruction total (the pinned one, or the first run's while none is pinned) and print
+the same console. `summary.json` gives median, minimum, maximum and standard deviation of
+wall time and realtime ratio per workload, input hashes, browser and host. `--max-load`
+holds each capture until the 1-minute load average is below the limit and records the wait
+and the load before and after; on a shared host this matters more than the round count.
+ROMs come from `--rom-dir`, `ESP32SIM_ROM_DIR`, `web/wasm/fw` or an esp-rom-elfs install.
+
 ## CPU sampling
 
 For uninstrumented battery timing, use an ordinary release build and the headless
