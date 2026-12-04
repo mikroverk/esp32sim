@@ -395,5 +395,11 @@ devices on one address, more than 32), with the reason on `host_log` and the dev
 
 The page's worker (`web/wasm/worker.js`) takes `{ op: 'ble-virtual', elf }` before `start` and
 `{ op: 'ble', id, command }` (answered by `{ bleDone: id, ok }`), and posts each `[ble]` line as
-`{ ble }` after a run slice. `web/webble/` builds a `navigator.bluetooth` on them, so an unchanged
-Web Bluetooth page drives the guest as a peripheral: [web-bluetooth.md](web-bluetooth.md).
+`{ ble }` after a run slice, and the lines a command produced at once (a `write-cmd`'s) right after
+the command, before its answer. A `ble` command is refused (`ok: false`, the reason on `log`) without
+a running emulator with the controller on (before `start`, after `stop` or the end of the run, after
+`create` or `net-create` until the next `ble-virtual` and `start`), and while no link is up (the last
+`connected …` line was followed by `disconnected`) anything but `connect` and `disconnect`: the peer
+would hold such a command for the next link, ahead of that link's `connect`, which would then never
+run. `web/webble/` builds a `navigator.bluetooth` on them, so an unchanged Web Bluetooth page drives
+the guest as a peripheral: [web-bluetooth.md](web-bluetooth.md).

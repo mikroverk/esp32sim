@@ -14,7 +14,9 @@ python3 -m http.server -d web 8790         # then open http://127.0.0.1:8790/web
 
 The page boots `wasm/fw/s3-ble-candle.json` (`?fw=` picks another manifest) and loads the demo
 (`?demo=`, a directory or page on the same site) into a frame beside the guest's UART0 and the
-virtual peer's lines. Click **CONNECT** in the demo, then the colour wheel: the guest's LED on GPIO 2
+virtual peer's lines. A demo that does not load (HTTP 404 and the like, or a redirect off the site)
+shows the reason in the frame instead; after a redirect on the site, the demo's files resolve against
+the URL it came from. Click **CONNECT** in the demo, then the colour wheel: the guest's LED on GPIO 2
 follows the colour (`candle: color color=00rrggbb mode=ff led=on` on UART0) and the guest's
 notification turns the demo's label to *Candle ON*, or *Candle OFF* for black.
 
@@ -40,9 +42,9 @@ notification turns the demo's label to *Candle ON*, or *Candle OFF* for black.
 
 ## How it works
 
-`web/webble/bluetooth.mjs` is the adapter. It takes a transport, `{ command(text), onLine(fn) }`, and
-turns each GATT operation into one command of the virtual peer, resolved by the `[ble]` line that
-answers it:
+`web/webble/bluetooth.mjs` is the adapter. It takes a transport, `{ command(text), onLine(fn),
+onClose(fn) }`, and turns each GATT operation into one command of the virtual peer, resolved by the
+`[ble]` line that answers it:
 
 | Web Bluetooth | Peer command | Answer |
 | --- | --- | --- |
@@ -56,11 +58,26 @@ answers it:
 | `gatt.disconnect()` | `disconnect` (the peer ends the link: Disconnection Complete, reason 0x13) | `disconnected` |
 | an ATT error | — | `ATT error … error=E` rejects the operation |
 
-Commands go one at a time, so a line always answers the operation in flight. A `disconnected` the
-page did not ask for (the guest ended the link, rebooted, or reset or deinitialized its controller:
-the same line, #279) fails what is pending and fires `gattserverdisconnected`. `web/webble/emulator.mjs` boots a manifest in `web/wasm/worker.js`, which
-gained three messages: `ble-virtual` (the ELF, before `start`), `ble` (one peer command, answered by
-`{ bleDone, ok }`) and the controller's lines as `{ ble }` after each run slice.
+Commands go one at a time, so a line answers the operation in flight, and only a line of its own
+kind does: an answer or refusal that comes after its operation was settled (a link end,
+`gatt.disconnect()`) settles nothing newer. A `disconnected` the page did not ask for (the guest ended
+the link, rebooted, or reset or deinitialized its controller: the same line, #279) fails what is
+pending and fires `gattserverdisconnected`. Overlapping `gatt.connect()` calls share one `connect`
+(the spec's `activeAlgorithms`); `gatt.disconnect()` aborts them all. Overlapping
+`startNotifications()` and `stopNotifications()` calls on a characteristic run in turn, so the last
+call decides. `forget()` ends the link and detaches the device: its `gatt.connect()` rejects, its
+`disconnect()` does nothing, and `requestDevice` hands out a new object.
+
+`web/webble/emulator.mjs` boots a manifest in `web/wasm/worker.js`, which gained three messages:
+`ble-virtual` (the ELF, before `start`), `ble` (one peer command, answered by `{ bleDone, ok }`) and
+the controller's lines as `{ ble }` after each run slice and right after a command. The worker
+refuses a command without a running emulator with the controller on, and while no link is up
+anything but `connect` and `disconnect`, so a command the page sent before it saw a `disconnected`
+line cannot wait in the peer for the next link and hold up that link's `connect` ([wasm.md](wasm.md)).
+The transport closes when the guest stops (the worker's `stopped`, a failed boot, a worker error, or
+`stop()`): every command waiting fails, and the adapter treats it as the link's end: what is pending
+fails with `NetworkError`, `gattserverdisconnected` fires if it was connected, `getAvailability()`
+turns false and `requestDevice` rejects with `NotFoundError`.
 
 The virtual peer gained `write-cmd HANDLE HEX` for this (`esp-soc/src/ble/peer.rs`); the CLI's `ble`
 script commands take it too ([cli.md](cli.md)). `disconnect` is #279's: the peer ends the link with
@@ -70,9 +87,11 @@ script commands take it too ([cli.md](cli.md)). `disconnect` is #279's: the peer
 
 - `navigator.bluetooth`: `requestDevice` with `filters` (`services`, `name`, `namePrefix`,
   `manufacturerData` and `serviceData` with `dataPrefix`/`mask`, from the advertising data),
-  `exclusionFilters`, `optionalServices`, `acceptAllDevices`, and the option checks that throw
-  `TypeError`; `getAvailability()` (true), `getDevices()`; `BluetoothUUID` (names, aliases,
-  `canonicalUUID`) where the browser has none.
+  `exclusionFilters`, `optionalServices`, `acceptAllDevices`, and the option and filter checks that
+  throw `TypeError` (the spec's "canonicalizing": an empty `services`, `manufacturerData` or
+  `serviceData` list, an empty `namePrefix` or `dataPrefix`, a name or prefix over 248 UTF-8 bytes, a
+  company twice, a `mask` not as long as its prefix); `getAvailability()` (true until the guest
+  stops), `getDevices()`; `BluetoothUUID` (names, aliases, `canonicalUUID`) where the browser has none.
 - `BluetoothDevice`: `id`, `name`, `gatt`, `forget()`, `gattserverdisconnected` (listener and
   `ongattserverdisconnected`).
 - `BluetoothRemoteGATTServer`: `connect()`, `disconnect()`, `connected`, `getPrimaryService(s)` limited
@@ -102,6 +121,9 @@ script commands take it too ([cli.md](cli.md)). `disconnect` is #279's: the peer
   name and services are matched (the peer prints them), its other fields are not.
 - One device: the guest. The devices around the station (`esp32sim_ble_nearby`) are for a guest that
   scans and are not offered to the page.
+- Blocklisted services and manufacturer data filters (`SecurityError` in Chrome) are not checked:
+  the adapter has no copy of the GATT blocklist beyond the client configuration descriptor.
+- A `connect()` waits for as long as the guest does not advertise; there is no connection timeout.
 
 ## Test
 
@@ -118,5 +140,18 @@ field (a write). Then, on the objects the demo holds: `writeValueWithoutResponse
 Command), `readValue`, `stopNotifications` (no event after it), descriptors, the blocked CCCD write,
 a service outside `optionalServices`, a 21-byte write, `getDevices`; `gatt.disconnect()`
 (`gattserverdisconnected`, the guest sees reason 0x13 and advertises again, a stale read fails) and a
-second connection that reads back the name written before. With `OUTPUT_DIR` it writes a screenshot
-and the steps, lines and UART0 lines as JSON. [EX273](evidence/web-bluetooth/README.md) has a run.
+second connection, made by two overlapping `connect()` calls (one guest connection), that reads back
+the name written before and ends an overlapping start and stop of notifications with them off. It
+first loads a demo that does not exist (the frame shows HTTP 404 and gets no adapter) and then the
+demo by its directory without the slash, which the server redirects as GitHub Pages does. With
+`OUTPUT_DIR` it writes a screenshot and the steps, lines and UART0 lines as JSON.
+[EX273](evidence/web-bluetooth/README.md) has a run.
+
+```sh
+node --test tools/webble-adapter.test.mjs tools/webble-worker.test.mjs
+```
+
+The adapter against a scripted peer (filters, errors, link ends, overlapping connects, late results,
+notifications, `forget()`, a guest that stops), and the worker's `ble` messages against a fake module
+whose peer queues commands as esp-soc's does (refusals without a running emulator or a link, lines
+before the answer, a new emulator).
