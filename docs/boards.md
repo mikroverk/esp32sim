@@ -375,6 +375,8 @@ Models, and where they answer:
 
 | Model | Bus | Notes |
 | --- | --- | --- |
+| `tmp102` | I2C 0x48–0x4B | temperature, thresholds and configuration |
+| `max30205` | I2C 0x40–0x5F | temperature, thresholds and configuration |
 | `ina226` | I2C 0x40 to 0x4f | current and power monitor |
 | `amg8833` | I2C 0x68 or 0x69 | 8 × 8 thermal array |
 | `max30100` | I2C 0x57 | pulse oximeter and heart-rate sensor |
