@@ -246,13 +246,17 @@ pub fn att_read(handle: u16) -> [u8; 3] { [0x0a, handle as u8, (handle >> 8) as 
 pub const ATT_PDU_MAX: usize = 517;
 /// Commands the peer queues at most; more are refused instead of growing without bound.
 pub const COMMANDS_MAX: usize = 128;
-/// Raw ATT events waiting for their host before the peer reports itself busy and the guest's
-/// ACL credits wait (`LinkQueues::peer_busy`).
+/// Raw ATT events of the link up now waiting for their host before the peer reports itself busy
+/// and the guest's ACL credits wait (`LinkQueues::peer_busy`).
 pub const ATT_RX_WINDOW: usize = 32;
-/// Raw ATT events kept at most, the `Dropped` markers included. A guest honoring its credits
-/// stays below `ATT_RX_WINDOW` plus its 8 ACL buffers; past this bound, PDUs are dropped and
-/// counted. A link's PDUs stop two places short, so its end and the count before it always fit.
-pub const ATT_RX_MAX: usize = 64;
+/// Raw ATT events kept at most, the `Dropped` markers included, of the link up now and of links
+/// that have ended. Credits also wait while `ATT_RX_MAX - ATT_RX_WINDOW` events wait in all, so
+/// a window's worth of places stays for what a guest still sends on the buffers it holds (8):
+/// a guest honoring its credits loses nothing unless its host leaves link after link unread
+/// (each new link frees its 8 buffers), and unread events of ended links leave the next link its
+/// whole window up to one link's worth (64) of them. Past this bound, PDUs are dropped and
+/// counted. PDUs stop two places short, so a link's end and the count before it always fit.
+pub const ATT_RX_MAX: usize = 128;
 
 /// What the guest's side of a raw ATT session produced, in order (`Session::take_att`).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -272,8 +276,8 @@ struct AttRx {
     events: VecDeque<AttEvent>,
     /// Events lost since the last one queued: a `Dropped` marker goes in before the next.
     dropped: u64,
-    /// The oldest this many events are of links that have ended: they wait for the host but
-    /// hold back none of the credits of a link up now.
+    /// The oldest this many events are of links that have ended: they wait for the host and take
+    /// their places, but are no part of the window of a link up now.
     ended: usize,
 }
 impl AttRx {
@@ -281,17 +285,22 @@ impl AttRx {
         if self.dropped > 0 { self.events.push_back(AttEvent::Dropped(std::mem::take(&mut self.dropped))); }
         self.events.push_back(event);
     }
+    /// The places taken, a waiting marker's included.
+    fn len(&self) -> usize { self.events.len() + usize::from(self.dropped > 0) }
     /// Room for this PDU and a waiting marker, short of the two places a link's end keeps.
     fn pdu(&mut self, pdu: Vec<u8>) {
-        if self.events.len() + usize::from(self.dropped > 0) + 1 > ATT_RX_MAX - 2 { self.dropped += 1; } else { self.push(AttEvent::Pdu(pdu)); }
+        if self.len() + 1 > ATT_RX_MAX - 2 { self.dropped += 1; } else { self.push(AttEvent::Pdu(pdu)); }
     }
     /// A link's end fits unless an earlier link's end still waits in the last two places. Then
     /// no event of this link was queued either (its PDUs found no room), so it is counted with
     /// them: the last end queued still says the link is down, and the count follows it.
     fn end(&mut self) {
-        if self.events.len() + usize::from(self.dropped > 0) + 1 > ATT_RX_MAX { self.dropped += 1; } else { self.push(AttEvent::Disconnected); }
+        if self.len() + 1 > ATT_RX_MAX { self.dropped += 1; } else { self.push(AttEvent::Disconnected); }
         self.ended = self.events.len();
     }
+    /// The link up now waits for its host: a window of its own events waits, or so many in all
+    /// that only a window's places are left. Events of ended links count only toward the latter.
+    fn full(&self) -> bool { self.live() >= ATT_RX_WINDOW || self.len() >= ATT_RX_MAX - ATT_RX_WINDOW }
     fn front(&self) -> Option<AttEvent> {
         self.events.front().cloned().or_else(|| (self.dropped > 0).then_some(AttEvent::Dropped(self.dropped)))
     }
@@ -420,6 +429,7 @@ impl Peer {
                 Command::Connect | Command::CentralStop | Command::Disconnect | Command::ReadUuid(..) => unreachable!(),
                 Command::Att(p) => {
                     self.raw = true;
+                    self.update_busy();
                     if p.first().is_some_and(|&o| att_request(o)) { self.pending = Some(Request::Raw); }
                     self.att(&p);
                 }
@@ -547,7 +557,9 @@ impl Peer {
         if self.host { self.att_rx.pdu(p.to_vec()); } else { self.log.push(format!("att-rx {}", hex(p))); }
         self.update_busy();
     }
-    fn update_busy(&mut self) { self.link.borrow_mut().peer_busy = self.att_rx.live() >= ATT_RX_WINDOW; }
+    /// Only a raw session's link waits on the raw events: a scripted link's packets never queue
+    /// there, so a backlog of ended links holds none of its credits.
+    fn update_busy(&mut self) { self.link.borrow_mut().peer_busy = self.raw && self.att_rx.full(); }
     /// The oldest raw ATT event; taking one can release the guest's withheld ACL credits.
     pub fn take_att(&mut self) -> Option<AttEvent> {
         let event = self.att_rx.take();
@@ -774,8 +786,9 @@ impl Session {
     }
     pub fn drain_log(&mut self) -> Vec<String> { std::mem::take(&mut self.peer.log) }
     /// Make the caller the host of the raw ATT events: from now on they wait for it instead of
-    /// becoming `att-rx` lines, and while `ATT_RX_WINDOW` of a link's wait, its ACL credits do
-    /// too. A host claims before it sends its first `att`, so the guest's answer finds it.
+    /// becoming `att-rx` lines, and while `ATT_RX_WINDOW` of a link's wait (or
+    /// `ATT_RX_MAX - ATT_RX_WINDOW` in all), its ACL credits do too. A host claims before it sends
+    /// its first `att`, so the guest's answer finds it.
     pub fn claim_att(&mut self) { self.peer.host = true; }
     /// The oldest raw ATT event (`Peer::take_att`); what it releases goes out. Claims, as
     /// `claim_att` does.
@@ -963,6 +976,47 @@ mod tests {
         let events: Vec<_> = std::iter::from_fn(|| c.take_att()).collect();
         // The second link queued nothing: its two PDUs and its end are counted after the first end.
         assert_eq!(&events[ATT_RX_MAX - 2..], [AttEvent::Dropped(2), AttEvent::Disconnected, AttEvent::Dropped(3)]);
+    }
+
+    /// Notifications as a guest honoring its credits sends them on a new link: on its 8 free
+    /// buffers, then on what the controller returns. How many it sent before it congested.
+    fn honoring(c: &mut Session) -> usize {
+        let (mut held, mut sent) = (8, 0);
+        while sent < 4 * ATT_RX_WINDOW {
+            if held == 0 {
+                held = credits(c);
+                if held == 0 { break }
+            }
+            acl(c, &[0x1b, 5, 0, sent as u8]);
+            held -= 1;
+            sent += 1;
+        }
+        sent
+    }
+
+    #[test]
+    fn behind_unread_ended_links_a_raw_link_congests_before_anything_is_lost() {
+        let mut c = Session::default(); connect(&mut c);
+        c.claim_att();
+        let mut sent = Vec::new();
+        for _ in 0..4 {
+            c.command("att 0a0300").unwrap();
+            sent.push(honoring(&mut c));
+            assert!(c.peer.link.borrow().peer_busy);
+            c.command("disconnect").unwrap();
+            connect(&mut c);
+        }
+        // One unread link (41 events with its end) leaves the next its own window and the
+        // guest's 8 buffers; behind two (82), the credits wait once 96 events wait in all (14
+        // more, then the 8 buffers), and behind more, from the session's first PDU.
+        let window = ATT_RX_WINDOW + 8;
+        assert_eq!(sent, [window, window, 14 + 8, 8]);
+        // A scripted link behind all of them is not held back at all.
+        notifications(&mut c, 3);
+        assert_eq!(credits(&mut c), 3);
+        let events: Vec<_> = std::iter::from_fn(|| c.take_att()).collect();
+        assert!(events.iter().all(|e| !matches!(e, AttEvent::Dropped(_))), "a guest honoring its credits loses nothing");
+        assert_eq!(events.len(), sent.iter().sum::<usize>() + 4);
     }
 
     #[test]

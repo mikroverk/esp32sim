@@ -390,18 +390,25 @@ the link, or a count of events lost. A host claims them before its first `att`
 (`Session::claim_att`, `Soc::ble_att_claim`) and takes them with
 `Session::take_att` or `Session::deliver_att` (`Soc::ble_att_deliver`), which
 leaves an event the host cannot take yet first in line. Claimed events wait for
-the host: while 32 of the link's wait, the controller withholds the guest's ACL
-buffer credits (Number Of Completed Packets), so its host stack congests as on a
-busy link, and its next notification fails for lack of buffers rather than being
-lost here. Events of a link that has ended still wait in order, its end last,
-across a guest reboot too, but hold back no credits of the next link. The queue
-keeps at most 64 events, markers included: a guest that ignores its credits
-loses PDUs past 62, counted in the marker before the next event, and the link's
-end always fits. Only when an earlier link's end still waits in the last places
-does a later link, none of whose events found room, count its end with its PDUs;
-the last end in the queue then still says the link is down. Without a host, as
-in a CLI script, the events are `[ble] att-rx HEX` lines in order with the other
-lines (`att-rx disconnected` for the end) and never congest the guest.
+the host: while 32 of the link's own events wait, the controller withholds the
+guest's ACL buffer credits (Number Of Completed Packets), so its host stack
+congests as on a busy link, and its next notification fails for lack of buffers
+rather than being lost here. Events of a link that has ended still wait in
+order, its end last, across a guest reboot too. They are no part of the next
+link's 32, but they take places in the queue, which keeps at most 128 events,
+markers included. Credits also wait while 96 events wait in all, so the 8 buffers
+a guest still holds find room: a guest honoring its credits loses nothing, unless
+its host leaves link after link unread until the queue is full (each new link
+frees the guest's 8 buffers). Behind up to 64 events of ended links (a link
+honoring its credits leaves at most 41), the next raw session has its whole
+window; behind more, its credits wait sooner, from its first PDU once 96 wait. A
+scripted link's credits never wait. A guest that ignores its credits loses PDUs
+past 126, counted in the marker before the next event, and the link's end always
+fits. Only when an earlier link's end still waits in the last places does a later
+link, none of whose events found room, count its end with its PDUs; the last end
+in the queue then still says the link is down. Without a host, as in a CLI
+script, the events are `[ble] att-rx HEX` lines in order with the other lines
+(`att-rx disconnected` for the end) and never congest the guest.
 
 With `--web`, a page sends `{"t":"ble","command":"att 0a0300"}` (any `ble`
 script command) and gets `{"t":"ble-command","ok":true,"error":""}`. Its first

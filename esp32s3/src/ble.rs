@@ -240,6 +240,94 @@ mod tests {
         assert_eq!(texts.iter().filter(|t| t.contains(r#""ok":true"#)).count(), 2, "{texts:?}");
     }
 
+    /// One ATT PDU from the guest's host on the buffers it holds, as a host honoring its credits
+    /// sends: with none left, it takes what the controller returned, and with none returned, it is
+    /// congested and sends nothing.
+    fn guest_att(m: &mut esp_soc::Machine<crate::S3>, symbols: &HashMap<String, u32>, held: &mut usize, att: &[u8]) -> bool {
+        if *held == 0 {
+            let credits = std::iter::from_fn(|| m.bus.ble.session.pop_packet()).filter(|p| p[..2] == [4, 0x13]);
+            *held = credits.map(|p| u16::from_le_bytes([p[6], p[7]]) as usize).sum();
+            if *held == 0 { return false }
+        }
+        let mut packet = vec![2, 1, 0x20, att.len() as u8 + 4, 0, att.len() as u8, 0, 4, 0];
+        packet.extend_from_slice(att);
+        guest_sends(&mut m.bus, symbols, &packet);
+        *held -= 1;
+        true
+    }
+
+    /// A native page that cannot take the raw ATT events yet (none is connected now): 37 of an
+    /// ended link wait across the reconnect. The next link's first answer joins them at once, not
+    /// a `[ble]` line; the guest gets that link's whole window before its credits wait, so the
+    /// backlog charges it nothing and nothing is lost; and a reboot ends it after its events. A
+    /// page that takes them then receives every one, in order.
+    #[test]
+    fn a_native_page_gets_an_ended_links_backlog_and_the_next_link_in_order_with_nothing_lost() {
+        use esp_soc::ble::peer::ATT_RX_WINDOW;
+        use esp_soc::SocBus as _;
+        const LOOP: u32 = BASE + 0x800;
+        const ADVERTISE: [u8; 5] = [1, 0x0a, 0x20, 1, 1];
+        let (mut bus, symbols) = fixture();
+        bus.ble_keep_log();
+        bus.ble.status = 2;
+        bus.ble.callbacks = [SEND_CB, RECV_CB];
+        guest_sends(&mut bus, &symbols, &ADVERTISE);
+        bus.load_bytes(LOOP, &[0x06, 0xff, 0xff]).unwrap(); // j .
+        let mut m = esp_soc::Machine::<crate::S3>::new([0; 6], bus);
+        let web = esp_soc::web::WebServer::queued();
+        web.shared.lock().unwrap().queue = false;
+        m.web = Some(web.clone());
+        m.cores[0] = caller(LOOP, 0);
+        let push = |m: &mut esp_soc::Machine<crate::S3>| { m.bus.cycles += crate::periph::CPU_HZ; m.run(1); };
+        let quiet = |m: &mut esp_soc::Machine<crate::S3>| {
+            let lines: Vec<_> = std::iter::from_fn(|| m.bus.ble_log_take()).collect();
+            assert!(lines.iter().all(|l| !l.contains("att-rx")), "{lines:?}");
+            lines
+        };
+        // The first link: the page's first `att`, the guest's answer at once, 36 notifications.
+        web.push_incoming(r#"{"t":"ble","command":"connect"}"#.into());
+        web.push_incoming(r#"{"t":"ble","command":"att 0a0300"}"#.into());
+        m.run(0);
+        assert!(m.bus.ble.session.is_connected());
+        while m.bus.ble.session.pop_packet().is_some() {}
+        let mut held = 8;
+        assert!(guest_att(&mut m, &symbols, &mut held, &[0x0b, b'h', b'i']));
+        for i in 0..36 { assert!(guest_att(&mut m, &symbols, &mut held, &[0x1b, 5, 0, i])); }
+        guest_sends(&mut m.bus, &symbols, &[1, 0x06, 0x04, 3, 1, 0, 0x13]);
+        push(&mut m);
+        assert!(quiet(&mut m).iter().any(|l| l.ends_with(" disconnected")));
+        // The next link: its buffers are free again (Core 5.4 Vol 4 Part E 4.3).
+        guest_sends(&mut m.bus, &symbols, &ADVERTISE);
+        web.push_incoming(r#"{"t":"ble","command":"connect"}"#.into());
+        web.push_incoming(r#"{"t":"ble","command":"att 0a0300"}"#.into());
+        m.run(0);
+        assert!(m.bus.ble.session.is_connected());
+        while m.bus.ble.session.pop_packet().is_some() {}
+        held = 8;
+        assert!(guest_att(&mut m, &symbols, &mut held, &[0x0b, b'h', b'o']));
+        quiet(&mut m);
+        let mut sent = 1;
+        while sent < 4 * ATT_RX_WINDOW && guest_att(&mut m, &symbols, &mut held, &[0x1b, 5, 0, sent as u8]) { sent += 1; }
+        assert_eq!(sent, ATT_RX_WINDOW + 8, "the link's own window, then the guest's 8 buffers");
+        push(&mut m);
+        // The guest reboots with the link up and its events unread.
+        m.reboot();
+        assert!(quiet(&mut m).iter().any(|l| l.ends_with(" disconnected")));
+        m.cores[0] = caller(LOOP, 0);
+        web.shared.lock().unwrap().queue = true;
+        push(&mut m);
+        let att: Vec<String> = web.take_outbox().into_iter().filter(|(kind, _)| *kind == 1)
+            .map(|(_, d)| String::from_utf8(d).unwrap()).filter(|t| t.contains("ble-att")).collect();
+        let pdu = |hex: String| format!(r#"{{"t":"ble-att","pdu":"{hex}"}}"#);
+        let end = r#"{"t":"ble-att","event":"disconnected"}"#.to_string();
+        let mut expected = vec![pdu("0b6869".into())];
+        expected.extend((0..36).map(|i| pdu(format!("1b0500{i:02x}"))));
+        expected.extend([end.clone(), pdu("0b686f".into())]);
+        expected.extend((1..sent).map(|i| pdu(format!("1b0500{i:02x}"))));
+        expected.push(end);
+        assert_eq!(att, expected);
+    }
+
     /// A guest reboot, or the controller's deinit, ends a connected link: the kept lines say so at
     /// the time it happened, as for a disconnection, so a script or a page learns the link is down.
     #[test]
