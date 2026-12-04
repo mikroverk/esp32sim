@@ -125,9 +125,12 @@ pub trait SocBus: Bus {
     fn ble_keep_log(&mut self) {}
     /// The oldest kept `[ble]` line, without the prefix.
     fn ble_log_take(&mut self) -> Option<String> { None }
-    /// The oldest raw ATT event of the virtual peer (`ble::peer::Session::take_att`). The first
-    /// call makes the caller the events' host; they stop appearing as `[ble] att-rx` lines.
-    fn ble_att_take(&mut self) -> Option<crate::ble::peer::AttEvent> { None }
+    /// Make the caller the host of the virtual peer's raw ATT events (`ble::peer::Session::claim_att`),
+    /// before its first `att`: they wait for it instead of appearing as `[ble] att-rx` lines.
+    fn ble_att_claim(&mut self) {}
+    /// Hand the raw ATT events to their host in order while `deliver` accepts them
+    /// (`ble::peer::Session::deliver_att`); one it refuses waits, and the guest's credits with it.
+    fn ble_att_deliver(&mut self, _deliver: &mut dyn FnMut(&crate::ble::peer::AttEvent) -> bool) {}
     /// The Bluetooth devices around the station (`--ble-nearby`) the virtual controller's scans report.
     fn ble_nearby(&mut self, _list: Vec<crate::ble::peer::Nearby>) -> Result<(), String> { Err("BLE is not enabled".into()) }
     /// Put a virtual access point (`--wifi`) and the network behind it, with `nat` to the host if

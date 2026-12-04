@@ -105,7 +105,7 @@ mod tests {
         assert_eq!(bus.ble.status, 1);
         assert!(bus.ble.task_created);
         let hooks = bus.ble.hooks.clone();
-        bus.ble.reset();
+        bus.ble.reset(0, crate::periph::CPU_HZ);
         assert_eq!(bus.ble.status, 0);
         assert!(!bus.ble.task_created);
         assert_eq!(bus.ble.hooks, hooks);
@@ -194,6 +194,51 @@ mod tests {
         }
     }
 
+    /// The guest sends an H4 packet through `esp_vhci_host_send_packet`, as its host stack does;
+    /// the hook drains the peer's log, as every guest send does.
+    fn guest_sends(bus: &mut SocBus, symbols: &HashMap<String, u32>, packet: &[u8]) {
+        let data = DRAM_LOW + 0x2000;
+        bus.load_bytes(data, packet).unwrap();
+        let mut cpu = caller(symbols["esp_vhci_host_send_packet"], data);
+        cpu.set_ar(11, packet.len() as u32);
+        assert!(intercept(&mut cpu, bus));
+    }
+
+    /// A page's first `att` makes it the raw session's host before the command runs: the guest's
+    /// answer and its end of the link, both before the next push, reach the page as `ble-att`
+    /// messages instead of the `[ble]` lines the guest's sends drain.
+    #[test]
+    fn a_web_page_hosts_raw_att_from_its_first_command() {
+        use esp_soc::SocBus as _;
+        const LOOP: u32 = BASE + 0x800;
+        let (mut bus, symbols) = fixture();
+        bus.ble_keep_log();
+        bus.ble.status = 2;
+        bus.ble.callbacks = [SEND_CB, RECV_CB];
+        guest_sends(&mut bus, &symbols, &[1, 0x0a, 0x20, 1, 1]);
+        bus.load_bytes(LOOP, &[0x06, 0xff, 0xff]).unwrap(); // j .
+        let mut m = esp_soc::Machine::<crate::S3>::new([0; 6], bus);
+        let web = esp_soc::web::WebServer::queued();
+        m.web = Some(web.clone());
+        m.cores[0] = caller(LOOP, 0);
+        web.push_incoming(r#"{"t":"ble","command":"connect"}"#.into());
+        web.push_incoming(r#"{"t":"ble","command":"att 0a0300"}"#.into());
+        m.run(0);
+        assert!(m.bus.ble.session.is_connected());
+        while m.bus.ble.session.pop_packet().is_some() {}
+        guest_sends(&mut m.bus, &symbols, &[2, 1, 0x20, 7, 0, 3, 0, 4, 0, 0x0b, b'h', b'i']);
+        guest_sends(&mut m.bus, &symbols, &[1, 0x06, 0x04, 3, 1, 0, 0x13]);
+        let lines: Vec<_> = std::iter::from_fn(|| m.bus.ble_log_take()).collect();
+        assert!(lines.iter().any(|l| l.ends_with(" disconnected")), "{lines:?}");
+        assert!(lines.iter().all(|l| !l.contains("att-rx")), "{lines:?}");
+        m.bus.cycles += crate::periph::CPU_HZ;
+        m.run(1);
+        let texts: Vec<String> = web.take_outbox().into_iter().filter(|(kind, _)| *kind == 1).map(|(_, d)| String::from_utf8(d).unwrap()).collect();
+        let att: Vec<&str> = texts.iter().map(String::as_str).filter(|t| t.contains("ble-att")).collect();
+        assert_eq!(att, [r#"{"t":"ble-att","pdu":"0b6869"}"#, r#"{"t":"ble-att","event":"disconnected"}"#], "{texts:?}");
+        assert_eq!(texts.iter().filter(|t| t.contains(r#""ok":true"#)).count(), 2, "{texts:?}");
+    }
+
     #[test]
     fn reboot_restores_controller_flash_even_after_mmu_mapping_changes() {
         let (mut bus, symbols) = fixture();
@@ -252,7 +297,7 @@ mod tests {
         assert_eq!(bus.ble_log_take(), None);
         bus.ble_keep_log();
         bus.ble.enable(&symbols, 0x400, &SocBus::abi()).unwrap();
-        bus.ble.reset();
+        bus.ble.reset(0, crate::periph::CPU_HZ);
         bus.ble.status = 2;
         let data = DRAM_LOW + 0x2000;
         bus.load_bytes(data, &[1, 3, 12, 0]).unwrap();

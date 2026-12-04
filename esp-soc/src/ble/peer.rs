@@ -249,8 +249,9 @@ pub const COMMANDS_MAX: usize = 128;
 /// Raw ATT events waiting for their host before the peer reports itself busy and the guest's
 /// ACL credits wait (`LinkQueues::peer_busy`).
 pub const ATT_RX_WINDOW: usize = 32;
-/// Raw ATT events kept at most. A guest honoring its credits stays below `ATT_RX_WINDOW` plus
-/// its 8 ACL buffers; past this bound, events are dropped and counted.
+/// Raw ATT events kept at most, the `Dropped` markers included. A guest honoring its credits
+/// stays below `ATT_RX_WINDOW` plus its 8 ACL buffers; past this bound, PDUs are dropped and
+/// counted. A link's PDUs stop two places short, so its end and the count before it always fit.
 pub const ATT_RX_MAX: usize = 64;
 
 /// What the guest's side of a raw ATT session produced, in order (`Session::take_att`).
@@ -258,10 +259,50 @@ pub const ATT_RX_MAX: usize = 64;
 pub enum AttEvent {
     /// One ATT PDU from the guest: a response, notification, indication or a request of its own.
     Pdu(Vec<u8>),
-    /// The link ended (either side, or a controller reset); the raw session ends with it.
+    /// The link ended (either side, an HCI reset, or a guest reset or controller deinit); the
+    /// raw session ends with it.
     Disconnected,
     /// This many events were lost to `ATT_RX_MAX` before the next one.
     Dropped(u64),
+}
+
+/// The raw ATT events waiting for their host, in order, at most `ATT_RX_MAX` with the markers.
+#[derive(Default)]
+struct AttRx {
+    events: VecDeque<AttEvent>,
+    /// Events lost since the last one queued: a `Dropped` marker goes in before the next.
+    dropped: u64,
+    /// The oldest this many events are of links that have ended: they wait for the host but
+    /// hold back none of the credits of a link up now.
+    ended: usize,
+}
+impl AttRx {
+    fn push(&mut self, event: AttEvent) {
+        if self.dropped > 0 { self.events.push_back(AttEvent::Dropped(std::mem::take(&mut self.dropped))); }
+        self.events.push_back(event);
+    }
+    /// Room for this PDU and a waiting marker, short of the two places a link's end keeps.
+    fn pdu(&mut self, pdu: Vec<u8>) {
+        if self.events.len() + usize::from(self.dropped > 0) + 1 > ATT_RX_MAX - 2 { self.dropped += 1; } else { self.push(AttEvent::Pdu(pdu)); }
+    }
+    /// A link's end fits unless an earlier link's end still waits in the last two places. Then
+    /// no event of this link was queued either (its PDUs found no room), so it is counted with
+    /// them: the last end queued still says the link is down, and the count follows it.
+    fn end(&mut self) {
+        if self.events.len() + usize::from(self.dropped > 0) + 1 > ATT_RX_MAX { self.dropped += 1; } else { self.push(AttEvent::Disconnected); }
+        self.ended = self.events.len();
+    }
+    fn front(&self) -> Option<AttEvent> {
+        self.events.front().cloned().or_else(|| (self.dropped > 0).then_some(AttEvent::Dropped(self.dropped)))
+    }
+    fn take(&mut self) -> Option<AttEvent> {
+        match self.events.pop_front() {
+            Some(event) => { self.ended = self.ended.saturating_sub(1); Some(event) }
+            None => (self.dropped > 0).then(|| AttEvent::Dropped(std::mem::take(&mut self.dropped))),
+        }
+    }
+    /// The events of the link up now, which its credits wait on.
+    fn live(&self) -> usize { self.events.len().saturating_sub(self.ended) }
 }
 
 /// An ATT response opcode (Core 5.4 Vol 3 Part F 3.4.8): it completes the client's request.
@@ -281,11 +322,18 @@ pub struct Peer {
     pending: Option<Request>,
     discovery_start: u16,
     value: Vec<u8>,
-    /// A raw ATT session on this link: `att` sent a PDU, and the guest's ATT goes to `att_rx`
-    /// unchanged instead of to the scripted central. It ends with the link.
+    /// A raw ATT session on this link: `att` sent a PDU, and the guest's ATT goes to its host
+    /// unchanged instead of to the scripted central. It owns the link's ATT and ends with it.
     raw: bool,
-    att_rx: VecDeque<AttEvent>,
-    att_dropped: u64,
+    /// A host takes the raw ATT events (`Session::take_att`, `claim_att`). Until one does, they
+    /// are `att-rx` lines in the log, so a script's exchange is visible and never congests the guest.
+    host: bool,
+    att_rx: AttRx,
+    /// The guest's side of ATT in a raw session: its request the host has yet to answer, and
+    /// whether an indication of its waits for the host's confirmation (Core 5.4 Vol 3 Part F
+    /// 3.3.2). They are independent of the host's own request outstanding (`pending`).
+    guest_request: Option<u8>,
+    guest_indication: bool,
     /// The devices around (`set_nearby`), and the guest's scan, active or passive, while it runs.
     nearby: Vec<Nearby>,
     scanning: Option<bool>,
@@ -304,8 +352,10 @@ impl Peer {
             discovery_start: 1,
             value: vec![100],
             raw: false,
-            att_rx: VecDeque::new(),
-            att_dropped: 0,
+            host: false,
+            att_rx: AttRx::default(),
+            guest_request: None,
+            guest_indication: false,
             nearby: Vec::new(),
             scanning: None,
         }
@@ -333,19 +383,21 @@ impl Peer {
         if matches!(command, Command::CentralStop | Command::ReadUuid(..)) { return Err("central-stop/read-uuid requires full BLE".into()) }
         if command == Command::Disconnect {
             if !self.connected { return Err("disconnect requires a connection".into()) }
-            // Work queued for this link ends with it; Remote User Terminated Connection.
-            self.commands.clear();
+            // Remote User Terminated Connection. The request in flight and the raw session's
+            // queued PDUs end with the link, as at the guest's disconnect (`link_ended`).
+            self.commands.retain(|c| !matches!(c, Command::Att(_)));
             self.pending = None;
             self.link.borrow_mut().to_controller.push_back(LinkAction::Disconnect(0x13));
             return Ok(());
         }
         if let Command::Att(p) = &command {
             if self.connected && self.guest_central { return Err("raw ATT requires the guest as peripheral".into()) }
-            // A confirmation answers the guest's indication: it neither waits for nor holds up a request.
-            if p[0] == 0x1e && self.raw && self.connected {
-                self.att(&[0x1e]);
-                return Ok(());
-            }
+            // A response to the guest's request or a confirmation of its indication answers the
+            // guest's side of ATT: it neither waits for nor holds up the host's own request.
+            if let Some(&opcode) = p.first().filter(|&&o| o == 0x1e || att_response(o)) { return self.answer_guest(opcode, p) }
+        } else if command != Command::Connect && (self.raw || self.commands.iter().any(|c| matches!(c, Command::Att(_)))) {
+            // One owner per link: scripted ATT would take the raw host's responses and wait forever.
+            return Err("the raw ATT session owns this link's ATT until the link ends".into());
         }
         if self.commands.len() >= COMMANDS_MAX { return Err("BLE command queue is full".into()) }
         self.commands.push_back(command);
@@ -368,7 +420,7 @@ impl Peer {
                 Command::Connect | Command::CentralStop | Command::Disconnect | Command::ReadUuid(..) => unreachable!(),
                 Command::Att(p) => {
                     self.raw = true;
-                    if att_request(p[0]) { self.pending = Some(Request::Raw); }
+                    if p.first().is_some_and(|&o| att_request(o)) { self.pending = Some(Request::Raw); }
                     self.att(&p);
                 }
                 Command::Discover => self.discover(Request::Services, 1),
@@ -384,6 +436,24 @@ impl Peer {
                 }
             }
         }
+    }
+    /// The host's answer to the guest, sent unchanged once it matches what the guest has
+    /// outstanding: a confirmation (its opcode alone, Core 5.4 Vol 3 Part F 3.4.7.3) of the
+    /// guest's indication, or the response or Error Response to the guest's request (3.3.2).
+    fn answer_guest(&mut self, opcode: u8, p: &[u8]) -> Result<(), String> {
+        if !(self.raw && self.connected) { return Err("raw ATT has nothing of the guest's to answer".into()) }
+        if opcode == 0x1e {
+            if p.len() != 1 { return Err("a Handle Value Confirmation is its opcode alone".into()) }
+            if !std::mem::take(&mut self.guest_indication) { return Err("no indication of the guest's waits for confirmation".into()) }
+        } else {
+            let Some(request) = self.guest_request else { return Err("no ATT request of the guest's waits for an answer".into()) };
+            if opcode != 0x01 && opcode != request.wrapping_add(1) {
+                return Err(format!("ATT opcode 0x{opcode:02x} does not answer the guest's request 0x{request:02x}"));
+            }
+            self.guest_request = None;
+        }
+        self.att(p);
+        Ok(())
     }
     fn att(&mut self, pdu: &[u8]) { self.l2cap(4, pdu); }
     fn l2cap(&mut self, cid: u16, pdu: &[u8]) { self.link.borrow_mut().to_controller.push_back(LinkAction::Data(cid, pdu.to_vec())); }
@@ -414,19 +484,10 @@ impl Peer {
                         if central { "central" } else { "peripheral" }
                     ));
                 }
-                LinkEvent::Disconnected => {
-                    self.connecting = false;
-                    self.connected = false;
-                    self.pending = None;
-                    self.end_raw();
-                    self.log.push("disconnected".into());
-                }
+                LinkEvent::Disconnected => self.link_ended(true),
                 LinkEvent::Reset => {
-                    self.connecting = false;
-                    self.connected = false;
                     self.advertising = false;
-                    self.pending = None;
-                    self.end_raw();
+                    self.link_ended(self.connected);
                 }
                 LinkEvent::Data(cid, p) => match cid {
                     4 => self.receive_att(&p),
@@ -466,26 +527,30 @@ impl Peer {
             _ => {}
         }
     }
-    /// A raw session's queued commands belonged to its link; a scripted reconnect (no raw ATT) keeps its own.
-    fn end_raw(&mut self) {
+    /// The link ended: by either side, an HCI reset, or a guest reset or controller deinit
+    /// (`Session::reset`). The requests outstanding in both directions end with it, and so does
+    /// a raw session: its queued PDUs go, while a queued `connect` and scripted commands wait for
+    /// the next link as before. The raw host learns of the end after the events it has not taken.
+    fn link_ended(&mut self, was_up: bool) {
+        self.connecting = false;
+        self.connected = false;
+        self.pending = None;
+        self.guest_request = None;
+        self.guest_indication = false;
+        if was_up { self.log.push("disconnected".into()); }
         if !std::mem::take(&mut self.raw) { return }
-        self.commands.clear();
-        self.push_att(AttEvent::Disconnected);
-    }
-    fn push_att(&mut self, event: AttEvent) {
-        if self.att_rx.len() >= ATT_RX_MAX {
-            self.att_dropped += 1;
-        } else {
-            if self.att_dropped > 0 { self.att_rx.push_back(AttEvent::Dropped(std::mem::take(&mut self.att_dropped))); }
-            self.att_rx.push_back(event);
-        }
+        self.commands.retain(|c| !matches!(c, Command::Att(_)));
+        if self.host { self.att_rx.end(); } else { self.log.push("att-rx disconnected".into()); }
         self.update_busy();
     }
-    fn update_busy(&mut self) { self.link.borrow_mut().peer_busy = self.att_rx.len() >= ATT_RX_WINDOW; }
+    fn raw_pdu(&mut self, p: &[u8]) {
+        if self.host { self.att_rx.pdu(p.to_vec()); } else { self.log.push(format!("att-rx {}", hex(p))); }
+        self.update_busy();
+    }
+    fn update_busy(&mut self) { self.link.borrow_mut().peer_busy = self.att_rx.live() >= ATT_RX_WINDOW; }
     /// The oldest raw ATT event; taking one can release the guest's withheld ACL credits.
     pub fn take_att(&mut self) -> Option<AttEvent> {
-        let event = self.att_rx.pop_front();
-        if event.is_none() && self.att_dropped > 0 { return Some(AttEvent::Dropped(std::mem::take(&mut self.att_dropped))); }
+        let event = self.att_rx.take();
         self.update_busy();
         event
     }
@@ -497,8 +562,11 @@ impl Peer {
         if self.raw {
             // Everything goes to the external client unchanged: it answers the guest's requests,
             // confirms indications, and sees errors such as Insufficient Authentication as sent.
-            if att_response(p[0]) && self.pending == Some(Request::Raw) { self.pending = None; }
-            self.push_att(AttEvent::Pdu(p.to_vec()));
+            let opcode = p[0];
+            if att_response(opcode) && self.pending == Some(Request::Raw) { self.pending = None; }
+            if att_request(opcode) { self.guest_request = Some(opcode); }
+            if opcode == 0x1d { self.guest_indication = true; }
+            self.raw_pdu(p);
             return;
         }
         if p[0] == 2 && p.len() == 3 {
@@ -653,9 +721,6 @@ pub struct Session {
     pub controller: Box<dyn HciController>,
     pub peer: Peer,
     cycles: u64,
-    /// A host takes the raw ATT events (`take_att`). Until one does, they become log lines, so a
-    /// script's `att` exchange is visible and never congests the guest.
-    att_host: bool,
 }
 impl Default for Session {
     fn default() -> Self {
@@ -664,13 +729,23 @@ impl Default for Session {
     }
 }
 impl Session {
-    pub fn new(controller: Box<dyn HciController>, link: Link) -> Self { Self { controller, peer: Peer::new(link), cycles: 0, att_host: false } }
-    /// A guest reset; the devices around stay, as they are not the chip's.
+    pub fn new(controller: Box<dyn HciController>, link: Link) -> Self { Self { controller, peer: Peer::new(link), cycles: 0 } }
+    /// A guest reset (a reboot, or the controller's deinit): the controller and the peer start
+    /// over. A link it ends ends as any other (`Peer::link_ended`): a `disconnected` line, and
+    /// for a raw session `AttEvent::Disconnected` after the events its host has not taken. Those
+    /// events, their loss count, the host, the log not yet drained and the devices around carry
+    /// over, the devices as they are not the chip's; queued commands go, as before.
     pub fn reset(&mut self) {
+        let up = self.peer.connected;
+        self.peer.link_ended(up);
         self.controller.reset();
-        let nearby = std::mem::take(&mut self.peer.nearby);
-        self.peer = Peer::new(self.peer.link.clone());
-        self.peer.nearby = nearby;
+        let link = self.peer.link.clone();
+        let old = std::mem::replace(&mut self.peer, Peer::new(link));
+        self.peer.nearby = old.nearby;
+        self.peer.log = old.log;
+        self.peer.host = old.host;
+        self.peer.att_rx = old.att_rx;
+        self.peer.update_busy();
         self.cycles = 0;
     }
     pub fn advance_to(&mut self, cycles: u64) {
@@ -697,28 +772,29 @@ impl Session {
     pub fn pending_commands(&self) -> usize {
         self.peer.commands.len() + usize::from(self.peer.pending.is_some()) + usize::from(self.peer.connecting)
     }
-    pub fn drain_log(&mut self) -> Vec<String> {
-        if !self.att_host && !self.peer.att_rx.is_empty() {
-            while let Some(event) = self.peer.take_att() {
-                let line = match event {
-                    AttEvent::Pdu(p) => format!("att-rx {}", hex(&p)),
-                    AttEvent::Disconnected => "att-rx disconnected".into(),
-                    AttEvent::Dropped(n) => format!("att-rx dropped={n}"),
-                };
-                self.peer.log.push(line);
-            }
-            self.advance_to(self.cycles);
-        }
-        std::mem::take(&mut self.peer.log)
-    }
-    /// The oldest raw ATT event (`Peer::take_att`); what it releases goes out. The first call
-    /// makes the caller the events' host: from then on they wait for it instead of being logged,
-    /// and while `ATT_RX_WINDOW` of them wait the guest's ACL credits do too.
+    pub fn drain_log(&mut self) -> Vec<String> { std::mem::take(&mut self.peer.log) }
+    /// Make the caller the host of the raw ATT events: from now on they wait for it instead of
+    /// becoming `att-rx` lines, and while `ATT_RX_WINDOW` of a link's wait, its ACL credits do
+    /// too. A host claims before it sends its first `att`, so the guest's answer finds it.
+    pub fn claim_att(&mut self) { self.peer.host = true; }
+    /// The oldest raw ATT event (`Peer::take_att`); what it releases goes out. Claims, as
+    /// `claim_att` does.
     pub fn take_att(&mut self) -> Option<AttEvent> {
-        self.att_host = true;
+        self.peer.host = true;
         let event = self.peer.take_att();
         self.advance_to(self.cycles);
         event
+    }
+    /// Hand the raw ATT events to their host in order while `deliver` accepts them: the first it
+    /// refuses stays first, and the guest's credits wait with it, so a host that cannot take
+    /// more congests the guest instead of losing events. Claims, as `claim_att` does.
+    pub fn deliver_att(&mut self, deliver: &mut dyn FnMut(&AttEvent) -> bool) {
+        self.peer.host = true;
+        while let Some(event) = self.peer.att_rx.front() {
+            if !deliver(&event) { break }
+            self.peer.take_att();
+        }
+        self.advance_to(self.cycles);
     }
     pub fn is_connected(&self) -> bool { self.peer.connected }
     /// `Peer::set_nearby`, then what it sent goes out.
@@ -794,10 +870,11 @@ mod tests {
         assert!(c.take_att().is_none());
         for i in 0..ATT_RX_MAX + 3 { acl(&mut c, &[0x1b, 5, 0, i as u8]); }
         assert!(c.peer.link.borrow().peer_busy);
+        assert!(c.peer.att_rx.events.len() <= ATT_RX_MAX - 2, "two places stay for the link's end");
         let mut events = Vec::new();
         while let Some(e) = c.take_att() { events.push(e); }
-        assert_eq!(events.len(), ATT_RX_MAX + 1);
-        assert_eq!(events.last(), Some(&AttEvent::Dropped(3)));
+        assert_eq!(events.len(), ATT_RX_MAX - 1);
+        assert_eq!(events.last(), Some(&AttEvent::Dropped(5)));
         assert!(!c.peer.link.borrow().peer_busy);
         // The withheld credits all come back in one Number Of Completed Packets.
         let credits: Vec<u16> = std::iter::from_fn(|| c.pop_packet()).filter(|p| p[1] == 0x13).map(|p| word(&p[6..])).collect();
@@ -808,17 +885,190 @@ mod tests {
     #[test]
     fn a_reset_ends_a_raw_session_but_keeps_pre_boot_script_commands() {
         let mut c = Session::default(); connect(&mut c);
+        c.claim_att();
         c.command("att 0a0300").unwrap();
         c.command("att 0a0300").unwrap();
         cmd(&mut c, 0x0c03, &[]);
         assert_eq!(c.pending_commands(), 0, "the raw session's queued request ended with the link");
         assert_eq!(c.take_att(), Some(AttEvent::Disconnected));
+        assert!(c.drain_log().iter().any(|l| l == "disconnected"), "an HCI reset ends the link as a disconnection does");
         c.command("connect").unwrap();
         c.command("read 3").unwrap();
         cmd(&mut c, 0x0c03, &[]);
         assert_eq!(c.pending_commands(), 2, "no raw session: an ordinary script survives NimBLE's reset");
         c.command("att 0a0300").unwrap();
         assert_eq!(c.pending_commands(), 3);
+    }
+
+    /// The guest's notifications, as a guest ignoring its credits sends them.
+    fn notifications(c: &mut Session, n: usize) { for i in 0..n { acl(c, &[0x1b, 5, 0, i as u8]); } }
+    /// The ATT PDU of the next ACL packet the peer sent the guest, past any credits.
+    fn sent(c: &mut Session) -> Vec<u8> {
+        std::iter::from_fn(|| c.pop_packet()).find(|p| p[0] == 2).map(|p| p[9..].to_vec()).unwrap_or_default()
+    }
+    fn credits(c: &mut Session) -> usize {
+        std::iter::from_fn(|| c.pop_packet()).filter(|p| p[1] == 0x13).map(|p| word(&p[6..]) as usize).sum()
+    }
+
+    #[test]
+    fn a_full_queue_still_ends_the_link_and_stays_bounded() {
+        let mut c = Session::default(); connect(&mut c);
+        c.claim_att();
+        c.command("att 0a0300").unwrap();
+        notifications(&mut c, ATT_RX_MAX + 6);
+        cmd(&mut c, 0x0406, &[1, 0, 0x13]);
+        assert!(c.peer.att_rx.events.len() <= ATT_RX_MAX);
+        let events: Vec<_> = std::iter::from_fn(|| c.take_att()).collect();
+        assert_eq!(events.len(), ATT_RX_MAX);
+        assert_eq!(&events[ATT_RX_MAX - 2..], [AttEvent::Dropped(8), AttEvent::Disconnected], "the end is never a drop");
+    }
+
+    #[test]
+    fn unread_events_of_an_ended_link_hold_back_no_credits_of_the_next() {
+        let mut c = Session::default(); connect(&mut c);
+        c.claim_att();
+        c.command("att 0a0300").unwrap();
+        notifications(&mut c, ATT_RX_WINDOW + 4);
+        assert!(c.peer.link.borrow().peer_busy);
+        c.command("disconnect").unwrap();
+        assert!(!c.peer.link.borrow().peer_busy, "no link waits on the old events");
+        while c.pop_packet().is_some() {}
+        // The next link, scripted: its packets are credited at once while the old events wait.
+        connect(&mut c);
+        notifications(&mut c, 3);
+        assert_eq!(credits(&mut c), 3);
+        let events: Vec<_> = std::iter::from_fn(|| c.take_att()).collect();
+        assert_eq!(events.len(), ATT_RX_WINDOW + 5);
+        assert_eq!(events.last(), Some(&AttEvent::Disconnected));
+        // A raw session on the next link waits on its own events only.
+        c.command("att 0a0300").unwrap();
+        notifications(&mut c, ATT_RX_WINDOW - 1);
+        assert!(!c.peer.link.borrow().peer_busy);
+        notifications(&mut c, 1);
+        assert!(c.peer.link.borrow().peer_busy);
+    }
+
+    #[test]
+    fn two_unread_ends_merge_into_the_count_after_the_first() {
+        let mut c = Session::default(); connect(&mut c);
+        c.claim_att();
+        c.command("att 0a0300").unwrap();
+        notifications(&mut c, ATT_RX_MAX);
+        c.command("disconnect").unwrap();
+        connect(&mut c);
+        c.command("att 0a0300").unwrap();
+        notifications(&mut c, 2);
+        c.command("disconnect").unwrap();
+        assert_eq!(c.peer.att_rx.events.len(), ATT_RX_MAX);
+        let events: Vec<_> = std::iter::from_fn(|| c.take_att()).collect();
+        // The second link queued nothing: its two PDUs and its end are counted after the first end.
+        assert_eq!(&events[ATT_RX_MAX - 2..], [AttEvent::Dropped(2), AttEvent::Disconnected, AttEvent::Dropped(3)]);
+    }
+
+    #[test]
+    fn raw_and_scripted_att_never_share_a_link() {
+        let mut c = Session::default(); connect(&mut c);
+        // A scripted request in flight: the raw session waits for it, then owns the link.
+        c.command("read 3").unwrap();
+        c.command("att 0a0300").unwrap();
+        assert!(c.command("read 3").unwrap_err().contains("raw ATT session owns"), "nothing scripted queues behind a raw PDU");
+        while c.pop_packet().is_some() {}
+        acl(&mut c, &[0x0b, 0x2a]);
+        assert!(c.drain_log().iter().any(|l| l.starts_with("read handle=0x0003 value=2a")));
+        assert_eq!(c.pending_commands(), 1, "the raw read went out once the scripted one was answered");
+        acl(&mut c, &[0x0b, 0x2b]);
+        assert_eq!(c.pending_commands(), 0);
+        for command in ["discover", "read 3", "write 3 00", "subscribe 4"] {
+            assert!(c.command(command).unwrap_err().contains("raw ATT session owns"), "{command}");
+        }
+        assert_eq!(c.pending_commands(), 0, "nothing waits that could wedge the queue");
+        // The link ends: a queued connect is kept for the next one, and scripted ATT works again.
+        c.command("disconnect").unwrap();
+        cmd(&mut c, 0x200a, &[1]);
+        c.command("connect").unwrap();
+        c.command("read 3").unwrap();
+        assert_eq!(c.pending_commands(), 1);
+    }
+
+    #[test]
+    fn replies_to_the_guest_go_out_at_once_and_are_checked_not_rewritten() {
+        let mut c = Session::default(); connect(&mut c);
+        c.claim_att();
+        assert!(c.command("att 1e").unwrap_err().contains("nothing of the guest's"), "no raw session yet");
+        c.command("att 0a0300").unwrap();
+        while c.pop_packet().is_some() {}
+        // The guest asks for an MTU exchange while the host's read is outstanding.
+        acl(&mut c, &[0x02, 0x00, 0x02]);
+        assert_eq!(c.take_att(), Some(AttEvent::Pdu(vec![0x02, 0x00, 0x02])));
+        assert!(c.command("att 0b00").unwrap_err().contains("does not answer"));
+        assert!(c.command("att 1e").unwrap_err().contains("no indication"));
+        c.command("att 031700").unwrap();
+        assert_eq!(sent(&mut c), [0x03, 0x17, 0x00], "the answer does not wait for the read");
+        assert!(c.command("att 031700").unwrap_err().contains("no ATT request"));
+        // The guest's indication is confirmed once, by the opcode alone, sent as given.
+        acl(&mut c, &[0x1d, 5, 0, 1]);
+        assert!(c.command("att 1e00").unwrap_err().contains("opcode alone"));
+        c.command("att 1e").unwrap();
+        assert_eq!(sent(&mut c), [0x1e]);
+        assert!(c.command("att 1e").unwrap_err().contains("no indication"));
+        // An Error Response answers any request; the read still waits for its own response.
+        acl(&mut c, &[0x0a, 3, 0]);
+        c.command("att 010a030006").unwrap();
+        assert_eq!(sent(&mut c), [0x01, 0x0a, 3, 0, 6]);
+        assert_eq!(c.pending_commands(), 1);
+        acl(&mut c, &[0x0b, 0x2a]);
+        assert_eq!(c.pending_commands(), 0);
+    }
+
+    #[test]
+    fn a_guest_reset_ends_the_link_after_the_events_its_host_has_not_taken() {
+        let mut c = Session::default(); connect(&mut c);
+        c.claim_att();
+        c.command("att 0a0300").unwrap();
+        notifications(&mut c, ATT_RX_WINDOW);
+        assert!(c.peer.link.borrow().peer_busy);
+        c.reset();
+        assert!(c.drain_log().iter().any(|l| l == "disconnected"), "a scripted or browser consumer learns the link ended");
+        assert!(!c.is_connected());
+        assert_eq!(c.pending_commands(), 0);
+        assert!(!c.peer.link.borrow().peer_busy);
+        let events: Vec<_> = std::iter::from_fn(|| c.take_att()).collect();
+        assert_eq!(events.len(), ATT_RX_WINDOW + 1);
+        assert_eq!(events[0], AttEvent::Pdu(vec![0x1b, 5, 0, 0]));
+        assert_eq!(events.last(), Some(&AttEvent::Disconnected));
+        // The host stays the host across the reset: the next session's events wait for it.
+        connect(&mut c);
+        c.command("att 0a0300").unwrap();
+        acl(&mut c, &[0x0b, 1]);
+        assert_eq!(c.take_att(), Some(AttEvent::Pdu(vec![0x0b, 1])));
+        // Without a host, a scripted link's reset is a line too, and a raw one's end an att-rx line.
+        let mut c = Session::default(); connect(&mut c);
+        c.drain_log();
+        c.reset();
+        assert_eq!(c.drain_log(), ["disconnected"]);
+        let mut c = Session::default(); connect(&mut c);
+        c.command("att 0a0300").unwrap();
+        c.drain_log();
+        c.reset();
+        assert_eq!(c.drain_log(), ["disconnected", "att-rx disconnected"]);
+        assert_eq!(c.take_att(), None);
+    }
+
+    #[test]
+    fn delivery_keeps_what_the_host_refuses_and_its_credits_wait() {
+        let mut c = Session::default(); connect(&mut c);
+        c.command("att 0a0300").unwrap();
+        c.claim_att();
+        while c.pop_packet().is_some() {}
+        notifications(&mut c, ATT_RX_WINDOW + 2);
+        assert_eq!(credits(&mut c), ATT_RX_WINDOW, "the last two wait for the host");
+        let mut taken = Vec::new();
+        c.deliver_att(&mut |_| false);
+        assert_eq!(credits(&mut c), 0, "a host that takes nothing releases nothing");
+        c.deliver_att(&mut |e| { taken.push(e.clone()); taken.len() < 5 });
+        assert_eq!(taken.len(), 5);
+        assert_eq!(c.take_att(), Some(taken[4].clone()), "the refused event stays first");
+        assert_eq!(credits(&mut c), 2);
     }
 
     #[test]

@@ -237,12 +237,15 @@ impl GattGuest {
                 Some((start, end)) => {
                     let kind = &p[5..7];
                     let found: Vec<_> = self.table.iter().filter(|a| (start..=end).contains(&a.handle) && a.kind == kind).collect();
+                    // A long value is cut to (ATT_MTU - 4) or 253 octets by type, (ATT_MTU - 6) or 251
+                    // by group type (Core 5.4 Vol 3 Part F 3.4.4.2, 3.4.4.10): the first entry always fits.
+                    let fits = if opcode == 0x10 { (self.mtu as usize - 6).min(251) } else { (self.mtu as usize - 4).min(253) };
                     let mut r = vec![opcode + 1, 0];
                     for a in &found {
                         let group_end = if opcode == 0x10 { SECURED } else { a.handle };
                         let mut entry = a.handle.to_le_bytes().to_vec();
                         if opcode == 0x10 { entry.extend(group_end.to_le_bytes()); }
-                        entry.extend_from_slice(&a.value);
+                        entry.extend_from_slice(&a.value[..a.value.len().min(fits)]);
                         if r[1] == 0 { r[1] = entry.len() as u8; } else if r[1] as usize != entry.len() { break }
                         if r.len() + entry.len() > self.mtu as usize { break }
                         r.extend(entry);
@@ -476,6 +479,31 @@ mod tests {
         g.security_request();
         assert_eq!(g.log.last().map(String::as_str), Some("smp 0505"));
         assert_eq!(g.session.take_att(), None, "SMP is not ATT");
+    }
+
+    #[test]
+    fn a_long_value_read_by_type_after_a_reconnect_at_mtu_23_is_cut_to_fit() {
+        let mut g = connected();
+        assert_eq!(one(&mut g, "020002"), pdu("03f700"));
+        let long: Vec<u8> = (0..245).map(|i| i as u8).collect();
+        assert_eq!(one(&mut g, &format!("120300{}", crate::web::hex_encode(&long))), [0x13]);
+        g.session.command("disconnect").unwrap();
+        g.pump();
+        assert_eq!(std::iter::from_fn(|| g.session.take_att()).last(), Some(AttEvent::Disconnected));
+        g.advertise();
+        g.session.command("connect").unwrap();
+        g.pump();
+        assert_eq!(g.mtu, 23);
+        // One entry, the value cut to ATT_MTU - 4 octets (Core 5.4 Vol 3 Part F 3.4.4.2).
+        let mut expected = vec![0x09, 2 + 19, 3, 0];
+        expected.extend(&long[..19]);
+        assert_eq!(one(&mut g, "080100ffff01f0"), expected);
+        // Group type entries at MTU 23 stay whole: a service's value is its 16-octet UUID.
+        assert_eq!(one(&mut g, "100100ffff0028")[1], 20);
+        assert_eq!(one(&mut g, "020002"), pdu("03f700"));
+        let mut expected = vec![0x09, 2 + 243, 3, 0];
+        expected.extend(&long[..243]);
+        assert_eq!(one(&mut g, "080100ffff01f0"), expected);
     }
 
     #[test]

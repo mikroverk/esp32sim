@@ -69,7 +69,9 @@ impl<S: Soc> Machine<S> {
         }
         let Some(w) = self.web.clone() else { return };
         self.drain_console();
-        if self.web_ble_att { while let Some(event) = self.bus.ble_att_take() { w.send_text(&ble_att_message(&event)); } }
+        // A raw ATT event leaves the peer only once every page has a place for it: a slow or
+        // absent page congests the guest as a busy link does, and no event is lost.
+        if self.web_ble_att { self.bus.ble_att_deliver(&mut |event| w.send_text_all(&ble_att_message(event))); }
         let board = self.bus.board_ref();
         let ver = board.display_version();
         // Prefer one quiet push interval for pixel streams, but never defer a changed frame
@@ -250,11 +252,15 @@ impl<S: Soc> Machine<S> {
                 // the page's Restart on a native run: the board's reset button
                 "reset" if self.web_restart => { self.button_reset = true; self.bus.request_reset(esp_periph::RST_POWERON); *self.bus.irq_dirty() = true; }
                 // A virtual peer command, as a script's `ble` line; `att HEX` makes this page the host of
-                // the raw ATT session (`ble-att` messages). Each command is answered with its result.
+                // the raw ATT session (`ble-att` messages) before it runs, so the guest's answer or its
+                // end of the link finds the host. Each command is answered with its result.
                 "ble" => {
                     let command = field("command").unwrap_or_default();
+                    if command.split_whitespace().next() == Some("att") {
+                        self.bus.ble_att_claim();
+                        self.web_ble_att = true;
+                    }
                     let result = self.bus.ble_command(&command);
-                    if result.is_ok() && command.split_whitespace().next() == Some("att") { self.web_ble_att = true; }
                     w.send_text(&format!("{{\"t\":\"ble-command\",\"ok\":{},\"error\":\"{}\"}}", result.is_ok(), json_escape(result.err().as_deref().unwrap_or(""))));
                 }
                 "touch" => { let x: u16 = field("x").and_then(|v| v.parse().ok()).unwrap_or(0); let y: u16 = field("y").and_then(|v| v.parse().ok()).unwrap_or(0);

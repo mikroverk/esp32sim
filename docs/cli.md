@@ -363,34 +363,57 @@ peripheral. The first one starts a raw ATT session on the link: from then on
 everything the guest sends on the ATT channel goes to the external client as it
 was sent, including errors such as Insufficient Authentication and requests of
 the guest's own (an MTU exchange, which the client answers). The client runs the
-GATT procedures. The peer keeps one request outstanding (Core 5.4 Vol 3 Part F
-3.3.2): commands queue behind it and the next request waits for the guest's
-response, while `att 1e` (Handle Value Confirmation) goes out at once. Raw mode
-does not confirm indications for the client, so the guest sends its next
-indication only after the client confirms. PDUs above the 251-byte ACL data
-length reach the guest as HCI fragments. `ble disconnect` ends the link from
-the peer (Remote User Terminated Connection), the raw session and its queued
-commands. A new link starts in the ordinary scripted mode with MTU 23. The peer's
-security manager still answers Pairing Not Supported. The raw seam adds no keys,
-no encryption and no authentication bypass: what a guest requires of its client
-it still requires, over ATT.
+GATT procedures. The session owns the link's ATT until the link ends: scripted
+`discover`, `read`, `write` and `subscribe` are refused while it runs or while
+an `att` waits in the queue, and an `att` queued behind scripted commands waits
+for them. The peer keeps one request of the client's outstanding (Core 5.4 Vol 3
+Part F 3.3.2): commands queue behind it and the next request waits for the
+guest's response. Answers to the guest go out at once, whatever the client has
+outstanding, and unchanged once checked against what the guest has outstanding:
+a response or Error Response to the guest's request, or `att 1e` (Handle Value
+Confirmation, the opcode alone) to its indication. Raw mode does not confirm
+indications for the client, so the guest sends its next indication only after
+the client confirms. PDUs above the 251-byte ACL data length reach the guest as
+HCI fragments. The peer's security manager still answers Pairing Not Supported.
+The raw seam adds no keys, no encryption and no authentication bypass: what a
+guest requires of its client it still requires, over ATT.
+
+A link ends by `ble disconnect` (Remote User Terminated Connection), by the
+guest, by the guest's HCI reset, or by a guest reboot or controller deinit. Each
+end is a `[ble] disconnected` line, and it ends the raw session: the requests
+outstanding in both directions and the session's queued PDUs go, while a queued
+`connect` and scripted commands wait for the next link. A new link starts in the
+ordinary scripted mode with MTU 23.
 
 The guest's side arrives in order as `ble::peer::AttEvent`: a PDU, the end of
-the link, or a count of events lost. A host takes them with `Session::take_att`
-(`Soc::ble_att_take`). From the first take, the events wait for that host:
-while 32 wait, the controller withholds the guest's ACL buffer credits (Number
-Of Completed Packets), so its host stack congests as on a busy link, and its
-next notification fails for lack of buffers rather than being lost here. A
-guest that ignores its credits is bounded at 64 waiting events, past which
-events are dropped and counted. Without a host, as in a CLI script, the events
-are `[ble] att-rx HEX` lines and never congest the guest.
+the link, or a count of events lost. A host claims them before its first `att`
+(`Session::claim_att`, `Soc::ble_att_claim`) and takes them with
+`Session::take_att` or `Session::deliver_att` (`Soc::ble_att_deliver`), which
+leaves an event the host cannot take yet first in line. Claimed events wait for
+the host: while 32 of the link's wait, the controller withholds the guest's ACL
+buffer credits (Number Of Completed Packets), so its host stack congests as on a
+busy link, and its next notification fails for lack of buffers rather than being
+lost here. Events of a link that has ended still wait in order, its end last,
+across a guest reboot too, but hold back no credits of the next link. The queue
+keeps at most 64 events, markers included: a guest that ignores its credits
+loses PDUs past 62, counted in the marker before the next event, and the link's
+end always fits. Only when an earlier link's end still waits in the last places
+does a later link, none of whose events found room, count its end with its PDUs;
+the last end in the queue then still says the link is down. Without a host, as
+in a CLI script, the events are `[ble] att-rx HEX` lines in order with the other
+lines (`att-rx disconnected` for the end) and never congest the guest.
 
 With `--web`, a page sends `{"t":"ble","command":"att 0a0300"}` (any `ble`
-script command) and gets `{"t":"ble-command","ok":true,"error":""}`. After
-its first accepted `att` it receives the guest's ATT as
+script command) and gets `{"t":"ble-command","ok":true,"error":""}`. Its first
+`att` makes it the host before the command runs, so the guest's answer cannot
+reach the `[ble]` lines first; it receives the guest's ATT as
 `{"t":"ble-att","pdu":"0b68656c6c6f"}`,
 `{"t":"ble-att","event":"disconnected"}` or
-`{"t":"ble-att","event":"dropped","count":N}`. The web server listens on the
+`{"t":"ble-att","event":"dropped","count":N}`. An event leaves the peer only
+when every connected page has room for it in its queue (256 frames, shared with
+the display and audio frames, which are dropped as before when it is full): a
+slow page congests the guest as a busy link does, and while no page is
+connected the events wait for the next one. The web server listens on the
 loopback interface only.
 
 `ble::fixture::GattGuest` (feature `ble-fixture`) is a firmware-free guest for
