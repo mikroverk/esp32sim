@@ -94,8 +94,13 @@ struct WebState { last_push_cycles: u64, /// EX170: `CPU_HZ / display_push_hz()`
     /// slots the page has been told about.
     px_sent_extra: Vec<u64>, panels_announced: usize, cam_pushed: u64, cam_sent: bool,
     /// the page's GPIO trace (`gpio_trace`), kept after it is turned off so it can still be saved;
-    /// the sequence number of the next edge to push, and whether the page has its state yet
-    gpio_trace: Option<std::sync::Arc<std::sync::Mutex<crate::observers::GpioTrace>>>, trace_sent: u64, trace_state: bool }
+    /// its generation (new at each start, never repeated in this process), the sequence number of
+    /// the next edge to push, and whether the page has its state yet
+    gpio_trace: Option<std::sync::Arc<std::sync::Mutex<crate::observers::GpioTrace>>>, trace_gen: u64, trace_sent: u64, trace_state: bool }
+
+/// The last GPIO trace generation handed out in this process: a page that sees another one knows
+/// the trace it drew is gone, even after the machine was replaced.
+static TRACE_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 pub struct Machine<S: Soc> {
     pub mac: [u8; 6],
@@ -197,7 +202,7 @@ impl<S: Soc> Machine<S> {
             exceptions: 0, interrupts: 0, irq_hist: vec![[0; 32]; S::CORES],
             script: Script { events: Vec::new(), pos: 0, log: true, knob_next: 0, uart0_seen: Vec::new(), wait_mark: None }, max_cycles: u64::MAX,
             console: Console { all: Vec::new(), usb: Vec::new(), uart0: Vec::new(), mask: 3, prefix: false, capture: false },
-            camera_input: None, net_tap: None, web: None, host: HostIo::default(), ws: WebState { last_push_cycles: 0, push_interval: 0, audio_sent: 0, ring_updates: 0, grid_updates: Vec::new(), px_pending: 0, px_sent: 0, px_deferred: false, px_sent_extra: Vec::new(), panels_announced: 0, cam_pushed: u64::MAX, cam_sent: false, gpio_trace: None, trace_sent: 0, trace_state: false },
+            camera_input: None, net_tap: None, web: None, host: HostIo::default(), ws: WebState { last_push_cycles: 0, push_interval: 0, audio_sent: 0, ring_updates: 0, grid_updates: Vec::new(), px_pending: 0, px_sent: 0, px_deferred: false, px_sent_extra: Vec::new(), panels_announced: 0, cam_pushed: u64::MAX, cam_sent: false, gpio_trace: None, trace_gen: 0, trace_sent: 0, trace_state: false },
             rt: Realtime { enabled: false, wall_start: None, last_check: 0, behind: 0.0, resyncs: 0, speed: None, speed_mark: None, log: false, log_last: None, log_insns: (0, 0) },
             debug_rom: false, cost: None, model_accesses: Vec::new(), approximate_jit_timing: None, approximate_jit_frontiers: false, model_ready_at: vec![0; S::CORES], model_stop: None, model_attach_error: None,
         }
@@ -231,22 +236,31 @@ impl<S: Soc> Machine<S> {
         self.bus.observe_gpio(self.probes.contains(Wants::GPIO));
     }
     /// Start the page's GPIO trace afresh: a ring of `capacity` edges of `pins` (empty: every
-    /// pin). Until `stop_gpio_trace` the run is observed (`Wants::GPIO`), like `--vcd`.
+    /// pin), with a new generation. Until `stop_gpio_trace` the run is observed (`Wants::GPIO`),
+    /// like `--vcd`.
     pub fn start_gpio_trace(&mut self, capacity: usize, pins: &[u8]) -> std::sync::Arc<std::sync::Mutex<crate::observers::GpioTrace>> {
-        self.remove_observer("gpio-trace");
+        self.stop_gpio_trace();
         let trace = std::sync::Arc::new(std::sync::Mutex::new(crate::observers::GpioTrace::new(capacity, pins, S::CPU_HZ)));
         self.add_observer(Box::new(crate::observers::GpioTraceObserver(trace.clone())));
         self.ws.gpio_trace = Some(trace.clone());
+        self.ws.trace_gen = TRACE_GEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
         self.ws.trace_sent = 0;
         self.ws.trace_state = false;
         trace
     }
-    /// Detach the trace's observer; what it holds stays for `gpio_trace` to save.
+    /// Detach the trace's observer and place what it was still waiting to place; what it holds
+    /// stays for `gpio_trace` to save. The page is sent its state again, stopped or not.
     pub fn stop_gpio_trace(&mut self) {
-        if self.has_observer("gpio-trace") { self.remove_observer("gpio-trace"); self.ws.trace_state = false; }
+        if self.has_observer("gpio-trace") {
+            self.remove_observer("gpio-trace");
+            if let Some(mut t) = self.ws.gpio_trace.as_ref().and_then(|t| t.lock().ok()) { t.finish(); }
+        }
+        self.ws.trace_state = false;
     }
     /// The page's GPIO trace, on or stopped; `None` until one was started.
     pub fn gpio_trace(&self) -> Option<&std::sync::Arc<std::sync::Mutex<crate::observers::GpioTrace>>> { self.ws.gpio_trace.as_ref() }
+    /// The trace's generation: 0 before the first start, then new at each.
+    pub fn gpio_trace_generation(&self) -> u64 { self.ws.trace_gen }
     /// Attach a timing model before the machine has executed or reset.
     pub fn set_cost_model(&mut self, mut model: Box<dyn CostModel>) -> Result<(), String> {
         if self.bus.board_ref().uses_gpio_waveform() { return Err(GPIO_WAVEFORM_TIMING_ERROR.into()); }
@@ -378,6 +392,11 @@ impl<S: Soc> Machine<S> {
         let pcs: Vec<u32> = self.cores.iter().map(|c| c.pc()).collect();
         self.bus.note_core_pcs(&pcs);
         let cause = self.bus.reboot(self.mac);
+        // the reset set the outputs low without a report: a running GPIO trace forgets the levels
+        if self.has_observer("gpio-trace") {
+            self.deliver_events();
+            if let Some(mut t) = self.ws.gpio_trace.as_ref().and_then(|t| t.lock().ok()) { t.chip_reset(self.bus.cycles()); }
+        }
         for (i, c) in self.cores.iter_mut().enumerate() { S::reset_core_with_bus(c, &mut self.bus, i); if i > 0 { self.core_held[i] = true; } }
         self.reboots += 1;
         self.model_ready_at.fill(self.bus.cycles());
