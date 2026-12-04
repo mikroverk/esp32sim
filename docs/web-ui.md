@@ -38,7 +38,7 @@ Text frames (JSON):
 | `ring` | `leds` `[[r,g,b]…]` | ring changed |
 | `netmon` | `linktype` (1, Ethernet) | a run with a WiFi station (`--wifi` with `--web`; `esp32sim_netmon` in the browser): the page adds its Network panel |
 | `stat` | `time`, `insns`, `frames`, `behind`, `resyncs`, `speed` (emulated seconds per wall second over the last second, `null` before the first second and when not paced), `cam`, `gpio_in`; once a GPIO trace was started, `gpio_trace` `[gen,on,cap,len,total,dropped,late]` (its state, as in `gpio_trace` below) | every 20 ms emulated |
-| `gpio_trace` | `gen` (the trace's generation), `on` (0/1), `cap`, `len` (edges held), `total` (edges recorded since its start), `dropped` (oldest edges the ring gave up), `late` (reports that came after their time was recorded, not recorded), `first` (sequence number of the first edge sent), `edges` `[[ns,pin,level]…]` (at most 512, newest) | after the page starts a trace: at a push with new edges, and in answer to every `gpio_trace` command from then on. See [GPIO trace](#gpio-trace) |
+| `gpio_trace` | `gen` (the trace's generation), `on` (0/1), `cap`, `len` (edges held), `total` (edges recorded since its start), `dropped` (oldest edges the ring gave up), `late` (reports at or before the cutoff, not recorded: see [GPIO trace](#gpio-trace)), `first` (sequence number of the first edge sent), `edges` `[[ns,pin,level]…]` (at most 512, newest) | after the page starts a trace: at a push with new edges, and in answer to every `gpio_trace` command from then on. See [GPIO trace](#gpio-trace) |
 | `gpio_trace_vcd` | `gen`, `total`, `dropped`, `late`, `vcd` (the whole trace as VCD text) | answer to `gpio_trace` `cmd` `vcd` |
 | `gpio_trace_error` | `error` | a `gpio_trace` `start` the emulator refuses (a `cap` or `pins` it cannot take), or `vcd` with no trace |
 
@@ -93,9 +93,14 @@ browser build turns off the unobserved fast paths (round batching and the extern
   time and is reported when the bus next advances the board, after output changes stamped later.
   So a report waits until it is 10 ms of emulated time old, then the waiting reports are recorded in
   time order (one cycle: in the order they came). A repeat is judged against the pin's level just
-  before it in time. A report that comes after its time was recorded is counted as `late` and not
-  recorded; its level still counts for the next report. The page's live view therefore trails the
-  run by 10 ms; the VCD includes what still waits.
+  before it in time. The page's live view therefore trails the run by 10 ms; the VCD includes what
+  still waits.
+- **The cutoff** is the time up to which the trace has recorded: 10 ms before the last push (after
+  a stop, the last report). Every held edge is at or before it, so a report older than the held
+  window (its oldest edge) is at or before it too. A report at or before the cutoff is late: it is
+  counted as `late` and changes nothing else: not the held edges or their sequence numbers, not
+  the pin's level the next report is judged against (so each pin's edges still alternate), not
+  the VCD's start values.
 - **The ring** of fixed size (`cap` edges) holds the newest edges. When it is full the oldest edge
   goes and `dropped` counts it: the page shows the count (red when not zero) and the VCD's
   `$comment` states it, with `late`.

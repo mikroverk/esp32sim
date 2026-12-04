@@ -43,6 +43,25 @@ impl BoardModel for Toggler {
     fn take_edges(&mut self) -> Vec<BoardEdge> { self.taken.fetch_add(self.edges.len() as u64, Ordering::Relaxed); std::mem::take(&mut self.edges) }
 }
 
+/// A board that reports each of its `edges` (time, pin, level, reported at) when the bus reaches
+/// the report time: any edge can come as late as a test needs.
+struct Scripted { edges: Vec<(u64, u8, bool, u64)>, next: usize, out: Vec<BoardEdge> }
+impl Scripted {
+    fn new(mut edges: Vec<(u64, u8, bool, u64)>) -> Self { edges.sort_by_key(|e| e.3); Scripted { edges, next: 0, out: Vec::new() } }
+}
+impl BoardModel for Scripted {
+    fn name(&self) -> &'static str { "scripted" }
+    fn next_deadline(&self) -> Option<VirtualCycle> { self.edges.get(self.next).map(|e| e.3) }
+    fn advance_to(&mut self, cycle: VirtualCycle) {
+        while let Some(&(at, pin, level, report)) = self.edges.get(self.next) {
+            if report > cycle { break; }
+            self.out.push(BoardEdge { cycle: at, pin, level });
+            self.next += 1;
+        }
+    }
+    fn take_edges(&mut self) -> Vec<BoardEdge> { std::mem::take(&mut self.out) }
+}
+
 /// Every GPIO report as observers get it, in arrival order.
 struct Tap(Arc<Mutex<Vec<(u64, u8, bool)>>>);
 impl Observer<esp32s3::S3> for Tap {
@@ -52,14 +71,18 @@ impl Observer<esp32s3::S3> for Tap {
 }
 
 fn fixture(board: Toggler) -> (esp32s3::Machine, WebServer, Arc<AtomicU64>) {
-    let mut machine = esp32s3::machine([1, 2, 3, 4, 5, 6]);
     let taken = board.taken.clone();
-    machine.bus.board = Box::new(board);
+    let (machine, web) = fixture_with(Box::new(board));
+    (machine, web, taken)
+}
+fn fixture_with(board: Box<dyn BoardModel>) -> (esp32s3::Machine, WebServer) {
+    let mut machine = esp32s3::machine([1, 2, 3, 4, 5, 6]);
+    machine.bus.board = board;
     idle(&mut machine);
     machine.script.log = false;
     let web = WebServer::queued();
     machine.web = Some(web.clone());
-    (machine, web, taken)
+    (machine, web)
 }
 
 /// An idle guest: every edge is the board's or the page's.
@@ -82,6 +105,30 @@ fn stat_trace(stat: &str) -> Option<Vec<u64>> {
     j.get("gpio_trace").map(|a| a.as_arr().unwrap().iter().map(|v| v.as_i64().unwrap() as u64).collect())
 }
 fn last_stat(messages: &[String]) -> String { of_type(messages, "stat").last().expect("a stat").to_string() }
+
+/// An edge as the page gets it: (ns, pin, level).
+type PageEdge = (u64, u8, bool);
+/// The edges the page was sent for generation `gen` by sequence number, and the gaps a message's
+/// `first` showed (from, to): no edge may come twice, and every number the page did not get must
+/// be in a gap a message showed.
+fn page_ids(messages: &[String], gen: u64) -> (BTreeMap<u64, PageEdge>, Vec<(u64, u64)>) {
+    let (mut by_seq, mut gaps, mut next) = (BTreeMap::new(), Vec::new(), 0);
+    for m in of_type(messages, "gpio_trace") {
+        let j = parse_json(m).unwrap();
+        if j.get("gen").and_then(Json::as_i64) != Some(gen as i64) { continue; }
+        let first = j.get("first").and_then(Json::as_i64).unwrap() as u64;
+        let edges = j.get("edges").and_then(Json::as_arr).unwrap();
+        if edges.is_empty() { continue; }
+        assert!(first >= next, "edge {first} sent again (the page had up to {next})");
+        if first > next { gaps.push((next, first)); }
+        for (i, e) in edges.iter().enumerate() {
+            let e: Vec<i64> = e.as_arr().unwrap().iter().map(|v| v.as_i64().unwrap()).collect();
+            assert!(by_seq.insert(first + i as u64, (e[0] as u64, e[1] as u8, e[2] != 0)).is_none(), "edge {} sent twice", first + i as u64);
+        }
+        next = first + edges.len() as u64;
+    }
+    (by_seq, gaps)
+}
 
 /// The edges the page was sent for generation `gen`, put in place by their sequence numbers:
 /// none may come twice, and none may be missing.
@@ -438,4 +485,119 @@ fn an_edge_at_power_on_gives_a_vcd_that_parses() {
     let pushed = texts(&web);
     let vcd = parse_vcd(&esp_soc::web::json_str(of_type(&pushed, "gpio_trace_vcd")[0], "vcd").unwrap());
     assert_eq!(vcd.changes, [(0, "g0".into(), '0')]);
+}
+
+/// The suggested end-to-end regression: a trace of 4 edges through an initial live push, an
+/// overflow between pushes, reports late inside the settle window (placed in their place), at or
+/// before the cutoff inside the held window and older than it (counted, nothing else), a save in
+/// the same batch as a press, and a restart. Times in ms; pushes every 20 ms place what is 10 ms old.
+#[test]
+fn a_small_trace_through_overflow_late_reports_a_save_and_a_restart() {
+    const A: u8 = IRQ;
+    const B: u8 = 12;
+    let ms = |t: u64| t * MS;
+    let on_time = |t: u64, pin: u8, level: bool| (ms(t), pin, level, ms(t));
+    let edges = vec![
+        // initial live push: two edges of A
+        on_time(2, A, true), on_time(4, A, false),
+        // overflow: six more of A before the next push, two of which the page never gets
+        on_time(22, A, true), on_time(23, A, false), on_time(24, A, true), on_time(25, A, false), on_time(26, A, true), on_time(27, A, false),
+        // late inside the settle window: B at 55 ms reported at 63 ms, after the push at 60 and
+        // after A's edges at 56 and 57: placed in its place, before them
+        (ms(55), B, true, ms(63)), on_time(56, A, true), on_time(57, A, false),
+        // at or before the cutoff (70 ms after the push at 80): B at 20 ms, older than the held
+        // window, and B at 56.5 ms, inside it. Counted as late, nothing else.
+        (ms(20), B, false, ms(85)), (ms(56) + MS / 2, B, false, ms(86)),
+        // B high again is a repeat of its last placed edge (high at 55); then low is an edge
+        on_time(90, B, true), on_time(91, B, false),
+        // waits at the restart: placed into the old trace when it stops, never into the new one
+        on_time(124, A, true),
+        // the new trace's
+        on_time(130, A, true), on_time(131, A, false),
+    ];
+    let (mut machine, web) = fixture_with(Box::new(Scripted::new(edges)));
+    let mut pushed = Vec::new();
+    let run_to = |m: &mut esp32s3::Machine, t: u64, pushed: &mut Vec<String>| { m.run_until_cycle(t); pushed.extend(texts(&web)); };
+    web.push_incoming(format!(r#"{{"t":"gpio_trace","cmd":"start","cap":"4","pins":"0 {A} {B}"}}"#));
+    run_to(&mut machine, ms(21), &mut pushed);
+    let first_gen = machine.gpio_trace_generation();
+    let trace = machine.gpio_trace().unwrap().clone();
+    let (page, gaps) = page_ids(&pushed, first_gen);
+    assert_eq!(page.keys().copied().collect::<Vec<_>>(), [0, 1], "the initial live push");
+    assert!(gaps.is_empty());
+
+    run_to(&mut machine, ms(41), &mut pushed);
+    {
+        let t = trace.lock().unwrap();
+        assert_eq!((t.total(), t.len(), t.dropped(), t.late()), (8, 4, 4, 0));
+    }
+    let (page, gaps) = page_ids(&pushed, first_gen);
+    assert_eq!(page.keys().copied().collect::<Vec<_>>(), [0, 1, 4, 5, 6, 7]);
+    assert_eq!(gaps, [(2, 4)], "the two edges dropped before a push could send them: an explicit gap");
+
+    run_to(&mut machine, ms(62), &mut pushed);
+    assert!(trace.lock().unwrap().cutoff().unwrap() < ms(55), "B at 55 ms is not late when it comes at 63 ms");
+    run_to(&mut machine, ms(81), &mut pushed);
+    {
+        let t = trace.lock().unwrap();
+        let cutoff = t.cutoff().unwrap();
+        assert!(cutoff >= ms(57) && cutoff < ms(85), "cutoff {cutoff}");
+        assert_eq!(t.edges().next().unwrap().cycle, ms(27), "the held window starts at 27 ms");
+    }
+    let before_late = { let t = trace.lock().unwrap(); (t.edges().copied().collect::<Vec<_>>(), t.total(), t.to_vcd()) };
+    run_to(&mut machine, ms(87), &mut pushed);
+    {
+        let t = trace.lock().unwrap();
+        assert_eq!(t.late(), 2, "B at 20 and at 56.5 ms came after the cutoff passed them");
+        assert_eq!((t.edges().copied().collect::<Vec<_>>(), t.total()), (before_late.0.clone(), before_late.1), "late reports change nothing held or numbered");
+        assert_eq!(t.to_vcd().replace(" 2 late", " 0 late"), before_late.2, "nor the VCD, its start values included");
+    }
+
+    // a press and a save in the same batch: the VCD has the press, and what still waits (B at 90
+    // and 91 ms, reported, not placed before the push at 100)
+    run_to(&mut machine, ms(92), &mut pushed);
+    let pressed_at = machine.bus.cycles;
+    assert!(pressed_at > ms(91) && pressed_at < ms(100), "{pressed_at}");
+    web.push_incoming(r#"{"t":"btn","pin":0,"v":"1"}"#.into());
+    web.push_incoming(r#"{"t":"gpio_trace","cmd":"vcd"}"#.into());
+    run_to(&mut machine, pressed_at + MS, &mut pushed);
+    let saved = of_type(&pushed, "gpio_trace_vcd").last().expect("the VCD").to_string();
+    assert_eq!((num(&saved, "gen"), num(&saved, "total"), num(&saved, "dropped"), num(&saved, "late")), (first_gen, 13, 9, 2));
+    let vcd = parse_vcd(&esp_soc::web::json_str(&saved, "vcd").unwrap());
+    assert!(vcd.comment.contains("4 edges held of 13 recorded, 9 dropped (oldest first), 2 late, capacity 4"), "{}", vcd.comment);
+    let id = |pin: u8| vcd.wires.iter().find(|(_, name)| **name == format!("gpio{pin}")).unwrap().0.clone();
+    let (a, b, boot) = (id(A), id(B), id(0));
+    assert_eq!((vcd.initial[&a], vcd.initial[&b], vcd.initial[&boot]), ('0', '1', 'x'),
+               "A starts low (its newest dropped edge, at 27 ms), B high (at 55 ms), BOOT unknown");
+    assert_eq!(vcd.changes, [(ps(ms(56)), a.clone(), '1'), (ps(ms(57)), a.clone(), '0'), (ps(ms(91)), b.clone(), '0'), (ps(pressed_at), boot.clone(), '0')],
+               "in time order, each pin alternating from its start, the waiting edges and the press included");
+
+    run_to(&mut machine, ms(122), &mut pushed);
+    let (page, gaps) = page_ids(&pushed, first_gen);
+    assert_eq!(page.keys().copied().collect::<Vec<_>>(), [0, 1, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+    assert_eq!(gaps, [(2, 4)]);
+    let want = [(55, B, true), (56, A, true), (57, A, false)];
+    for (seq, (t, pin, level)) in (8..).zip(want) { assert_eq!(page[&seq], (ns(ms(t)), pin, level), "edge {seq}: B, sent after A's, numbered before them"); }
+    assert_eq!(page[&11], (ns(ms(91)), B, false));
+    assert_eq!(page[&12], (ns(pressed_at), 0, false));
+    {
+        let t = trace.lock().unwrap();
+        let (first, held_now) = t.since(0);
+        for (seq, e) in (first..).zip(held_now) { assert_eq!(page[&seq], (ns(e.cycle), e.pin, e.level), "the page's edge {seq} is the ring's"); }
+    }
+
+    // a restart: a new generation, numbered from 0, with nothing of the old trace
+    run_to(&mut machine, ms(125), &mut pushed);
+    web.push_incoming(format!(r#"{{"t":"gpio_trace","cmd":"start","cap":"4","pins":"{A}"}}"#));
+    run_to(&mut machine, ms(126), &mut pushed);
+    let second_gen = machine.gpio_trace_generation();
+    assert!(second_gen > first_gen);
+    assert_eq!(held(&trace).last(), Some(&(ms(124), A, true)), "the stop placed what waited into the old trace");
+    run_to(&mut machine, ms(161), &mut pushed);
+    let (page, gaps) = page_ids(&pushed, second_gen);
+    assert!(gaps.is_empty());
+    assert_eq!(page.into_values().collect::<Vec<_>>(), [(ns(ms(130)), A, true), (ns(ms(131)), A, false)]);
+    assert_eq!(stat_trace(&last_stat(&pushed)), Some(vec![second_gen, 1, 4, 2, 2, 0, 0]));
+    let (old_page, _) = page_ids(&pushed, first_gen);
+    assert_eq!(old_page.len(), 11, "the old generation's stream is as it was");
 }

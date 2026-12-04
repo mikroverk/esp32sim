@@ -8,9 +8,16 @@
 //! waits until it is `SETTLE_NS` old (`settle`), and the waiting reports are then placed in time
 //! order. Placing is append-only: an edge's place in the ring, its sequence number for the page
 //! and its time order are one order, and a level repeat is judged against the pin's level just
-//! before it in time. A report that comes after its time was placed is counted as `late`, not
-//! placed. A chip reset sets outputs low without a report, so it clears the levels repeats are
-//! judged against (`chip_reset`).
+//! before it in time. A chip reset sets outputs low without a report, so it clears the levels
+//! repeats are judged against (`chip_reset`).
+//!
+//! The cutoff (`cutoff`) is the cycle up to which reports have been placed: `SETTLE_NS` before the
+//! bus's cycle at the last `settle`, or the last report at `finish`. Every held edge is at or
+//! before it, so a report older than the retained window (the oldest held edge) is always at or
+//! before it too. A report at or before the cutoff is late: it is counted in `late` and changes
+//! nothing else, not the held edges, their sequence numbers, the pins' levels (the pin's next
+//! report is judged against its last placed edge, so each pin's edges still alternate) or the
+//! VCD's start values.
 //!
 //! Times are those of `--board socket:` (`docs/socket-board.md`, "Time"): emulated time since
 //! power-on from the bus's cycle counter, which a chip reset does not restart; the page gets whole
@@ -56,7 +63,7 @@ pub struct GpioTrace {
     ring: VecDeque<Edge>,
     /// reports not yet placed, in (cycle, arrival) order
     pending: VecDeque<Report>,
-    /// every report at or before this cycle has been placed
+    /// the cutoff: every report at or before this cycle has been placed
     placed_to: Option<u64>,
     /// each pin's level after the placed reports (0 unknown, 1 low, 2 high), and since which cycle
     level: [u8; PINS],
@@ -87,8 +94,11 @@ impl GpioTrace {
     pub fn total(&self) -> u64 { self.total }
     /// Edges the ring dropped (the oldest first) to make room.
     pub fn dropped(&self) -> u64 { self.dropped }
-    /// Reports that came after their time was placed, so were not placed.
+    /// Reports that came at or before the cutoff, so were not placed.
     pub fn late(&self) -> u64 { self.late }
+    /// The cycle up to which reports have been placed (`None` before the first `settle`): a report
+    /// at or before it is late.
+    pub fn cutoff(&self) -> Option<u64> { self.placed_to }
     /// Reports waiting to be placed.
     pub fn waiting(&self) -> usize { self.pending.len() }
     pub fn len(&self) -> usize { self.ring.len() }
@@ -99,15 +109,11 @@ impl GpioTrace {
     fn ps(&self, cycle: u64) -> u64 { (cycle as u128 * 1_000_000_000_000 / self.cpu_hz as u128).min(u64::MAX as u128) as u64 }
     pub fn traces(&self, pin: u8) -> bool { (pin as usize) < PINS && self.pins.is_none_or(|m| m & bit(pin) != 0) }
 
-    /// A pin reported at `level` at `cycle`. It waits until `settle` places it; one that comes
-    /// after its time was placed only sets the pin's level for the next report, and counts as late.
+    /// A pin reported at `level` at `cycle`. It waits until `settle` places it; one at or before
+    /// the cutoff is late: counted, and nothing else.
     pub fn record(&mut self, cycle: u64, pin: u8, level: bool) {
         if !self.traces(pin) { return; }
-        if self.placed_to.is_some_and(|to| cycle <= to) {
-            self.late += 1;
-            if cycle >= self.level_at[pin as usize] { self.level[pin as usize] = 1 + level as u8; self.level_at[pin as usize] = cycle; }
-            return;
-        }
+        if self.placed_to.is_some_and(|to| cycle <= to) { self.late += 1; return; }
         self.wait(Report { cycle, pin, level });
     }
 
@@ -273,19 +279,41 @@ mod tests {
         let mut t = GpioTrace::new(16, &[], 1000);   // 1 cycle = 1 ms: a report settles 10 cycles on
         t.record(1, 1, true); t.record(3, 2, true); t.record(2, 3, true);
         t.settle(13);
+        assert_eq!(t.cutoff(), Some(3));
         let (first, sent) = t.since(0);
         assert_eq!((first, sent.map(|e| e.pin).collect::<Vec<_>>()), (0, vec![1, 3, 2]));
         let cursor = t.total();
         t.record(14, 4, true);
         t.record(2, 5, true);    // its time was placed at the last push
-        t.record(3, 2, false);   // nor is this one placed, but pin 2 is low from then on
+        t.record(3, 2, false);   // nor is this one placed
         t.settle(30);
         let (first, sent) = t.since(cursor);
         assert_eq!((first, sent.map(|e| e.pin).collect::<Vec<_>>()), (cursor, vec![4]), "the new edge, once");
         assert_eq!((t.total(), t.late()), (4, 2));
         t.record(31, 2, false);
         t.finish();
-        assert_eq!(t.total(), 4, "pin 2 was already low");
+        assert_eq!(held(&t).last(), Some(&(31, 2, false)), "pin 2's last placed edge was high: its next low is an edge");
+    }
+
+    /// A late report, whether inside the retained window or older than its oldest edge, is counted
+    /// and changes nothing else: the held edges and their numbers, the levels the next reports are
+    /// judged against (each pin's edges alternate) and the VCD's start values stay as they were.
+    #[test]
+    fn a_late_report_changes_nothing_but_the_count() {
+        let mut t = GpioTrace::new(2, &[], 1000);
+        for (c, p, l) in [(1, 1, true), (2, 1, false), (3, 2, true), (4, 1, true)] { t.record(c, p, l); }
+        t.settle(15);   // cutoff 5: holds (3, 2, high) and (4, 1, high); pin 1's start is low
+        let before = (held(&t), t.total(), t.dropped(), t.to_vcd());
+        t.record(0, 1, true);    // older than the retained window
+        t.record(2, 2, false);   // older than the oldest held edge too
+        t.record(5, 2, false);   // at the cutoff, inside the window
+        assert_eq!(t.late(), 3);
+        assert_eq!((held(&t), t.total(), t.dropped()), (before.0.clone(), before.1, before.2));
+        assert_eq!(t.to_vcd().replace(" 3 late", " 0 late"), before.3, "the same VCD but for the count");
+        t.record(6, 2, true);    // pin 2's last placed edge is high: a repeat
+        t.record(7, 2, false);
+        t.finish();
+        assert_eq!(held(&t), [(4, 1, true), (7, 2, false)]);
     }
 
     #[test]
