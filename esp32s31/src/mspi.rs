@@ -299,7 +299,16 @@ impl Mspi {
             if (user & (1 << 30) != 0) != array_read || (user & (1 << 28) != 0) != returns_data { return Err(Fault::Prohibited); }
             // Only byte-aligned reads and the ordinary 24-bit quad-NOR address protocol
             // are covered. Do not silently accept 4-byte commands or partial data phases.
-            if array_read && user1 >> 26 != 23 || returns_data && !miso_bits.is_multiple_of(8) { return Err(Fault::Prohibited); }
+            // The dual and quad I/O reads may follow the 24-bit address with their mode bits in
+            // the same phase, as the mask ROM frames them: ROM20260528 `_esp_rom_spiflash_read`
+            // (0x2f80f0c2) sends 0xBB in DIO mode and 0xEB in QIO mode through
+            // `esp_rom_spi_set_rd_cmd_bit_len` (0x2f80e020), whose USER1 ADDR_BITLEN is the
+            // chip's 24 address bits plus 4 and 8, with the plain address in SPI_MEM_ADDR
+            // (`SPI_read_data`, 0x2f80e24a). esp-storage reads flash through it. The data come
+            // from that address: the shared engine takes an SPI_MEM address right-aligned.
+            let address_bits = (user1 >> 26) + 1;
+            let framed = address_bits == 24 || matches!((command, address_bits), (0xbb, 28) | (0xeb, 32));
+            if array_read && !framed || returns_data && !miso_bits.is_multiple_of(8) { return Err(Fault::Prohibited); }
             if matches!(command, 0x6b | 0xeb) && self.spi1.status & 0x200 == 0 { return Err(Fault::Prohibited); }
             if returns_data { read_bytes = Some((miso_bits / 8) as usize); }
         } else if value == 1 << 31 {
@@ -511,6 +520,27 @@ mod tests {
         m.write(1, 0x28, 31, &mut flash).unwrap(); m.write(1, 0x20, 0x7000006b, &mut flash).unwrap();
         assert_eq!(m.write(1, 0, 1 << 18, &mut flash), Err(Fault::Prohibited)); // No invented QE.
         assert_eq!(m.commands, 1); assert_eq!(flash, vec![0xa5; 128]);
+    }
+    #[test]
+    fn the_roms_dual_and_quad_io_reads_take_their_mode_bits_in_the_address_phase() {
+        let mut m = Mspi::default(); let mut flash: Vec<u8> = (0..=255).collect(); m.attach_flash([0xef, 0x40, 0x18], 0x200).unwrap();
+        // As `_esp_rom_spiflash_read` sends them, 16 bytes at a time: DIO 0xBB with 24 + 4 address
+        // bits and 2 dummy cycles, QIO 0xEB with 24 + 8 and 4 (QE set).
+        m.write(1, 0x18, 0xf0000000, &mut flash).unwrap(); m.write(1, 0x28, 127, &mut flash).unwrap();
+        for (opcode, user1, at) in [(0xbb, 27 << 26 | 1, 0x40), (0xeb, 31 << 26 | 3, 0x90)] {
+            m.write(1, 0x1c, user1, &mut flash).unwrap(); m.write(1, 0x20, 0x7000_0000 | opcode, &mut flash).unwrap();
+            m.write(1, 4, at, &mut flash).unwrap(); m.write(1, 0, 1 << 18, &mut flash).unwrap();
+            let words: Vec<u32> = (0..4).map(|i| m.read(1, 0x58 + 4 * i).unwrap()).collect();
+            let expected: Vec<u32> = flash[at as usize..at as usize + 16].chunks(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
+            assert_eq!(words, expected, "{opcode:#x}");
+        }
+        assert_eq!(m.commands, 2);
+        // Other phases stay refused: each read's mode bits are its own, and the plain reads have none.
+        for (opcode, user1) in [(0xbb, 31 << 26 | 1), (0xeb, 27 << 26 | 3), (0x03, 27 << 26), (0x0b, 31 << 26 | 7), (0xbb, 25 << 26 | 1)] {
+            m.write(1, 0x1c, user1, &mut flash).unwrap(); m.write(1, 0x20, 0x7000_0000 | opcode, &mut flash).unwrap();
+            assert_eq!(m.write(1, 0, 1 << 18, &mut flash), Err(Fault::Prohibited), "{opcode:#x} {user1:#x}");
+        }
+        assert_eq!(m.commands, 2); assert_eq!(flash, (0..=255).collect::<Vec<u8>>());
     }
     #[test]
     fn cpll_flash_clock_divides_the_supplied_cpll_and_needs_it_running() {

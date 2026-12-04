@@ -136,7 +136,7 @@ mod tests {
         read(&mut d, 0x37, 1); assert_eq!(read(&mut d, 0x30, 1), [2]);
         write(&mut d, 0x2d, 0x0c); d.set_acceleration([1.0, 0.0, 0.0]);
         clock.cycle.store(154_999, Relaxed); assert_eq!(raw(&mut d), -16);
-        clock.cycle.store(155_000, Relaxed); assert_eq!(raw(&mut d), 240); assert_eq!(read(&mut d, 0x30, 1)[0] & 0x80, 0);
+        clock.cycle.store(155_000, Relaxed); assert_eq!(read(&mut d, 0x30, 1)[0] & 0x80, 0); assert_eq!(raw(&mut d), 240);
     }
     #[test]
     fn adxl345_standby_and_motion() {
