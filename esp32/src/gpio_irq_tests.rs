@@ -154,6 +154,29 @@ fn gpio_irq_level_invalidation_pad_signal_pull_and_rtc() {
     check(&mut p);
 }
 
+/// A released pad takes the level its pull holds it at, the same one an IO_MUX write resolves:
+/// a pull-up wins over a pull-down, and an RTC pad or GPIO 34 and up have no IO_MUX pull, so they
+/// read high. IDF v5.5.5 (as v4.4) io_mux_reg.h: FUN_PD bit 7, FUN_PU bit 8, FUN_IE bit 9;
+/// rtc_io_reg.h: RTC_IO_TOUCH_PAD0_REG 0x94, its MUX_SEL bit 19 (GPIO4).
+#[test]
+fn gpio_release_takes_the_pull_level() {
+    let input = |p: &Peripherals, pin: usize| p.gpio.gpio.input & (1 << pin) != 0;
+    let gpio = (2 << 12) | (1 << 9);
+    for (pin, pulls, rtc, high) in [
+        (4, 0, false, true), (4, 1 << 8, false, true), (4, 1 << 7, false, false), (4, 3 << 7, false, true),
+        (4, 1 << 7, true, true), (36, 1 << 7, false, true),
+    ] {
+        let mut p = Peripherals::new([0; 6]);
+        if rtc { p.write32(0x3ff4_8494, 1 << 19); }
+        mux(&mut p, pin, gpio | pulls);
+        p.gpio.set_input(pin as u8, !high);
+        p.gpio.release_input(pin as u8);
+        assert_eq!(input(&p, pin), high, "GPIO{pin}, pulls {pulls:#x}, RTC {rtc}: released");
+        mux(&mut p, pin, gpio | pulls);
+        assert_eq!(input(&p, pin), high, "GPIO{pin}, pulls {pulls:#x}, RTC {rtc}: the IO_MUX write resolves the same level");
+    }
+}
+
 #[test]
 fn gpio_irq_cached_queries_match_uncached_mixed_trace() {
     let mut p = Peripherals::new([0; 6]);
