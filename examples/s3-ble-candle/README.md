@@ -36,9 +36,12 @@ xtensa-esp32s3-elf-objcopy --strip-debug build/sym.elf "$P/s3-ble-candle.symbols
 ```
 
 The last two lines keep only the ELF's symbol table, which is what `esp32sim_ble_virtual` (and the
-CLI's `--ble --elf`) read. `CONFIG_APP_REPRODUCIBLE_BUILD=y` and the fixed application version make the
-images independent of the checkout: two builds from different source and build directories gave
-identical bytes (hashes in [the EX273 receipt](../../docs/evidence/web-bluetooth/inputs.json)).
+CLI's `--ble --elf`) read. The configuration is [sdkconfig.defaults](sdkconfig.defaults) (NimBLE,
+peripheral and broadcaster roles only, 4 MB flash, size optimization), which `idf.py` expands into the
+ignored `sdkconfig`. `CONFIG_APP_REPRODUCIBLE_BUILD=y` and the fixed application version make the
+images independent of the checkout: builds from different source and build directories, and one from
+only the committed files of this directory, gave identical bytes (sources and images hashed in
+[the EX273 receipt](../../docs/evidence/web-bluetooth/inputs.json)).
 Licences of the linked code: [s3-ble-candle-NOTICE.txt](../../web/wasm/fw/public/s3-ble-candle-NOTICE.txt).
 
 ## Run

@@ -3,8 +3,26 @@
   "host": "macOS 26.7.3, arm64; Node v26.12.1; rustc 1.100.1 (rustup stable, tools/wasm-build.sh); Chrome/158.0.8127.108 headless (Playwright's Chromium build)",
   "firmware": {
     "source": "examples/s3-ble-candle (this repository)",
+    "source_files": {
+      "CMakeLists.txt": {
+        "bytes": 128,
+        "sha256": "c58d789a86448fcacf409b32f4ee44413c18ef7fccb7ebde5565fd1184b4ff1d"
+      },
+      "sdkconfig.defaults": {
+        "bytes": 349,
+        "sha256": "a390937180fdc0a1ac8a78a434df5c9487a0720fc8232f7f7b12058dfdbe3503"
+      },
+      "main/CMakeLists.txt": {
+        "bytes": 98,
+        "sha256": "a6709c6cb59a437d45f4948e9a693e6f1cee219d2ebce62978bafd06e99dd6fb"
+      },
+      "main/main.c": {
+        "bytes": 6046,
+        "sha256": "1726f5d29f3f014d727b79fff2e3df63f0a628d2cb264a9225716475229f81b2"
+      }
+    },
     "build": "ESP-IDF v5.5.5, commit b774170ff46c393eeb5e495ea37936038d3f4f4f with its pinned submodules; xtensa-esp-elf esp-14.2.0_20260121; idf.py -B build -DIDF_TARGET=esp32s3 build; symbols ELF: objcopy --only-keep-debug, then --strip-debug",
-    "reproducible": "two builds from different source and build directories gave identical bytes for every file below",
+    "reproducible": "two builds from different source and build directories gave identical bytes for every file below; a third, from only the committed files of examples/s3-ble-candle (sdkconfig.defaults included) with the README recipe (rm -rf build sdkconfig; idf.py), gave the same bytes again",
     "files": {
       "s3-ble-candle-bootloader.bin": {
         "bytes": 20768,

@@ -12,7 +12,8 @@ hw/*.dump
 hw/*trace*.txt
 examples/hello_world/build/
 examples/s3-ble-candle/build/
-examples/s3-ble-candle/sdkconfig*
+examples/s3-ble-candle/sdkconfig
+examples/s3-ble-candle/sdkconfig.old
 examples/hello_world-c3/build/
 examples/hello_world-c3/sdkconfig*
 examples/hello_world-c3/managed_components/
