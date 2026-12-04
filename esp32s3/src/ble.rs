@@ -58,6 +58,7 @@ mod tests {
             ("esp_vhci_host_check_send_available", BASE + 0x620),
             ("esp_vhci_host_send_packet", BASE + 0x630),
             ("esp_vhci_host_register_callback", BASE + 0x640),
+            ("esp_bt_controller_deinit", BASE + 0x650),
             ("_bt_controller_bss_start", 0x3fc9_0000),
             ("_bt_controller_bss_end", 0x3fc9_1000),
         ]
@@ -237,6 +238,34 @@ mod tests {
         let att: Vec<&str> = texts.iter().map(String::as_str).filter(|t| t.contains("ble-att")).collect();
         assert_eq!(att, [r#"{"t":"ble-att","pdu":"0b6869"}"#, r#"{"t":"ble-att","event":"disconnected"}"#], "{texts:?}");
         assert_eq!(texts.iter().filter(|t| t.contains(r#""ok":true"#)).count(), 2, "{texts:?}");
+    }
+
+    /// A guest reboot, or the controller's deinit, ends a connected link: the kept lines say so at
+    /// the time it happened, as for a disconnection, so a script or a page learns the link is down.
+    #[test]
+    fn a_reboot_or_a_deinit_ends_a_connected_link() {
+        use esp_soc::SocBus as _;
+        for deinit in [false, true] {
+            let (mut bus, symbols) = fixture();
+            bus.ble_keep_log();
+            bus.ble.status = 2;
+            bus.ble.callbacks = [SEND_CB, RECV_CB];
+            guest_sends(&mut bus, &symbols, &[1, 0x0a, 0x20, 1, 1]);
+            bus.ble_command("connect").unwrap();
+            assert!(bus.ble.session.is_connected());
+            while bus.ble_log_take().is_some() {}
+            bus.cycles = 2 * crate::periph::CPU_HZ;
+            if deinit {
+                bus.ble.status = 1;
+                let mut cpu = caller(symbols["esp_bt_controller_deinit"], 0);
+                assert!(intercept(&mut cpu, &mut bus));
+                assert_eq!(cpu.get_ar(10), 0);
+            } else {
+                esp_soc::SocBus::reboot(&mut bus, [0; 6]);
+            }
+            assert!(!bus.ble.session.is_connected());
+            assert_eq!(bus.ble_log_take().as_deref(), Some("t=2.000000s disconnected"), "deinit={deinit}");
+        }
     }
 
     #[test]
