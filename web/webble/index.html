@@ -54,13 +54,29 @@ window.esp32simWebBle = {
   record, emulator,
   install: (win) => installBluetooth(win, emulator.transport, { onChoose: (d) => { $('device').textContent = 'chosen: ' + d.name; } }),
 };
-const demo = new URL(q.get('demo') || 'demos/playbulb-candle/', location.href);
-if (demo.origin !== location.origin) throw new Error('the demo must be on this site');
-const page = demo.pathname.endsWith('/') ? new URL('index.html', demo) : demo;
-const html = await (await fetch(page)).text();
-const inject = `<base href="${page.href}"><script>parent.esp32simWebBle.install(window)<\/script>`;
-const head = /<head(\s[^>]*)?>/i;
-$('demo').srcdoc = head.test(html) ? html.replace(head, (m) => m + inject) : inject + html;
+// The demo is fetched, not framed by URL, so it must be a page of this site (after any redirect: the
+// frame is same-origin with this page) and the request must succeed; its files resolve against the
+// URL it came from.
+async function loadDemo() {
+  const demo = new URL(q.get('demo') || 'demos/playbulb-candle/', location.href);
+  if (demo.origin !== location.origin) throw new Error('the demo must be on this site');
+  const page = demo.pathname.endsWith('/') ? new URL('index.html', demo) : demo;
+  const r = await fetch(page);
+  const final = new URL(r.url || page.href);
+  if (final.origin !== location.origin) throw new Error(`the demo redirected off this site (${final.origin})`);
+  if (!r.ok) throw new Error(`the demo ${page.pathname}: HTTP ${r.status}` + (r.status === 404 && !q.get('demo') ? ' — fetch it: tools/fetch-webble-demo.sh' : ''));
+  const html = await r.text();
+  const base = final.href.replace(/"/g, '%22');
+  const inject = `<base href="${base}"><script>parent.esp32simWebBle.install(window)<\/script>`;
+  const head = /<head(\s[^>]*)?>/i;
+  $('demo').srcdoc = head.test(html) ? html.replace(head, (m) => m + inject) : inject + html;
+}
+loadDemo().catch((e) => {
+  record.demoError = e.message;
+  console.error('[webble] ' + e.message);
+  const text = e.message.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
+  $('demo').srcdoc = `<p style="font: 14px system-ui; padding: 1em">The demo page did not load: ${text}</p>`;
+});
 </script>
 </body>
 </html>

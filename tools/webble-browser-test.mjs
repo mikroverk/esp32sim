@@ -1,6 +1,7 @@
 // The unchanged PLAYBULB Candle demo (tools/fetch-webble-demo.sh) against the emulated ESP32-S3 candle
 // (examples/s3-ble-candle) through web/webble's navigator.bluetooth, in headless Chrome over CDP:
-// connect, read, write, notify, write without response, stop notifications, disconnect, reconnect.
+// connect, read, write, notify, write without response, stop notifications, disconnect, reconnect
+// (two overlapping connect() calls), and a demo that is missing or loaded through a redirect.
 //   tools/wasm-build.sh && tools/fetch-webble-demo.sh
 //   ESP32SIM_ROM_DIR=roms node tools/webble-browser-test.mjs [OUTPUT_DIR]
 // Chrome: $CHROME, else google-chrome / chromium on PATH, else Playwright's Chromium. The page is
@@ -8,7 +9,7 @@
 // other host is refused, so the demo's web font fails and nothing leaves the machine.
 import { createServer } from 'node:http';
 import { spawn, execFileSync } from 'node:child_process';
-import { existsSync, readdirSync, mkdtempSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
+import { existsSync, readdirSync, mkdtempSync, rmSync, writeFileSync, mkdirSync, statSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { tmpdir, homedir } from 'node:os';
 import { join, extname, resolve, sep } from 'node:path';
@@ -26,6 +27,8 @@ const server = createServer(async (req, res) => {
   const path = decodeURIComponent(new URL(req.url, 'http://x').pathname);
   let file = resolve(join(root, path.endsWith('/') ? path + 'index.html' : path));
   if (!file.startsWith(root + sep)) { res.writeHead(403).end(); return; }
+  // a directory without its slash moves, as on GitHub Pages
+  if (!path.endsWith('/') && existsSync(file) && statSync(file).isDirectory()) { res.writeHead(301, { location: path + '/' }).end(); return; }
   if (!existsSync(file) && romDir && /^\/wasm\/fw\/[\w.]+_rom\.elf$/.test(path)) file = join(romDir, path.split('/').pop());
   try { const body = await readFile(file); res.writeHead(200, { 'content-type': TYPES[extname(file)] || 'application/octet-stream', 'cache-control': 'no-store' }).end(body); }
   catch { res.writeHead(404).end(); }
@@ -84,8 +87,6 @@ try {
   await send('Fetch.enable', { patterns: [{ urlPattern: '*' }] }, sessionId);
   await send('Runtime.enable', {}, sessionId);
   await send('Page.enable', {}, sessionId);
-  await send('Page.navigate', { url: `${origin}/webble/?fw=s3-ble-candle` }, sessionId);
-
   const evaluate = async (expression) => {
     const r = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }, sessionId);
     if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text);
@@ -101,6 +102,18 @@ try {
     }
   };
   const F = `document.getElementById('demo').contentWindow`;
+
+  // ---- a demo that is not there: an error in the frame, nothing of a 404 page injected
+  await send('Page.navigate', { url: `${origin}/webble/?fw=s3-ble-candle&demo=demos/no-such-demo/` }, sessionId);
+  const missing = await until('the missing demo reported', `window.esp32simWebBle?.record.demoError && ${F}.document.body?.textContent.includes('did not load')
+    && { error: window.esp32simWebBle.record.demoError, adapter: Object.hasOwn(${F}.navigator, 'bluetooth') }`);
+  assert.match(missing.error, /HTTP 404/);
+  assert.equal(missing.adapter, false);
+  step('a missing demo: HTTP 404 shown in the frame, no page injected', missing);
+
+  // ---- the demo by its directory without the slash: the site redirects, and the demo's files
+  // resolve against the URL it came from (the rest of the run uses this page)
+  await send('Page.navigate', { url: `${origin}/webble/?fw=s3-ble-candle&demo=demos/playbulb-candle` }, sessionId);
   const uart = () => evaluate('window.esp32simWebBle.record.uart');
   const ble = () => evaluate('window.esp32simWebBle.record.ble');
   // A real mouse click at an element of the demo's frame (CSS pixels of the top page).
@@ -111,7 +124,9 @@ try {
   };
 
   await until('the demo frame with the adapter', `${F}?.navigator.bluetooth && ${F}.document.readyState === 'complete' && ${F}.getComputedStyle(${F}.document.querySelector('#connect')).display !== 'none'`);
-  step('the unchanged demo sees navigator.bluetooth and shows CONNECT');
+  const base = await evaluate(`${F}.document.baseURI`);
+  assert.equal(base, `${origin}/webble/demos/playbulb-candle/index.html`);
+  step('the unchanged demo, loaded through a redirect, sees navigator.bluetooth and shows CONNECT', { base: base.slice(origin.length) });
   await until('the guest advertising', `window.esp32simWebBle.record.ble.some((l) => / advertising service=ff02 name="esp32sim candle"/.test(l))`, 120000);
   step('the emulated S3 advertises the candle service');
 
@@ -196,14 +211,21 @@ try {
   await until('the guest disconnected', `window.esp32simWebBle.record.uart.includes('candle: disconnected reason=0x213')`);
   await until('the guest advertising again', `window.esp32simWebBle.record.ble.filter((l) => / advertising service=ff02/.test(l)).length >= 2`);
   step('disconnect: gattserverdisconnected fired, the guest saw the link end and advertises again', disc);
+  // two overlapping connect() calls share one connection; then discovery, a read, and a stop that
+  // overlaps a start of notifications, which must leave them off
   const again = await evaluate(`(async () => {
     const device = ${F}.playbulbCandle.device;
-    await device.gatt.connect();
-    const c = await (await device.gatt.getPrimaryService(0xff02)).getCharacteristic(0xffff);
-    return { connected: device.gatt.connected, name: new TextDecoder().decode(await c.readValue()) };
+    const [a, b] = await Promise.all([device.gatt.connect(), device.gatt.connect()]);
+    const service = await device.gatt.getPrimaryService(0xff02);
+    const c = await service.getCharacteristic(0xffff), state = await service.getCharacteristic(0x2a37);
+    await Promise.all([state.startNotifications(), state.stopNotifications()]);
+    return { connected: device.gatt.connected, shared: a === b && a === device.gatt, name: new TextDecoder().decode(await c.readValue()) };
   })()`);
-  assert.deepEqual(again, { connected: true, name: 'kitchen' });
-  step('reconnect: a second connection reads the name written before', again);
+  assert.deepEqual(again, { connected: true, shared: true, name: 'kitchen' });
+  const guest = await uart();
+  assert.equal(guest.match(/candle: connect status=0/g).length, 2, 'one guest connection per gatt.connect() attempt');
+  assert.deepEqual(guest.match(/candle: subscribe handle=0x0016 notify=\d/g).slice(-2), ['candle: subscribe handle=0x0016 notify=1', 'candle: subscribe handle=0x0016 notify=0']);
+  step('reconnect: two overlapping connect() calls share one connection, which reads the name written before; an overlapping start and stop of notifications ends with them off', again);
 
   const errors = consoleLines.filter((l) => /^exception|Argh/.test(l) && !/serviceWorker|ServiceWorker|sw\.js|about:srcdoc/.test(l));
   assert.deepEqual(errors, [], 'no errors from the demo');
