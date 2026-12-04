@@ -8,19 +8,27 @@ import { createBluetooth, BluetoothUUID } from '../web/webble/bluetooth.mjs';
 // advertising flags, the service and manufacturer 0x0102's data aa bb.
 const ADV = 'advertising service=180f name="esp32sim" data=02010603030f1805ff0201aabb';
 function peer({ answers = true } = {}) {
-  const listeners = [], sent = [];
-  const emit = (l) => queueMicrotask(() => { for (const f of listeners) f('t=1.000000s ' + l); });
+  const listeners = [], closeListeners = [], sent = [];
   let connected = false;
+  const emit = (l) => {
+    // the link as the peer's lines tell it, so a test can end it with a line as the guest does
+    if (l.startsWith('connected ')) connected = true; else if (l === 'disconnected') connected = false;
+    queueMicrotask(() => { for (const f of listeners) f('t=1.000000s ' + l); });
+  };
   const transport = {
     sent,
     emit,
     onLine: (f) => listeners.push(f),
+    onClose: (f) => closeListeners.push(f),
+    close: (reason) => { for (const f of closeListeners) f(reason); },
     command(text) {
       sent.push(text);
       const [op, h] = text.split(' ');
-      if (op === 'disconnect') { if (!connected) return Promise.reject(new Error('disconnect requires a connection')); connected = false; emit('disconnected'); return Promise.resolve(); }
+      if (op === 'disconnect') { if (!connected) return Promise.reject(new Error('disconnect requires a connection')); emit('disconnected'); return Promise.resolve(); }
       if (!answers) return Promise.resolve();
-      if (op === 'connect') { connected = true; emit('connected handle=0x0001 guest=peripheral'); }
+      // as the peer: a connect while a link is up waits for that link to end, so it answers nothing here
+      if (op === 'connect' && connected) return Promise.resolve();
+      if (op === 'connect') emit('connected handle=0x0001 guest=peripheral');
       if (op === 'discover') for (const l of ['service start=0x0001 end=0xffff uuid=180f', 'characteristic declaration=0x0002 handle=0x0003 properties=0x1a uuid=2a19',
         'attribute handle=0x0001 uuid=2800', 'attribute handle=0x0002 uuid=2803', 'attribute handle=0x0003 uuid=2a19', 'attribute handle=0x0004 uuid=2902', 'discovery complete']) emit(l);
       if (op === 'read') emit(h === '0x3' ? 'read handle=0x0003 value=57 text="W"' : `ATT error request=0x0a handle=${h} error=0x02`);
@@ -30,6 +38,9 @@ function peer({ answers = true } = {}) {
   };
   return transport;
 }
+// Fails instead of hanging when a promise is never settled (the bug a pending connect() was).
+const within = (p, ms = 1000) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error(`not settled within ${ms} ms`)), ms))]);
+const tick = () => new Promise((r) => setTimeout(r, 0));
 const ready = async (t, opts) => { const bt = createBluetooth(t, { chooserTimeoutMs: 200, ...opts }); t.emit(ADV); await new Promise((r) => setTimeout(r, 0)); return bt; };
 
 test('BluetoothUUID resolves names, aliases and UUIDs, and refuses the rest', () => {
@@ -46,6 +57,16 @@ test('requestDevice checks its options and matches the advertisement', async () 
   await assert.rejects(bt.requestDevice({ filters: [] }), TypeError);
   await assert.rejects(bt.requestDevice({ filters: [{}] }), TypeError);
   await assert.rejects(bt.requestDevice({ filters: [{ namePrefix: '' }] }), TypeError);
+  // canonicalizing a filter and its data filters (Web Bluetooth, "canonicalizing an LE scan filter")
+  await assert.rejects(bt.requestDevice({ filters: [{ namePrefix: 'é'.repeat(125) }] }), TypeError, 'a name prefix of 250 UTF-8 bytes');
+  await assert.rejects(bt.requestDevice({ filters: [{ manufacturerData: [] }] }), TypeError);
+  await assert.rejects(bt.requestDevice({ filters: [{ serviceData: [] }] }), TypeError);
+  await assert.rejects(bt.requestDevice({ filters: [{ manufacturerData: [{ companyIdentifier: 0x0102, dataPrefix: new Uint8Array(0) }] }] }), TypeError, 'an empty dataPrefix');
+  await assert.rejects(bt.requestDevice({ filters: [{ serviceData: [{ service: 0x180f, dataPrefix: new ArrayBuffer(0) }] }] }), TypeError, 'an empty dataPrefix');
+  await assert.rejects(bt.requestDevice({ filters: [{ manufacturerData: [{ companyIdentifier: 0x0102 }, { companyIdentifier: 0x0102, dataPrefix: new Uint8Array([0xaa]) }] }] }), TypeError, 'one company twice');
+  await assert.rejects(bt.requestDevice({ filters: [{ manufacturerData: [{ dataPrefix: new Uint8Array([0xaa]) }] }] }), TypeError, 'no companyIdentifier');
+  await assert.rejects(bt.requestDevice({ filters: [{ manufacturerData: [{ companyIdentifier: 0x0102, mask: new Uint8Array([0xff]) }] }] }), TypeError, 'a mask without a prefix');
+  await assert.rejects(bt.requestDevice({ filters: [{ serviceData: [{ service: 'no_such_service' }] }] }), TypeError);
   await assert.rejects(bt.requestDevice({ acceptAllDevices: true, filters: [{ name: 'x' }] }), TypeError);
   await assert.rejects(bt.requestDevice({ filters: [{ name: 'other' }] }), { name: 'NotFoundError' });
   await assert.rejects(bt.requestDevice({ filters: [{ services: ['battery_service'] }], exclusionFilters: [{ namePrefix: 'esp' }] }), { name: 'NotFoundError' });
@@ -54,6 +75,8 @@ test('requestDevice checks its options and matches the advertisement', async () 
   const d = await bt.requestDevice({ filters: [{ manufacturerData: [{ companyIdentifier: 0x0102, dataPrefix: new Uint8Array([0xaa, 0xbc]), mask: new Uint8Array([0xff, 0xf0]) }] }], optionalServices: [0x180f] });
   assert.equal(d.name, 'esp32sim');
   assert.equal(await bt.requestDevice({ filters: [{ namePrefix: 'esp', services: [0x180f] }] }), d, 'the same device again');
+  assert.equal(await bt.requestDevice({ filters: [{ manufacturerData: [{ companyIdentifier: 0x0102 }] }] }), d, 'a company without a prefix matches its data');
+  await assert.rejects(bt.requestDevice({ filters: [{ namePrefix: 'e'.repeat(248) }] }), { name: 'NotFoundError' }, '248 bytes is a valid prefix, of another name');
   assert.deepEqual(await bt.getDevices(), [d]);
 });
 
@@ -155,4 +178,195 @@ test('writes take 1 to 20 bytes (ATT MTU 23), and objects of an earlier connecti
   const again = await (await d.gatt.getPrimaryService(0x180f)).getCharacteristic(0x2a19);
   assert.notEqual(again, c);
   assert.equal((await again.readValue()).getUint8(0), 0x57);
+});
+
+test('overlapping connect() calls share one connection; discovery, disconnect and reconnect follow', async () => {
+  const t = peer();
+  const bt = await ready(t);
+  const d = await bt.requestDevice({ acceptAllDevices: true, optionalServices: [0x180f] });
+  const servers = await within(Promise.all([d.gatt.connect(), d.gatt.connect(), d.gatt.connect()]));
+  assert(servers.every((s) => s === d.gatt));
+  assert.equal(t.sent.filter((c) => c === 'connect').length, 1, 'one connect for the peer');
+  assert.equal(await within(d.gatt.connect()), d.gatt, 'connected: at once');
+  const c = await within((await d.gatt.getPrimaryService(0x180f)).getCharacteristic(0x2a19));
+  assert.equal((await within(c.readValue())).getUint8(0), 0x57);
+  let fired = 0;
+  d.ongattserverdisconnected = () => fired++;
+  d.gatt.disconnect();
+  await tick();
+  assert.equal(fired, 1);
+  await within(Promise.all([d.gatt.connect(), d.gatt.connect()]));
+  assert.equal(t.sent.filter((c) => c === 'connect').length, 2);
+  const again = await within((await d.gatt.getPrimaryService(0x180f)).getCharacteristic(0x2a19));
+  assert.equal((await within(again.readValue())).getUint8(0), 0x57);
+});
+
+test('gatt.disconnect() aborts every overlapping connect(), and a refused connect fails them all', async () => {
+  const t = peer({ answers: false });
+  const bt = await ready(t);
+  const d = await bt.requestDevice({ acceptAllDevices: true });
+  const both = [d.gatt.connect(), d.gatt.connect()];
+  await tick();
+  d.gatt.disconnect();
+  for (const p of both) await assert.rejects(within(p), { name: 'AbortError' });
+  // the guest connects the cancelled attempt later: the adapter ends that link
+  t.emit('connected handle=0x0001 guest=peripheral');
+  await tick();
+  assert.equal(t.sent.at(-1), 'disconnect');
+  const refusing = peer();
+  refusing.command = (text) => { refusing.sent.push(text); return Promise.reject(new Error('refused')); };
+  const bt2 = await ready(refusing);
+  const d2 = await bt2.requestDevice({ acceptAllDevices: true });
+  for (const p of [d2.gatt.connect(), d2.gatt.connect()]) await assert.rejects(within(p), { name: 'NetworkError' });
+  assert.equal(refusing.sent.filter((c) => c === 'connect').length, 1);
+  assert.equal(d2.gatt.connected, false);
+});
+
+test('a result that comes late does not settle a newer operation', async () => {
+  // the first read's command is refused only after the link it went out on has ended
+  const t = peer();
+  const bt = await ready(t);
+  const d = await bt.requestDevice({ acceptAllDevices: true, optionalServices: [0x180f] });
+  await d.gatt.connect();
+  const c = await (await d.gatt.getPrimaryService(0x180f)).getCharacteristic(0x2a19);
+  const orig = t.command;
+  let refuse;
+  t.command = (text) => text.startsWith('read') && !refuse ? (t.sent.push(text), new Promise((_, rej) => { refuse = () => rej(new Error('no link')); })) : orig(text);
+  const first = c.readValue();
+  await tick();
+  t.emit('disconnected');
+  await assert.rejects(within(first), { name: 'NetworkError' });
+  await d.gatt.connect();
+  const again = await (await d.gatt.getPrimaryService(0x180f)).getCharacteristic(0x2a19);
+  t.command = (text) => text.startsWith('read') ? (t.sent.push(text), Promise.resolve()) : orig(text);
+  const second = again.readValue();
+  await tick();
+  refuse();
+  await tick();
+  t.emit('read handle=0x0003 value=58 text="X"');
+  assert.equal((await within(second)).getUint8(0), 0x58, 'the refusal of the first read is not the second one\'s');
+
+  // gatt.disconnect() with a read in flight, then connect(): the read's late ATT error, and an
+  // unsolicited response, come while the connect waits and answer nothing
+  const u = peer();
+  const bt2 = await ready(u);
+  const d2 = await bt2.requestDevice({ acceptAllDevices: true, optionalServices: [0x180f] });
+  await d2.gatt.connect();
+  const c2 = await (await d2.gatt.getPrimaryService(0x180f)).getCharacteristic(0x2a19);
+  const uorig = u.command;
+  u.command = (text) => text.startsWith('read') || text === 'connect' ? (u.sent.push(text), Promise.resolve()) : uorig(text);
+  const read = c2.readValue();
+  await tick();
+  d2.gatt.disconnect();
+  await assert.rejects(within(read), { name: 'NetworkError' });
+  const connecting = d2.gatt.connect();
+  await tick();
+  u.emit('ATT error request=0x0a handle=0x0003 error=0x0e');
+  u.emit('unsolicited ATT 0b57');
+  await tick();
+  u.emit('connected handle=0x0001 guest=peripheral');
+  assert.equal(await within(connecting), d2.gatt);
+  assert.equal(d2.gatt.connected, true);
+});
+
+test('a discovery the peer gives up on fails instead of waiting forever', async () => {
+  const t = peer();
+  const bt = await ready(t);
+  const d = await bt.requestDevice({ acceptAllDevices: true, optionalServices: [0x180f] });
+  await d.gatt.connect();
+  const orig = t.command;
+  t.command = (text) => text === 'discover' ? (t.sent.push(text), t.emit('invalid non-progressing ATT discovery handles'), Promise.resolve()) : orig(text);
+  await assert.rejects(within(d.gatt.getPrimaryService(0x180f)), { name: 'NetworkError' });
+  t.command = orig;
+  assert.equal((await within(d.gatt.getPrimaryServices())).length, 1, 'a later discovery runs');
+});
+
+test('overlapping startNotifications and stopNotifications end as the last call asked', async () => {
+  const t = peer();
+  const bt = await ready(t);
+  const d = await bt.requestDevice({ acceptAllDevices: true, optionalServices: [0x180f] });
+  await d.gatt.connect();
+  const c = await (await d.gatt.getPrimaryService(0x180f)).getCharacteristic(0x2a19);
+  let events = 0;
+  c.oncharacteristicvaluechanged = () => events++;
+  const cccd = () => t.sent.filter((s) => s.startsWith('write 0x4 '));
+  await within(Promise.all([c.startNotifications(), c.stopNotifications()]));
+  assert.deepEqual(cccd(), ['write 0x4 0100', 'write 0x4 0000'], 'the stop writes 0000 after the start');
+  t.emit('notification handle=0x0003 value=2a text="*"');
+  await tick();
+  assert.equal(events, 0, 'off');
+  await within(Promise.all([c.startNotifications(), c.startNotifications()]));
+  assert.equal(cccd().length, 3, 'one CCCD write for two starts');
+  await within(Promise.all([c.stopNotifications(), c.startNotifications()]));
+  assert.deepEqual(cccd().slice(-2), ['write 0x4 0000', 'write 0x4 0100']);
+  t.emit('notification handle=0x0003 value=2a text="*"');
+  await tick();
+  assert.equal(events, 1, 'on');
+  // a start whose CCCD write fails leaves them off, and the next call still runs
+  const orig = t.command;
+  t.command = (text) => text.startsWith('write 0x4') ? (t.sent.push(text), t.emit('ATT error request=0x12 handle=0x0004 error=0x03'), Promise.resolve()) : orig(text);
+  await within(c.stopNotifications()).catch(() => {});
+  t.command = orig;
+  await within(c.stopNotifications());
+  t.emit('notification handle=0x0003 value=2a text="*"');
+  await tick();
+  assert.equal(events, 1, 'off after the failed write');
+});
+
+test('forget(): the link ends, getDevices() is empty, and the forgotten device cannot act on a new link', async () => {
+  const t = peer();
+  const bt = await ready(t);
+  const d = await bt.requestDevice({ acceptAllDevices: true, optionalServices: [0x180f] });
+  await d.gatt.connect();
+  let fired = 0;
+  d.ongattserverdisconnected = () => fired++;
+  await d.forget();
+  await tick();
+  assert.equal(fired, 1);
+  assert.equal(d.gatt.connected, false);
+  assert.deepEqual(await bt.getDevices(), []);
+  await assert.rejects(within(d.gatt.connect()), { name: 'NetworkError' });
+  const d2 = await bt.requestDevice({ acceptAllDevices: true, optionalServices: [0x180f] });
+  assert.notEqual(d2, d, 'a new device object');
+  await d2.gatt.connect();
+  const sent = t.sent.length;
+  d.gatt.disconnect();
+  assert.equal(t.sent.length, sent, 'the forgotten device does not end the new link');
+  assert.equal(d.gatt.connected, false);
+  assert.equal(d2.gatt.connected, true);
+  await assert.rejects(within(d.gatt.getPrimaryService(0x180f)), { name: 'NetworkError' });
+  await d.forget();
+  assert.equal(d2.gatt.connected, true, 'forgetting it again changes nothing');
+  assert.equal((await within((await (await d2.gatt.getPrimaryService(0x180f)).getCharacteristic(0x2a19)).readValue())).getUint8(0), 0x57);
+});
+
+test('a guest that stops (the transport closes) settles everything and refuses what follows', async () => {
+  const t = peer();
+  const bt = await ready(t);
+  const d = await bt.requestDevice({ acceptAllDevices: true, optionalServices: [0x180f] });
+  await d.gatt.connect();
+  const c = await (await d.gatt.getPrimaryService(0x180f)).getCharacteristic(0x2a19);
+  const orig = t.command;
+  t.command = (text) => text.startsWith('read') ? (t.sent.push(text), Promise.resolve()) : orig(text);
+  const read = c.readValue(), queued = c.readValue();
+  const chooser = bt.requestDevice({ filters: [{ name: 'another' }] });
+  let fired = 0;
+  d.ongattserverdisconnected = () => fired++;
+  await tick();
+  t.close('the emulator stopped (code 1)');
+  for (const p of [read, queued]) await assert.rejects(within(p), { name: 'NetworkError', message: /the emulator stopped/ });
+  await assert.rejects(within(chooser), { name: 'NotFoundError' }, 'an open chooser closes at once');
+  assert.equal(fired, 1);
+  assert.equal(d.gatt.connected, false);
+  assert.equal(await bt.getAvailability(), false);
+  await assert.rejects(within(d.gatt.connect()), { name: 'NetworkError' });
+  await assert.rejects(within(bt.requestDevice({ acceptAllDevices: true })), { name: 'NotFoundError' });
+  // connecting when it stops
+  const u = peer({ answers: false });
+  const bt2 = await ready(u);
+  const d2 = await bt2.requestDevice({ acceptAllDevices: true });
+  const connecting = d2.gatt.connect();
+  await tick();
+  u.close('the emulator was stopped');
+  await assert.rejects(within(connecting), { name: 'NetworkError' });
 });

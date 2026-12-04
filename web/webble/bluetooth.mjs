@@ -1,7 +1,8 @@
 // A `navigator.bluetooth` for the page, over the emulator's virtual BLE peer (docs/wasm.md,
 // "Virtual BLE controller and its peer"): the guest is the peripheral, the page the central.
 // The transport gives the peer one command at a time and hands over its `[ble]` lines:
-//   { command(text) -> Promise (rejects when the peer refuses), onLine(fn(line)) }
+//   { command(text) -> Promise (rejects when the peer refuses), onLine(fn(line)), onClose?(fn(reason)) }
+// `onClose` tells of a guest that stopped: the link is lost and nothing will answer again.
 // Every GATT operation becomes one peer command (`connect`, `discover`, `read H`, `write H HEX`,
 // `write-cmd H HEX`, `disconnect`) and resolves on the line that answers it. Commands go one at a
 // time, so a line always answers the operation in flight. What the model leaves out (pairing, long
@@ -98,15 +99,32 @@ function canonicalFilter(f) {
   const out = {};
   if (f.services !== undefined) { if (!f.services.length) throw new TypeError("'services', if present, must contain at least one service."); out.services = f.services.map(BluetoothUUID.getService); }
   if (f.name !== undefined) { if (new TextEncoder().encode(f.name).length > 248) throw new TypeError('A device name can\'t be longer than 248 bytes.'); out.name = f.name; }
-  if (f.namePrefix !== undefined) { if (!f.namePrefix.length) throw new TypeError("'namePrefix', if present, must be non-empty."); out.namePrefix = f.namePrefix; }
-  const data = (list, key) => list.map((d) => {
-    const prefix = d.dataPrefix === undefined ? new Uint8Array() : bytesOf(d.dataPrefix, 'dataPrefix');
-    const mask = d.mask === undefined ? new Uint8Array(prefix.length).fill(0xff) : bytesOf(d.mask, 'mask');
-    if (mask.length !== prefix.length) throw new TypeError("'mask' size must be equal to 'dataPrefix' size.");
-    return { key: key(d), prefix, mask };
-  });
-  if (f.manufacturerData !== undefined) out.manufacturerData = data(f.manufacturerData, (d) => d.companyIdentifier);
-  if (f.serviceData !== undefined) out.serviceData = data(f.serviceData, (d) => BluetoothUUID.getService(d.service));
+  if (f.namePrefix !== undefined) {
+    if (!f.namePrefix.length) throw new TypeError("'namePrefix', if present, must be non-empty.");
+    if (new TextEncoder().encode(f.namePrefix).length > 248) throw new TypeError('A device name can\'t be longer than 248 bytes.');
+    out.namePrefix = f.namePrefix;
+  }
+  // "canonicalizing a data filter": a dataPrefix, if present, has bytes; a mask is as long as it
+  const data = (list, member, key) => {
+    if (!list.length) throw new TypeError(`'${member}', if present, must be non-empty to filter devices.`);
+    return list.map((d) => {
+      const k = key(d);
+      const prefix = d.dataPrefix === undefined ? new Uint8Array() : bytesOf(d.dataPrefix, 'dataPrefix');
+      if (d.dataPrefix !== undefined && !prefix.length) throw new TypeError("'dataPrefix', if present, must be non-empty.");
+      const mask = d.mask === undefined ? new Uint8Array(prefix.length).fill(0xff) : bytesOf(d.mask, 'mask');
+      if (mask.length !== prefix.length) throw new TypeError("'mask' size must be equal to 'dataPrefix' size.");
+      return { key: k, prefix, mask };
+    });
+  };
+  if (f.manufacturerData !== undefined) {
+    out.manufacturerData = data(f.manufacturerData, 'manufacturerData', (d) => {
+      const id = d.companyIdentifier;
+      if (!Number.isInteger(id) || id < 0 || id > 0xffff) throw new TypeError("'companyIdentifier' must be an unsigned short.");
+      return id;
+    });
+    if (new Set(out.manufacturerData.map((d) => d.key)).size !== out.manufacturerData.length) throw new TypeError("'companyIdentifier' must be unique in 'manufacturerData'.");
+  }
+  if (f.serviceData !== undefined) out.serviceData = data(f.serviceData, 'serviceData', (d) => BluetoothUUID.getService(d.service));
   if (!Object.keys(out).length) throw new TypeError('A filter must restrict the devices in some way.');
   return out;
 }
@@ -140,19 +158,30 @@ export function createBluetooth(transport, options = {}) {
   let link = 'disconnected';            // disconnected | connecting | connected
   let generation = 0;                   // one per connection: a GATT object from an earlier one is stale
   let db = null, dbPromise = null;      // the discovered attributes of this connection
-  let device = null;
+  let connecting = null;                // the connect() every overlapping call shares
+  let device = null;                    // the device requestDevice hands out; null once forgotten
+  let closed = null;                    // why the transport closed (the guest stopped)
   const queue = [];                     // operations not yet sent
   let inflight = null;                  // { kind, handle, resolve, reject, cancelled }
+  const aborted = () => fail('AbortError', 'Connection is aborted. Device disconnected before connection was established.');
 
   // ---- one command at a time
   function pump() {
     if (inflight || !queue.length) return;
-    inflight = queue.shift();
-    transport.command(inflight.command).then(() => {
+    const op = inflight = queue.shift();
+    transport.command(op.command).then(() => {
       // a write command is answered by its own log line, which may already be here
-    }, (err) => { const op = inflight; inflight = null; op.reject(fail('NetworkError', `the emulator refused "${op.command}": ${err && err.message || err}`)); pump(); });
+    }, (err) => {
+      // a refusal answers this operation only: one a link end or gatt.disconnect() already settled
+      // leaves the operation after it alone
+      if (inflight !== op) return;
+      inflight = null;
+      if (!op.cancelled) op.reject(fail('NetworkError', `the emulator refused "${op.command}": ${err && err.message || err}`));
+      pump();
+    });
   }
   function run(kind, command, handle) {
+    if (closed) return Promise.reject(fail('NetworkError', `${closed}: ${DISCONNECTED}`));
     return new Promise((resolve, reject) => { queue.push({ kind, command, handle, resolve, reject, discovery: kind === 'discover' ? { services: [], characteristics: [], attributes: [] } : null }); pump(); });
   }
   function settle(ok, value) {
@@ -164,6 +193,22 @@ export function createBluetooth(transport, options = {}) {
   }
   // The peer's `disconnect` ends the link at once and drops what it had queued or in flight for it.
   const hangUp = () => transport.command('disconnect').catch(() => { /* the link is already down */ });
+  // The link is gone without gatt.disconnect(): the guest ended it, or the guest stopped.
+  function linkLost(error) {
+    const wasConnected = link === 'connected';
+    link = 'disconnected'; generation++; objects.clear(); db = null; dbPromise = null; connecting = null;
+    for (const queued of queue.splice(0)) queued.reject(error);
+    const op = inflight;
+    if (op) { inflight = null; if (!op.cancelled) op.reject(error); }
+    if (wasConnected) device?._disconnected();
+  }
+  transport.onClose?.((reason) => {
+    closed = String(reason || 'the emulator stopped');
+    linkLost(fail('NetworkError', `${closed}: ${DISCONNECTED}`));
+    for (const w of advWaiters) w();     // an open chooser has nothing left to wait for
+  });
+  // The ATT requests whose error answers an operation in flight (Core 5.4 Vol 3 Part F 3.4.1.1).
+  const REQUESTS = { read: [0x0a], write: [0x12], discover: [0x10, 0x08, 0x04] };
 
   transport.onLine((raw) => {
     const line = raw.replace(/^t=\S+\s+/, '');
@@ -175,18 +220,16 @@ export function createBluetooth(transport, options = {}) {
       return;
     }
     if (line === 'disconnected') {
-      // gatt.disconnect() has already done what follows; otherwise the guest ended the link
+      // gatt.disconnect() has already done what follows; otherwise the guest ended the link (or reset)
       if (link !== 'connected') return;
-      link = 'disconnected'; generation++; objects.clear(); db = null; dbPromise = null;
-      const error = fail('NetworkError', DISCONNECTED);
-      for (const queued of queue.splice(0)) queued.reject(error);
-      if (op) { inflight = null; if (!op.cancelled) op.reject(error); }
-      device?._disconnected();
+      linkLost(fail('NetworkError', DISCONNECTED));
       return;
     }
     if (line.startsWith('notification ')) { device && device._notify(handleOf(line), hexBytes(field(line, 'value'))); return; }
     if (line.startsWith('dropped=')) { console.warn('[webble] the emulator dropped BLE lines:', line); return; }
-    if (!op) return;
+    // Only a request's own answer settles it: a line left over from a link gatt.disconnect() ended
+    // (it can come while the next connect() waits) answers nothing.
+    if (!op || !REQUESTS[op.kind] && op.kind !== 'write-cmd') return;
     const d = op.discovery;
     if (d && line.startsWith('service ')) d.services.push({ start: handleOf(line, 'start'), end: handleOf(line, 'end'), uuid: fromPeer(field(line, 'uuid')) });
     else if (d && line.startsWith('characteristic ')) d.characteristics.push({ declaration: handleOf(line, 'declaration'), handle: handleOf(line), properties: parseInt(field(line, 'properties'), 16), uuid: fromPeer(field(line, 'uuid')) });
@@ -196,9 +239,10 @@ export function createBluetooth(transport, options = {}) {
     else if (op.kind === 'write' && line.startsWith('write complete ') && handleOf(line) === op.handle) settle(true);
     else if (op.kind === 'write-cmd' && line.startsWith('write command ') && handleOf(line) === op.handle) settle(true);
     else if (line.startsWith('ATT error ')) {
-      const code = parseInt(field(line, 'error'), 16);
+      const request = parseInt(field(line, 'request'), 16), code = parseInt(field(line, 'error'), 16);
+      if (!REQUESTS[op.kind]?.includes(request)) return;
       settle(false, fail(ERRORS[code] || 'NotSupportedError', `GATT Error: 0x${code.toString(16).padStart(2, '0')}.`));
-    } else if (/^(invalid|unexpected|unsolicited|empty) ATT/.test(line)) settle(false, fail('NetworkError', `GATT operation failed: ${line}`));
+    } else if (REQUESTS[op.kind] && /^(?:invalid|unexpected|empty)\b.*\bATT\b/.test(line)) settle(false, fail('NetworkError', `GATT operation failed: ${line}`));
   });
 
   // ---- the attribute database of one connection, from `discover`
@@ -262,6 +306,7 @@ export function createBluetooth(transport, options = {}) {
     constructor(service, c) {
       super(); handler(this, 'characteristicvaluechanged');
       this.service = service; this.uuid = c.uuid; this.value = null; this._c = c; this._gen = service._gen; this._notifying = false;
+      this._notifyTurn = Promise.resolve();   // startNotifications and stopNotifications, one at a time
       this.properties = Object.freeze(Object.fromEntries([...PROPERTIES.map((p, i) => [p, !!(c.properties & (1 << i))]), ['reliableWrite', false], ['writableAuxiliaries', false]]));
     }
     _descriptor(d) { return cached('d' + d.handle, () => new BluetoothRemoteGATTDescriptor(this, d)); }
@@ -293,8 +338,30 @@ export function createBluetooth(transport, options = {}) {
       if (!cccd) throw fail('NotSupportedError', 'GATT Error: Not supported.');
       await write(cccd.handle, on ? (p.notify ? [1, 0] : [2, 0]) : [0, 0], true);
     }
-    async startNotifications() { if (!this._notifying) { await this._cccd(true); this._notifying = true; device._notifying.set(this._c.handle, this); } return this; }
-    async stopNotifications() { if (this._notifying) { this._notifying = false; device._notifying.delete(this._c.handle); await this._cccd(false); } return this; }
+    // Each call waits for the one before it and then does what is left to do, so overlapping calls end
+    // in the state the last one asked for: a stop during a start's CCCD write writes 0000 after it.
+    startNotifications() { return this._notifications(true); }
+    stopNotifications() { return this._notifications(false); }
+    _notifications(on) {
+      const turn = async () => {
+        live(this._gen);
+        if (this._notifying === on) return this;
+        const notifying = this.service.device._notifying;
+        if (on) {
+          await this._cccd(true);
+          live(this._gen);
+          this._notifying = true; notifying.set(this._c.handle, this);
+        } else {
+          // no more events from now on, whether or not the CCCD write gets through
+          this._notifying = false; notifying.delete(this._c.handle);
+          await this._cccd(false);
+        }
+        return this;
+      };
+      const result = this._notifyTurn.then(turn);
+      this._notifyTurn = result.catch(() => {});
+      return result;
+    }
     _changed() { this.dispatchEvent(new realm.Event('characteristicvaluechanged', { bubbles: true })); }
   }
   class BluetoothRemoteGATTService extends EventTarget {
@@ -305,47 +372,64 @@ export function createBluetooth(transport, options = {}) {
     async getIncludedService() { throw fail('NotFoundError', 'Included services are not discovered by the emulated central.'); }
     async getIncludedServices() { throw fail('NotFoundError', 'Included services are not discovered by the emulated central.'); }
   }
+  // The one link belongs to the device requestDevice hands out; a forgotten one has none.
   class BluetoothRemoteGATTServer {
     constructor(device_) { this.device = device_; }
-    get connected() { return link === 'connected'; }
+    get _current() { return device === this.device; }
+    get connected() { return this._current && link === 'connected'; }
     async connect() {
+      if (!this._current) throw fail('NetworkError', 'Bluetooth Device is no longer in range.');
+      if (closed) throw fail('NetworkError', `${closed}: ${DISCONNECTED}`);
       if (link === 'connected') return this;
-      link = 'connecting';
-      const gen = generation;
-      try { await run('connect', 'connect'); }
-      catch (e) { if (link === 'connecting') link = 'disconnected'; throw e; }
-      if (gen !== generation || link !== 'connecting') throw fail('AbortError', 'Connection is aborted. Device disconnected before connection was established.');
-      link = 'connected';
+      // Overlapping calls share one connection attempt (the spec's activeAlgorithms): the peer gets
+      // one `connect`, and every call resolves or rejects with it.
+      if (!connecting) {
+        link = 'connecting';
+        const gen = generation;
+        const attempt = run('connect', 'connect').then(() => {
+          if (connecting === attempt) connecting = null;
+          if (gen !== generation || link !== 'connecting') throw aborted();
+          link = 'connected';
+        }, (e) => {
+          if (connecting === attempt) connecting = null;
+          if (gen === generation && link === 'connecting') link = 'disconnected';
+          throw e;
+        });
+        connecting = attempt;
+      }
+      await connecting;
       return this;
     }
     disconnect() {
-      if (link === 'disconnected') return;
+      if (!this._current || link === 'disconnected') return;
       const wasConnected = link === 'connected';
-      link = 'disconnected'; generation++; objects.clear(); db = null; dbPromise = null;
+      link = 'disconnected'; generation++; objects.clear(); db = null; dbPromise = null; connecting = null;
       // what is queued or in flight fails now; the peer drops its side of it with the link
       const error = fail('NetworkError', DISCONNECTED);
-      for (const op of queue.splice(0)) op.reject(error);
-      device._notifying.clear();
+      for (const op of queue.splice(0)) op.reject(op.kind === 'connect' ? aborted() : error);
+      this.device._notifying.clear();
       if (inflight && inflight.kind === 'connect') {
         // still waiting for the guest: the connection is refused here and ended when it comes
-        inflight.reject(fail('AbortError', 'Connection is aborted. Device disconnected before connection was established.'));
+        inflight.reject(aborted());
         inflight.cancelled = true;
       } else {
         if (inflight) { const op = inflight; inflight = null; op.reject(error); }
-        hangUp();
+        if (!closed) hangUp();
       }
-      if (wasConnected) queueMicrotask(() => device._disconnected(true));
+      const d = this.device;
+      if (wasConnected) queueMicrotask(() => d._disconnected(true));
     }
     async getPrimaryService(uuid) { const s = await this._services(uuid, true); return s; }
     async getPrimaryServices(uuid) { return this._services(uuid, false); }
     async _services(uuid, single) {
       const want = uuid === undefined ? undefined : BluetoothUUID.getService(uuid);
-      if (link !== 'connected') throw fail('NetworkError', DISCONNECTED);
-      if (want !== undefined && !device._allowed.has(want)) throw fail('SecurityError', `Origin is not allowed to access the service. Tip: Add the service UUID to 'optionalServices' in requestDevice() options. https://goo.gl/HxfxSQ`);
+      if (!this.connected) throw fail('NetworkError', DISCONNECTED);
+      const allowed = this.device._allowed;
+      if (want !== undefined && !allowed.has(want)) throw fail('SecurityError', `Origin is not allowed to access the service. Tip: Add the service UUID to 'optionalServices' in requestDevice() options. https://goo.gl/HxfxSQ`);
       const gen = generation;
-      const services = (await discovered()).filter((s) => device._allowed.has(s.uuid));
+      const services = (await discovered()).filter((s) => allowed.has(s.uuid));
       live(gen);
-      const make = (s) => cached('s' + s.start, () => new BluetoothRemoteGATTService(device, s, gen));
+      const make = (s) => cached('s' + s.start, () => new BluetoothRemoteGATTService(this.device, s, gen));
       const found = select(services, want, 'Services', single);
       return single ? make(found) : found.map(make);
     }
@@ -357,7 +441,12 @@ export function createBluetooth(transport, options = {}) {
       this.watchingAdvertisements = false; this._allowed = new Set(); this._notifying = new Map();
     }
     async watchAdvertisements() { throw fail('NotSupportedError', 'watchAdvertisements() is not supported by the emulated central.'); }
-    async forget() { this.gatt.disconnect(); this._allowed.clear(); if (device === this) device = null; }
+    // The spec's "forget": the link ends (gattserverdisconnected if it was up) and the object no longer
+    // stands for the guest; a later requestDevice hands out a new one.
+    async forget() {
+      if (device === this) { this.gatt.disconnect(); device = null; }
+      this._allowed.clear(); this._notifying.clear();
+    }
     _disconnected(local) {
       if (!local) this._notifying.clear();
       this.dispatchEvent(new realm.Event('gattserverdisconnected', { bubbles: true }));
@@ -372,7 +461,7 @@ export function createBluetooth(transport, options = {}) {
   // ---- navigator.bluetooth
   class Bluetooth extends EventTarget {
     constructor() { super(); handler(this, 'availabilitychanged'); this.referringDevice = undefined; }
-    async getAvailability() { return true; }
+    async getAvailability() { return !closed; }
     async getDevices() { return device ? [device] : []; }
     async requestDevice(opts = {}) {
       const filters = opts.filters, all = opts.acceptAllDevices === true;
@@ -384,10 +473,14 @@ export function createBluetooth(transport, options = {}) {
       const ok = () => adv && (all || canonical.some((f) => matches(f, adv))) && !exclusions.some((f) => matches(f, adv));
       // The chooser: the emulated peripheral is picked as soon as it advertises what the filters ask for.
       await new Promise((resolve, reject) => {
-        if (ok()) { resolve(); return; }
-        const check = () => { if (ok()) { advWaiters.delete(check); clearTimeout(timer); resolve(); } };
+        const done = () => { advWaiters.delete(check); clearTimeout(timer); };
+        const check = () => {
+          if (closed) { done(); reject(fail('NotFoundError', 'Bluetooth adapter not available.')); }
+          else if (ok()) { done(); resolve(); }
+        };
         const timer = setTimeout(() => { advWaiters.delete(check); reject(fail('NotFoundError', 'User cancelled the requestDevice() chooser.')); }, chooserTimeoutMs);
         advWaiters.add(check);
+        check();
       });
       if (!device) device = new BluetoothDevice(adv.name);
       else if (adv.name) device.name = adv.name;
