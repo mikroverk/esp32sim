@@ -375,6 +375,7 @@ Models, and where they answer:
 
 | Model | Bus | Notes |
 | --- | --- | --- |
+| `adxl345` | I2C 0x53 or 0x1d | accelerometer; follows `--imu-motion` |
 | `ina226` | I2C 0x40 to 0x4f | current and power monitor |
 | `amg8833` | I2C 0x68 or 0x69 | 8 × 8 thermal array |
 | `max30100` | I2C 0x57 | pulse oximeter and heart-rate sensor |
