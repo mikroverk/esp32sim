@@ -79,6 +79,11 @@ twice what it counts, and a queue that drains gives its memory back. It never wa
 carries on without the board. A board cannot stop the run cleanly, so the rest of the end-of-run
 report is skipped, and output files (`--vcd`, `--pcap`, `--wav`, profiles) may be incomplete.
 
+The emulator connects and exchanges `hello` while it sets the chip up, before it loads the ROM and
+the images. A run that fails after that (no mask ROM, an image it cannot read) closes the
+connection without `stop`, as one that is killed does, so a peer has to treat the end of the
+stream as the end of the run either way.
+
 The queue keeps one byte of memory per received byte, plus each message's bookkeeping, and
 finding the next byte due costs the same however many messages are queued, so a replay can go
 out up front, one message per recorded line, with its timing kept. Send a long recording as

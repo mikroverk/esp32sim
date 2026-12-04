@@ -1334,8 +1334,9 @@ fn the_cli_takes_a_socket_board_on_the_classic_esp32_s3_and_c6() {
 }
 
 /// The CLI refuses a socket board on the other chips and with `--cooja`, and refuses a flag the chip
-/// does not take before it connects, so the peer never sees a `hello` for a run that cannot start.
-/// No ROM: all of this is decided before one is loaded.
+/// does not take before it connects, so such a run never sends the peer a `hello`: with no peer
+/// listening, a connection first would fail at once (status 1, "cannot connect"). No ROM: all of
+/// this is decided before one is loaded.
 #[test]
 fn the_cli_refuses_a_socket_board_where_it_does_not_work() {
     for (args, why) in [
@@ -1347,15 +1348,11 @@ fn the_cli_refuses_a_socket_board_where_it_does_not_work() {
         assert_eq!(code, Some(2), "{args:?}: {stderr}");
         assert!(stderr.contains(why), "{args:?}: {stderr}");
     }
-    for (chip, flag, why) in [("c6", "--psram-mb", "--psram-mb is not available on the C6"), ("esp32", "--flash-octal", "--flash-octal is not available on the classic ESP32")] {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let board = format!("tcp:{}", listener.local_addr().unwrap());
-        let mut args = vec!["--chip", chip, "--board", &board, flag];
-        if flag == "--psram-mb" { args.push("4"); }
-        let (code, stderr) = esp32sim(&args);
-        assert_eq!(code, Some(2), "{chip} {flag}: {stderr}");
-        assert!(stderr.contains(why), "{chip} {flag}: {stderr}");
-        listener.set_nonblocking(true).unwrap();
-        assert!(listener.accept().is_err_and(|e| e.kind() == std::io::ErrorKind::WouldBlock), "{chip} {flag}: the CLI connected before refusing");
+    for (args, why) in [
+        (&["--chip", "c6", "--board", "socket:/nonexistent.sock", "--psram-mb", "4"][..], "--psram-mb is not available on the C6"),
+        (&["--chip", "esp32", "--board", "socket:/nonexistent.sock", "--flash-octal"][..], "--flash-octal is not available on the classic ESP32"),
+    ] {
+        let (code, stderr) = esp32sim(args);
+        assert!(code == Some(2) && stderr.contains(why) && !stderr.contains("cannot connect"), "{args:?}: the flag is refused before connecting: {stderr}");
     }
 }
