@@ -262,3 +262,33 @@ What the tests catch: each row is a copy of the tree with one change.
 
 The whole-stack tests use a fake module. The real module and Chrome are covered by the browser test,
 which neither reboots nor stops the guest.
+
+### Checks after the regression follow-up
+
+Run on `c117dbf3` (the tests and documents above), rustc 1.100.1, Node v26.12.1, `CARGO_BUILD_JOBS=3`,
+`--test-threads=3`.
+
+- **Tests:**
+  - Adapter and worker tests: 22 of 22. That is the adapter's 14, plus the worker file's 6 and its
+    2 whole-stack tests; each passed five times in a row.
+  - Both Clippy steps with `-D warnings`: clean.
+  - Release workspace tests with ROMs (`--include-ignored --skip external_`): 2271 passed, 0 failed.
+    The 52 goldens pass unchanged.
+  - The native-VQ tests pass.
+- **Wasm:**
+  - The module is unchanged, `f740d466…` as in [inputs.json](inputs.json).
+  - `wasm-test` passes: the JIT handoff check and CI's 16 demos. So do `timing-api`, `ble-api` and
+    `ble-connection`.
+  - Also passing: the worker pacing, channel, touch and stopwatch tests, the benchmark policy tests,
+    `tools/wasm-jit-test.sh` and the profiling-feature build.
+- **Runs and documents:**
+  - Browser test: 11 of 11 in 6.1 s, and 11 of 11 in 5.9 s on a page stamped by the Pages
+    workflow's `sed` lines.
+  - CLI evidence: the same 78 lines, byte for byte.
+  - The relative links in the changed documents and the evidence privacy check pass.
+- **Fixture rebuild:**
+  - `examples/s3-ble-candle/sdkconfig.defaults` is tracked and not ignored.
+  - The rebuild started from only the directory's committed files (`git checkout-index`) and used
+    the README recipe: ESP-IDF v5.5.5 `b774170f`, `xtensa-esp-elf` esp-14.2.0_20260121.
+  - It gave the five files in [inputs.json](inputs.json) again, byte for byte.
+  - The four source files and the four committed images match their recorded sizes and SHA-256.
