@@ -39,6 +39,15 @@ fn camera_message(rgb: &[u8]) -> Vec<u8> {
 /// capture would otherwise stay silent until it passed the old count.
 fn audio_new(frames: u64, sent: u64, held: usize) -> usize { frames.checked_sub(sent).unwrap_or(frames).min(held as u64) as usize }
 
+/// `gpio_trace` for the page: the trace's counts and `edges` (`[ns,pin,level]`, joined), the first numbered `first`.
+fn trace_message(t: &crate::observers::GpioTrace, on: bool, first: u64, edges: &str) -> String {
+    format!("{{\"t\":\"gpio_trace\",\"on\":{},\"cap\":{},\"len\":{},\"total\":{},\"dropped\":{},\"first\":{},\"edges\":[{}]}}",
+            on as u8, t.capacity(), t.len(), t.total(), t.dropped(), first, edges)
+}
+
+/// Most trace edges one push carries to the page (50 pushes a second); the ring keeps the rest.
+const TRACE_LIVE_MAX: u64 = 512;
+
 impl<S: Soc> Machine<S> {
     // ------------------------------------------------------------------ web UI
     /// Send display / audio / ring updates to the browser (called ~50x per emulated second).
@@ -129,6 +138,8 @@ impl<S: Soc> Machine<S> {
             self.ws.ring_updates = updates;
             w.send_text(&format!("{{\"t\":\"ring\",\"leds\":[{}]}}", leds_json(leds)));
         } }
+        self.web_push_gpio_trace(&w);
+        let board = self.bus.board_ref();
         // snapshot for late-joining clients: backlog, frame, ring
         if w.needs_hello() {
             let mut hello: Vec<Vec<u8>> = Vec::new();
@@ -153,9 +164,45 @@ impl<S: Soc> Machine<S> {
             if let Some(rgb) = board.camera_preview(320, 240) { hello.push(frame(2, &camera_message(&rgb))); }
             if let Some((leds, _)) = board.leds() { hello.push(frame(1, format!("{{\"t\":\"ring\",\"leds\":[{}]}}", leds_json(leds)).as_bytes())); }
             for (id, leds, _) in board.led_grids() { hello.push(frame(1, format!("{{\"t\":\"grid\",\"id\":\"{}\",\"leds\":[{}]}}", id, leds_json(leds)).as_bytes())); }
+            // a trace's counts (its edges are in the VCD): a page that joins late shows them too
+            if let Some(t) = self.ws.gpio_trace.as_ref().and_then(|t| t.lock().ok()) { hello.push(frame(1, trace_message(&t, self.has_observer("gpio-trace"), t.total(), "").as_bytes())); }
             w.set_hello(hello);
         }
         w.send_text(&format!("{{\"t\":\"stat\",\"time\":{:.2},\"insns\":{},\"frames\":{},\"behind\":{:.2},\"resyncs\":{},\"speed\":{},\"cam\":{},\"gpio_in\":\"{:x}\"}}", self.seconds(), self.insns(), board.display_frames(), self.rt.behind, self.rt.resyncs, self.rt.speed.map_or_else(|| "null".to_string(), |s| format!("{:.3}", s)), self.bus.camera_frames(), self.bus.gpio_input()));
+    }
+
+    /// The page's GPIO trace, when it has new edges or the page has not had its state: the counts,
+    /// and the newest edges since the last push (at most `TRACE_LIVE_MAX`; `first` numbers the
+    /// first, so the page sees what it missed). Nothing at all until the page starts a trace.
+    fn web_push_gpio_trace(&mut self, w: &WebServer) {
+        let Some(trace) = self.ws.gpio_trace.clone() else { return };
+        let on = self.has_observer("gpio-trace");
+        let Ok(t) = trace.lock() else { return };
+        if t.total() == self.ws.trace_sent && self.ws.trace_state { return; }
+        let (first, edges) = t.since(self.ws.trace_sent.max(t.total().saturating_sub(TRACE_LIVE_MAX)));
+        let edges = edges.map(|e| format!("[{},{},{}]", t.ns(e.cycle), e.pin, e.level as u8)).collect::<Vec<_>>().join(",");
+        w.send_text(&trace_message(&t, on, first, &edges));
+        self.ws.trace_sent = t.total();
+        self.ws.trace_state = true;
+    }
+
+    /// `gpio_trace` from the page: `cmd` `start` (optional `cap`, `pins` as `"0,11"`), `stop`, or `vcd`.
+    fn web_gpio_trace(&mut self, w: &WebServer, cmd: &str, cap: Option<String>, pins: Option<String>) {
+        match cmd {
+            "start" => {
+                let cap = cap.and_then(|c| c.parse().ok()).unwrap_or(crate::observers::gpio_trace::DEFAULT_CAPACITY);
+                let pins: Vec<u8> = pins.unwrap_or_default().split(',').filter_map(|p| p.trim().parse().ok()).take(128).collect();
+                self.start_gpio_trace(cap, &pins);
+            }
+            "stop" => self.stop_gpio_trace(),
+            "vcd" => {
+                self.web_push_gpio_trace(w);
+                let Some(trace) = self.ws.gpio_trace.clone() else { return };
+                let Ok(t) = trace.lock() else { return };
+                w.send_text(&format!("{{\"t\":\"gpio_trace_vcd\",\"total\":{},\"dropped\":{},\"vcd\":\"{}\"}}", t.total(), t.dropped(), json_escape(&t.to_vcd())));
+            }
+            _ => {}
+        }
     }
 
     pub(super) fn poll_camera_input(&mut self) {
@@ -239,6 +286,7 @@ impl<S: Soc> Machine<S> {
                 "reset" if self.web_restart => { self.button_reset = true; self.bus.request_reset(esp_periph::RST_POWERON); *self.bus.irq_dirty() = true; }
                 "touch" => { let x: u16 = field("x").and_then(|v| v.parse().ok()).unwrap_or(0); let y: u16 = field("y").and_then(|v| v.parse().ok()).unwrap_or(0);
                              let down = field("down").unwrap_or_default() == "1"; self.bus.touch_input(x, y, down); }
+                "gpio_trace" => self.web_gpio_trace(&w, &field("cmd").unwrap_or_default(), field("cap"), field("pins")),
                 _ => {}
             }
         }

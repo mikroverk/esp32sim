@@ -38,6 +38,8 @@ Text frames (JSON):
 | `ring` | `leds` `[[r,g,b]…]` | ring changed |
 | `netmon` | `linktype` (1, Ethernet) | a run with a WiFi station (`--wifi` with `--web`; `esp32sim_netmon` in the browser): the page adds its Network panel |
 | `stat` | `time`, `insns`, `frames`, `behind`, `resyncs`, `speed` (emulated seconds per wall second over the last second, `null` before the first second and when not paced), `cam`, `gpio_in` | every 20 ms emulated |
+| `gpio_trace` | `on` (0/1), `cap`, `len` (edges held), `total` (recorded since start), `dropped` (oldest edges the ring gave up), `first` (sequence number of the first edge sent), `edges` `[[ns,pin,level]…]` (at most 512, newest) | after the page starts a trace, at a push with new edges or a new state. See [GPIO trace](#gpio-trace) |
+| `gpio_trace_vcd` | `total`, `dropped`, `vcd` (the whole ring as VCD text) | answer to `gpio_trace` `cmd` `vcd` |
 
 Binary frames (first byte = type):
 
@@ -69,9 +71,33 @@ Text frames:
 | `key` | `src`, `data` — bytes exactly as typed, no newline added: the page's console is a terminal (click it, type; Enter is CR, Backspace DEL, arrows and Ctrl-letters their escape/control codes, paste sends the text). The **Terminal** tab (`web/terminal.js`) is a real VT100 on UART0 — xterm.js (MIT; `tools/fetch-web-vendor.sh` puts it in `web/vendor/xterm`, pinned by hash — not committed), 100×30 — so cursor movement, colours and full-screen programs render; it encodes its own keys into the same `key` message |
 | `gpio` | `pin`, `level` |
 | `touch` | `x`, `y`, `down` (1 = touching); panel coordinates — a rotated panel view (the panel header's selector, `?rotate=`, or a manifest's `display_rotate`) maps its point back first |
+| `gpio_trace` | `cmd`: `start` (optional `cap`, edges held, 4096 by default, at most 262144; optional `pins`, GPIO numbers as `"0,11"`, every pin if empty) starts a fresh trace; `stop` ends it and keeps what it holds; `vcd` asks for it as VCD |
 
 Binary frame type 3: camera picture, `w u16le, h u16le`, RGBA8888 — used by the picture
 upload and the webcam (4 fps). Frames up to 8 MB are accepted.
+
+## GPIO trace
+
+The page's **GPIO trace** panel (`web/gpiotrace.js`) shows the last edges of the pins you name and
+saves them as a VCD. It is off until you press start: only then does the emulator attach an observer
+for GPIO edges (`Wants::GPIO`, as `--vcd` does), and stop detaches it again, so a page with the
+trace off runs exactly as one without the panel. While it is on, the run is observed, which in the
+browser build turns off the unobserved fast paths (round batching and the external block budget).
+
+- A ring of fixed size (`cap` edges) holds the newest edges, in time order. When it is full the
+  oldest edge goes and `dropped` counts it: the page shows the count (red when not zero) and the
+  VCD's `$comment` states it. A pin reported again at the level it had is no edge.
+- Edges are what the bus tells observers: the guest's output changes, the board's input edges (a
+  touch controller's interrupt line) and the page's inputs (`btn`, `gpio`).
+- Times are emulated time since power-on from the bus's cycle counter, as `--board socket:` counts
+  them ([Time](socket-board.md#time)): whole nanoseconds to the page, picoseconds in the VCD (as
+  `--vcd`), so edges one cycle apart stay apart. A chip reset does not restart them. Pins are GPIO
+  numbers, `gpioN` in the VCD.
+- In the VCD each pin starts at the level a dropped edge left it at, or `x` when nothing was dropped
+  for it. The live drawing may skip edges when more than 512 arrive in one push (`not drawn`); the
+  saved VCD is the whole ring.
+
+Live pin state and duty are not part of this; it records edges only.
 
 ## Sending is never blocking
 
