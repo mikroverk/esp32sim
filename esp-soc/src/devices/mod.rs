@@ -3,9 +3,15 @@
 //! them and adds what is module-specific — pin numbers, the visible window of a glass, where
 //! each LED of a chain sits physically.
 pub mod aht20;
+pub mod ak8963;
+pub mod bmi160;
+pub mod bma400;
+pub mod amg8833;
 pub mod bmi270;
+pub mod qmc5883;
 pub mod bmm150;
 pub mod bmp180;
+pub mod ms56xx;
 pub mod bmp280;
 pub mod bmp3;
 pub mod co5300;
@@ -14,7 +20,14 @@ pub mod ft5x06;
 pub mod icm20948;
 pub mod imu_motion;
 pub mod ina219;
+pub mod lis2mdl;
+pub mod lsm303dlhc;
+pub mod ina226;
 pub mod lsm6ds3;
+pub mod mpu6500;
+pub mod st_accel;
+pub mod max30102;
+pub mod max30100;
 pub mod mono_lcd;
 pub mod pointer_thermometer;
 pub mod sht2x;
