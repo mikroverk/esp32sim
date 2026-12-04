@@ -161,3 +161,25 @@ six workloads matched their instruction and console pins, the same totals as the
 The classic's JIT instruction counter now reads 1,005,768 (hello), 1,726,167,589 (busy-poll) and
 12,812,145 (`delay()`). One round on a loaded host (1-minute load 5.4 to 8.4 during the captures, 11
 cores): its ratios (busy-poll 0.409× classic, 0.638× S3) check that the harness runs, not the timing.
+
+### Acceptance check: an instrumented `--wasm` from a dirty revision
+
+From a clean checkout B, `run-realtime.py --wasm` with an instrumented WASM built at a dirty revision
+A must stop with a nonzero exit and no summary that attributes production timing to B. A: `a085839c`
+with an uncommitted edit to `wasm/src/lib.rs`, built with `--features cpu-profile` under
+`tools/wasm-rustflags.sh` (export `esp32sim_kernel_census`), passed bare and with a build record
+beside it that names A, `treeDirty: true` and `cpu-profile`.
+
+- B = `1518e410`: both exited 1 with no `summary.json` or `receipt.json`, but through an uncaught
+  `CalledProcessError` after all six arms were prepared, their `build.json` naming `1518e410`,
+  `treeDirty: false` and `wasmCommit: null`; with the record, a `ValueError` after the first arm. The
+  check came after the ROM and image lookup, so without those inputs it never ran.
+- B = `027aed35`, which checks a supplied WASM and its matching build record right after the
+  arguments: both exit 1 with `not a timing artifact: Timing WASM carries diagnostic exports:
+  esp32sim_kernel_census`, print nothing and create no output directory.
+
+`test_run_realtime.SuppliedWasmTests` repeats the case without ROMs, images or Chrome: a clean git
+checkout of the harness, a dirty revision with a run-pairs build record, a census-exporting module
+with and without that record, and a record that names `cpu-profile`. On `1518e410`'s harness it fails
+(exit 2 on a missing input, output directory created). The December 4 timings stay shared-host
+evidence; nothing here re-measures them.
