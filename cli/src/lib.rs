@@ -349,6 +349,10 @@ pub fn parse(args: &[String], default_chip: &str) -> Opts {
         if let Err(e) = spec { usage_error(&e); }
         if !matches!(o.chip.as_str(), "esp32" | "s3" | "esp32s3" | "c6" | "esp32c6") { usage_error("--board socket:/tcp: the classic ESP32, the S3 and the C6 so far (--chip esp32, s3 or c6)"); }
         if o.cooja { usage_error("--board socket:/tcp: not with --cooja"); }
+        // flags for a board model in the emulator: refused before the peer gets its `hello`
+        for (flag, on) in [("--cam-image", o.cam_image.is_some()), ("--imu-motion", o.imu_motion.is_some()), ("--measured-te", o.measured_te)] {
+            if on { usage_error(&format!("{flag}: needs a board model in the emulator, not --board socket:/tcp:")); }
+        }
     }
     if (o.ble_observe || o.ble_scan) && !o.ble_full { usage_error("BLE central/observer use requires --ble full"); }
     if o.ble_full && o.ble { usage_error("--ble full and --ble are mutually exclusive"); }

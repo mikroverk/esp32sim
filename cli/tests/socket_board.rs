@@ -1064,8 +1064,10 @@ fn guest_reset_reaches_the_board_on_every_chip() {
 ///         slli a4, a4, 6; s32i a4, a7, 0x10; j loop               # GPIO_OUT1: to GPIO38
 /// ```
 /// Register offsets: IDF v5.5.5 components/soc/esp32s3/register/soc/io_mux_reg.h
-/// (PERIPHS_IO_MUX_GPIO4_U 0x14, GPIO17_U 0x48, GPIO18_U 0x4c, GPIO38_U 0x9c; FUN_PD bit 7, FUN_IE
-/// bit 9, MCU_SEL bits 12..14, FUNC_GPIOn_GPIOn 1), gpio_reg.h (GPIO_OUT1_REG 0x10,
+/// (PERIPHS_IO_MUX_GPIO4_U 0x14, PERIPHS_IO_MUX_DAC_1_U 0x48 and PERIPHS_IO_MUX_DAC_2_U 0x4c, the
+/// S2's names, aliased IO_MUX_GPIO17_REG and IO_MUX_GPIO18_REG, PERIPHS_IO_MUX_GPIO38_U 0x9c;
+/// FUN_PD bit 7, FUN_IE bit 9, MCU_SEL bits 12..14; GPIO function 1: FUNC_GPIO4_GPIO4,
+/// FUNC_DAC_1_GPIO17, FUNC_DAC_2_GPIO18, FUNC_GPIO38_GPIO38), gpio_reg.h (GPIO_OUT1_REG 0x10,
 /// GPIO_ENABLE_W1TS_REG 0x24, GPIO_ENABLE1_W1TS_REG 0x30, GPIO_IN_REG 0x3c,
 /// GPIO_FUNC0_IN_SEL_CFG_REG 0x154 with GPIO_SIG0_IN_SEL bit 7, GPIO_FUNC0_OUT_SEL_CFG_REG 0x554),
 /// uart_reg.h (UART_CLKDIV_REG 0x14 with UART_CLKDIV_FRAG bits 20..23, UART_STATUS_REG 0x1c with
@@ -1333,16 +1335,21 @@ fn the_cli_takes_a_socket_board_on_the_classic_esp32_s3_and_c6() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The CLI refuses a socket board on the other chips and with `--cooja`, and refuses a flag the chip
-/// does not take before it connects, so such a run never sends the peer a `hello`: with no peer
-/// listening, a connection first would fail at once (status 1, "cannot connect"). No ROM: all of
-/// this is decided before one is loaded.
+/// The CLI refuses a socket board on the other chips, with `--cooja` and with the flags that need a
+/// board model in the emulator (`--cam-image`, `--imu-motion`, `--measured-te`), and refuses a flag
+/// the chip does not take before it connects, so such a run never sends the peer a `hello`: with no
+/// peer listening, a connection first would fail at once (status 1, "cannot connect"). No ROM: all
+/// of this is decided before one is loaded.
 #[test]
 fn the_cli_refuses_a_socket_board_where_it_does_not_work() {
     for (args, why) in [
         (&["--chip", "c3", "--board", "socket:/nonexistent.sock"][..], "the classic ESP32, the S3 and the C6 so far"),
         (&["--chip", "p4", "--board", "tcp:127.0.0.1:1"][..], "the classic ESP32, the S3 and the C6 so far"),
         (&["--chip", "c6", "--cooja", "--board", "socket:/nonexistent.sock"][..], "not with --cooja"),
+        // flags for a board model in the emulator, refused before connecting (no "cannot connect")
+        (&["--chip", "s3", "--board", "socket:/nonexistent.sock", "--imu-motion", "1"][..], "--imu-motion: needs a board model in the emulator"),
+        (&["--chip", "s3", "--board", "socket:/nonexistent.sock", "--measured-te"][..], "--measured-te: needs a board model in the emulator"),
+        (&["--chip", "esp32", "--board", "socket:/nonexistent.sock", "--cam-image", "/nonexistent.jpg"][..], "--cam-image: needs a board model in the emulator"),
     ] {
         let (code, stderr) = esp32sim(args);
         assert_eq!(code, Some(2), "{args:?}: {stderr}");

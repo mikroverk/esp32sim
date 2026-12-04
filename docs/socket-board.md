@@ -80,7 +80,8 @@ carries on without the board. A board cannot stop the run cleanly, so the rest o
 report is skipped, and output files (`--vcd`, `--pcap`, `--wav`, profiles) may be incomplete.
 
 The emulator connects and exchanges `hello` while it sets the chip up, before it loads the ROM and
-the images. A run that fails after that (no mask ROM, an image it cannot read) closes the
+the images. It refuses before connecting the flags that need a board model in the emulator
+(`--cam-image`, `--imu-motion`, `--measured-te`) and those the chip does not take. A run that fails after that (no mask ROM, an image it cannot read) closes the
 connection without `stop`, as one that is killed does, so a peer has to treat the end of the
 stream as the end of the run either way.
 
@@ -197,7 +198,8 @@ or reads high without one.
   the classic bus releases a pin without reporting it, unlike the S3 and C6 buses. A fix touches
   the bus, so it is left to its own pull request.
 - RTC_IO pulls on the classic ESP32 (see [GPIO](#gpio)).
-- The other chips: the C3's CLI takes no `--board`, and the P4 bus does not call the UART hooks.
+- The other chips: the C3's CLI takes no `--board`, the P4 bus does not call the UART hooks, and
+  the S31 bus calls neither `uart_tx` nor `gpio_output_at`.
 - `--board socket:` with `--cooja` on the C6: two external processes driving one run.
 - SPI and I2C. An I2C read needs its answer at once, so forwarding it costs a round trip per byte.
 - Real devices on the far end with `--realtime`: stamping wall time as emulated time needs its own
