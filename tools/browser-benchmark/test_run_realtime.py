@@ -1,6 +1,7 @@
 """Offline tests for run-realtime.py's gates: load wait, order, pins, inputs and campaign checks."""
 import copy
 import importlib.util
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -161,6 +162,85 @@ class InputTests(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, 'has no pin'):
             realtime.check_identified('w', {'app': {'path': '/a', 'pinnedBy': None, 'matchesPin': None}}, False)
         realtime.check_identified('w', inputs, True)
+
+
+def exporting(*names):
+    """A valid WASM module: one empty function exported under each name, then a name section."""
+    def section(id_, content):
+        return bytes([id_, len(content)]) + content
+    exports = b''.join(bytes([len(name)]) + name.encode() + bytes([0, i]) for i, name in enumerate(names))
+    return (b'\0asm\x01\0\0\0' + section(1, bytes([1, 0x60, 0, 0])) + section(3, bytes([len(names), *[0] * len(names)]))
+            + section(7, bytes([len(names)]) + exports) + section(10, bytes([len(names)]) + b'\x02\x00\x0b' * len(names))
+            + bytes([0, 5, 4]) + b'name')
+
+
+def git(tree, *args):
+    return subprocess.run(['git', '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', *args],
+                          cwd=tree, check=True, capture_output=True, text=True).stdout.strip()
+
+
+class SuppliedWasmTests(unittest.TestCase):
+    """From a clean checkout B, an instrumented --wasm built at a dirty revision A is refused."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name).resolve()
+        # Checkout B: the harness, committed, nothing else changed.
+        self.b = self.tmp / 'b'
+        listed = git(realtime.ROOT, 'ls-files', 'tools/browser-benchmark', 'examples/arduino-busy-poll',
+                     'tools/check-wasm-sections.mjs', 'tools/fetch-rom-elfs.sh').splitlines()
+        for name in listed:
+            (self.b / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.b / name).write_bytes((realtime.ROOT / name).read_bytes())
+        git(self.b, 'init', '-q')
+        git(self.b, 'add', '.')
+        git(self.b, 'commit', '-qm', 'B')
+        # Revision A: committed, then edited; its build is recorded the way run-pairs records one.
+        self.a = self.tmp / 'a'
+        self.a.mkdir()
+        (self.a / 'lib.rs').write_text('fn main() {}\n')
+        git(self.a, 'init', '-q')
+        git(self.a, 'add', '.')
+        git(self.a, 'commit', '-qm', 'A')
+        (self.a / 'lib.rs').write_text('fn main() { census(); }\n')
+
+    def built_at_a(self, name, module, features=None):
+        arm = self.tmp / name
+        arm.mkdir()
+        (arm / 'main.wasm').write_bytes(module)
+        if features is not None:
+            state = realtime.pairs.tree_state(self.a)
+            realtime.pairs.write_json(arm / 'build.json', {
+                'commit': git(self.a, 'rev-parse', 'HEAD'), 'treeDirty': state['dirty'], 'treeStatus': state['status'],
+                'suppliedWasm': None, 'buildFeatures': features, 'wasmSha256': realtime.pairs.sha(arm / 'main.wasm')})
+        return arm / 'main.wasm'
+
+    def run_b(self, out, wasm):
+        env = {k: v for k, v in os.environ.items() if k != 'ESP32SIM_ROM_DIR'}
+        return subprocess.run([sys.executable, str(self.b / 'tools/browser-benchmark/run-realtime.py'), str(out),
+                               '--wasm', str(wasm), '--rounds', '1'], cwd=self.b, env=env, capture_output=True, text=True)
+
+    def test_refused_with_no_summary_attributed_to_b(self):
+        self.assertTrue(realtime.pairs.tree_state(self.a)['dirty'])
+        census = exporting('esp32sim_run', 'esp32sim_kernel_census')
+        cases = [('census export, A recorded', self.built_at_a('recorded', census, features=[]), 'diagnostic exports: esp32sim_kernel_census'),
+                 ('census export, no record', self.built_at_a('bare', census), 'diagnostic exports: esp32sim_kernel_census'),
+                 ('A recorded cpu-profile', self.built_at_a('declared', exporting('esp32sim_run'), features=['cpu-profile']),
+                  "diagnostic build cannot be used for timing: ['cpu-profile']")]
+        for name, wasm, reason in cases:
+            with self.subTest(name):
+                self.assertFalse(realtime.pairs.tree_state(self.b)['dirty'], 'B is a clean checkout')
+                out = self.tmp / f'out-{wasm.parent.name}'
+                run = self.run_b(out, wasm)
+                self.assertEqual(run.returncode, 1, run.stderr)
+                self.assertIn(reason, run.stderr)
+                self.assertNotIn('Traceback', run.stderr)
+                self.assertFalse(out.exists(), 'no summary, receipt or prepared arm')
+                self.assertNotIn('realtime', run.stdout)
+
+    def test_a_production_module_passes_the_check(self):
+        realtime.check_supplied(self.built_at_a('production', exporting('esp32sim_run'), features=[]))
 
 
 class ReceiptTests(unittest.TestCase):

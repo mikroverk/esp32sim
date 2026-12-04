@@ -4,7 +4,8 @@
     python3 tools/browser-benchmark/run-realtime.py target/realtime --rounds 6 --max-load 6
 
 Builds this checkout's WASM with the production policy (or takes --wasm), checks that it is a
-timing artifact (no DWARF, name section kept, no diagnostic export), then runs each workload once
+timing artifact (no DWARF, name section kept, no diagnostic export; a supplied WASM, and a build
+record beside it, before anything is written), then runs each workload once
 per round, every run in a fresh headless Chrome process, exactly as run-pairs.py captures one arm.
 The order of the workloads rotates by one place each round.
 
@@ -240,6 +241,31 @@ def portable(value):
     return value
 
 
+def timing_artifact(wasm):
+    # The static production check: no DWARF, the name section kept, no diagnostic export.
+    run = subprocess.run(['node', str(ROOT / 'tools/check-wasm-sections.mjs'), '--timing', str(wasm)], capture_output=True, text=True)
+    if run.returncode != 0:
+        errors = [line.removeprefix('Error: ') for line in run.stderr.splitlines() if line.startswith('Error: ')]
+        raise SystemExit(f'{wasm}: not a timing artifact: {errors[-1] if errors else run.stderr.strip()}')
+    return json.loads(run.stdout)
+
+
+def check_supplied(wasm):
+    """Refuse a supplied WASM before anything is prepared: it must pass the static check, and a
+    build record beside it (run-pairs' build.json, matched by hash) must not name a diagnostic feature."""
+    if not wasm.is_file():
+        raise SystemExit(f'{wasm}: no such WASM')
+    timing_artifact(wasm)
+    record = wasm.resolve().with_name('build.json')
+    if record.is_file():
+        original = json.loads(record.read_text())
+        if original.get('wasmSha256') == pairs.sha(wasm):
+            try:
+                pairs.validate_timing_build(original)
+            except ValueError as error:
+                raise SystemExit(f'{wasm}: {error} (build record {record})') from None
+
+
 def provenance(arm, timing):
     record = json.loads((arm / 'build.json').read_text())
     artifact = record.get('artifactBuild') or {}
@@ -273,6 +299,8 @@ def main():
         p.error('--max-load must be a positive load average')
     if not a.max_wait > 0 or not a.load_interval > 0:
         p.error('--max-wait and --load-interval must be positive')
+    if a.wasm is not None:
+        check_supplied(a.wasm)
     mode = 'candidate' if a.candidate else 'unpinned' if a.unpinned else 'default'
     pins = pins_for(a.workloads, mode)
     roms, sketch = rom_pins(), sketch_pins()
@@ -292,7 +320,7 @@ def main():
         wasm = a.wasm if a.wasm or not arms else next(iter(arms.values())) / 'main.wasm'
         arms[workload] = pairs.prepare(out, workload, ROOT, wasm, {**{k: str(v) for k, v in assets.items()}, 'workload': workload})
     first = arms[a.workloads[0]]
-    timing = json.loads(pairs.command(['node', str(ROOT / 'tools/check-wasm-sections.mjs'), '--timing', str(first / 'main.wasm')]))
+    timing = timing_artifact(first / 'main.wasm')
     build = provenance(first, timing)
     if a.wasm is not None and build['wasmCommit'] is None:
         print(f"warning: {build['wasmOrigin']}: the supplied WASM is not tied to a commit; the summary says so", flush=True)
