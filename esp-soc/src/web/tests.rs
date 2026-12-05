@@ -230,3 +230,41 @@ fn websocket_origin_accepts_matching_forwarded_loopback_host() {
     }
     assert!(!local_origin("GET /ws HTTP/1.1\r\nHost: localhost:9000\r\nOrigin: http://localhost:9001\r\n\r\n", 8080));
 }
+
+/// Raw ATT events must not be lost: `send_text_all` queues a message for every page or for none,
+/// so a slow page (its queue full) makes it refuse until its writer takes frames out, and the
+/// caller keeps the event. Other frames to a full page are dropped as before.
+#[test]
+fn send_text_all_queues_for_every_page_or_for_none() {
+    let web = WebServer { shared: Arc::new(Mutex::new(Shared { queue: false, outbox: VecDeque::new(), clients: Vec::new(), incoming: VecDeque::new(), incoming_bin: VecDeque::new(), web_dir: String::new(), hello: Vec::new() })), port: 0 };
+    assert!(!web.send_text_all("att"), "no page: the caller keeps the event");
+    let page = || {
+        let (tx, rx) = mpsc::sync_channel(CLIENT_QUEUE);
+        let queued = Arc::new(AtomicUsize::new(0));
+        (Client { tx, queued: queued.clone(), peer: None }, rx, queued)
+    };
+    let (fast, fast_rx, fast_queued) = page();
+    let (slow, slow_rx, slow_queued) = page();
+    web.shared.lock().unwrap().clients.extend([fast, slow]);
+    for _ in 0..CLIENT_QUEUE { web.send_binary(&[0]); }
+    // The fast page's writer keeps up; the slow page's takes nothing.
+    for _ in 0..CLIENT_QUEUE { fast_rx.recv().unwrap(); release(&fast_queued); }
+    web.send_binary(&[1]);
+    assert!(!web.send_text_all("att"), "the slow page has no place left");
+    assert_eq!(fast_rx.try_iter().collect::<Vec<_>>(), [frame(2, &[1])], "nothing of the refused message went out");
+    slow_rx.recv().unwrap();
+    release(&slow_queued);
+    assert!(web.send_text_all("att"));
+    assert_eq!(fast_rx.try_iter().collect::<Vec<_>>(), [frame(1, b"att")]);
+    let rest: Vec<_> = slow_rx.try_iter().collect();
+    for _ in &rest { release(&slow_queued); }
+    assert_eq!(rest.last(), Some(&frame(1, b"att")), "after the frames that were already waiting");
+    // A page whose writer has gone is dropped; the message still reaches the one left.
+    drop(fast_rx);
+    assert!(web.send_text_all("att"));
+    assert_eq!(web.clients(), 1);
+    // The browser build's queue takes everything.
+    let queued = WebServer::queued();
+    assert!(queued.send_text_all("att"));
+    assert_eq!(queued.take_outbox(), [(1, b"att".to_vec())]);
+}

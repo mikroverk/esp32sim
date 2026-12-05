@@ -39,6 +39,17 @@ fn camera_message(rgb: &[u8]) -> Vec<u8> {
 /// capture would otherwise stay silent until it passed the old count.
 fn audio_new(frames: u64, sent: u64, held: usize) -> usize { frames.checked_sub(sent).unwrap_or(frames).min(held as u64) as usize }
 
+/// A raw ATT event for the page: `{"t":"ble-att","pdu":"HEX"}`, `{"t":"ble-att","event":"disconnected"}`
+/// or `{"t":"ble-att","event":"dropped","count":N}`.
+fn ble_att_message(event: &crate::ble::peer::AttEvent) -> String {
+    use crate::ble::peer::AttEvent;
+    match event {
+        AttEvent::Pdu(p) => format!("{{\"t\":\"ble-att\",\"pdu\":\"{}\"}}", crate::web::hex_encode(p)),
+        AttEvent::Disconnected => "{\"t\":\"ble-att\",\"event\":\"disconnected\"}".into(),
+        AttEvent::Dropped(n) => format!("{{\"t\":\"ble-att\",\"event\":\"dropped\",\"count\":{n}}}"),
+    }
+}
+
 impl<S: Soc> Machine<S> {
     // ------------------------------------------------------------------ web UI
     /// Send display / audio / ring updates to the browser (called ~50x per emulated second).
@@ -58,6 +69,9 @@ impl<S: Soc> Machine<S> {
         }
         let Some(w) = self.web.clone() else { return };
         self.drain_console();
+        // A raw ATT event leaves the peer only once every page has a place for it: a slow or
+        // absent page congests the guest as a busy link does, and no event is lost.
+        if self.web_ble_att { self.bus.ble_att_deliver(&mut |event| w.send_text_all(&ble_att_message(event))); }
         let board = self.bus.board_ref();
         let ver = board.display_version();
         // Prefer one quiet push interval for pixel streams, but never defer a changed frame
@@ -237,6 +251,19 @@ impl<S: Soc> Machine<S> {
                 }
                 // the page's Restart on a native run: the board's reset button
                 "reset" if self.web_restart => { self.button_reset = true; self.bus.request_reset(esp_periph::RST_POWERON); *self.bus.irq_dirty() = true; }
+                // A virtual peer command, as a script's `ble` line; a valid `att HEX` makes this page the
+                // host of the raw ATT session (`ble-att` messages) before it runs, so the guest's answer
+                // or its end of the link finds the host. One refused at parsing claims nothing. Each
+                // command is answered with its result.
+                "ble" => {
+                    let command = field("command").unwrap_or_default();
+                    if matches!(command.parse(), Ok(crate::ble::peer::Command::Att(_))) {
+                        self.bus.ble_att_claim();
+                        self.web_ble_att = true;
+                    }
+                    let result = self.bus.ble_command(&command);
+                    w.send_text(&format!("{{\"t\":\"ble-command\",\"ok\":{},\"error\":\"{}\"}}", result.is_ok(), json_escape(result.err().as_deref().unwrap_or(""))));
+                }
                 "touch" => { let x: u16 = field("x").and_then(|v| v.parse().ok()).unwrap_or(0); let y: u16 = field("y").and_then(|v| v.parse().ok()).unwrap_or(0);
                              let down = field("down").unwrap_or_default() == "1"; self.bus.touch_input(x, y, down); }
                 _ => {}
@@ -249,6 +276,14 @@ impl<S: Soc> Machine<S> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn raw_att_events_become_ble_att_messages() {
+        use crate::ble::peer::AttEvent;
+        assert_eq!(ble_att_message(&AttEvent::Pdu(vec![3, 0xf7, 0])), r#"{"t":"ble-att","pdu":"03f700"}"#);
+        assert_eq!(ble_att_message(&AttEvent::Disconnected), r#"{"t":"ble-att","event":"disconnected"}"#);
+        assert_eq!(ble_att_message(&AttEvent::Dropped(2)), r#"{"t":"ble-att","event":"dropped","count":2}"#);
+    }
 
     /// What the page gets of the audio: what was produced since the last push, as far as the
     /// capture still holds it; a stream that started again from zero, from its start.
