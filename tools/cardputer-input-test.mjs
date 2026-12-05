@@ -164,12 +164,13 @@ test('board replacement hides Cardputer controls and preserves the selected cons
     $: element, window, Event, CustomEvent: class extends Event {},
     document: { body: element('body'), querySelector: element },
     URLSearchParams, location: { search: '' }, ArrayBuffer,
-    boardName: null, lcdRotation: 0, PANEL_ROTATE: {},
+    boardName: null, lcdRotation: 0, lcdRaw: {width: 240}, PANEL_ROTATE: {},
     setLcdRotation() {}, lineHint() {}, send() {},
     installCardputerInput() {
       return { setActive(enabled, notify) { active.push([enabled, notify]); } };
     },
   });
+  element('#lcdstat').textContent = 'default panel';
   const hooks = html.indexOf('let cardputerInput;');
   vm.runInContext(html.slice(hooks, html.indexOf('\n', html.indexOf('esp32sim-board-replacing', hooks))), context);
   vm.runInContext(emu.slice(emu.indexOf('  function replaceBoard('), emu.indexOf('  async function boot('))
@@ -185,10 +186,18 @@ test('board replacement hides Cardputer controls and preserves the selected cons
   assert.deepEqual(active, [[true, undefined]]);
   vm.runInContext('replaceBoard({})', context);
   assert.deepEqual(active.at(-1), [false, true]);
-  announce('atech14');
+  assert.equal(element('#lcdpanel').style.display, 'none');
+  announce('esp32c3');
   assert.deepEqual(active.at(-1), [false, undefined]);
+  assert.equal(element('#lcdpanel').style.display, 'none');
+  assert.equal(element('#lcdstat').textContent, 'default panel');
+  assert.equal(element('#lcd').width, 0);
+  assert.equal(context.lcdRaw.width, 0);
   assert.equal(element('#lcd').style.width, '');
   announce('cardputer-adv');
   assert.deepEqual(active.at(-1), [true, undefined]);
   assert.equal(consoles.at(-1), '.tabs button[data-src="uart0"]');
+  announce('waveshare-lcd4b');
+  assert.equal(element('#lcdpanel').style.display, '');
+  assert.equal(element('#lcdstat').textContent, 'default panel');
 });

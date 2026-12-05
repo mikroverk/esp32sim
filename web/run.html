@@ -231,7 +231,17 @@ let link = null;   // the transport: a WebSocket to a native emulator, or the wa
 function linkSend(d, timing) { if (link) link.send(d, timing); }
 function send(o) { linkSend(JSON.stringify(o)); }
 let cardputerInput;
-window.addEventListener('esp32sim-board-replacing', () => cardputerInput?.setActive(false, true));
+const defaultLcdCaption = $('#lcdstat').textContent;
+function leaveCardputer(notify) {
+  cardputerInput?.setActive(false, notify);
+  $('#lcdpanel').style.display = 'none';
+  $('#lcdstat').textContent = defaultLcdCaption;
+  const lcd = $('#lcd');
+  lcdRaw.width = 0;
+  lcd.width = 0;
+  Object.assign(lcd.style, {width: '', height: '', cursor: ''});
+}
+window.addEventListener('esp32sim-board-replacing', () => { if (boardName === 'cardputer-adv') leaveCardputer(true); });
 
 // Panel frames decode into lcdRaw at the controller's size and are painted onto #lcd rotated
 // clockwise by lcdRotation: a firmware that draws landscape into a portrait panel (pocket-tank)
@@ -388,10 +398,7 @@ function handleMessage(data) {
     if (data instanceof ArrayBuffer) { const t = new Uint8Array(data)[0]; if (t === 1) drawFrame(data); else if (t === 2) playAudio(data); else if (t === 4) drawCamPreview(data); else if (t === 6) drawIndexedFrame(data); else if (t === 5 && window.NetMon) window.NetMon.frame(data); return; }
     const m = JSON.parse(data);
     if (m.t === 'board') {
-      if (boardName === 'cardputer-adv' && m.name !== 'cardputer-adv') {
-        cardputerInput?.setActive(false);
-        Object.assign($('#lcd').style, {width: '', height: '', cursor: ''});
-      }
+      if (boardName === 'cardputer-adv' && m.name !== 'cardputer-adv') leaveCardputer();
       window.dispatchEvent(new CustomEvent('esp32sim-board', { detail: m.name }));
     }
     if (m.t === 'serial') { if (m.src === terminal.src) terminal.write(m.data); addSerial(m.src, m.data); }
