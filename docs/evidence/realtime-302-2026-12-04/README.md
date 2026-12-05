@@ -3,8 +3,9 @@
 The browser bench item of [#302](https://github.com/mikroverk/esp32sim/issues/302): emulated over wall
 time per chip in Chrome for hello, a busy-polling Arduino sketch and the same sketch with `delay()`.
 This round adds the workloads and measures them; the measurement changed no emulator code. Catalog row:
-[EX272](../../experiments.md#ex272). The [review follow-up](#review-follow-up) below corrects three
-statements (provenance, PSRAM of the native S3 runs, poll length) and keeps the measured data.
+[EX272](../../experiments.md#ex272). [Corrections](#corrections) lists three statements corrected
+since the first version (provenance, PSRAM of the native S3 runs, poll length); the measured data are
+unchanged.
 
 ## Inputs
 
@@ -20,7 +21,9 @@ statements (provenance, PSRAM of the native S3 runs, poll length) and keeps the 
   (`CONFIG_FREERTOS_HZ=1000`). esp_timer runs on TIMG0's LAC timer on the classic
   (`CONFIG_ESP_TIMER_IMPL_TG0_LAC`) and on SYSTIMER on the S3 (`CONFIG_ESP_TIMER_IMPL_SYSTIMER`), per the
   libraries' `sdkconfig`. Two clean builds from different directories are byte-identical; image hashes
-  are in [SHA256SUMS](../../../examples/arduino-busy-poll/SHA256SUMS) and `browser-summary.json`.
+  are in [SHA256SUMS](../../../examples/arduino-busy-poll/SHA256SUMS) and `browser-summary.json`. A fresh
+  clone at `a085839c` rebuilt all 12 images and matched them (`pio run -d examples/arduino-busy-poll`,
+  then `shasum -a 256 -c SHA256SUMS`: 15 OK); only macOS arm64 was tried.
 - Hello: the committed `classic-hello_*` and `hello_*` images (IDF hello_world), 8 guest seconds, before
   the example restarts.
 - ROMs: `tools/fetch-demo-assets.sh --no-linux` (`esp32_rev300_rom.elf`, `esp32s3_rev0_rom.elf`); the
@@ -117,6 +120,7 @@ diagnostic build, not of the benchmark images.
   campaign is claimed.
 - The native reference is a separate campaign (three rounds, run after the browser one). The tables
   compare chips within each campaign; browser against native numbers are not a controlled comparison.
+- Not rerun on an uncontended host: these are shared-host numbers.
 
 ## What this says about #302
 
@@ -137,49 +141,25 @@ diagnostic build, not of the benchmark images.
   more per instruction (MMIO accesses per poll, or something else) was not measured; a
   `capture-cpu.mjs` profile of busy-poll-esp32 is the next measurement.
 
-## Review follow-up
+## Corrections
 
-A review of the PR at `a085839c` raised five findings; each is confirmed in part or in full. The fixes are
-in the harness, plus one metric export in the WASM ABI. The measured data above stay as they were taken:
-on a shared host, with the provenance stated under Inputs.
+- Provenance: the campaign recorded upstream `bb830068`, but its tree also had this branch's harness
+  changes uncommitted. The WASM's sources equal `bb830068` (Inputs above; `source` and `harnessSha256`
+  in [browser-summary.json](browser-summary.json)).
+- Native S3 PSRAM: the native S3 runs used the CLI's default 2 MB PSRAM, not none. With `--psram-mb 0`
+  both S3 images retire the same instructions and give the same census
+  ([review-native.txt](review-native.txt)).
+- Poll length: 120 (classic) and 118 (S3) instructions per poll in the benchmark images, not 127 and
+  122, which divided by the poll rate of the poll-counting build ([review-native.txt](review-native.txt),
+  [polls.txt](polls.txt)).
 
-| Finding | Disposition |
-| --- | --- |
-| 1. Provenance: results labelled with HEAD; production sections and diagnostic exports not checked | **Confirmed.** The campaign recorded `bb830068` for a dirty tree (corrected under Inputs). `run-pairs.py` now records whether the tree had uncommitted or untracked changes and which, and the commit the WASM is known to come from: a clean build, or a supplied artifact whose matching build record says it was built clean; otherwise none. `run-realtime.py` runs `check-wasm-sections.mjs --timing` (no DWARF, name section kept, no diagnostic export). The battery treated only `esp32sim_profile_report` and `esp32sim_test_block_jit` as diagnostic, so a `cpu-profile` build (`esp32sim_kernel_census`) passed as production; any `esp32sim_profile_report`, `esp32sim_kernel_census` or `esp32sim_test_*` export now marks a capture instrumented. |
-| 2. Inputs and correctness checks; pins and candidate gates | **Confirmed.** The harness hashed its inputs but did not tie them to a pin, and the checks counted lines only (`min`). Inputs are now identified before timing (ROMs against `tools/fetch-rom-elfs.sh`, hello images against the committed files, sketch images against `SHA256SUMS`) and a mismatch stops a pinned campaign. Checks take `max` and `sequence`: exactly one start (or `Hello world!`) line, ticks 1..19 with 999–1001 ms (busy-poll) or 1000–1001 ms (`delay()`) steps, countdown 10..3. Each workload pins its console SHA-256 beside its instruction total. Pins hold by default. `--candidate` accepts a changed instruction total when the console is byte-identical and every run of a workload agrees: the gate an exact time-skip has to pass. No time-skip is implemented. All 30 retained captures pass the new checks and match the console pins. |
-| 3. Modeled cycle reference, classic JIT metric, board/clock metadata | **Confirmed.** "Retires an instruction every cycle" is corrected to 99.0% and 99.8% of the modeled cycles. The ≥1.0× reference is labelled as the modeled rate. `esp32sim_block_jit_insns` read only the S3's cores and reported 0 on the classic; it now reads both Xtensa chips (unit test; `wasm-test.mjs` fails an S3 or classic manifest whose JIT compiled blocks while the counter stayed 0). Captures and summaries keep board, flash, PSRAM, clock and the JIT instruction count, and a run whose board or memory differs from its definition is refused. |
-| 4. Load gate, in-run load, order, browser consistency; rerun | **Confirmed.** `--max-load` accepted any number and waited without a bound; the order was the same in every round; browser and V8 were compared per workload only. Now `--max-load` must be positive and waits at most `--max-wait` seconds (default 900), and the load is sampled during each capture. The order rotates one place per round (the default 6 rounds put each workload in each position once), and browser, V8 and WASM must stay the same across the campaign. The December 4 data stay as shared-host evidence. Not rerun for an uncontended baseline: during the follow-up the 1-minute load was 5.4 to 28 on 11 cores, so no rerun would support that claim. |
-| 5. Receipt schema and provenance, native S3 PSRAM, poll length, fixture reproduction | **Confirmed.** `browser-summary.json` is a hand-reduced copy of the harness summary (stated above); new campaigns write `receipt.json`, the summary without local paths (schema `run-realtime-v2`). The native S3 runs used 2 MB PSRAM; with `--psram-mb 0` the totals and census are identical ([review-native.txt](review-native.txt)). The example's run command now passes `--psram-mb 0`. The poll length is 120 (classic) and 118 (S3) instructions in the benchmark images, not 127 and 122. Fixture: a fresh clone of `a085839c` rebuilt all 12 images and matched `SHA256SUMS` (`pio run -d examples/arduino-busy-poll`, then `shasum -a 256 -c SHA256SUMS`: 15 OK). Only macOS arm64 with PlatformIO's darwin-arm64 toolchains was tried. |
-
-### Functional check of the changed harness
+## Harness check
 
 `python3 tools/browser-benchmark/run-realtime.py <out> --rounds 1` at `856d7ae0` on a clean tree, Chrome
 158.0.8127.108, V8 15.8.62.84: [review-smoke-receipt.json](review-smoke-receipt.json). It records
 `treeDirty: false`, `wasmOrigin: built` and `wasmCommit` `856d7ae0`; the timing-artifact check (4,985,073
 bytes, no DWARF, name section kept, no diagnostic export); each input identified against its pin. All
 six workloads matched their instruction and console pins, the same totals as the December 4 campaign.
-The classic's JIT instruction counter now reads 1,005,768 (hello), 1,726,167,589 (busy-poll) and
+The classic's JIT instruction counter reads 1,005,768 (hello), 1,726,167,589 (busy-poll) and
 12,812,145 (`delay()`). One round on a loaded host (1-minute load 5.4 to 8.4 during the captures, 11
 cores): its ratios (busy-poll 0.409× classic, 0.638× S3) check that the harness runs, not the timing.
-
-### Acceptance check: an instrumented `--wasm` from a dirty revision
-
-From a clean checkout B, `run-realtime.py --wasm` with an instrumented WASM built at a dirty revision
-A must stop with a nonzero exit and no summary that attributes production timing to B. A: `a085839c`
-with an uncommitted edit to `wasm/src/lib.rs`, built with `--features cpu-profile` under
-`tools/wasm-rustflags.sh` (export `esp32sim_kernel_census`), passed bare and with a build record
-beside it that names A, `treeDirty: true` and `cpu-profile`.
-
-- B = `1518e410`: both exited 1 with no `summary.json` or `receipt.json`, but through an uncaught
-  `CalledProcessError` after all six arms were prepared, their `build.json` naming `1518e410`,
-  `treeDirty: false` and `wasmCommit: null`; with the record, a `ValueError` after the first arm. The
-  check came after the ROM and image lookup, so without those inputs it never ran.
-- B = `027aed35`, which checks a supplied WASM and its matching build record right after the
-  arguments: both exit 1 with `not a timing artifact: Timing WASM carries diagnostic exports:
-  esp32sim_kernel_census`, print nothing and create no output directory.
-
-`test_run_realtime.SuppliedWasmTests` repeats the case without ROMs, images or Chrome: a clean git
-checkout of the harness, a dirty revision with a run-pairs build record, a census-exporting module
-with and without that record, and a record that names `cpu-profile`. On `1518e410`'s harness it fails
-(exit 2 on a missing input, output directory created). The December 4 timings stay shared-host
-evidence; nothing here re-measures them.
