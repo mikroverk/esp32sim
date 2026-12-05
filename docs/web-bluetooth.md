@@ -98,6 +98,13 @@ pending and fires `gattserverdisconnected`. Overlapping `gatt.connect()` calls s
 call decides. `forget()` ends the link and detaches the device: its `gatt.connect()` rejects, its
 `disconnect()` does nothing, and `requestDevice` hands out a new object.
 
+The peer holds a command's PDU while the guest has 32 ACL packets it has not read (#455's
+`ACL_TO_GUEST_MAX`) and sends it as the guest reads. A page sees this only as a delay. An operation
+settles when its line comes, and that includes `writeValueWithoutResponse()`: the peer prints its
+`write command` line when the Write Command goes out, not when it is queued. If the guest stops
+reading HCI, the operation stays pending, and the page's next operation waits behind it. The adapter
+sends one command at a time, so a page cannot fill the peer's queue of 128 commands.
+
 `web/webble/emulator.mjs` boots a manifest in `web/wasm/worker.js`, which gained three messages:
 `ble-virtual` (the ELF, before `start`), `ble` (one peer command, answered by `{ bleDone, ok }`) and
 the controller's lines as `{ ble }` after each run slice and right after a command. The worker
