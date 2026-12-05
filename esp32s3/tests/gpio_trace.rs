@@ -629,3 +629,48 @@ fn a_start_hands_the_other_observers_what_the_bus_recorded() {
     let t = trace.lock().unwrap();
     assert_eq!((t.total(), t.waiting()), (0, 0), "the trace starts after the event");
 }
+
+/// One push sends the page at most 512 edges, the newest. Past that the page is told where they
+/// start (`first`), so it counts the rest as not drawn; the ring still holds them and saves them.
+#[test]
+fn a_push_sends_at_most_512_edges_and_the_page_counts_the_rest() {
+    const LIVE_MAX: u64 = 512;   // docs/web-ui.md, `gpio_trace`: "at most 512, newest"
+    let on_time = |at: u64, level: bool| (at, IRQ, level, at);
+    let mut edges = vec![on_time(2 * MS, true), on_time(4 * MS, false)];
+    // 600 edges 10 µs apart between the pushes at 20 and 40 ms, all placed at the one at 40
+    edges.extend((0..600).map(|i| on_time(21 * MS + i * PERIOD, i % 2 == 0)));
+    edges.extend([on_time(45 * MS, true), on_time(46 * MS, false), on_time(47 * MS, true)]);
+    let (mut machine, web) = fixture_with(Box::new(Scripted::new(edges)));
+    web.push_incoming(format!(r#"{{"t":"gpio_trace","cmd":"start","cap":"1000","pins":"{IRQ}"}}"#));
+    let mut pushed = Vec::new();
+    machine.run_until_cycle(21 * MS);
+    pushed.extend(texts(&web));
+    let gen = machine.gpio_trace_generation();
+    assert_eq!(page_ids(&pushed, gen).0.keys().copied().collect::<Vec<_>>(), [0, 1]);
+
+    machine.run_until_cycle(41 * MS);
+    let at_40 = texts(&web);
+    let message = of_type(&at_40, "gpio_trace").into_iter().find(|m| num(m, "total") == 602).expect("the push at 40 ms");
+    let sent = parse_json(message).unwrap().get("edges").and_then(Json::as_arr).unwrap().len() as u64;
+    assert_eq!((num(message, "first"), sent, num(message, "len"), num(message, "dropped")), (602 - LIVE_MAX, LIVE_MAX, 602, 0),
+               "the newest 512 of the 600 new edges, numbered from where they start; the ring dropped none");
+    pushed.extend(at_40);
+
+    machine.run_until_cycle(61 * MS);
+    pushed.extend(texts(&web));
+    let (page, gaps) = page_ids(&pushed, gen);
+    assert_eq!(gaps, [(2, 602 - LIVE_MAX)], "the 88 edges the push at 40 ms left out: a gap the page sees");
+    assert_eq!(page.keys().copied().collect::<Vec<_>>(), [0, 1].into_iter().chain(602 - LIVE_MAX..605).collect::<Vec<_>>());
+    // the page's count, `total` less the edges it got (web/gpiotrace.js)
+    let total = stat_trace(&last_stat(&pushed)).unwrap()[4];
+    assert_eq!((total, total - page.len() as u64), (605, 88), "605 recorded, 88 not drawn");
+
+    let trace = machine.gpio_trace().unwrap().clone();
+    let t = trace.lock().unwrap();
+    let (first, held_now) = t.since(0);
+    assert_eq!((first, t.len()), (0, 605), "the ring has every edge");
+    for (seq, e) in (first..).zip(held_now) {
+        if let Some(&got) = page.get(&seq) { assert_eq!(got, (ns(e.cycle), e.pin, e.level), "the page's edge {seq} is the ring's"); }
+    }
+    assert_eq!(parse_vcd(&t.to_vcd()).changes.len(), 605, "and saves every edge");
+}
