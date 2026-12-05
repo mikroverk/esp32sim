@@ -1,7 +1,6 @@
 // Cardputer ADV physical layout from M5Cardputer's Keyboard.h.
 // Board-coordinate input on this preset reserves x=256..269 for the keys.
 function installCardputerInput(panel, send) {
-  if (panel.querySelector('.cardputer-keys')) return;
   const rows = [
     ['`', '1', '2', '3', '4', '5', '6', '7', '8', '9', '0', '-', '=', 'Del'],
     ['Tab', 'Q', 'W', 'E', 'R', 'T', 'Y', 'U', 'I', 'O', 'P', '[', ']', '\\'],
@@ -28,20 +27,22 @@ function installCardputerInput(panel, send) {
   box.append(hint);
   const bindings = new Map();
   const active = new Map();
-  const releaseButtons = [];
+  const buttons = [];
+  let activeBoard = true;
 
   function bind(button, sendLevel, minHoldMs = 0) {
     const sources = new Set();
     let pressed = false;
     let pressedAt = 0;
     let releaseTimer;
-    const setPressed = down => {
+    const setPressed = (down, notify = true) => {
       pressed = down;
-      sendLevel(down);
+      if (notify) sendLevel(down);
       button.style.fontWeight = down ? 'bold' : '';
       button.setAttribute('aria-pressed', String(down));
     };
     function update(source, down) {
+      if (!activeBoard) return;
       const wasDown = sources.size > 0;
       if (down) sources.add(source);
       else sources.delete(source);
@@ -58,12 +59,17 @@ function installCardputerInput(panel, send) {
         else setPressed(false);
       }
     }
-    releaseButtons.push(() => {
-      for (const source of sources) update(source, false);
+    buttons.push({
+      release() { for (const source of sources) update(source, false); },
+      reset(notify) {
+        sources.clear();
+        clearTimeout(releaseTimer);
+        if (pressed) setPressed(false, notify);
+      },
     });
     button.setAttribute('aria-pressed', 'false');
     button.addEventListener('pointerdown', event => {
-      if (event.button !== 0) return;
+      if (!activeBoard || event.button !== 0) return;
       event.preventDefault();
       box.focus();
       button.setPointerCapture(event.pointerId);
@@ -106,7 +112,7 @@ function installCardputerInput(panel, send) {
   panel.append(box);
 
   box.addEventListener('keydown', event => {
-    if (event.target !== box || event.metaKey) return;
+    if (!activeBoard || event.target !== box || event.metaKey) return;
     const code = {ShiftRight:'ShiftLeft', ControlRight:'ControlLeft'}[event.code] || event.code;
     const update = bindings.get(code);
     if (!update || (code === 'Tab' && event.shiftKey)) return;
@@ -129,6 +135,16 @@ function installCardputerInput(panel, send) {
   box.addEventListener('blur', releaseHostKeys);
   window.addEventListener('blur', () => {
     releaseHostKeys();
-    for (const release of releaseButtons) release();
+    for (const button of buttons) button.release();
   });
+  return {
+    setActive(enabled, notify = false) {
+      if (!enabled) {
+        active.clear();
+        for (const button of buttons) button.reset(notify);
+      }
+      activeBoard = enabled;
+      box.hidden = !enabled;
+    },
+  };
 }
