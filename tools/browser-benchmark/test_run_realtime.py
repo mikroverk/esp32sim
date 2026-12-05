@@ -175,7 +175,7 @@ def exporting(*names):
 
 
 def git(tree, *args):
-    return subprocess.run(['git', '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', *args],
+    return subprocess.run(['git', '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', '-c', 'commit.gpgsign=false', *args],
                           cwd=tree, check=True, capture_output=True, text=True).stdout.strip()
 
 
@@ -186,9 +186,10 @@ class SuppliedWasmTests(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.tmp = Path(tmp.name).resolve()
-        # Checkout B: the harness, committed, nothing else changed.
+        # Checkout B: the harness and the repository's .gitignore (so the bytecode a run writes is
+        # ignored, as in a real checkout), committed, nothing else changed.
         self.b = self.tmp / 'b'
-        listed = git(realtime.ROOT, 'ls-files', 'tools/browser-benchmark', 'examples/arduino-busy-poll',
+        listed = git(realtime.ROOT, 'ls-files', '.gitignore', 'tools/browser-benchmark', 'examples/arduino-busy-poll',
                      'tools/check-wasm-sections.mjs', 'tools/fetch-rom-elfs.sh').splitlines()
         for name in listed:
             (self.b / name).parent.mkdir(parents=True, exist_ok=True)
