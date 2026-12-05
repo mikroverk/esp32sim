@@ -5,8 +5,9 @@
 //   tools/wasm-build.sh && tools/fetch-webble-demo.sh
 //   ESP32SIM_ROM_DIR=roms node tools/webble-browser-test.mjs [OUTPUT_DIR]
 // Chrome: $CHROME, else google-chrome / chromium on PATH, else Playwright's Chromium. The page is
-// served from web/ on 127.0.0.1 (the mask ROM from $ESP32SIM_ROM_DIR when web/wasm/fw lacks it); every
-// other host is refused, so the demo's web font fails and nothing leaves the machine.
+// served from web/ on 127.0.0.1 (the mask ROM from $ESP32SIM_ROM_DIR when web/wasm/fw lacks it). The
+// test fails if the page or the demo asks for anything from another host (each such request is
+// refused, so nothing leaves the machine) or registers a service worker.
 import { createServer } from 'node:http';
 import { spawn, execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, mkdtempSync, rmSync, writeFileSync, mkdirSync, statSync } from 'node:fs';
@@ -78,8 +79,10 @@ try {
   ({ targetId } = await send('Target.createTarget', { url: 'about:blank' }));
   const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
   const consoleLines = [];
+  const requests = [];   // every URL the page, its frame and its worker asked for
   handlers.push((m) => {
     if (m.sessionId !== sessionId) return;
+    if (m.method === 'Fetch.requestPaused') requests.push(m.params.request.url);
     if (m.method === 'Fetch.requestPaused') send(m.params.request.url.startsWith(origin) ? 'Fetch.continueRequest' : 'Fetch.failRequest', m.params.request.url.startsWith(origin) ? { requestId: m.params.requestId } : { requestId: m.params.requestId, errorReason: 'BlockedByClient' }, sessionId);
     if (m.method === 'Runtime.consoleAPICalled') consoleLines.push(m.params.args.map((a) => a.value ?? a.description).join(' '));
     if (m.method === 'Runtime.exceptionThrown') consoleLines.push('exception: ' + (m.params.exceptionDetails.exception?.description || m.params.exceptionDetails.text));
@@ -113,6 +116,7 @@ try {
 
   // ---- the demo by its directory without the slash: the site redirects, and the demo's files
   // resolve against the URL it came from (the rest of the run uses this page)
+  const demoRun = requests.length;
   await send('Page.navigate', { url: `${origin}/webble/?fw=s3-ble-candle&demo=demos/playbulb-candle` }, sessionId);
   const uart = () => evaluate('window.esp32simWebBle.record.uart');
   const ble = () => evaluate('window.esp32simWebBle.record.ble');
@@ -227,13 +231,24 @@ try {
   assert.deepEqual(guest.match(/candle: subscribe handle=0x0016 notify=\d/g).slice(-2), ['candle: subscribe handle=0x0016 notify=1', 'candle: subscribe handle=0x0016 notify=0']);
   step('reconnect: two overlapping connect() calls share one connection, which reads the name written before; an overlapping start and stop of notifications ends with them off', again);
 
+  // ---- what was loaded: nothing from another host, no service worker; the frame's policy refused
+  // the demo's Google Fonts stylesheet, and the demo's registration of sw.js was declined
+  const offSite = requests.filter((u) => !u.startsWith(origin + '/'));
+  assert.deepEqual(offSite, [], 'no request leaves the local origin');
+  assert(!requests.some((u) => new URL(u).pathname.endsWith('/sw.js')), 'sw.js is never fetched');
+  const contained = await evaluate(`(async () => ({ blocked: window.esp32simWebBle.record.blocked, asked: window.esp32simWebBle.record.serviceWorker,
+    registrations: (await navigator.serviceWorker.getRegistrations()).length, frame: (await ${F}.navigator.serviceWorker.getRegistrations()).length }))()`);
+  assert.deepEqual(contained, { blocked: ['https://fonts.googleapis.com/icon?family=Material+Icons'], asked: ['sw.js'], registrations: 0, frame: 0 });
+  const loaded = [...new Set(requests.slice(demoRun).map((u) => new URL(u).pathname))];
+  step('nothing from another host and no service worker: the policy refused the Google Fonts stylesheet, the demo\'s sw.js registration was declined', { ...contained, requests: requests.length });
+
   const errors = consoleLines.filter((l) => /^exception|Argh/.test(l) && !/serviceWorker|ServiceWorker|sw\.js|about:srcdoc/.test(l));
   assert.deepEqual(errors, [], 'no errors from the demo');
   if (out) {
     mkdirSync(out, { recursive: true });
     const shot = await send('Page.captureScreenshot', { format: 'png' }, sessionId);
     writeFileSync(join(out, 'webble.png'), Buffer.from(shot.data, 'base64'));
-    writeFileSync(join(out, 'webble-result.json'), JSON.stringify({ steps, browser: (await send('Browser.getVersion')).product, ble: await ble(),
+    writeFileSync(join(out, 'webble-result.json'), JSON.stringify({ steps, browser: (await send('Browser.getVersion')).product, loaded, ble: await ble(),
       uart: (await uart()).split(/\r?\n/).filter((l) => l.startsWith('candle:')), console: consoleLines }, null, 2) + '\n');
   }
   console.log(`pass: ${steps.length} steps in ${((Date.now() - started) / 1000).toFixed(1)} s`);

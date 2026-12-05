@@ -27,11 +27,16 @@ notification turns the demo's label to *Candle ON*, or *Candle OFF* for black.
   the demo repository carries the Material Design Lite v1.0.4 files it uses (`code.getmdl.io/`,
   google/material-design-lite, Apache-2.0, licence headers intact). Nothing of it is committed here.
   `tools/fetch-webble-demo.sh` fetches its files into `web/webble/demos/playbulb-candle/` (git-ignored)
-  and checks each against a SHA-256. None of its files is changed: the launcher fetches its
-  `index.html` and puts two tags at the top of its `<head>` in the copy it gives the frame (`srcdoc`):
-  a `<base>` for the demo's own files and `parent.esp32simWebBle.install(window)`, which defines
-  the frame's `navigator.bluetooth` before the demo's scripts run. It replaces Chrome's own, which
-  cannot reach the emulator.
+  and checks each against a SHA-256; its service worker, `sw.js`, is left out. None of its files is
+  changed: the launcher fetches its `index.html` and puts three tags at the top of its `<head>` in the
+  copy it gives the frame (`srcdoc`). They are a Content Security Policy (`default-src 'self'
+  'unsafe-inline'; img-src 'self' data:`), a `<base>` for the demo's own files, and
+  `parent.esp32simWebBle.install(window)`, which runs before the demo's scripts. That call defines
+  the frame's `navigator.bluetooth`, replacing Chrome's own, which cannot reach the emulator. It also
+  replaces `navigator.serviceWorker.register` with a call that records the URL and never settles. The
+  demo registers `sw.js`, whose `activate` handler deletes every other cache of the origin (on Pages
+  `mikroverk.github.io`, which all of the account's project sites share) and whose `fetch` handler
+  caches every response in its scope.
 - **Guest:** [examples/s3-ble-candle](../examples/s3-ble-candle/README.md), our firmware (MIT) for the
   S3 on ESP-IDF v5.5.5 and its NimBLE host (no Arduino-ESP32) with the demo's GATT layout: service
   `0xFF02` (`0xFFFF` name, `0xFFFC` colour, `0xFFFB` effect, `0x2A37` state notifications) and the
@@ -39,6 +44,28 @@ notification turns the demo's label to *Candle ON*, or *Candle OFF* for black.
   `web/wasm/fw/public/s3-ble-candle*`, the licences of what they link in `s3-ble-candle-NOTICE.txt`; the
   manifest's `"ble"` names `s3-ble-candle.symbols.elf`, the application ELF's symbol table only
   (235 KB instead of 6 MB), which is all the virtual controller reads from it.
+
+## What the page loads
+
+Everything comes from the site it is served from: the page asks no other host for anything and
+registers no service worker. The browser test fails otherwise.
+
+- The launcher: `webble/index.html`, `bluetooth.mjs` and `emulator.mjs`.
+- The emulator: `wasm/worker.js` with the modules it imports (`jit.mjs`, `pacing.mjs`,
+  `experiments.mjs`), `wasm/esp32sim.wasm`, and `wasm/fw/s3-ble-candle.json` with the files it names.
+  Those are the bootloader, partition table, application and symbols ELF under `wasm/fw/public/`, and
+  the mask ROM `wasm/fw/esp32s3_rev0_rom.elf`, which the Pages workflow fetches with
+  `tools/fetch-demo-assets.sh`.
+- The demo: its `index.html`, `styles.css`, `app.js`, `playbulbCandle.js`, `color-wheel.png`,
+  `github.png` and the two Material Design Lite files. It also links `manifest.json` and
+  `../favicon.png`, which Chrome does not fetch for a frame. Its "Code is on GitHub" link is followed
+  only when clicked.
+- Refused by the frame's policy: the demo's stylesheet
+  `https://fonts.googleapis.com/icon?family=Material+Icons`. Nothing on the page changes: the demo
+  shows none of its icons. In Material Design Lite's CSS, only the mega-footer rules, which the demo
+  does not use, name the font. Vendoring the font would add a binary to the site for icons it never
+  shows, so the policy blocks it instead. The policy also blocks any other host the page might ask
+  for.
 
 ## How it works
 
@@ -141,7 +168,10 @@ Command), `readValue`, `stopNotifications` (no event after it), descriptors, the
 a service outside `optionalServices`, a 21-byte write, `getDevices`; `gatt.disconnect()`
 (`gattserverdisconnected`, the guest sees reason 0x13 and advertises again, a stale read fails) and a
 second connection, made by two overlapping `connect()` calls (one guest connection), that reads back
-the name written before and ends an overlapping start and stop of notifications with them off. It
+the name written before and ends an overlapping start and stop of notifications with them off. Every
+request the page, the frame and the worker make is recorded. The test fails if one goes to another host,
+if `sw.js` is fetched, or if a service worker is registered. It also checks that the policy refused
+the Google Fonts stylesheet and that the demo's call to register `sw.js` was recorded. It
 first loads a demo that does not exist (the frame shows HTTP 404 and gets no adapter) and then the
 demo by its directory without the slash, which the server redirects as GitHub Pages does. With
 `OUTPUT_DIR` it writes a screenshot and the steps, lines and UART0 lines as JSON.
