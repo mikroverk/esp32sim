@@ -30,9 +30,13 @@ for (const need of ['wasm/esp32sim.wasm', 'webble/demos/playbulb-candle/index.ht
 const DEMO_PAGE = '/webble/demos/playbulb-candle/index.html';
 const CONTROL = 'negative control: an inline script of the demo threw';
 let demoAnswer = null;
+// every path the server was asked for: a service worker's script is fetched by the browser, which the
+// page's Fetch interception does not see
+const served = [];
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.css': 'text/css', '.png': 'image/png', '.wasm': 'application/wasm' };
 const server = createServer(async (req, res) => {
   const path = decodeURIComponent(new URL(req.url, 'http://x').pathname);
+  served.push(path);
   let file = resolve(join(root, path.endsWith('/') ? path + 'index.html' : path));
   if (!file.startsWith(root + sep)) { res.writeHead(403).end(); return; }
   if (path === DEMO_PAGE && demoAnswer === 'redirect') { res.writeHead(302, { location: '/index.html' }).end(); return; }
@@ -280,7 +284,7 @@ try {
   // the demo's Google Fonts stylesheet, and the demo's registration of sw.js was declined
   const offSite = requests.filter((u) => !u.startsWith(origin + '/'));
   assert.deepEqual(offSite, [], 'no request leaves the local origin');
-  assert(!requests.some((u) => new URL(u).pathname.endsWith('/sw.js')), 'sw.js is never fetched');
+  assert(!served.some((p) => p.endsWith('/sw.js')), 'sw.js is never asked for');
   const contained = await evaluate(`(async () => ({ blocked: window.esp32simWebBle.record.blocked, asked: window.esp32simWebBle.record.serviceWorker,
     registrations: (await navigator.serviceWorker.getRegistrations()).length, frame: (await ${F}.navigator.serviceWorker.getRegistrations()).length }))()`);
   assert.deepEqual(contained, { blocked: ['https://fonts.googleapis.com/icon?family=Material+Icons'], asked: ['sw.js'], registrations: 0, frame: 0 });
