@@ -326,17 +326,17 @@ impl BoardModel for CardputerAdv {
 
     fn uses_spi_pins(&self) -> bool { true }
     fn spi_transfer_pins(&mut self, _host: u8, pins: SpiPins, tx: &[u8], rx_len: usize) -> Vec<u8> {
-        let panel_read = self.panel.dc && self.command == 0x2e && tx.is_empty() && rx_len > 0;
-        if pins.sclk & (1 << LCD_CLOCK) == 0 || (!panel_read && pins.mosi & (1 << LCD_DATA) == 0)
+        if pins.sclk & (1 << LCD_CLOCK) == 0 || (!tx.is_empty() && pins.mosi & (1 << LCD_DATA) == 0)
             || pins.cs & (1 << LCD_CS) == 0
         {
             return vec![0xff; rx_len];
         }
-        if panel_read {
-            if pins.miso != Some(LCD_DATA) { return vec![0xff; rx_len]; }
+        for &byte in tx { self.panel_byte(byte); }
+        if rx_len == 0 { return Vec::new(); }
+        if pins.miso != Some(LCD_DATA) { return vec![0xff; rx_len]; }
+        if self.panel.dc && self.command == 0x2e && tx.is_empty() {
             return (0..rx_len).map(|_| self.panel.read_gram_byte()).collect();
         }
-        for &byte in tx { self.panel_byte(byte); }
         let mut rx = vec![0; rx_len];
         if self.command == 4 {
             let n = rx_len.min(PANEL_ID.len());

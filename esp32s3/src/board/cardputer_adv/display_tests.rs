@@ -8,6 +8,18 @@ fn window(board: &mut CardputerAdv, pins: SpiPins, command: u8, data: &[u8]) {
 }
 
 #[test]
+fn cardputer_panel_id_follows_the_receive_pin() {
+    let mut board = CardputerAdv::new();
+    let pins = SpiPins { sclk: 1 << LCD_CLOCK, mosi: 1 << LCD_DATA, miso: Some(LCD_DATA), cs: 1 << LCD_CS };
+    window(&mut board, pins, 0x04, &[]);
+    assert_eq!(board.spi_transfer_pins(3, SpiPins { mosi: 0, ..pins }, &[], 4), PANEL_ID);
+    assert_eq!(board.spi_transfer_pins(3, pins, &[0; 4], 4), PANEL_ID);
+    for miso in [None, Some(LCD_DC)] {
+        assert_eq!(board.spi_transfer_pins(3, SpiPins { miso, ..pins }, &[0; 4], 4), [0xff; 4]);
+    }
+}
+
+#[test]
 fn cardputer_display_draws_to_the_glass_and_reads_the_same_window() {
     let mut board = CardputerAdv::new();
     let pins = SpiPins { sclk: 1 << LCD_CLOCK, mosi: 1 << LCD_DATA, miso: Some(LCD_DATA), cs: 1 << LCD_CS };
