@@ -65,9 +65,8 @@ pub struct GpioTrace {
     pending: VecDeque<Report>,
     /// the cutoff: every report at or before this cycle has been placed
     placed_to: Option<u64>,
-    /// each pin's level after the placed reports (0 unknown, 1 low, 2 high), and since which cycle
+    /// each pin's level after the placed reports (0 unknown, 1 low, 2 high)
     level: [u8; PINS],
-    level_at: [u64; PINS],
     /// level of each pin before the oldest edge still held, as the newest dropped edge left it
     base: [u8; PINS],
     /// pins with an edge since the start
@@ -87,7 +86,7 @@ impl GpioTrace {
         let cpu_hz = cpu_hz.max(1);
         let settle = (SETTLE_NS as u128 * cpu_hz as u128 / 1_000_000_000).min(u64::MAX as u128) as u64;
         GpioTrace { cpu_hz, capacity, settle, pins: (!pins.is_empty()).then(|| pins.iter().fold(0, |m, &p| m | bit(p))), ring: VecDeque::with_capacity(capacity.min(DEFAULT_CAPACITY)),
-                    pending: VecDeque::new(), placed_to: None, level: [0; PINS], level_at: [0; PINS], base: [0; PINS], seen: 0, total: 0, dropped: 0, late: 0 }
+                    pending: VecDeque::new(), placed_to: None, level: [0; PINS], base: [0; PINS], seen: 0, total: 0, dropped: 0, late: 0 }
     }
     pub fn capacity(&self) -> usize { self.capacity }
     /// Edges placed since the start, held or dropped; the next placed edge gets this sequence number.
@@ -112,19 +111,18 @@ impl GpioTrace {
     /// A pin reported at `level` at `cycle`. It waits until `settle` places it; one at or before
     /// the cutoff is late: counted, and nothing else.
     pub fn record(&mut self, cycle: u64, pin: u8, level: bool) {
-        if !self.traces(pin) { return; }
-        if self.placed_to.is_some_and(|to| cycle <= to) { self.late += 1; return; }
-        self.wait(Report { cycle, pin, level });
+        if self.traces(pin) { self.report(Report { cycle, pin, level }); }
     }
 
     /// A chip reset at `cycle`: outputs go low unreported, so each pin's level is unknown after it
-    /// and the next report of every pin is an edge, whatever level it repeats.
-    pub fn chip_reset(&mut self, cycle: u64) {
-        if self.placed_to.is_some_and(|to| cycle <= to) {
-            for p in 0..PINS { if self.level_at[p] <= cycle { self.level[p] = 0; self.level_at[p] = cycle; } }
-            return;
-        }
-        self.wait(Report { cycle, pin: RESET, level: false });
+    /// and the next report of every pin is an edge, whatever level it repeats. It waits and is
+    /// placed in time order like a pin's report, and like one it is late at or before the cutoff
+    /// (`Machine::reboot` passes the bus's cycle, which the cutoff trails).
+    pub fn chip_reset(&mut self, cycle: u64) { self.report(Report { cycle, pin: RESET, level: false }); }
+
+    fn report(&mut self, r: Report) {
+        if self.placed_to.is_some_and(|to| r.cycle <= to) { self.late += 1; return; }
+        self.wait(r);
     }
 
     fn wait(&mut self, r: Report) {
@@ -162,12 +160,10 @@ impl GpioTrace {
     fn place(&mut self, r: Report) {
         if r.pin == RESET {
             self.level = [0; PINS];
-            self.level_at = [r.cycle; PINS];
             return;
         }
         let p = r.pin as usize;
         let l = 1 + r.level as u8;
-        self.level_at[p] = r.cycle;
         if self.level[p] == l { return; }
         self.level[p] = l;
         self.seen |= bit(r.pin);
@@ -330,6 +326,24 @@ mod tests {
         t.record(10, 7, true); t.chip_reset(20); t.record(15, 7, true);
         t.finish();
         assert_eq!(held(&t), [(10, 7, true)]);
+    }
+
+    /// A reset takes the path a pin's report takes: at or before the cutoff it is late, counted
+    /// and nothing else, so the levels stay (`Machine::reboot` never gives one: its cycle is the
+    /// bus's, which the cutoff trails).
+    #[test]
+    fn a_chip_reset_at_or_before_the_cutoff_is_late_like_a_report() {
+        let mut t = GpioTrace::new(8, &[], 1000);
+        t.record(1, 7, true);
+        t.settle(15);   // cutoff 5
+        t.chip_reset(5);
+        assert_eq!((t.late(), t.waiting()), (1, 0));
+        t.record(20, 7, true);   // a repeat: the late reset forgot no level
+        t.chip_reset(21);
+        t.record(22, 7, true);   // after a reset in time, an edge
+        t.finish();
+        assert_eq!(held(&t), [(1, 7, true), (22, 7, true)]);
+        assert_eq!((t.total(), t.late()), (2, 1));
     }
 
     #[test]
