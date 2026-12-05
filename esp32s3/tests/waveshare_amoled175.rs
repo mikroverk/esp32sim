@@ -238,6 +238,16 @@ fn a_second_contact_alone_and_a_short_two_finger_tap_are_read() {
     board.touch_contact(0, 1, 30, 40, false);
     assert_eq!(get_contacts(&mut devices), [(0, 455, 445), (1, 435, 425)], "both lifted before the first read");
     assert_eq!(get_contacts(&mut devices), []);
+    // A move and a lift at one instant, as a page sends them: no report is owed, and the contact
+    // does not come back with the next one.
+    board.touch_contact(0, 0, 10, 20, true);
+    assert_eq!(get_contacts(&mut devices), [(0, 455, 445)]);
+    board.touch_contact(0, 0, 50, 60, true);
+    board.touch_contact(0, 0, 50, 60, false);
+    board.touch_contact(0, 1, 30, 40, true);
+    assert_eq!(get_contacts(&mut devices), [(1, 435, 425)]);
+    board.touch_contact(0, 1, 30, 40, false);
+    assert_eq!(get_contacts(&mut devices), []);
     edges(&mut board, 10);
     board.touch_contact(10, 2, 10, 20, true);
     assert_eq!(get_contacts(&mut devices), [], "the controller has two contacts");

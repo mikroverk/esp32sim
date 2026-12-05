@@ -91,7 +91,13 @@ impl WaveshareAmoled175 {
         if now.is_none() && held.is_none() { return; }
         let was_touched = self.held.iter().any(Option::is_some);
         self.held[usize::from(id)] = now;
-        self.touch_state.lock().expect("AMOLED 1.75 touch state mutex poisoned")[usize::from(id)].update(point.0, point.1, down);
+        {
+            let mut state = self.touch_state.lock().expect("AMOLED 1.75 touch state mutex poisoned");
+            let contact = &mut state[usize::from(id)];
+            // A move is not a new press: if the contact lifts before the move is read, it is gone,
+            // where a press not yet read stays for one report.
+            if held.is_some() && down { contact.x = point.0; contact.y = point.1; } else { contact.update(point.0, point.1, down); }
+        }
         let touched = self.held.iter().any(Option::is_some);
         // Still touched and the report differs: let the line go for a cycle so that it falls again.
         if was_touched && touched && now != held { self.queue_irq_level(cycle, true); }
