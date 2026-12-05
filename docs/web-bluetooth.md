@@ -187,8 +187,9 @@ a service outside `optionalServices`, a 21-byte write, `getDevices`; `gatt.disco
 (`gattserverdisconnected`, the guest sees reason 0x13 and advertises again, a stale read fails) and a
 second connection, made by two overlapping `connect()` calls (one guest connection), that reads back
 the name written before and ends an overlapping start and stop of notifications with them off. Every
-request the page, the frame and the worker make is recorded. The test fails if one goes to another host,
-if `sw.js` is fetched, or if a service worker is registered. It also checks that the policy refused
+request the page, the frame and the worker make is recorded, and so is every path the server is asked
+for. The test fails if a request goes to another host, if the server is asked for `sw.js`, or if a
+service worker is registered. It also checks that the policy refused
 the Google Fonts stylesheet and that the demo's call to register `sw.js` was recorded. Last, the demo's
 run must log no exception and none of its own `Argh!` errors; nothing is filtered out. With
 `OUTPUT_DIR` it writes a screenshot and the steps, lines and UART0 lines as JSON.

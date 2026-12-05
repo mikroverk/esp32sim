@@ -1,5 +1,6 @@
 {
-  "base": "#279 c33f0650 (raw ATT seam, peer disconnect) on upstream main bb830068 (Merge pull request #452)",
+  "base": "#455 e65f6f82 (raw ATT bridge, the peer's disconnect and link-end lines), merged into this branch; on upstream main bb830068 (Merge pull request #452)",
+  "code": "49e13bab (the commit before this receipt)",
   "host": "macOS 26.7.3, arm64; Node v26.12.1; rustc 1.100.1 (rustup stable, tools/wasm-build.sh); Chrome/158.0.8127.108 headless (Playwright's Chromium build)",
   "firmware": {
     "source": "examples/s3-ble-candle (this repository)",
@@ -52,24 +53,16 @@
   },
   "demo": {
     "source": "https://github.com/WebBluetoothCG/demos, playbulb-candle/, commit 7b7397df596888b51043586a187a5b2e08f14ecd (2021-04-27), Apache-2.0",
-    "fetch": "tools/fetch-webble-demo.sh (each file pinned by SHA-256; index.html 7d84741b2e34543689bf97f2aa079befd8cfb6842d00dc0894b5dcaf14a7a188, app.js fe606dbc0162250f6efebbf6dca95475f706b340869cc7ac41593d7d3272d231, playbulbCandle.js c420b715160b8e4b58453be992c9d6dffbf6b3e76fa7761b8d166d54e2d87e42)"
+    "fetch": "tools/fetch-webble-demo.sh (each file pinned by SHA-256, sw.js left out; index.html 7d84741b2e34543689bf97f2aa079befd8cfb6842d00dc0894b5dcaf14a7a188, app.js fe606dbc0162250f6efebbf6dca95475f706b340869cc7ac41593d7d3272d231, playbulbCandle.js c420b715160b8e4b58453be992c9d6dffbf6b3e76fa7761b8d166d54e2d87e42)"
   },
   "wasm_module": {
-    "path": "web/wasm/esp32sim.wasm (tools/wasm-build.sh at 3bcd0a86, the first version on #279's c268c7b0)",
-    "sha256": "ca8fb13c12c02d9d295c9037f3be33fda5a2d50117cb325f6135a290fe4880c2",
-    "note": "recorded before the restack on c33f0650 and carried over unchanged by it: c268c7b0..c33f0650 changes esp-soc's BLE code that the module links (7 files under esp-soc, +475/-91), so this is not the module of the c33f0650 runs, whose hash was not recorded"
-  },
-  "wasm_module_review": {
-    "path": "web/wasm/esp32sim.wasm (tools/wasm-build.sh at the review follow-up's code, on c33f0650; the module of runs/browser-chrome-review.json)",
-    "sha256": "f740d466209bd6d1807ca6df8739cd62ae7b3b6ac50652c6ea85394d4ff23a8e"
+    "path": "web/wasm/esp32sim.wasm (tools/wasm-build.sh at 49e13bab; the module of runs/browser-chrome.json)",
+    "sha256": "552079cd1e22d5898462b35f3d44e52c9aa27a035c66b521bc4835ee576fc01d"
   },
   "commands": [
-    "ESP32SIM_ROM_DIR=web/wasm/fw node tools/webble-browser-test.mjs OUT  (runs/browser-chrome.json is OUT/webble-result.json; run 8 times, all passed; the file is the last run, on c33f0650)",
-    "node --test tools/webble-adapter.test.mjs",
-    "esp32sim --chip s3 --boot rom --board none --flash-mb 4 --psram-mb 0 --bootloader s3-ble-candle-bootloader.bin --ptable s3-ble-candle-ptable.bin --app s3-ble-candle.bin --elf s3-ble-candle.symbols.elf --ble --script cli-script.txt --console uart0 --max-seconds 3 --no-dump  (runs/cli-s3.txt: the [ble], candle: and [script] lines)",
-    "review follow-up: node --test tools/webble-adapter.test.mjs tools/webble-worker.test.mjs",
-    "review follow-up: ESP32SIM_ROM_DIR=web/wasm/fw node tools/webble-browser-test.mjs OUT  (runs/browser-chrome-review.json is OUT/webble-result.json, at the commit of the review follow-up's code)",
-    "review follow-up: esp32sim (same arguments as the CLI run) --script cli-race-script.txt --max-seconds 4  (runs/cli-race.txt: a command given while no link is up holds up the next connect in the peer)",
-    "regression follow-up: node --test tools/webble-adapter.test.mjs tools/webble-worker.test.mjs  (the worker file's two whole-stack tests: adapter, emulator.mjs transport, worker.js)"
+    "ESP32SIM_ROM_DIR=web/wasm/fw node tools/webble-browser-test.mjs OUT  (runs/browser-chrome.json is OUT/webble-result.json; the first of the runs in README.md)",
+    "node --test tools/webble-adapter.test.mjs tools/webble-worker.test.mjs",
+    "esp32sim --chip s3 --boot rom --rom web/wasm/fw/esp32s3_rev0_rom.elf --board none --flash-mb 4 --psram-mb 0 --bootloader s3-ble-candle-bootloader.bin --ptable s3-ble-candle-ptable.bin --app s3-ble-candle.bin --elf s3-ble-candle.symbols.elf --ble --console uart0 --no-dump --script cli-script.txt --max-seconds 3 | grep -E '^\\[ble\\]|^candle:|^\\[script\\]'  (runs/cli-s3.txt)",
+    "esp32sim --chip s3 --boot rom --rom web/wasm/fw/esp32s3_rev0_rom.elf --board none --flash-mb 4 --psram-mb 0 --bootloader s3-ble-candle-bootloader.bin --ptable s3-ble-candle-ptable.bin --app s3-ble-candle.bin --elf s3-ble-candle.symbols.elf --ble --console uart0 --no-dump --script cli-race-script.txt --max-seconds 4 | grep -E '^\\[ble\\]|^candle:|^\\[script\\]'  (runs/cli-race.txt)"
   ]
 }

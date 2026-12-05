@@ -1,294 +1,188 @@
 # EX273: an unchanged Web Bluetooth demo against the emulated S3 (#304)
 
-Base: #279's commit `c33f0650` (the raw ATT seam and the peer's `disconnect`), on upstream/main
-`bb830068`. The final source is the commit containing this receipt. Inputs,
-hashes and commands are in [inputs.json](inputs.json). The runs and tests below are those of the
-first version, `840d668c`; [the review follow-up](#review-follow-up) records what a review of it
-found, what was fixed after it, and its runs.
+Base: #455's head `e65f6f82` (the raw ATT bridge, with the virtual peer's `disconnect` and its
+link-end lines), on upstream/main `bb830068`. Code: `49e13bab`, the commit before this receipt.
+[inputs.json](inputs.json) lists the inputs, hashes and commands.
 
 #304's `navigator.bluetooth` item: an unchanged Web Bluetooth page talks to the emulated ESP32 as if
-it were a real peripheral, on #343's virtual peer (`esp32sim_ble_virtual`, `_command`, `_take`) in the
-page's worker. [docs/web-bluetooth.md](../../web-bluetooth.md) describes the pieces; in short:
+it were a real peripheral, through #343's virtual peer (`esp32sim_ble_virtual`, `_command`, `_take`)
+in the page's worker. [docs/web-bluetooth.md](../../web-bluetooth.md) describes the pieces.
 
-- `web/webble/bluetooth.mjs`: the adapter. Each GATT operation is one peer command (`connect`,
-  `discover`, `read`, `write`, `write-cmd`, `disconnect`), resolved by the `[ble]` line that answers it,
-  one at a time.
-- `web/webble/emulator.mjs`, `web/webble/index.html`: boot a manifest with the virtual controller in
-  `web/wasm/worker.js` (new messages `ble-virtual`, `ble`, `{ ble }` lines) and load the demo into a
-  same-origin frame whose `navigator.bluetooth` is the adapter. The demo's files are not changed; the
-  copy of its `index.html` given to the frame gets a `<base>` and one `install(window)` line.
-- `esp-soc/src/ble/peer.rs`: the virtual peer's `write-cmd HANDLE HEX` sends an ATT Write Command;
-  the CLI script's `ble` commands take it. `gatt.disconnect()` uses #279's `disconnect`, which ends
-  the link at once with `LinkAction::Disconnect(0x13)` (Disconnection Complete to the guest; the
-  request in flight ends with the link). A guest reboot, controller deinit or HCI reset on a connected
-  link gives the page the same `disconnected` line (#279).
-- `examples/s3-ble-candle`: ESP-IDF v5.5.5 NimBLE firmware with the demo's GATT layout; the colour
-  drives GPIO 2. Committed as `web/wasm/fw/public/s3-ble-candle*` with `s3-ble-candle.json`.
-- Demo: WebBluetoothCG/demos `playbulb-candle` at `7b7397df` (Apache-2.0), fetched and hash-checked by
-  `tools/fetch-webble-demo.sh`, not committed.
+## What it adds
+
+- `web/webble/bluetooth.mjs`, the adapter. Each GATT operation is one peer command (`connect`,
+  `discover`, `read`, `write`, `write-cmd`, `disconnect`), resolved by the `[ble]` line that answers
+  it, one at a time. Only an operation's own answer settles it. Overlapping `gatt.connect()` calls
+  share one `connect`. Notification calls on a characteristic run in turn. `forget()` detaches the
+  device. A link end, whether the guest's or the transport closing, fails what is pending.
+- `web/webble/emulator.mjs`, `index.html` and `demo.mjs`. These boot a manifest with the virtual
+  controller in `web/wasm/worker.js` and frame the demo, which `?demo=` names from an allowlist. The
+  demo page is fetched with `redirect: "error"`. Its HTML gets three tags at the top of its `<head>`:
+  a Content Security Policy that keeps its requests on the site, a `<base>`, and `install(window)`.
+  That call installs the adapter and replaces `navigator.serviceWorker.register` with a call that
+  never settles.
+- `web/wasm/worker.js`, three new messages: `ble-virtual`, `ble` and `{ ble }` lines. A command
+  needs a running emulator with the controller on. While no link is up, only `connect` and
+  `disconnect` reach the peer. The transport closes when the guest stops.
+- `esp-soc/src/ble/peer.rs`: `write-cmd HANDLE HEX` sends an ATT Write Command. The CLI script's `ble`
+  commands take it.
+- `cli/src/lib.rs` (`c6609ca8`): under `--ble full`, the parse-time check accepts only what full BLE
+  runs (`connect`, `disconnect`, `central-stop`, `read-uuid`). This is a CLI fix of its own, not part
+  of Web Bluetooth.
+- `examples/s3-ble-candle`: ESP-IDF v5.5.5 NimBLE firmware (MIT) with the demo's GATT layout. The
+  colour drives GPIO 2. Its images are committed as `web/wasm/fw/public/s3-ble-candle*`, with
+  `s3-ble-candle.json` and a NOTICE.
+- The demo: WebBluetoothCG/demos `playbulb-candle` at `7b7397df` (Apache-2.0). It is fetched by
+  `tools/fetch-webble-demo.sh`, with each file hash-checked and `sw.js` left out, and is not committed.
 
 ## Runs
 
-**Browser** ([runs/browser-chrome.json](runs/browser-chrome.json), headless Chrome 158 over CDP,
-production module): `tools/webble-browser-test.mjs` passed 10 of 10 steps on each of eight
-runs, 5.8–7.2 s; the file is the last, on #279's `c33f0650`. With real clicks and typing in the unchanged demo: CONNECT (requestDevice by the `0xFF02`
-filter with `battery_service` optional, connect, discovery, reads of the name and of 87 %,
-`startNotifications`); a colour-wheel click wrote `00ffe893` to `0xFFFC`, the guest printed
-`led=on` and its `0x2A37` notification made the demo show *Candle ON*; a click outside the wheel
-wrote black, `led=off`, *Candle OFF*; typing in the name field wrote `kitchen`. On the demo's own
-objects: `writeValueWithoutResponse` went out as an ATT Write Command and `readValue` read it back;
-one notification while subscribed, none after `stopNotifications`; the CCCD write `SecurityError`, a
-service outside `optionalServices` `SecurityError`, a 21-byte write `NotSupportedError`;
-`gatt.disconnect()` fired `gattserverdisconnected`, a later read `NetworkError`, the guest printed
-`disconnected reason=0x213` (NimBLE's HCI base 0x200 + 0x13) and advertised again; a second
-connection read back `kitchen`.
+At `49e13bab`, rustc 1.100.1, Node v26.12.1, headless Chrome 158.0.8127.108 (Playwright's Chromium
+build), on macOS 26.7.3 arm64. The wasm module is `552079cd…` ([inputs.json](inputs.json)).
 
-**Native CLI** ([runs/cli-s3.txt](runs/cli-s3.txt), [cli-script.txt](cli-script.txt)): the same
-firmware with `--ble` and a script: advertising at 0.41 s, discovery of the same 27 attributes,
-reads, a write and its notification, a write command (`write command handle=0x0012`, the guest's
-`led=off`), unsubscribe, `disconnect` (guest reason 0x213, advertising again 42 ms later), a second
-connection and read. Rerun on #279's `c268c7b0` and `c33f0650` (its `disconnect`): the same 78 lines, byte for
-byte.
+**Browser** ([runs/browser-chrome.json](runs/browser-chrome.json), from
+`tools/webble-browser-test.mjs OUT`; the file is the first run). It passed 15 of 15 steps on each of
+five runs, in 6.9 s each. One more run used a page stamped by the Pages workflow's `sed` lines
+(`?v=` on the three modules, the worker and the wasm module) and also passed. The run shows:
+
+- **Refusals.** Seven `?demo=` values that name no shipped demo are refused, and nothing is fetched
+  for them: another name, the demo's path, `..` plain, percent-encoded and double-encoded, another
+  origin, and a scheme-relative URL. A demo page that redirects is refused, and the redirect target
+  is never asked for. One that answers 404 shows the reason in the frame.
+- **Negative control.** One load of the demo has an extra inline script that throws. Its exception
+  is reported with its `about:srcdoc` location.
+- **The demo's own flow**, with real clicks and typing:
+  - CONNECT: requestDevice by the `0xFF02` filter with `battery_service` optional, then connect,
+    discovery, reads of the name and of 87 %, and `startNotifications`.
+  - A colour-wheel click writes `00ffe893` to `0xFFFC`. The guest prints `led=on`, and its `0x2A37`
+    notification makes the demo show *Candle ON*.
+  - A click outside the wheel writes black: `led=off`, *Candle OFF*.
+  - Typing in the name field writes `kitchen`.
+- **On the demo's objects:**
+  - `writeValueWithoutResponse` goes out as an ATT Write Command, and `readValue` reads it back.
+  - One notification arrives while subscribed, and none after `stopNotifications`.
+  - Refused: the CCCD write (`SecurityError`), a service outside `optionalServices`
+    (`SecurityError`) and a 21-byte write (`NotSupportedError`).
+  - `gatt.disconnect()` fires `gattserverdisconnected`, and a later read fails with `NetworkError`.
+    The guest prints `disconnected reason=0x213` (NimBLE's HCI base 0x200 + 0x13) and advertises
+    again.
+  - A second connection, made by two overlapping `connect()` calls, is one guest connection. It
+    reads back `kitchen`. An overlapping start and stop of notifications ends with `notify=0`.
+- **What was loaded** (the file's `loaded`). Every request was to 127.0.0.1, and the server was never
+  asked for `sw.js`. No service worker was registered. The policy refused
+  `https://fonts.googleapis.com/icon?family=Material+Icons`, and the demo's call to register `sw.js`
+  was recorded. The demo's run logged no exception and none of its `Argh!` errors.
+
+**Native CLI** ([runs/cli-s3.txt](runs/cli-s3.txt), [cli-script.txt](cli-script.txt)). The same
+firmware runs with `--ble` and a script. The guest advertises at 0.41 s. The script discovers the
+same 27 attributes, reads, writes and gets the notification, and sends a write command
+(`write command handle=0x0012`, the guest's `led=off`). Then it unsubscribes and disconnects (guest
+reason 0x213; the guest advertises again 42 ms later), connects again and reads. These 78 lines are
+the same, byte for byte, at this code (on #455's `e65f6f82`) and at `840d668c` (on #455's
+`c33f0650`): #455's bound on the ACL packets a guest has not read changes nothing here.
+
+**A command racing the link's end, in the peer** ([runs/cli-race.txt](runs/cli-race.txt),
+[cli-race-script.txt](cli-race-script.txt)). The script gives `connect` at 1.0 s, `discover`,
+`disconnect` at 1.8 s, `read 0x12` at 2.3 s while no link is up, `connect` at 2.6 s and `read 0x12`
+at 3.2 s. The peer queues the read for the next link, ahead of that link's `connect`. The second
+connection never comes, and the run ends with `3 command(s) still pending`. The file is the same,
+byte for byte, at this code. This is why the worker passes only `connect` and `disconnect` to the peer
+while no link is up: through the page, such a read is refused (the adapter has already failed it with
+the link).
 
 ## Tests
 
 - `esp-soc/src/ble/peer.rs`, `write_commands_need_no_response`: `write-cmd` parses, refuses bad or
-  over-long data, and goes out without waiting (the next read is sent at once). #279's tests cover
-  `disconnect`.
-- `tools/webble-adapter.test.mjs` (7 tests, Node, a scripted peer): `BluetoothUUID`, the
-  `requestDevice` option checks and filters (manufacturer data with a mask, exclusion filters, waiting
-  for a guest that has not advertised), allowed services, ATT error mapping, notifications,
-  a guest-initiated disconnect, `disconnect()` while connecting, the 1–20 byte write bound and stale
-  objects after a reconnect. (14 tests after the review follow-up.)
-- `tools/webble-worker.test.mjs` (from the review follow-up; 8 tests after the regression follow-up):
-  `worker.js`'s BLE messages, and two tests of the whole page stack (see
-  [the regression follow-up](#regression-follow-up-the-combined-race)).
-- `tools/webble-browser-test.mjs`: the run above; in CI after the wasm module is built.
+  over-long data, and goes out without waiting (the next read is sent at once).
+- `cli/tests/ble.rs`: the full-BLE test refuses the six script commands full BLE does not run.
+- `tools/webble-adapter.test.mjs`, 18 tests in Node:
+  - the adapter against a scripted peer: `BluetoothUUID`, the `requestDevice` option checks and
+    filters, allowed services, ATT errors, link ends, overlapping connects, late results,
+    notification calls, `forget()`, writes of 1 to 20 bytes, stale objects, a guest that stops;
+  - `demo.mjs`: 25 refused `?demo=` values as `URLSearchParams` decodes them, the fetch (a redirect,
+    an answer from another URL, 404, 500), the three tags, and the service-worker stub.
+- `tools/webble-worker.test.mjs`, 8 tests: `worker.js` against a fake module whose peer queues
+  commands as esp-soc's does. Two of them run the whole page stack (`bluetooth.mjs` over
+  `emulator.mjs`'s transport over `worker.js`) while a guest reboots or stops with notifications on
+  and a read in flight.
+- `tools/webble-browser-test.mjs`: the browser run above. CI runs it after the wasm module is built.
+
+## What the tests catch
+
+Each row is a copy of the tree with one change. `840d668c` is the branch's first commit.
+
+| Change | Fails |
+| --- | --- |
+| No policy tag in the frame | browser: "no request leaves the local origin" (the Google Fonts stylesheet, twice); adapter tests: the tags test |
+| `navigator.serviceWorker.register` not replaced | browser: "sw.js is never asked for" (the registration fetches it, 404); adapter tests: the stub test |
+| The same, with `sw.js` on the site (as an older fetch script left it) | browser: "sw.js is never asked for"; adapter tests: the stub test |
+| The browser test's former error filter (drops lines naming `about:srcdoc`) | browser: the negative control is not reported (0 errors instead of 1) |
+| `?demo=` takes any same-origin path, as before the allowlist | browser: the first refused value, `no-such-demo`; adapter tests: the allowlist test |
+| The demo page fetched following redirects | browser: the redirect is followed, and the answer from `/index.html` is refused only as another URL; adapter tests: the fetch test |
+| The same, and an answer from another URL accepted | browser: the site's root page is framed in place of the demo (the test times out waiting for the refusal); adapter tests: the fetch test |
+| `840d668c`'s `bluetooth.mjs`, `emulator.mjs` and `worker.js` | worker tests: both whole-stack tests (a promise not settled within 1 s) |
+| `840d668c`'s `bluetooth.mjs` only | worker tests: both whole-stack tests (not settled) |
+| `840d668c`'s `emulator.mjs` only | worker tests: the guest stop (the read gets the worker's refusal, not the stop) |
+| `840d668c`'s `worker.js` only | worker tests: the reboot (the read, queued ahead of the reconnect, holds it up) and the stop |
+| `pump()` no longer checks that a refusal is its own operation's | worker tests: the reboot (the reconnect never settles) |
+| The subscription kept when the guest ends the link | worker tests: the reboot (an event after it) |
+| Overlapping `connect()` calls not shared | worker tests: both whole-stack tests (not settled) |
+| The worker's no-link refusal removed | worker tests: the reboot (not settled) |
+
+The first seven rows were run on `49e13bab`. The rows from `840d668c` down were run on `c117dbf3`,
+whose `bluetooth.mjs`, `emulator.mjs` and `worker.js` are this code's: nothing after it changes those
+three files.
+
+## Checks
+
+The Rust and wasm checks ran at `7609b45b`. `49e13bab` changes only `tools/webble-browser-test.mjs`,
+and the browser and JS tests were run again on it. `CARGO_BUILD_JOBS=3`, `--test-threads=3`, ROMs from
+`web/wasm/fw`.
+
+- `cargo clippy --workspace --all-targets -- -D warnings` and `cargo clippy --release --target
+  wasm32-unknown-unknown -p esp32sim-wasm --features jit-tests -- -D warnings`: clean. The only
+  warning is main's `unused dependency` manifest lint, which `-D warnings` does not deny.
+- `cargo test --release --workspace -- --include-ignored --skip external_`: 2277 passed, 0 failed.
+  The 52 golden tests pass, and no golden file changed.
+- The native-VQ tests: 38 and 7 passed.
+- `tools/wasm-build.sh` and `tools/check-wasm-sections.mjs` pass.
+- `tools/wasm-test.mjs`: the JIT handoff check and CI's 16 demos are `ok`. `timing-api`, `ble-api` and
+  `ble-connection` pass.
+- `node --test tools/webble-adapter.test.mjs tools/webble-worker.test.mjs`: 26 of 26. The browser
+  test: 15 of 15 on five runs, plus a sixth on a page stamped by the Pages workflow's `sed` lines.
+- Also passing: the worker pacing, channel, touch and stopwatch tests, the benchmark policy tests,
+  `tools/wasm-jit-test.sh` (111126 differential cases) and the profiling-feature build.
+- The CLI receipts, rerun: byte for byte the same.
+- `node tools/check-evidence-privacy.mjs`: PASS. The relative links of the changed documents
+  resolve.
+
+## The firmware
+
+[inputs.json](inputs.json) records the source files, the toolchain and the five output files with
+their sizes and SHA-256. Two builds from different source and build directories gave identical
+bytes. A third build, from only the committed files of `examples/s3-ble-candle` (`git
+checkout-index`, `sdkconfig.defaults` included) with the README recipe (`rm -rf build sdkconfig`,
+`idf.py`), gave the same bytes again. `sdkconfig.defaults` is tracked and not ignored.
 
 ## Limits
 
-ATT MTU 23 (reads up to 22 bytes, writes 1 to 20), one unencrypted link, no pairing, no chooser
-(the guest is picked as soon as it matches), no included services or advertisement watching, events
-do not bubble. [docs/web-bluetooth.md](../../web-bluetooth.md) lists them. The S3 only: the C3 and
-classic share the virtual controller and peer but were not run here; the C6 is refused by the
-controller for a missing symbol in Arduino builds (EX264). No CPU comparison: nothing on the bus,
-`device_set!`, interrupt routing or per-tick path changed; the worker drains BLE lines only after
-`ble-virtual`.
-
-## Review follow-up
-
-A review of the adapter delta (at `3bcd0a86`, before the restack on #455's `c33f0650`) reported six
-findings. Each was checked on `840d668c`, the head it was reported against after the restack; the
-fixes are additive commits after it. The reported observation is quoted, then what was checked and
-the disposition.
-
-1. **The candle's build configuration.** "The reproducible fixture omitted sdkconfig.defaults because
-   of an ignore pattern." Confirmed: `.gitignore`'s `examples/s3-ble-candle/sdkconfig*` also matched
-   `sdkconfig.defaults`, so the configuration of the committed images (NimBLE, peripheral and
-   broadcaster roles only, 4 MB flash, size optimization, `CONFIG_APP_REPRODUCIBLE_BUILD`) was not in
-   the repository and the README recipe could not rebuild them. **Fixed** (`3fe5a358`): the file is
-   committed, the rule names only `sdkconfig` and `sdkconfig.old`, and a build from only the
-   committed files with the README recipe (`rm -rf build sdkconfig`, `idf.py`) gave the five
-   published files byte for byte. [inputs.json](inputs.json) adds the sizes and SHA-256 of the four
-   source files.
-2. **Overlapping `gatt.connect()`.** "Codex reproduced two concurrent gatt.connect() calls leaving a
-   promise pending despite all seven existing adapter tests passing." Confirmed: the second call
-   queued a second `connect`, which the peer holds while a link is up, so that promise never settled
-   and every operation queued behind it waited too. **Fixed** (`1d6b6eef`): overlapping calls share
-   one attempt (the spec's `activeAlgorithms`), the peer gets one `connect`, `gatt.disconnect()`
-   aborts them all and a refused one fails them all. Covered by adapter tests (three overlapping
-   calls, then discovery, a read, a disconnect and two overlapping reconnects) and in Chrome: the
-   reconnect step is two overlapping calls and the guest logs one connection.
-3. **The worker.** Confirmed on `840d668c`: `net-create` deleted the emulator but left the controller
-   flag set, so a later `ble` called the module with emulator 0, and `ble-virtual` had no emulator
-   check; a command after `stop` or the end of the run was accepted though no line would ever
-   answer it; `emulator.mjs` left every waiting command unsettled on `stop()`, a stopped guest, a
-   failed boot or a worker error; the line a write command produces when it is given (`write
-   command handle=…`) waited for the next run slice. **Fixed** (`82f67ef3`): a command needs a
-   live, started emulator with the controller on; `init`, `create` and `net-create` clear the BLE
-   state; the lines a command produced go out right after it, before `{ bleDone }`; the transport
-   closes when the guest stops, failing what waits and telling the adapter, which treats it as the
-   link's end. Covered by `tools/webble-worker.test.mjs` (`worker.js` against a fake module whose
-   peer queues as esp-soc's does: 5 of its 6 tests fail on `840d668c`'s worker) and an adapter test.
-4. **Races in the adapter.** Confirmed: the transport-refusal handler failed whatever was in flight
-   when it ran, so a refusal that arrived after its operation was settled failed the next one; an
-   `ATT error` or failure line settled any operation in flight, including a `connect()` waiting
-   after `gatt.disconnect()` ended a link with a read in flight; a `stopNotifications()` during a
-   `startNotifications()`'s CCCD write returned at once and left notifications on; `forget()`
-   cleared the device before the disconnect microtask used it (a `TypeError`, and no
-   `gattserverdisconnected`), and the forgotten object's `gatt.connect()`, `disconnect()` and
-   `getPrimaryService()` still drove the one link, a newer device's included. Also found: an
-   `unsolicited ATT` line failed the operation in flight, and `invalid non-progressing ATT discovery
-   handles`, which ends a discovery, did not fail it. **Fixed** (`1d6b6eef`): a refusal settles
-   only its own operation; only a request's own answer settles it; notification calls on a
-   characteristic run in turn, so the last call decides; `forget()` detaches the device (its
-   `connect()` rejects with `NetworkError`, its `disconnect()` does nothing, `requestDevice` hands
-   out a new object). Against `840d668c`'s adapter, 8 of the 14 adapter tests fail.
-5. **Demo loading, data filters, CLI mode validation, Pages caching.**
-   - Missing demo: confirmed, a 404 response's body was injected and the adapter installed into it.
-     Redirected demo: confirmed, `<base>` was the URL asked for, so after a directory redirect the
-     demo's files resolved one level up; and a response a redirect brought from another origin would
-     have been injected into a same-origin frame. **Fixed** (`a21d5961`): an error response or an
-     off-site final URL shows the reason in the frame; `<base>` is the URL the page came from. The
-     browser test's server now moves a directory without its slash as GitHub Pages does; the run
-     loads a missing demo (HTTP 404 in the frame, no adapter) and then the demo through that
-     redirect.
-   - Empty data filters: confirmed, empty `manufacturerData` and `serviceData` lists and an empty
-     `dataPrefix` were accepted; so were a company twice, a missing `companyIdentifier` and a
-     `namePrefix` over 248 bytes. **Fixed** (`1d6b6eef`) as the spec canonicalizes filters; adapter
-     test.
-   - CLI mode validation: confirmed by reading `cli/src/lib.rs`: with `--ble full` the parse-time
-     check refused `discover`, `read` and `write` (and so `subscribe`), but this PR's `write-cmd` and
-     #455's `att` passed it and failed only at their time, as a `[ble] full BLE supports …` line on
-     stderr while the run went on (`esp32c3/src/ble_lc.rs`). **Fixed** (`c6609ca8`): the check is the
-     list full BLE runs (`connect`, `disconnect`, `central-stop`, `read-uuid`); `cli/tests/ble.rs`
-     covers the six others.
-   - Pages caching, assessed before any change: `pages.yml` stamps `run.html`'s scripts and
-     `emu.js`'s worker and module URLs with `?v=<commit>` because Pages serves with a 10-minute
-     cache. `web/webble`'s module imports, worker URL and `esp32sim.wasm` fetch were not stamped, so
-     for up to 10 minutes after a deploy a browser could pair a cached `worker.js` with a new
-     module (or the reverse), whose exports must match. **Fixed** (`a21d5961`) by the same step for
-     `web/webble`, with the same count check; the browser test passed on a page stamped by those
-     `sed` lines. Not changed: the HTML pages themselves are cached as before, as `run.html` is.
-6. **Link lifecycle.** Verified: #455's peer gives a guest disconnect, a reboot, a controller deinit
-   and a connected HCI reset the same timed `disconnected` line (its tests at `c33f0650`), and the
-   adapter treats every `disconnected` it did not ask for alike (adapter test "a link the guest
-   ends…"). `gatt.disconnect()` with a read in flight: #455's `disconnect` drops the request, the
-   adapter fails the read at once and now ignores its late lines while the next `connect()` waits.
-   Confirmed and reproduced: a command racing the guest's end of the link (sent before the page saw
-   `disconnected`) was queued by the peer for the next link, ahead of that link's `connect`, which
-   then never ran. With the CLI on the candle firmware ([cli-race-script.txt](cli-race-script.txt):
-   `connect` at 1.0 s, `discover`, `disconnect` at 1.8 s, `read 0x12` at 2.3 s, `connect` at 2.6 s,
-   `read 0x12` at 3.2 s; [runs/cli-race.txt](runs/cli-race.txt)): no second connection, and
-   `3 command(s) still pending at end of run`. **Fixed in the worker** (`82f67ef3`), which this
-   PR owns: it follows the link from the lines it drains, and while no link is up passes only
-   `connect` and `disconnect` to the peer; the racing command is refused (the adapter has already
-   failed it with the link). #455's shared peer code is unchanged; see the limits below.
-
-### Runs after the review
-
-On the follow-up's code (`c4101989`, on #455's `c33f0650`; the browser runs with the test's corrected
-base-URL check, committed with this receipt), rustc 1.100.1, Node v26.12.1:
-
-- **Browser** ([runs/browser-chrome-review.json](runs/browser-chrome-review.json), headless Chrome
-  158.0.8127.108, the module built from that code, `f740d466…` in [inputs.json](inputs.json)):
-  11 of 11 steps in 6.2 s. New: a missing demo (HTTP 404 in the frame, no adapter installed), the
-  demo loaded through the server's directory redirect (its base URL is the redirected one), and a
-  reconnect made by two overlapping `connect()` calls: UART0 shows one `candle: connect status=0`
-  per connection (two in the run), and an overlapping start and stop of notifications ends with
-  `notify=0`. Five more runs passed 11 of 11 in 5.8–6.1 s, one of them on a page stamped by the
-  Pages workflow's `sed` lines (`?v=` on both modules, the worker and the wasm module).
-- **CLI**: [runs/cli-s3.txt](runs/cli-s3.txt) rerun: the same 78 lines, byte for byte.
-  [runs/cli-race.txt](runs/cli-race.txt) is the race of finding 6 (the peer is unchanged, so it
-  still shows the held-up `connect`; the browser path now never gives the peer that command).
-- **Tests**: `node --test tools/webble-adapter.test.mjs tools/webble-worker.test.mjs`: 20 of 20
-  (against `840d668c`'s adapter 8 of the 14 adapter tests fail; against its worker 5 of the 6
-  worker tests). `cli/tests/ble.rs`'s full-BLE test covers the six refused commands. Both Clippy
-  steps with `-D warnings`, the release workspace tests with ROMs (`--include-ignored --skip
-  external_`: 2271 passed, the 52 goldens unchanged), the native-VQ tests, `wasm-test` (the JIT
-  handoff check and CI's 16 demos), `timing-api`, `ble-api`, `ble-connection`, the worker pacing,
-  channel, touch and stopwatch tests, the benchmark policy tests, `tools/wasm-jit-test.sh`, the
-  profiling-feature build and the evidence privacy check pass.
-- The module hash `ca8fb13c…` recorded with the first version came from `3bcd0a86` on `c268c7b0`
-  and was carried over by the restack unchanged; `c268c7b0..c33f0650` changes the BLE code in
-  `esp-soc` that the module links, so it was not the module of the first version's `c33f0650` runs
-  ([inputs.json](inputs.json) now says so).
-
-### Limits added or left by the review
-
-- The peer's queue is #455's and `main`'s and is unchanged: a CLI script that gives a scripted
-  command while no link is up still holds up a later `connect` (the reproduction above). The browser
-  path cannot reach it now; a change to the peer could drop or refuse such commands for every user.
-- The worker learns the link from the lines it drains. If more than 1024 lines piled up in one
-  slice (`dropped=N`), a `connected` or `disconnected` could be lost with them.
-- No GATT blocklist beyond the client configuration descriptor; `connect()` waits for as long as
-  the guest does not advertise.
-
-## Regression follow-up: the combined race
-
-Requested after `755145a2`: "two overlapping connect calls dispatch one peer connect; start
-notifications and a pending read, stop or reset the worker, and deliver a late command rejection.
-Require the read to settle, stale completion to leave newer operations alone, notification state to
-clear, and reconnect to succeed."
-
-Checked before adding anything: on `755145a2` each piece had a test of its own, but none ran them
-together, and none ran the adapter over `emulator.mjs` and `worker.js`:
-- `tools/webble-adapter.test.mjs`, against a scripted transport: overlapping connects, a late
-  refusal, overlapping notification calls and a guest that stops;
-- `tools/webble-worker.test.mjs`, without the adapter: the worker's no-link refusal.
-
-The combined scenario passed on `755145a2`'s code, so this follow-up adds tests and documents only.
-
-Two tests in `tools/webble-worker.test.mjs` run the page's whole stack:
-- `bluetooth.mjs`;
-- over `emulator.mjs`'s transport, with a stand-in `Worker` and `fetch`;
-- over `worker.js` and its fake module, whose guest has the adapter tests' GATT layout behind the
-  queueing peer.
-
-Messages cross one per task, in the order posted. Both tests open the same way: two overlapping
-`connect()` calls (the peer gets one `connect`), discovery, and `startNotifications()` (one event).
-
-- **The guest reboots.**
-  - The reboot ends the link in one run slice, and the page, not yet told, sends a read.
-  - The page gets the guest's `disconnected` first. The read fails with `NetworkError`, and the
-    `gattserverdisconnected` handler reconnects with two overlapping calls.
-  - The worker had already drained that line, so it refuses the read (`no link`). The refusal
-    reaches the page after the reconnect went out, and the reconnect stays pending.
-  - The guest advertises again and the peer runs one `connect`, two in the run. The refused read
-    never reached the peer. Both calls resolve.
-  - Afterwards, a notification on the old handle raises no event. The old characteristic's
-    `stopNotifications()` and `readValue()` fail with `InvalidStateError` and send nothing. A new
-    characteristic writes the CCCD again, gets events and reads.
-- **The guest stops** (the run ends).
-  - The read the page sends before it hears of the stop fails once, with the stop's reason, when
-    the transport closes. The worker's later refusal of it answers nothing.
-  - `gattserverdisconnected` fires once.
-  - `startNotifications()`, `connect()` and `requestDevice()` are refused at once.
-  - A stopped guest has nothing to reconnect to (the page is reloaded to start another), so the
-    requirement here is that everything settles.
-
-What the tests catch: each row is a copy of the tree with one change.
-
-| Change | Guest reboots | Guest stops |
-| --- | --- | --- |
-| `840d668c`'s `bluetooth.mjs`, `emulator.mjs` and `worker.js` | fails: a promise not settled within 1 s | fails: not settled |
-| `840d668c`'s `bluetooth.mjs` only | fails: not settled | fails: not settled |
-| `840d668c`'s `emulator.mjs` only | passes | fails: the read gets the worker's refusal, not the stop |
-| `840d668c`'s `worker.js` only | fails: not settled (the read, queued ahead of the reconnect, holds it up) | fails: the worker takes the read for the stopped guest |
-| `pump()` no longer checks that a refusal is its own operation's | fails: the reconnect never settles | passes |
-| the subscription kept when the guest ends the link | fails: an event after the reboot | passes |
-| overlapping `connect()` calls not shared | fails: not settled | fails: not settled |
-| the worker's no-link refusal removed | fails: not settled | passes |
-
-The whole-stack tests use a fake module. The real module and Chrome are covered by the browser test,
-which neither reboots nor stops the guest.
-
-### Checks after the regression follow-up
-
-Run on `c117dbf3` (the tests and documents above), rustc 1.100.1, Node v26.12.1, `CARGO_BUILD_JOBS=3`,
-`--test-threads=3`.
-
-- **Tests:**
-  - Adapter and worker tests: 22 of 22. That is the adapter's 14, plus the worker file's 6 and its
-    2 whole-stack tests; each passed five times in a row.
-  - Both Clippy steps with `-D warnings`: clean.
-  - Release workspace tests with ROMs (`--include-ignored --skip external_`): 2271 passed, 0 failed.
-    The 52 goldens pass unchanged.
-  - The native-VQ tests pass.
-- **Wasm:**
-  - The module is unchanged, `f740d466…` as in [inputs.json](inputs.json).
-  - `wasm-test` passes: the JIT handoff check and CI's 16 demos. So do `timing-api`, `ble-api` and
-    `ble-connection`.
-  - Also passing: the worker pacing, channel, touch and stopwatch tests, the benchmark policy tests,
-    `tools/wasm-jit-test.sh` and the profiling-feature build.
-- **Runs and documents:**
-  - Browser test: 11 of 11 in 6.1 s, and 11 of 11 in 5.9 s on a page stamped by the Pages
-    workflow's `sed` lines.
-  - CLI evidence: the same 78 lines, byte for byte.
-  - The relative links in the changed documents and the evidence privacy check pass.
-- **Fixture rebuild:**
-  - `examples/s3-ble-candle/sdkconfig.defaults` is tracked and not ignored.
-  - The rebuild started from only the directory's committed files (`git checkout-index`) and used
-    the README recipe: ESP-IDF v5.5.5 `b774170f`, `xtensa-esp-elf` esp-14.2.0_20260121.
-  - It gave the five files in [inputs.json](inputs.json) again, byte for byte.
-  - The four source files and the four committed images match their recorded sizes and SHA-256.
+- What the virtual controller models: ATT MTU 23 (reads up to 22 bytes, writes 1 to 20), one
+  unencrypted link, no pairing. And the adapter: no chooser (the guest is picked as soon as it
+  matches), no included services or advertisement watching, events do not bubble, no GATT blocklist
+  beyond the client configuration descriptor, and `connect()` waits for as long as the guest does
+  not advertise. [docs/web-bluetooth.md](../../web-bluetooth.md) lists them.
+- The S3 only. The C3 and the classic ESP32 share the virtual controller and peer but were not run
+  here. The controller refuses the C6 because Arduino builds lack a symbol (EX264).
+- The peer queues a scripted command given while no link is up for the next link, ahead of its
+  `connect` (the CLI race above). This affects every peer user. The page cannot reach it, because
+  the worker refuses such commands.
+- The worker learns the link from the lines it drains. If more than 1024 lines piled up in one slice
+  (`dropped=N`), a `connected` or `disconnected` could be lost with them.
+- While the guest has 32 ACL packets it has not read, the peer holds a command (#455's
+  `ACL_TO_GUEST_MAX`), and the page's operation waits. No run here reaches that bound.
+- The whole-stack tests use a fake module. The browser test runs the real module in Chrome but
+  neither reboots nor stops the guest.
+- The deployed page: the demo shows no Material Icons glyph, so the refused font changes nothing on
+  it. Its `manifest.json` and `../favicon.png` are linked but not fetched by Chrome for a frame.
+- No CPU comparison: no change to the bus, `device_set!`, interrupt routing or a per-tick path. The
+  worker drains BLE lines only after `ble-virtual`.
