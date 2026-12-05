@@ -13,11 +13,16 @@
 //! time it names (`UartInput` carries no line timing and the RX FIFO drops what overflows it, so a
 //! 1500-byte PPP frame sent at once would mostly be lost). What the guest transmits is stamped at
 //! the FIFO write (`uart_tx`), not when it would leave the wire.
-use esp_soc::board::{BoardModel, VirtualCycle};
+//!
+//! GPIO: the output changes the bus reports go to the peer as `gpio_out`, for the pins it asked for
+//! in `hello`. What the peer drives (`gpio_in`) or stops driving (`release`) waits in a queue
+//! ordered by time and goes to the chip as an edge, or a release, at the cycle it names.
+use esp_soc::board::{BoardEdge, BoardModel, VirtualCycle};
 use esp_soc::json::{parse_json, Json};
 use esp_soc::uart::{UartInput, UartRoute};
 use esp_soc::web::{hex_decode, hex_encode, json_escape};
-use std::collections::VecDeque;
+use std::cmp::Reverse;
+use std::collections::{BinaryHeap, VecDeque};
 use std::io::{BufWriter, ErrorKind, Read, Write};
 use std::time::{Duration, Instant};
 
@@ -102,10 +107,11 @@ impl std::fmt::Display for Endpoint {
     }
 }
 
-/// Exchange counts for the end-of-run report. `late_rx`: `uart_rx` messages stamped before the
-/// peer's own promises allowed, delivered at the sync that brought them.
+/// Exchange counts for the end-of-run report. `gpio_out`: messages sent; `gpio_in`: `gpio_in` and
+/// `release` messages received. `late_rx`: messages from the peer (`uart_rx`, `gpio_in`,
+/// `release`) stamped before its own promises allowed, delivered at the sync that brought them.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Stats { pub syncs: u64, pub tx_bytes: u64, pub rx_bytes: u64, pub resets: u64, pub late_rx: u64 }
+pub struct Stats { pub syncs: u64, pub tx_bytes: u64, pub rx_bytes: u64, pub resets: u64, pub late_rx: u64, pub gpio_out: u64, pub gpio_in: u64 }
 
 /// Transmitted bytes on one route written closer together than half a character time (a FIFO
 /// fill), not yet sent.
@@ -120,6 +126,11 @@ impl RxRun {
         self.start.saturating_add(c.min(u64::MAX as u128) as u64)
     }
 }
+
+/// A `gpio_in` (`level` `Some`) or a `release` (`None`) from the peer, due at `due`; `seq` is its
+/// place in arrival order, which settles a tie. Ordered by time, then arrival.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+struct GpioEvent { due: VirtualCycle, seq: u64, pin: u8, level: Option<bool> }
 
 pub struct SocketBoard {
     /// The endpoint as given, which every error names.
@@ -147,6 +158,8 @@ pub struct SocketBoard {
     unanswered: Option<u64>,
     /// UART ports the peer listens to (bit n = port n).
     uarts: u32,
+    /// The chip's GPIO count: a pin the peer names must be below it.
+    pins: u8,
     tx: Option<TxRun>,
     /// Per pin, the messages on its line in order (runs on one pin never overlap), the pins with
     /// any, and the pin whose head byte is due first, and when: the board looks at it every tick.
@@ -154,8 +167,24 @@ pub struct SocketBoard {
     rx_pins: u64,
     rx_next: Option<(u8, VirtualCycle)>,
     rx_seq: u64,
-    /// Bytes not yet on the line, plus `RX_MESSAGE_COST` per queued message.
+    /// Bytes not yet on the line, plus `RX_MESSAGE_COST` per queued message (`uart_rx`, `gpio_in`
+    /// and `release` alike).
     rx_held: usize,
+    /// GPIOs whose output changes the peer asked for (bit n = GPIO n), and what it was last told:
+    /// the pins it saw driven high, and the GPIO_ENABLE bits.
+    gpio_watch: u64,
+    gpio_high: u64,
+    gpio_enable: u64,
+    /// The peer's `gpio_in` and `release` messages, earliest first (then in arrival order), in any
+    /// order they arrive at a cost of O(log n) each; those due by the last advance, for the bus to
+    /// take; the pins of the releases among them.
+    gpio_q: BinaryHeap<Reverse<GpioEvent>>,
+    edges: Vec<BoardEdge>,
+    releases: Vec<u8>,
+    releasing: u64,
+    /// The levels the peer drives, as the chip has them (bit n = GPIO n), for `input_levels`.
+    driven: u64,
+    driven_high: u64,
     line_max: usize,
     rx_max: usize,
     /// The cycle of the last sync: the next one comes later.
@@ -168,6 +197,12 @@ pub struct SocketBoard {
     /// The CLI ends the run on a peer failure; a test inspects `report()` instead.
     exit_on_error: bool,
 }
+
+/// GPIOs of `chip`: SOC_GPIO_PIN_COUNT in IDF v5.5.5 components/soc/<chip>/include/soc/soc_caps.h,
+/// 40 on the classic ESP32 and 49 on the S3 (as v4.4), 31 on the C6 (from v5.1, its first); 64,
+/// what a pin mask holds, for a chip not listed. Gaps below the count (the S3 has no GPIO22..25,
+/// `SOC_GPIO_VALID_GPIO_MASK`) are not refused.
+fn gpio_count(chip: &str) -> u8 { match chip { "esp32" => 40, "esp32s3" => 49, "esp32c6" => 31, _ => 64 } }
 
 /// The first cycle at or after `ns`, and the time of a cycle, at `hz` bus cycles per second.
 fn cycle_of_ns(ns: u64, hz: u64) -> VirtualCycle { (ns as u128 * hz as u128).div_ceil(1_000_000_000).min(u64::MAX as u128) as u64 }
@@ -217,8 +252,9 @@ impl SocketBoard {
         let output = BufWriter::new(conn.try_clone_conn().map_err(setup)?);
         let mut b = SocketBoard {
             peer, name: String::new(), input: conn, pending: Vec::new(), scanned: 0, output, timeout, warned_busy: false, hz: hz.max(1), now: 0,
-            quiet_until: None, quiet_promise: None, latency: None, unanswered: None, uarts: u32::MAX, tx: None,
+            quiet_until: None, quiet_promise: None, latency: None, unanswered: None, uarts: u32::MAX, pins: gpio_count(chip), tx: None,
             rx: (0..64).map(|_| VecDeque::new()).collect(), rx_pins: 0, rx_next: None, rx_seq: 0, rx_held: 0, line_max: LINE_MAX, rx_max: RX_QUEUE_MAX, last_sync: None, warned_late: false,
+            gpio_watch: 0, gpio_high: 0, gpio_enable: 0, gpio_q: BinaryHeap::new(), edges: Vec::new(), releases: Vec::new(), releasing: 0, driven: 0, driven_high: 0,
             line_free: [0; 64], stats: Stats::default(), failed: None, exit_on_error: false,
         };
         b.hello(chip).map_err(|e| format!("[socket] peer {}: {e}", b.peer))?;
@@ -229,9 +265,10 @@ impl SocketBoard {
     /// The longest line accepted and the most received bytes held before they are on the line
     /// (`LINE_MAX`, `RX_QUEUE_MAX` by default); beyond either the peer is given up on.
     pub fn set_limits(&mut self, line_max: usize, rx_queue_max: usize) { self.line_max = line_max; self.rx_max = rx_queue_max; }
-    /// Memory the receive queue holds: its slots and the payloads' capacity, in bytes.
+    /// Memory the receive queues hold: their slots and the payloads' capacity, in bytes.
     pub fn rx_queue_memory(&self) -> usize {
-        self.rx.iter().map(|q| q.capacity() * std::mem::size_of::<RxRun>() + q.iter().map(|r| r.data.capacity()).sum::<usize>()).sum()
+        self.rx.iter().map(|q| q.capacity() * std::mem::size_of::<RxRun>() + q.iter().map(|r| r.data.capacity()).sum::<usize>()).sum::<usize>()
+            + self.gpio_q.capacity() * std::mem::size_of::<GpioEvent>()
     }
     /// Why the peer was given up on, if it was.
     pub fn error(&self) -> Option<&str> { self.failed.as_deref() }
@@ -252,6 +289,11 @@ impl SocketBoard {
             let ports = ports.as_arr().ok_or("uarts: expected an array of port numbers")?;
             self.uarts = 0;
             for p in ports { match p { Json::Int(n @ 0..=31) => self.uarts |= 1 << n, v => return Err(format!("uarts: bad port {v:?}")) } }
+        }
+        // `gpio_out` is a message type a v1 peer may not know, so it goes only to a peer that asks.
+        if let Some(pins) = msg.get("gpio") {
+            let pins = pins.as_arr().ok_or("gpio: expected an array of GPIO numbers")?;
+            for p in pins { match p { Json::Int(n) if (0..i64::from(self.pins)).contains(n) => self.gpio_watch |= 1 << n, v => return Err(format!("gpio: bad GPIO {v:?} (this chip has {})", self.pins)) } }
         }
         Ok(())
     }
@@ -328,6 +370,21 @@ impl SocketBoard {
             run.t, run.t_end, r.port, pins.join(","), opt(r.rx_pin.map(u32::from)), opt(r.baud), hex_encode(&run.data)))
     }
 
+    /// `gpio_out` with the changes on the pins the peer watches, as `[pin, level]`, and the watched
+    /// bits of GPIO_ENABLE and GPIO_OUT. Remembers what the peer was told.
+    fn send_gpio_out(&mut self, t: u64, changes: &[(u8, bool)], enable: u64, output: u64) -> Result<(), String> {
+        let mut list = String::new();
+        for &(pin, level) in changes {
+            if !list.is_empty() { list.push(','); }
+            list.push_str(&format!("[{pin},{}]", u8::from(level)));
+            if level { self.gpio_high |= 1 << pin; } else { self.gpio_high &= !(1 << pin); }
+        }
+        self.gpio_enable = enable;
+        self.stats.gpio_out += 1;
+        self.flush_tx()?;
+        self.send(&format!("{{\"type\":\"gpio_out\",\"t\":{t},\"changes\":[{list}],\"enable\":{enable},\"out\":{output}}}"))
+    }
+
     /// An event the peer may answer: it must hear back within `latency`.
     fn note_event(&mut self, t: u64) { if self.unanswered.is_none() { self.unanswered = Some(t); } }
 
@@ -349,6 +406,7 @@ impl SocketBoard {
             let msg = self.read_msg(&format!("done after sync t={t}"), deadline)?;
             match msg.str_or("type", "") {
                 "uart_rx" => self.schedule_rx(&msg, cycle, promised)?,
+                kind @ ("gpio_in" | "release") => self.schedule_gpio(kind, &msg, cycle, promised)?,
                 "log" => eprintln!("[socket] {}: {}", if self.name.is_empty() { &self.peer } else { &self.name }, msg.str_or("line", "")),
                 "done" => {
                     self.quiet_until = required_time(&msg, "quiet_until")?;
@@ -376,22 +434,13 @@ impl SocketBoard {
     /// warned about once.
     fn schedule_rx(&mut self, msg: &Json, now: VirtualCycle, promised: u64) -> Result<(), String> {
         let t = time_field(msg, "t")?.ok_or("uart_rx without t")?;
-        let pin = int_field(msg, "pin", 0..=63)? as u8;
+        let pin = int_field(msg, "pin", 0..=i64::from(self.pins) - 1)? as u8;
         let baud = int_field(msg, "baud", 1..=20_000_000)? as u32;
         let bits = match msg.get("bits") { None => 10, Some(_) => int_field(msg, "bits", 1..=32)? as u8 };
         let mut data = msg.get("data").and_then(|d| d.as_str()).and_then(hex_decode).ok_or("uart_rx: data must be hex")?;
-        if t < promised {
-            self.stats.late_rx += 1;
-            if !self.warned_late {
-                self.warned_late = true;
-                eprintln!("[socket] peer {}: uart_rx at t={t} is earlier than its quiet_until/latency allowed (t={promised}); delivered from the sync at t={}", self.peer, self.ns(now));
-            }
-        }
+        self.note_late("uart_rx", t, now, promised);
         if data.is_empty() { return Ok(()); }
-        let held = self.rx_held.saturating_add(data.len()).saturating_add(RX_MESSAGE_COST);
-        if held > self.rx_max {
-            return Err(format!("would hold {held} bytes of received data not yet on the line ({RX_MESSAGE_COST} more per message); the limit is {}", self.rx_max));
-        }
+        let held = self.hold(data.len())?;
         data.shrink_to_fit();
         let start = cycle_of_ns(t, self.hz).max(self.line_free[pin as usize]).max(now);
         let run = RxRun { bits, baud, start, seq: self.rx_seq, data, next: 0 };
@@ -404,6 +453,66 @@ impl SocketBoard {
         self.find_next_rx();
         Ok(())
     }
+    /// A message stamped at `t`, before `promised`, broke a promise: counted, and warned about once.
+    fn note_late(&mut self, kind: &str, t: u64, now: VirtualCycle, promised: u64) {
+        if t >= promised { return; }
+        self.stats.late_rx += 1;
+        if !self.warned_late {
+            self.warned_late = true;
+            eprintln!("[socket] peer {}: {kind} at t={t} is earlier than its quiet_until/latency allowed (t={promised}); delivered from the sync at t={}", self.peer, self.ns(now));
+        }
+    }
+    /// What the queues would hold with one more message of `bytes` bytes, if within the limit.
+    fn hold(&self, bytes: usize) -> Result<usize, String> {
+        let held = self.rx_held.saturating_add(bytes).saturating_add(RX_MESSAGE_COST);
+        if held > self.rx_max {
+            return Err(format!("would hold {held} bytes of received data not yet on the line ({RX_MESSAGE_COST} more per message); the limit is {}", self.rx_max));
+        }
+        Ok(held)
+    }
+
+    /// `gpio_in {t, pin, level}` or `release {t, pin}`: due at `t`, never before the sync that
+    /// delivered it; queued in time order, a tie in arrival order.
+    fn schedule_gpio(&mut self, kind: &str, msg: &Json, now: VirtualCycle, promised: u64) -> Result<(), String> {
+        let t = time_field(msg, "t")?.ok_or_else(|| format!("{kind} without t"))?;
+        let pin = int_field(msg, "pin", 0..=i64::from(self.pins) - 1)? as u8;
+        let level = match (kind, msg.get("level")) {
+            ("release", _) => None,
+            (_, Some(Json::Int(0)) | Some(Json::Bool(false))) => Some(false),
+            (_, Some(Json::Int(1)) | Some(Json::Bool(true))) => Some(true),
+            (_, v) => return Err(format!("level: expected 0 or 1, got {v:?}")),
+        };
+        self.note_late(kind, t, now, promised);
+        self.rx_held = self.hold(0)?;
+        let due = cycle_of_ns(t, self.hz).max(now);
+        self.gpio_q.push(Reverse(GpioEvent { due, seq: self.rx_seq, pin, level }));
+        self.rx_seq += 1;
+        self.stats.gpio_in += 1;
+        Ok(())
+    }
+    /// Hand the bus the GPIO events due by `cycle`, in order. A pin the peer releases and drives
+    /// again in one advance would come out in the wrong order (the bus takes the edges, then the
+    /// releases), so the drive, and every event after it, waits for the bus's next delivery: its
+    /// next GPIO access or device tick, at most a cycle later.
+    fn take_due_gpio(&mut self, cycle: VirtualCycle) {
+        while let Some(Reverse(e)) = self.gpio_q.peek().filter(|e| e.0.due <= cycle) {
+            let (pin, bit) = (e.pin, 1u64 << e.pin);
+            match e.level {
+                Some(_) if self.releasing & bit != 0 => break,
+                Some(level) => {
+                    self.edges.push(BoardEdge { cycle: e.due, pin, level });
+                    self.driven |= bit;
+                    if level { self.driven_high |= bit; } else { self.driven_high &= !bit; }
+                }
+                None => { self.releases.push(pin); self.releasing |= bit; self.driven &= !bit; self.driven_high &= !bit; }
+            }
+            self.gpio_q.pop();
+            self.rx_held -= RX_MESSAGE_COST;
+        }
+        if self.gpio_q.is_empty() { if self.gpio_q.capacity() > 0 { self.gpio_q = BinaryHeap::new(); } }
+        else if self.gpio_q.capacity() > 4 * self.gpio_q.len().max(4) { let n = 2 * self.gpio_q.len(); self.gpio_q.shrink_to(n); }
+    }
+
     /// The pin whose head byte is due first (the earlier message on a tie), and when.
     fn find_next_rx(&mut self) {
         let mut best: Option<(VirtualCycle, u64, u8)> = None;
@@ -432,6 +541,7 @@ impl SocketBoard {
         self.quiet_until = None; self.quiet_promise = None; self.latency = None; self.unanswered = None; self.tx = None;
         for q in &mut self.rx { *q = VecDeque::new(); }
         self.rx_pins = 0; self.rx_next = None; self.rx_held = 0;
+        self.gpio_q = BinaryHeap::new();
     }
     fn check(&mut self, r: Result<(), String>) { if let Err(e) = r { self.fail(e); } }
 }
@@ -439,7 +549,24 @@ impl SocketBoard {
 impl BoardModel for SocketBoard {
     fn name(&self) -> &'static str { "socket" }
     fn uses_uart_pins(&self) -> bool { true }
-    fn uses_gpio_edges(&self) -> bool { false }
+    fn uses_gpio_edges(&self) -> bool { true }
+    fn gpio_output_at(&mut self, cycle: VirtualCycle, changes: &[(u8, bool)], enabled: u64, output: u64) {
+        if self.failed.is_some() || self.gpio_watch == 0 { return; }
+        let watch = self.gpio_watch;
+        let watched = |&(pin, _): &(u8, bool)| pin < 64 && watch & (1 << pin) != 0;
+        // An enable that changes no level (a low pin released or driven low again) is a change too.
+        if !changes.iter().any(watched) && enabled & watch == self.gpio_enable { return; }
+        let changes: Vec<(u8, bool)> = changes.iter().copied().filter(watched).collect();
+        let t = self.ns(cycle);
+        let r = self.send_gpio_out(t, &changes, enabled & watch, output & enabled & watch);
+        self.check(r);
+        self.note_event(t);
+    }
+    fn input_levels(&self) -> Vec<(u8, bool)> {
+        (0..64u8).filter(|&p| self.driven & (1 << p) != 0).map(|p| (p, self.driven_high & (1 << p) != 0)).collect()
+    }
+    fn take_edges(&mut self) -> Vec<BoardEdge> { std::mem::take(&mut self.edges) }
+    fn released_inputs(&mut self) -> Vec<u8> { self.releasing = 0; std::mem::take(&mut self.releases) }
     fn uart_tx(&mut self, cycle: VirtualCycle, route: UartRoute, byte: u8) {
         if self.failed.is_some() || route.port >= 32 || self.uarts & (1 << route.port) == 0 { return; }
         let t = self.ns(cycle);
@@ -482,18 +609,24 @@ impl BoardModel for SocketBoard {
         out
     }
     fn next_deadline(&self) -> Option<VirtualCycle> {
-        earlier(self.rx_next.map(|(_, due)| due), self.horizon())
+        // A drive held back behind a release on its pin is due at the next cycle.
+        let gpio = self.gpio_q.peek().map(|e| e.0.due.max(self.now.saturating_add(1)));
+        earlier(earlier(self.rx_next.map(|(_, due)| due), gpio), self.horizon())
     }
     fn advance_to(&mut self, cycle: VirtualCycle) {
         self.now = self.now.max(cycle);
         if self.horizon().is_some_and(|h| self.now >= h) { let r = self.sync(self.now); self.check(r); }
+        if self.gpio_q.peek().is_some_and(|e| e.0.due <= self.now) { self.take_due_gpio(self.now); }
     }
     fn guest_reset(&mut self, cycle: VirtualCycle, cause: u32) {
         if self.failed.is_some() { return; }
         self.now = self.now.max(cycle);
         let t = self.ns(self.now);
         self.stats.resets += 1;
-        let r = self.flush_tx().and_then(|_| self.send(&format!("{{\"type\":\"reset\",\"t\":{t},\"cause\":{cause}}}")));
+        // The reset leaves every GPIO undriven, which the bus reports to no board: tell the peer.
+        let lows: Vec<(u8, bool)> = (0..64u8).filter(|&p| self.gpio_high & (1 << p) != 0).map(|p| (p, false)).collect();
+        let r = if lows.is_empty() && self.gpio_enable == 0 { Ok(()) } else { self.send_gpio_out(t, &lows, 0, 0) };
+        let r = r.and_then(|_| self.flush_tx()).and_then(|_| self.send(&format!("{{\"type\":\"reset\",\"t\":{t},\"cause\":{cause}}}")));
         self.check(r);
         self.note_event(t);
     }
@@ -501,7 +634,8 @@ impl BoardModel for SocketBoard {
         let who = if self.name.is_empty() { self.peer.clone() } else { format!("{} ({})", self.peer, self.name) };
         let s = self.stats;
         let mut r = format!("[socket] peer {who}: {} syncs, {} bytes to it, {} from it, {} guest reset{}", s.syncs, s.tx_bytes, s.rx_bytes, s.resets, if s.resets == 1 { "" } else { "s" });
-        if s.late_rx > 0 { r.push_str(&format!(", {} uart_rx stamped before the peer's promises allowed", s.late_rx)); }
+        if s.gpio_out + s.gpio_in > 0 { r.push_str(&format!(", {} gpio_out to it, {} gpio_in/release from it", s.gpio_out, s.gpio_in)); }
+        if s.late_rx > 0 { r.push_str(&format!(", {} message{} stamped before the peer's promises allowed", s.late_rx, if s.late_rx == 1 { "" } else { "s" })); }
         if let Some(e) = &self.failed { r.push('\n'); r.push_str(e); }
         r
     }
@@ -535,6 +669,7 @@ mod tests {
     fn a_queued_message_holds_at_most_about_twice_what_it_counts() {
         // Four slots, and the smallest glibc allocation for a one-byte payload.
         assert!(4 * std::mem::size_of::<RxRun>() + 32 <= 2 * (RX_MESSAGE_COST + 1), "{}", std::mem::size_of::<RxRun>());
+        assert!(4 * std::mem::size_of::<GpioEvent>() <= 2 * RX_MESSAGE_COST, "{}", std::mem::size_of::<GpioEvent>());
     }
 
     #[test]

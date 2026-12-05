@@ -45,6 +45,30 @@ fn send_eapol(ap: &mut VirtualAp, body: &[u8]) {
     assert!(ap.on_station_tx(&station_frame(0x0108, &payload), 0).is_none());
 }
 
+/// Message 2 for `ap`'s handshake with the SNonce 0x5a.., its MIC made as a station holding
+/// `passphrase` makes it: under the KCK of the PTK that passphrase's PMK gives.
+fn message2(ap: &VirtualAp, passphrase: &str) -> Vec<u8> {
+    let mut m2 = eapol_message4();
+    m2[5..7].copy_from_slice(&0x010au16.to_be_bytes());
+    m2[17..49].fill(0x5a);
+    let mut pmk = [0u8; 32];
+    pmk.copy_from_slice(&esp_periph::crypto::pbkdf2_sha1(passphrase.as_bytes(), ap.cfg.ssid.as_bytes(), 4096, 32));
+    let ptk = pairwise_keys(&pmk, ap.cfg.bssid, [2, 3, 4, 5, 6, 7], ap.wpa.anonce, [0x5a; 32]);
+    let mic = esp_periph::crypto::hmac_sha1(&ptk[..16], &m2);
+    m2[81..97].copy_from_slice(&mic[..16]);
+    m2
+}
+
+/// A PSK access point the station has just associated with at 0: message 1 is queued for 30 ms.
+fn associated_psk_ap() -> VirtualAp {
+    let mut cfg = config();
+    cfg.psk = Some("esp32sim-pass".into());
+    let mut ap = VirtualAp::new(cfg, false);
+    ap.on_station_tx(&station_frame(11 << 4, &[0, 0, 1, 0, 0, 0]), 0);
+    ap.on_station_tx(&station_frame(0, &[1, 0, 0, 0]), 0);
+    ap
+}
+
 #[test]
 fn eapol_rejects_declared_lengths_shorter_than_key_header() {
     for len in 0..95u16 {
@@ -88,23 +112,17 @@ fn eapol_allows_bytes_after_declared_payload() {
 
 #[test]
 fn wpa_handshake_installs_keys_only_after_message4() {
-    let mut cfg = config();
-    cfg.psk = Some("esp32sim-pass".into());
-    let mut ap = VirtualAp::new(cfg, false);
-    assert_eq!(ap.wpa.state, WpaState::Idle);
-    ap.on_station_tx(&station_frame(11 << 4, &[0, 0, 1, 0, 0, 0]), 0);
-    ap.on_station_tx(&station_frame(0, &[1, 0, 0, 0]), 0);
+    let mut ap = associated_psk_ap();
     assert_eq!(ap.wpa.state, WpaState::AwaitingMessage2);
     let m1 = &ap.queue.last().unwrap().frame[32..];
     assert_eq!(&m1[5..7], &0x008au16.to_be_bytes());
     assert_eq!(&m1[81..97], &[0; 16]);
     ap.queue.clear();
 
-    let mut m2 = eapol_message4();
-    m2[5..7].copy_from_slice(&0x010au16.to_be_bytes());
-    m2[17..49].fill(0x5a);
+    let m2 = message2(&ap, "esp32sim-pass");
     send_eapol(&mut ap, &m2);
     assert_eq!(ap.wpa.state, WpaState::AwaitingMessage4);
+    assert_eq!(ap.eapol_timeout_us, u64::MAX, "a message 2 that verifies ends the wait for it");
     let m3 = &ap.queue.last().unwrap().frame[32..];
     assert_eq!(&m3[5..7], &0x13cau16.to_be_bytes());
     assert_ne!(&m3[81..97], &[0; 16]);
@@ -116,6 +134,46 @@ fn wpa_handshake_installs_keys_only_after_message4() {
     let protected = ap.data_from_ds(&ethernet).unwrap();
     assert_eq!(protected[1] & 0x40, 0x40);
     assert_eq!(protected.len(), 24 + 8 + 8 + 8); // MAC, CCMP, LLC/SNAP and MIC
+}
+
+#[test]
+fn wpa_drops_a_message2_signed_with_another_passphrase() {
+    let mut ap = associated_psk_ap();
+    ap.queue.clear();
+    let m2 = message2(&ap, "not-the-passphrase");
+    send_eapol(&mut ap, &m2);
+    assert_eq!(ap.wpa.state, WpaState::AwaitingMessage2);
+    assert!(ap.queue.is_empty(), "no message 3");
+    assert_eq!(ap.eapol_timeout_us, 1_030_000, "still waiting for a message 2 that verifies");
+}
+
+#[test]
+fn wpa_sends_message1_four_times_then_deauthenticates_with_reason_15() {
+    let mut ap = associated_psk_ap();
+    let mut sent = Vec::new();
+    for t in (0..5_000_000).step_by(1_000) {
+        let idle = ap.idle_at(t);
+        let attempts = ap.wpa.attempts;
+        let due = ap.step(t);
+        if idle { assert!(due.is_empty() && ap.wpa.attempts == attempts, "idle_at({t}) but step changed something"); }
+        sent.extend(due.into_iter().filter(|a| !is_beacon(&a.frame)).map(|a| (a.at_us, a.frame)));
+    }
+    let message1 = |f: &[u8]| f.len() > 39 && f[30..32] == [0x88, 0x8e] && f[37..39] == 0x008au16.to_be_bytes();
+    let times: Vec<_> = sent.iter().filter(|(_, f)| message1(f)).map(|(at, _)| *at).collect();
+    assert_eq!(times, [30_000, 1_030_000, 2_030_000, 3_030_000]);
+    let replays: Vec<_> = sent.iter().filter(|(_, f)| message1(f)).map(|(_, f)| f[41..49].to_vec()).collect();
+    assert!(replays.windows(2).all(|w| w[0] < w[1]), "each message 1 counts its replay counter up");
+    let (at, deauth) = sent.last().unwrap();
+    assert_eq!((*at, deauth[0], &deauth[24..26]), (4_030_000, 12 << 4, &15u16.to_le_bytes()[..]));
+    assert_eq!(deauth[4..10], [2, 3, 4, 5, 6, 7], "to the station");
+    assert_eq!((ap.state, ap.wpa.state, ap.eapol_timeout_us), (StaState::Idle, WpaState::Idle, u64::MAX));
+}
+
+#[test]
+fn wpa_stops_waiting_when_the_station_leaves() {
+    let mut ap = associated_psk_ap();
+    ap.on_station_tx(&station_frame(12 << 4, &[3, 0]), 50_000);
+    assert_eq!((ap.state, ap.wpa.state, ap.eapol_timeout_us), (StaState::Idle, WpaState::Idle, u64::MAX));
 }
 
 #[test]
@@ -543,10 +601,8 @@ fn the_psk_network_runs_the_wpa2_handshake() {
     assert_eq!(l.aps()[1].state, StaState::Associated);
     assert_eq!(l.aps()[1].wpa.state, WpaState::AwaitingMessage2);
     assert!(got.iter().any(|f| f[10..16] == psk && describe(f).contains("888e")), "message 1 from the PSK access point");
-    let mut m2 = eapol_message4();
-    m2[5..7].copy_from_slice(&0x010au16.to_be_bytes());
     let mut payload = vec![0xaa, 0xaa, 3, 0, 0, 0, 0x88, 0x8e];
-    payload.extend_from_slice(&m2);
+    payload.extend_from_slice(&message2(&l.aps()[1], "esp32sim-pass"));
     l.station_tx(&frame_to(0x0108, psk, &payload), 60_000);
     assert_eq!(l.aps()[1].wpa.state, WpaState::AwaitingMessage4);
     let mut payload = vec![0xaa, 0xaa, 3, 0, 0, 0, 0x88, 0x8e];
@@ -739,7 +795,8 @@ fn station_with_the_wrong_passphrase_never_joins_and_starts_again() {
     assert_ne!(ap.wpa.state, WpaState::Installed);
     assert_ne!(sta.state, sta::StaLink::Joined);
     assert_eq!((sta.stats.0, sta.lease), (0, None));
-    // message 3 fails its MIC, the handshake times out, and the next beacon starts another attempt
+    // its message 2 does not verify, so no message 3 comes; its handshake times out, and the next
+    // beacon starts another attempt
     assert!(sta.attempts >= 2, "{} attempts", sta.attempts);
 }
 
@@ -1888,4 +1945,160 @@ fn ap_sta_the_guests_frames_go_to_the_side_they_are_from() {
     let (mut alone, _) = apsta();
     alone.aps.clear();
     assert!(alone.for_station(&[0xc0, 0, 0, 0]), "alone, the virtual station has every frame");
+}
+
+// ------------------------------------------------------------------ host traffic faster than the guest
+
+/// A station joined to the access point with a NAT behind it, and the UDP flow `4000 -> 1.2.3.4:5000`
+/// the guest opened, by its queue id.
+fn udp_flow_link() -> (StationLink, crate::nat::QueueHandle, u32) {
+    let mut l = StationLink::default();
+    l.attach_new(ApConfig::parse("ssid=esp32sim").unwrap(), None, &crate::DebugFlags::default());
+    udp_flow_on(l, 0)
+}
+
+/// Two open networks, as `--wifi ssid=esp32sim --wifi ssid=esp32sim-2`, with the station joined to
+/// the second and the flow of `udp_flow_link` open through it.
+fn second_ap_flow_link() -> (StationLink, crate::nat::QueueHandle, u32) {
+    let mut cfgs = ApConfig::parse_all(&["ssid=esp32sim".into(), "ssid=esp32sim-2".into()]).unwrap().into_iter();
+    let mut l = StationLink::default();
+    l.attach_new(cfgs.next().unwrap(), None, &crate::DebugFlags::default());
+    l.add_ap(cfgs.next().unwrap(), &crate::DebugFlags::default()).unwrap();
+    let r = udp_flow_on(l, 1);
+    assert_eq!((r.0.aps()[0].state, r.0.aps()[1].state), (StaState::Idle, StaState::Associated));
+    r
+}
+
+/// A NAT behind `l`'s network, the station joined to access point `ap`, and the flow opened.
+fn udp_flow_on(mut l: StationLink, ap: usize) -> (StationLink, crate::nat::QueueHandle, u32) {
+    let (transport, handle) = crate::nat::QueueTransport::new();
+    l.set_nat(Some(crate::nat::Nat::with_transport(false, Box::new(transport))), false).unwrap();
+    let bssid = l.aps()[ap].cfg.bssid;
+    join(&mut l, bssid, 0);
+    let udp = crate::net::packet::udp_packet(&[10, 0, 2, 15], &[1, 2, 3, 4], 4000, 5000, b"hi");
+    let ip = crate::net::packet::ip_packet(17, &[10, 0, 2, 15], &[1, 2, 3, 4], &udp);
+    let mut payload = vec![0xaa, 0xaa, 3, 0, 0, 0, 0x08, 0x00]; payload.extend_from_slice(&ip);
+    l.station_tx(&frame_to(0x0108, bssid, &payload), 60_000); l.net_step(60_000);
+    let mut ops = Vec::new(); handle.take_ops(&mut ops);
+    assert_eq!(ops[0], crate::nat::queue::op::UDP_OPEN, "{ops:?}");
+    let id = u32::from_le_bytes(ops[4..8].try_into().unwrap());
+    (l, handle, id)
+}
+
+/// The host sends UDP 16 times faster than the guest can take frames, with its receive ring free
+/// and with it busy. Past `AIR_BACKLOG` waiting frames the network stops reading the host's
+/// sockets, so the host's buffer drops what the air cannot carry: the air queue stays bounded and
+/// what goes on the air goes in order.
+#[test]
+fn host_udp_faster_than_the_guest_leaves_the_air_queue_bounded() {
+    for busy in [false, true] {
+        let (mut l, handle, id) = udp_flow_link();
+        let (mut t, mut n, mut offered, mut most) = (60_000u64, 0u32, 0u64, 0usize);
+        let mut heard: Vec<u32> = Vec::new();
+        let mut ops = Vec::new();
+        while t < 2_060_000 {
+            for _ in 0..16 {
+                let mut data = [0u8; 1000]; data[..4].copy_from_slice(b"SEQ!"); data[4..8].copy_from_slice(&n.to_le_bytes()); n += 1;
+                offered += handle.event(crate::nat::HostEvent::UdpData { id, data: &data }) as u64;
+            }
+            l.net_step(t);
+            if let Some(f) = l.next_rx(t, busy) {
+                l.rx_delivered(0x1000);
+                if let Some(at) = f.windows(4).position(|w| w == b"SEQ!") { heard.push(u32::from_le_bytes(f[at + 4..at + 8].try_into().unwrap())); }
+            }
+            handle.take_ops(&mut ops);
+            most = most.max(l.aps()[0].queue.len());
+            t += 500;
+        }
+        assert!(most <= AIR_BACKLOG + 64, "ring busy {busy}: {most} frames waited on the air");
+        assert!(offered < n as u64 / 2, "ring busy {busy}: the host's buffer took {offered} of {n}");
+        assert_eq!(l.air_dropped(), 0, "the host dropped them, not the air");
+        assert!(heard.len() as u64 >= if busy { 39 } else { 3000 }, "ring busy {busy}: {} delivered", heard.len());
+        assert!(heard.windows(2).all(|w| w[0] < w[1]), "in order");
+    }
+}
+
+/// One read of the host's sockets can bring more than the air holds: past `AIR_QUEUE_MAX` the
+/// frames are dropped and counted, as an access point out of buffers drops them.
+#[test]
+fn the_air_queue_drops_past_its_limit() {
+    let (mut l, _handle, _) = udp_flow_link();
+    let gw = l.net().unwrap().gw_mac;
+    let udp = crate::net::packet::udp_packet(&[1, 2, 3, 4], &[10, 0, 2, 15], 5000, 4000, &[0; 100]);
+    let eth = crate::net::packet::ethernet(&STA, &gw, 0x0800, &crate::net::packet::ip_packet(17, &[1, 2, 3, 4], &[10, 0, 2, 15], &udp));
+    l.eth_rx.extend(std::iter::repeat_n(eth, AIR_QUEUE_MAX + 500));
+    let waiting = l.aps()[0].queue.len();
+    assert!(l.next_rx(70_000, false).is_some());
+    assert_eq!(l.aps()[0].queue.len() + 1, AIR_QUEUE_MAX, "full, one frame on the air");
+    assert_eq!(l.air_dropped(), (AIR_QUEUE_MAX + 500 + waiting - AIR_QUEUE_MAX) as u64);
+    l.rx_delivered(0x1000);
+    assert!(l.report().contains(&format!("{} from the network dropped: air queue full", l.air_dropped())), "{}", l.report());
+}
+
+/// The same with two access points and the station joined to the second: the limit is that one's
+/// queue, frames already waiting there included, not the first one's, which holds nothing of the
+/// network's.
+#[test]
+fn the_joined_access_points_air_queue_drops_past_its_limit() {
+    let (mut l, _handle, _) = second_ap_flow_link();
+    let gw = l.net().unwrap().gw_mac;
+    let udp = crate::net::packet::udp_packet(&[1, 2, 3, 4], &[10, 0, 2, 15], 5000, 4000, &[0; 100]);
+    let eth = crate::net::packet::ethernet(&STA, &gw, 0x0800, &crate::net::packet::ip_packet(17, &[1, 2, 3, 4], &[10, 0, 2, 15], &udp));
+    for _ in 0..300 { l.aps[1].queue.push(AirFrame { at_us: u64::MAX, frame: vec![0x08, 0, 0, 0] }); }
+    l.eth_rx.extend(std::iter::repeat_n(eth, AIR_QUEUE_MAX + 500));
+    let waiting = l.aps()[1].queue.len();
+    assert!(l.next_rx(70_000, false).is_some());
+    assert_eq!(l.aps()[1].queue.len() + 1, AIR_QUEUE_MAX, "full, one frame on the air");
+    assert_eq!(l.air_dropped(), (AIR_QUEUE_MAX + 500 + waiting - AIR_QUEUE_MAX) as u64);
+    assert!(l.aps()[0].queue.len() < 16, "{} frames behind the first", l.aps()[0].queue.len());
+}
+
+/// And the network waits for the second's air: while more than `AIR_BACKLOG` frames wait there it
+/// does not read the host's sockets, and once they are gone it does.
+#[test]
+fn the_network_waits_while_the_joined_access_points_air_is_backed_up() {
+    let (mut l, handle, id) = second_ap_flow_link();
+    assert!(l.eth_rx.is_empty());
+    while l.aps[1].queue.len() <= AIR_BACKLOG { l.aps[1].queue.push(AirFrame { at_us: u64::MAX, frame: vec![0x08, 0, 0, 0] }); }
+    assert_eq!(handle.event(crate::nat::HostEvent::UdpData { id, data: b"from the host" }), 1);
+    for now in (100_000..200_000).step_by(100) { l.net_step(now); }
+    assert!(l.eth_rx.is_empty(), "{} frames read while the second's air is backed up", l.eth_rx.len());
+    l.aps[1].queue.retain(|a| a.at_us != u64::MAX);
+    l.net_step(200_000 + NET_POLL_US);
+    assert_eq!(l.eth_rx.len(), 1, "read once they are gone");
+}
+
+/// The virtual station's NAT likewise: while more than `AIR_BACKLOG` frames wait for the guest's
+/// access point, it does not read the host's sockets, so a forwarded connection waits; once they
+/// are gone it goes through.
+#[test]
+fn the_stations_nat_waits_while_the_air_is_backed_up() {
+    let (mut link, bound) = forwarding_link();
+    let mut g = WebGuest::new();
+    g.run(&mut link, 0, 1_000_000);
+    assert!(link.station().unwrap().lease.is_some());
+    let _host = std::net::TcpStream::connect(bound).unwrap();
+    let s = link.sta.as_mut().unwrap();
+    while s.queue.len() <= AIR_BACKLOG { s.queue.push(AirFrame { at_us: u64::MAX, frame: vec![0x08, 0, 0, 0] }); }
+    let backed_up = s.queue.len();
+    for now in (1_000_000..1_100_000).step_by(100) { link.net_step(now); }
+    assert_eq!(link.sta.as_ref().unwrap().queue.len(), backed_up, "nothing more for the air");
+    assert!(g.syns.is_empty());
+    link.sta.as_mut().unwrap().queue.retain(|a| a.at_us != u64::MAX);
+    g.run(&mut link, 1_100_000, 1_200_000);
+    assert_eq!(g.syns.len(), 1, "the connection goes through");
+}
+
+/// The virtual station's air queue holds `AIR_QUEUE_MAX` frames at most: a batch from the NAT
+/// past it is dropped and counted, as a station out of buffers drops it.
+#[test]
+fn the_stations_air_queue_drops_past_its_limit() {
+    let mut s = station("ssid=esp32sim");
+    s.state = sta::StaLink::Joined;
+    let eth = crate::net::packet::ethernet(&[2; 6], &s.cfg.mac, 0x0800, &[0x45; 40]);
+    for _ in 0..AIR_QUEUE_MAX + 300 { assert!(s.data_to_ds(&eth, 0)); }
+    assert_eq!((s.queue.len(), s.air_dropped), (AIR_QUEUE_MAX, 300));
+    assert!(s.report().ends_with(", 300 data frames dropped: air queue full"), "{}", s.report());
+    s.restart();
+    assert_eq!(s.air_dropped, 300, "the count survives the guest's reboot, as the others do");
 }

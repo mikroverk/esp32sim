@@ -141,6 +141,37 @@ pub struct Wpa {
     pub gtk: [u8; 16],
     pub replay: u64,
     pub state: WpaState,
+    /// messages 1 sent in this handshake
+    pub attempts: u8,
+}
+
+/// How long the access point waits for a message 2 that verifies before it sends message 1 again,
+/// and how many messages 1 it sends before it deauthenticates the station with reason 15 (4-way
+/// handshake timeout), as hostapd does: `eapol_key_timeout_subseq` in `src/ap/wpa_auth.c`, the
+/// default `wpa_pairwise_update_count` in `src/ap/ap_config.c`, and the `WPA_PTK_PTKSTART` step
+/// that disconnects once `TimeoutCtr` exceeds it (hostap 96e58ea, 2.13-devel). hostapd waits only
+/// `eapol_key_timeout_first`, 100 ms, for a message 1 the driver reported unacknowledged
+/// (`wpa_send_eapol`, `wpa_auth_eapol_key_tx_status`); the virtual air always delivers, so every
+/// wait here is the 1 s hostapd starts once message 1 is acknowledged. hostapd drops a message 2
+/// whose MIC does not verify (a station with another passphrase, "invalid MIC in msg 2/4"), so
+/// for a station that keeps waiting a wrong passphrase ends this way, about 4 s after association,
+/// instead of message 3 going out under a key the station does not have. An ESP-IDF station gives
+/// up before that, when the fourth message 1 arrives, about 3 s after association (its
+/// `MAX_EAPOL_RETRIES` in `rsn_supp/wpa.c`): it deauthenticates itself with reason 15.
+const EAPOL_TIMEOUT_US: u64 = 1_000_000;
+const EAPOL_ATTEMPTS: u8 = 4;
+/// IEEE 802.11-2020 Table 9-49, reason code 15: 4-way handshake timeout.
+const REASON_4WAY_HANDSHAKE_TIMEOUT: u16 = 15;
+
+/// The PTK (KCK, KEK, TK: 48 bytes) of IEEE 802.11-2020 12.7.1.3 for the authenticator `aa` and
+/// the supplicant `spa`: the PRF over the smaller then the larger address, then nonce.
+pub(crate) fn pairwise_keys(pmk: &[u8; 32], aa: [u8; 6], spa: [u8; 6], anonce: [u8; 32], snonce: [u8; 32]) -> Vec<u8> {
+    let (lo_mac, hi_mac) = if aa <= spa { (aa, spa) } else { (spa, aa) };
+    let (lo_n, hi_n) = if anonce <= snonce { (anonce, snonce) } else { (snonce, anonce) };
+    let mut data = Vec::with_capacity(76);
+    data.extend_from_slice(&lo_mac); data.extend_from_slice(&hi_mac);
+    data.extend_from_slice(&lo_n); data.extend_from_slice(&hi_n);
+    esp_periph::crypto::prf(pmk, "Pairwise key expansion", &data, 384)
 }
 
 /// Six hexadecimal octets separated by colons.
@@ -215,6 +246,13 @@ pub struct VirtualAp {
     pub sta: [u8; 6],
     pub aid: u16,
     pub next_beacon_us: u64,
+    /// while message 2 is awaited, when message 1 goes again or the station is given up on;
+    /// `u64::MAX` otherwise
+    pub eapol_timeout_us: u64,
+    /// `idle_at`'s one timer: the earlier of `next_beacon_us` and `eapol_timeout_us`, or earlier
+    /// still (a later `next_beacon_us` set from outside), which only makes `step` run once for
+    /// nothing. `step` sets it again, so that `idle_at` compares one word, as it did with beacons alone.
+    pub wake_us: u64,
     pub beacon_interval_us: u64,
     pub seq: u16,
     pub queue: Vec<AirFrame>,
@@ -235,7 +273,7 @@ impl VirtualAp {
             for i in 0..32 { wpa.anonce[i] = seed[i % 20] ^ (i as u8); }
             for i in 0..16 { wpa.gtk[i] = seed[(i + 3) % 20] ^ 0x5a; }
         }
-        VirtualAp { cfg, wpa, state: StaState::Idle, sta: [0; 6], aid: 1, next_beacon_us: 100_000, beacon_interval_us: 102_400, seq: 0,
+        VirtualAp { cfg, wpa, state: StaState::Idle, sta: [0; 6], aid: 1, next_beacon_us: 100_000, eapol_timeout_us: u64::MAX, wake_us: 100_000, beacon_interval_us: 102_400, seq: 0,
                     queue: Vec::new(), pn: 0, log, stats: (0, 0, 0), beacons: Vec::new() }
     }
     fn hdr(&mut self, fc: u16, a1: &[u8; 6], a3: &[u8; 6]) -> Vec<u8> {
@@ -300,12 +338,14 @@ impl VirtualAp {
         if self.log { let d = describe(&frame); if d.contains("auth") || d.contains("assoc") || d.contains("888e") { eprintln!("[wifi] AP -> {}  hex={:02x?}", d, frame); } else { eprintln!("[wifi] AP -> {} (t+{} us)", d, at_us); } }
         self.queue.push(AirFrame { at_us, frame });
     }
-    /// True when `step(now_us)` would return nothing and change nothing: no frame queued and the
-    /// next beacon not yet due. Keep this next to `step`; it must follow every timer `step` has.
+    /// True when `step(now_us)` would return nothing and change nothing: no frame queued and
+    /// neither the next beacon nor the handshake's timeout due (`wake_us`). Keep this next to
+    /// `step`; it must follow every timer `step` has.
     #[inline]
-    pub fn idle_at(&self, now_us: u64) -> bool { self.queue.is_empty() && now_us < self.next_beacon_us }
-    /// Time-driven behaviour (beacons). Returns frames due at or before `now_us`.
+    pub fn idle_at(&self, now_us: u64) -> bool { self.queue.is_empty() && now_us < self.wake_us }
+    /// Time-driven behaviour (beacons, the handshake's timeout). Returns frames due at or before `now_us`.
     pub fn step(&mut self, now_us: u64) -> Vec<AirFrame> {
+        if now_us >= self.eapol_timeout_us { self.handshake_timeout(now_us); }
         let mgmt_pending = self.queue.iter().any(|a| !is_beacon(&a.frame));
         if now_us >= self.next_beacon_us && !mgmt_pending {
             self.next_beacon_us += self.beacon_interval_us;
@@ -313,9 +353,39 @@ impl VirtualAp {
             let b = self.beacon_like(8, &[0xff; 6], now_us); self.stats.0 += 1;
             self.queue.push(AirFrame { at_us: now_us, frame: b });
         }
+        self.wake_us = self.next_beacon_us.min(self.eapol_timeout_us);
         let (due, later): (Vec<_>, Vec<_>) = std::mem::take(&mut self.queue).into_iter().partition(|a| a.at_us <= now_us);
         self.queue = later;
         due
+    }
+    /// No message 2 that verifies came in time: message 1 again, or after the last one a
+    /// deauthentication with reason 15, as hostapd does (`EAPOL_ATTEMPTS`).
+    fn handshake_timeout(&mut self, now_us: u64) {
+        self.eapol_timeout_us = u64::MAX;
+        if self.wpa.state != WpaState::AwaitingMessage2 || self.state != StaState::Associated { return; }
+        if self.wpa.attempts < EAPOL_ATTEMPTS { self.send_message1(now_us); return; }
+        if self.log { eprintln!("[wifi] WPA2: no message 2 that verifies after {} messages 1: station deauthenticated", self.wpa.attempts); }
+        let (sta, bssid) = (self.sta, self.cfg.bssid);
+        let mut f = self.hdr(12 << 4, &sta, &bssid);
+        f.extend_from_slice(&REASON_4WAY_HANDSHAKE_TIMEOUT.to_le_bytes());
+        self.send(now_us, f);
+        self.leave();
+    }
+    /// The station is gone: deauthenticated, disassociated, or associated elsewhere.
+    pub(crate) fn leave(&mut self) {
+        self.state = StaState::Idle;
+        self.wpa.state = WpaState::Idle;
+        self.eapol_timeout_us = u64::MAX;
+    }
+    /// Message 1 of the handshake at `at_us`, and the wait for message 2 (`EAPOL_TIMEOUT_US`).
+    fn send_message1(&mut self, at_us: u64) {
+        self.wpa.replay += 1;
+        let m1 = self.eapol(0x008a, self.wpa.anonce, &[], None);
+        self.send(at_us, m1);
+        self.wpa.state = WpaState::AwaitingMessage2;
+        self.wpa.attempts += 1;
+        self.eapol_timeout_us = at_us + EAPOL_TIMEOUT_US;
+        self.wake_us = self.wake_us.min(self.eapol_timeout_us);
     }
     /// The station transmitted `f` at `now_us`. Returns data frames (as 802.11) for the network backend.
     pub fn on_station_tx(&mut self, f: &[u8], now_us: u64) -> Option<Vec<u8>> {
@@ -357,13 +427,11 @@ impl VirtualAp {
                 r.extend_from_slice(&[1, 8, 0x82, 0x84, 0x8b, 0x96, 0x0c, 0x12, 0x18, 0x24]); r.extend_from_slice(&[50, 4, 0x30, 0x48, 0x60, 0x6c]);
                 self.send(now_us + 300, r);
                 if self.cfg.psk.is_some() {                       // WPA2: start the four-way handshake
-                    self.wpa.replay += 1;
-                    let m1 = self.eapol(0x008a, self.wpa.anonce, &[], None);
-                    self.send(now_us + 30_000, m1);
-                    self.wpa.state = WpaState::AwaitingMessage2;
+                    self.wpa.attempts = 0;
+                    self.send_message1(now_us + 30_000);
                 }
             }
-            (0, 12) | (0, 10) if to_us(&f[4..10]) => { self.state = StaState::Idle; }
+            (0, 12) | (0, 10) if to_us(&f[4..10]) => { self.leave(); }
             (2, _) if self.state == StaState::Associated && f[4..10] == self.cfg.bssid => {  // data to the DS
                 if st == 4 || st == 12 { return None; }                                       // null frames (power save)
                 let hdr = if st & 8 != 0 { 26 } else { 24 };
@@ -432,27 +500,21 @@ impl VirtualAp {
         if !secure && self.wpa.state == WpaState::AwaitingMessage2 {
             // message 2: take the SNonce and derive the pairwise key
             let mut snonce = [0u8; 32]; snonce.copy_from_slice(&body[17..49]);
-            let (aa, spa) = (self.cfg.bssid, self.sta);
-            let (lo_mac, hi_mac) = if aa <= spa { (aa, spa) } else { (spa, aa) };
-            let (an, sn) = (self.wpa.anonce, snonce);
-            let (lo_n, hi_n) = if an <= sn { (an, sn) } else { (sn, an) };
-            let mut data = Vec::with_capacity(76);
-            data.extend_from_slice(&lo_mac); data.extend_from_slice(&hi_mac);
-            data.extend_from_slice(&lo_n); data.extend_from_slice(&hi_n);
-            let ptk = esp_periph::crypto::prf(&self.wpa.pmk, "Pairwise key expansion", &data, 384);
-            // self-check: recompute the station's own MIC over message 2. If this matches, the PMK,
-            // the PTK derivation and the MIC scope are all right and any later failure is elsewhere.
-            {
-                let mut probe = body.to_vec();
-                let mic_at = 81;
-                let mut recv = [0u8; 16]; recv.copy_from_slice(&probe[mic_at..mic_at + 16]);
-                for b in probe[mic_at..mic_at + 16].iter_mut() { *b = 0; }
-                let calc = esp_periph::crypto::hmac_sha1(&ptk[0..16], &probe);
-                if self.log {
-                    eprintln!("[wifi] WPA2 msg2: PTK derived, station MIC {} (recv {:02x?} calc {:02x?})",
-                              if calc[..16] == recv { "VERIFIED" } else { "MISMATCH" }, &recv[..4], &calc[..4]);
-                }
+            let ptk = pairwise_keys(&self.wpa.pmk, self.cfg.bssid, self.sta, self.wpa.anonce, snonce);
+            // the station's MIC, under the KCK its own passphrase gave it: another passphrase
+            // leaves it unverified, and hostapd drops such a message 2 (`EAPOL_TIMEOUT_US`)
+            let mut probe = body.to_vec();
+            let mic_at = 81;
+            let mut recv = [0u8; 16]; recv.copy_from_slice(&probe[mic_at..mic_at + 16]);
+            for b in probe[mic_at..mic_at + 16].iter_mut() { *b = 0; }
+            let calc = esp_periph::crypto::hmac_sha1(&ptk[0..16], &probe);
+            let verified = calc[..16] == recv;
+            if self.log {
+                eprintln!("[wifi] WPA2 msg2: PTK derived, station MIC {} (recv {:02x?} calc {:02x?})",
+                          if verified { "VERIFIED" } else { "MISMATCH: dropped" }, &recv[..4], &calc[..4]);
             }
+            if !verified { return; }
+            self.eapol_timeout_us = u64::MAX;
 
             // message 3: RSN IE + the group key, wrapped with the KEK
             let mut kd = Vec::new();
@@ -557,6 +619,9 @@ pub struct StationLink {
     /// frames from the relay that the virtual station could not carry: taken while it was joined,
     /// they came up after it had left the access point
     relay_lost: u64,
+    /// frames from the network that found the air queue full (`AIR_QUEUE_MAX`), as a real access
+    /// point drops what it cannot buffer
+    air_dropped: u64,
     /// the network monitor (`--pcap`, the board page's Network panel): every Ethernet frame the
     /// station sends and receives; it survives `attach` and a guest reboot
     tap: Option<crate::netcap::NetTap>,
@@ -595,6 +660,13 @@ const RX_STALL_US: u64 = 50_000;
 /// means syscalls: doing that every scheduling round costs more than emulating the CPU. This is
 /// well under any timeout the guest's TCP stack cares about.
 const NET_POLL_US: u64 = 500;
+/// Frames waiting for the station past which the network does not read the host's sockets: a
+/// host sending faster than the guest takes frames fills its own socket buffer (which drops UDP
+/// and closes the TCP window) instead of the emulator's memory.
+const AIR_BACKLOG: usize = 256;
+/// Frames the air holds for the guest at most; one read of the sockets can bring a batch past
+/// `AIR_BACKLOG`, and what is past this is dropped (`air_dropped`, `VirtualSta::air_dropped`).
+const AIR_QUEUE_MAX: usize = 1024;
 
 impl StationLink {
     /// Put an access point and the network behind it on the air, replacing any there were, and
@@ -611,6 +683,7 @@ impl StationLink {
         check_new_ap(&self.aps.iter().map(|a| a.cfg.clone()).collect::<Vec<_>>(), &cfg)?;
         let mut ap = VirtualAp::new(cfg, debug.has("wifi-frames"));
         ap.next_beacon_us += 7_000 * self.aps.len() as u64;
+        ap.wake_us = ap.next_beacon_us;
         self.aps.push(ap);
         Ok(())
     }
@@ -769,6 +842,8 @@ impl StationLink {
     pub fn tx_dropped(&self) -> u64 { self.tx_dropped }
     /// Frames from the relay the virtual station could not carry, as it had left the access point.
     pub fn relay_lost(&self) -> u64 { self.relay_lost }
+    /// Frames from the network dropped because the air queue for the station was full.
+    pub fn air_dropped(&self) -> u64 { self.air_dropped }
     /// The networks around (beacon-only, not joinable), replacing the ones there were; `None`
     /// without an access point. A network with the access point's own SSID or BSSID would be that
     /// access point, so it is left out: the ones left out come back with the reason.
@@ -836,8 +911,7 @@ impl StationLink {
             for (j, other) in self.aps.iter_mut().enumerate() {
                 if j != i && other.sta == sta && other.state != StaState::Idle {
                     if other.log { eprintln!("[wifi] station left '{}' for '{}'", other.cfg.ssid, joined); }
-                    other.state = StaState::Idle;
-                    other.wpa.state = WpaState::Idle;
+                    other.leave();
                     // what it still had queued for the station (EAPOL message 1, say) goes too
                     other.queue.retain(|a| is_beacon(&a.frame));
                 }
@@ -914,10 +988,12 @@ impl StationLink {
         } else { std::mem::take(&mut self.eth_rx) };
         // the network is behind whichever access point the station is associated with
         let cur = self.current().unwrap_or(0);
-        for e in eth_in { if let Some(f) = self.aps[cur].data_from_ds(&e) {
+        for e in eth_in {
+            if self.aps[cur].queue.len() + due.len() >= AIR_QUEUE_MAX { self.air_dropped += 1; continue; }
+            let Some(f) = self.aps[cur].data_from_ds(&e) else { continue };
             self.capture(crate::netcap::Dir::ToStation, now_us, &e);
             due.push((cur, AirFrame { at_us: now_us, frame: f }));
-        } }
+        }
         if due.is_empty() { return None; }
         due.sort_by_key(|(_, a)| (is_beacon(&a.frame), a.at_us));
         let (_, first) = due.remove(0);
@@ -951,7 +1027,10 @@ impl StationLink {
         if out.is_empty() && !due { return; }
         if due { self.net_polled_us = now_us; }
         for e in out { self.eth_rx.extend(net.handle(&e, now_us)); }
-        self.eth_rx.extend(net.poll(now_us));
+        // the frames `next_rx` puts on the air, behind the access point it uses (`current`)
+        let cur = self.aps.iter().position(|a| a.state == StaState::Associated).unwrap_or(0);
+        let waiting = self.eth_rx.len() + self.aps.get(cur).map_or(0, |ap| ap.queue.len());
+        if waiting <= AIR_BACKLOG { self.eth_rx.extend(net.poll(now_us)); }
     }
 
     /// The NAT behind the virtual station: it follows the station's lease (`VirtualSta::peer`),
@@ -971,7 +1050,10 @@ impl StationLink {
         }
         if now_us.wrapping_sub(self.sta_polled_us) < NET_POLL_US { return; }
         self.sta_polled_us = now_us;
-        // with a lease the station is joined (leaving ends the lease), so it carries every frame
+        // with a lease the station is joined (leaving ends the lease), so it carries every frame,
+        // as far as its air queue has room (`VirtualSta::air_dropped`); past `AIR_BACKLOG` waiting
+        // frames the host's sockets wait, as for the access points
+        if s.queue.len() > AIR_BACKLOG { return; }
         for e in nat.poll(now_us) { s.data_to_ds(&e, now_us); }
         for (at, e) in s.take_sent() { self.capture(crate::netcap::Dir::ToStation, at, &e); }
     }
@@ -1006,7 +1088,8 @@ impl StationLink {
         if self.tx_frames + self.rx_frames + self.rx_dropped + self.rx_unarmed > 0 {
             let unarmed = if self.rx_unarmed > 0 { format!(", {} before the receive ring was set up", self.rx_unarmed) } else { String::new() };
             let guest = match (&self.sta, self.aps.is_empty()) { (Some(_), true) => "the guest's access point", (Some(_), false) => "the guest's station and access point", _ => "the station" };
-            lines.push(format!("[emu] wifi: {} frames sent by {guest}, {} received ({} dropped: no descriptor{unarmed}){}", self.tx_frames, self.rx_frames, self.rx_dropped, self.aps.iter().map(|ap| {
+            let full = if self.air_dropped > 0 { format!(", {} from the network dropped: air queue full", self.air_dropped) } else { String::new() };
+            lines.push(format!("[emu] wifi: {} frames sent by {guest}, {} received ({} dropped: no descriptor{unarmed}{full}){}", self.tx_frames, self.rx_frames, self.rx_dropped, self.aps.iter().map(|ap| {
                 let name = if self.aps.len() > 1 { format!(" '{}'", ap.cfg.ssid) } else { String::new() };
                 format!("; AP{name}: {} beacons, {} probe responses, {} data frames from the station, state {:?}", ap.stats.0, ap.stats.1, ap.stats.2, ap.state)
             }).collect::<String>()));

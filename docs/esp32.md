@@ -19,6 +19,35 @@ and unsupported APLL selections are approximated as 40 MHz rather than
 modeling oscillator calibration. Classic UART receive is event-driven and
 has no periodic tick callback.
 
+A UART interrupt that a write to UART_INT_ENA newly enables reaches the core a
+few instructions later (`bus::ENA_HOLD`); INT_ST shows it at once, and a write
+that only masks takes effect at once. In UART download mode the mask ROM's
+`uart_buff_switch` enables a UART's interrupt one instruction before it stores
+which UART `uart_rx_intr_handler` serves. Taken in between, the interrupt ran
+the handler for the other UART, which discards what it reads, and about half
+of esptool's connection attempts got no SYNC answer. The delay must stay short
+as well: some 30 instructions after the write the ROM's `RcvMsg` polls the
+receive ring, and what the handler copies in after that is dropped when the
+ROM switches to the other UART. So the hold is counted in re-derivations of
+the interrupt lines, not in device ticks as the S3, C3, C6 and P4 count
+`EnaLatency`: ticks come only at the end of a scheduling round, up to a
+quantum (64 cycles) later. While the hold lasts, the interpreter re-derives
+the lines after every instruction and the native JIT at the next load, store
+or block end; a round boundary inside the hold uses up re-derivations without
+an instruction.
+
+On silicon (two ESP32-D0WDQ6 v1.0 boards) the interrupt arrives 8 or 9
+instructions after the INT_ENA store at 40 and 80 MHz, where APB runs at the
+CPU clock, and 12 to 15 at 160 and 240 MHz
+([evidence](evidence/classic-uart-int-ena-latency/README.md)). On the same
+probe the model gives 8 or 9 in most runs at every clock. Where a round
+boundary falls inside the hold it gives fewer: down to 6 with `Machine::run`,
+down to 2 with `Machine::run_until_cycle`, which bounds rounds by
+`next_deadline`. The ROM's download loop runs at 40 MHz and needs one. The
+count is shared by the UARTs and by the cores: a busy core 1 re-derives the
+lines too, so a store that ends core 0's quantum can find its hold used up by
+core 1 and get no delay, as before; the download ROM holds core 1 in reset.
+
 ```sh
 cargo build --release -p esp32sim
 ./target/release/esp32sim --chip esp32 --board esp32dev --boot rom \
