@@ -56,7 +56,7 @@ function keyboard() {
   };
 }
 
-const touch = (x, y, down) => ({t: 'touch', x: 256 + x, y, down});
+const keypad = (key, down) => ({t: 'keypad', key, down});
 const g0 = v => ({t: 'btn', pin: 0, v});
 
 test('modifier, repeat and overlapping pointer inputs keep physical key state', () => {
@@ -66,11 +66,18 @@ test('modifier, repeat and overlapping pointer inputs keep physical key state', 
   p.keyDown('KeyA', {repeat: true});
   p.dispatch(p.button(2, 2), 'pointerdown', {button: 0, pointerId: 1});
   p.keyUp('KeyA');
-  assert.deepEqual(p.messages, [touch(0, 2, 1), touch(2, 2, 1)]);
+  assert.deepEqual(p.messages, [keypad('Fn', 1), keypad('A', 1)]);
   p.dispatch(p.button(2, 2), 'pointercancel', {pointerId: 1});
   p.dispatch(p.button(2, 2), 'lostpointercapture', {pointerId: 1});
   p.keyUp('CapsLock');
-  assert.deepEqual(p.messages, [touch(0, 2, 1), touch(2, 2, 1), touch(2, 2, 0), touch(0, 2, 0)]);
+  assert.deepEqual(p.messages, [keypad('Fn', 1), keypad('A', 1), keypad('A', 0), keypad('Fn', 0)]);
+});
+
+test('a punctuation key sends its physical label on both edges', () => {
+  const p = keyboard();
+  p.keyDown('Backslash');
+  p.keyUp('Backslash');
+  assert.deepEqual(p.messages, [keypad('\\', 1), keypad('\\', 0)]);
 });
 
 test('window blur releases both keyboard and pointer input', () => {
@@ -80,7 +87,7 @@ test('window blur releases both keyboard and pointer input', () => {
   p.dispatch(p.window, 'blur');
   p.keyUp('ShiftRight');
   p.dispatch(p.button(2, 2), 'pointerup', {pointerId: 1});
-  assert.deepEqual(p.messages, [touch(1, 2, 1), touch(2, 2, 1), touch(1, 2, 0), touch(2, 2, 0)]);
+  assert.deepEqual(p.messages, [keypad('Aa', 1), keypad('A', 1), keypad('Aa', 0), keypad('A', 0)]);
 });
 
 test('an accessible G0 click survives firmware debounce and a re-press extends the hold', () => {
@@ -105,7 +112,7 @@ test('disabling the keyboard releases both held and debouncing inputs', () => {
   p.dispatch(p.g0, 'click', {detail: 0});
   p.controls.setActive(false, true);
   assert.equal(p.box.hidden, true);
-  assert.deepEqual(p.messages, [touch(2, 2, 1), g0(1), touch(2, 2, 0), g0(0)]);
+  assert.deepEqual(p.messages, [keypad('A', 1), g0(1), keypad('A', 0), g0(0)]);
 
   p.advance(60);
   p.keyUp('KeyA');
@@ -116,7 +123,7 @@ test('disabling the keyboard releases both held and debouncing inputs', () => {
   assert.equal(p.box.hidden, false);
   p.keyDown('KeyA');
   p.keyUp('KeyA');
-  assert.deepEqual(p.messages.slice(-2), [touch(2, 2, 1), touch(2, 2, 0)]);
+  assert.deepEqual(p.messages.slice(-2), [keypad('A', 1), keypad('A', 0)]);
 });
 
 test('clearing input after board replacement does not send stale events', () => {
@@ -126,7 +133,7 @@ test('clearing input after board replacement does not send stale events', () => 
   p.controls.setActive(false);
   p.advance(60);
   p.keyUp('KeyA');
-  assert.deepEqual(p.messages, [touch(2, 2, 1), g0(1)]);
+  assert.deepEqual(p.messages, [keypad('A', 1), g0(1)]);
 });
 
 test('Cardputer ADV is selectable with its own memory and machine description', () => {

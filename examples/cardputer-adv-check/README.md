@@ -49,11 +49,16 @@ from pathlib import Path
 
 smoke = Path("examples/cardputer-adv-check/smoke.txt").read_text().splitlines()
 print("\n".join(smoke[:-1]))
-for row in range(4):
-    for col in range(14):
-        tick = 30 + 2 * (row * 14 + col)
-        print(f"{tick / 10:.1f} touch {256 + col} {row} 1")
-        print(f"{(tick + 1) / 10:.1f} touch {256 + col} {row} 0")
+keys = [
+    ["`", *"1234567890", "-", "=", "Del"],
+    ["Tab", *"QWERTYUIOP", "[", "]", "\\"],
+    ["Fn", "Aa", *"ASDFGHJKL", ";", "'", "Enter"],
+    ["Ctrl", "Opt", "Alt", *"ZXCVBNM", ",", ".", "/", "Space"],
+]
+for i, key in enumerate(key for row in keys for key in row):
+    tick = 30 + 2 * i
+    print(f"{tick / 10:.1f} keypad {key} down")
+    print(f"{(tick + 1) / 10:.1f} keypad {key} up")
 print("14.5 stop")
 PY
 ```

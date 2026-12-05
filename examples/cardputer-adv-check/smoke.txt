@@ -1,9 +1,9 @@
 0.0 waituart0 15 ADV ready
 0.2 uart0 d
-0.4 touch 256 2 1
-0.6 touch 258 2 1
-0.8 touch 258 2 0
-1.0 touch 256 2 0
+0.4 keypad Fn down
+0.6 keypad A down
+0.8 keypad A up
+1.0 keypad Fn up
 1.2 press g0 200
 1.6 uart0 i
 1.8 uart0 t

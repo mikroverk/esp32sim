@@ -14,7 +14,7 @@ mod modeled;
 mod web;
 
 #[derive(Clone, Debug)]
-pub enum ScriptAction { Gpio(u8, bool), Serial(String), Uart(usize, String), Stop, Touch(u16, u16, bool), Poke(u32, u32), TouchPad(u8, bool), Ble(String), Analog(u8, esp_periph::AnalogSource),
+pub enum ScriptAction { Gpio(u8, bool), Serial(String), Uart(usize, String), Stop, Touch(u16, u16, bool), Keypad(u8, bool), Poke(u32, u32), TouchPad(u8, bool), Ble(String), Analog(u8, esp_periph::AnalogSource),
     /// `waituart0 <timeout_s> <text>`: hold the rest of the script until UART0 prints `text` (or the
     /// timeout passes), then shift every later action by the time actually waited. Fields: text,
     /// timeout in cycles, the cycle the script placed it at.
@@ -1112,6 +1112,7 @@ impl<S: Soc> Machine<S> {
                 ScriptAction::Stop => { self.max_cycles = 0; stopped = true; }
                 ScriptAction::TouchPad(pin, touched) => self.bus.set_touch_input(pin, touched),
                 ScriptAction::Touch(x, y, d) => { self.bus.touch_input(x, y, d); }
+                ScriptAction::Keypad(key, down) => self.bus.keypad_input(key, down),
                 ScriptAction::Poke(a, v) => { let _ = self.bus.write32_unpriced(a, v); }
                 ScriptAction::Analog(pin, mut src) => {
                     // a waveform plays from when it is applied: a `waituart0` before it moves `t`, so the start moves too
@@ -1184,7 +1185,7 @@ impl<S: Soc> Machine<S> {
 
     // ------------------------------------------------------------------ scripts
     /// Parse a script: one action per line, `<seconds> <cmd> [args]`.
-    ///   press <pin> [ms]   release <pin>   gpio <pin> <0|1>   serial <text...>   knob <cw|ccw> [detents]   touch <x> <y> <0|1>   poke <addr> <value>   stop
+    ///   press <pin> [ms]   release <pin>   gpio <pin> <0|1>   serial <text...>   knob <cw|ccw> [detents]   touch <x> <y> <0|1>   keypad <key> <down|up>   poke <addr> <value>   stop
     /// Pins are numbers or the board's names (`btn1`, `sw`, ...); buttons/encoder are active-low with pull-ups (release = 1).
     pub fn load_script(&mut self, text: &str) -> Result<(), String> {
         let hz = S::CPU_HZ as f64;
@@ -1206,6 +1207,18 @@ impl<S: Soc> Machine<S> {
                 "gpio" => { let mut p = rest.split_whitespace(); let pn = pin(p.next().unwrap_or(""))?; let l = p.next().unwrap_or("1") == "1"; ev.push((c, ScriptAction::Gpio(pn, l))); }
                 "poke" => { let mut p = rest.split_whitespace(); let a = u32::from_str_radix(p.next().unwrap_or("0").trim_start_matches("0x"), 16).map_err(|e| e.to_string())?; let v = u32::from_str_radix(p.next().unwrap_or("0").trim_start_matches("0x"), 16).map_err(|e| e.to_string())?; ev.push((c, ScriptAction::Poke(a, v))); }
                 "touch" => { let mut p = rest.split_whitespace(); let x: u16 = p.next().and_then(|v| v.parse().ok()).unwrap_or(0); let y: u16 = p.next().and_then(|v| v.parse().ok()).unwrap_or(0); let d = p.next().unwrap_or("1") == "1"; ev.push((c, ScriptAction::Touch(x, y, d))); }
+                "keypad" => {
+                    let mut args = rest.split_whitespace();
+                    let name = args.next().ok_or_else(|| format!("line {}: keypad <key> <down|up>", ln + 1))?;
+                    let down = match args.next() {
+                        Some("down") => true,
+                        Some("up") => false,
+                        _ => return Err(format!("line {}: keypad <key> <down|up>", ln + 1)),
+                    };
+                    if args.next().is_some_and(|v| !v.starts_with('#')) { return Err(format!("line {}: keypad takes a key and one state", ln + 1)); }
+                    let key = board.keypad_key(name).ok_or_else(|| format!("line {}: unknown keypad key {:?} on {}", ln + 1, name, board.name()))?;
+                    ev.push((c, ScriptAction::Keypad(key, down)));
+                }
                 "touchpad" => {
                     let mut p = rest.split_whitespace(); let pn = pin(p.next().unwrap_or(""))?;
                     if !self.bus.has_touch_pad(pn) { return Err(format!("line {}: GPIO {} has no capacitive touch pad on this chip", ln + 1, pn)); }

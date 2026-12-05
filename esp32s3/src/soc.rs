@@ -117,6 +117,10 @@ impl esp_soc::SocBus for SocBus {
         dirty
     }
     fn flush_ticks(&mut self) { SocBus::flush_ticks(self) }
+    fn keypad_input(&mut self, key: u8, down: bool) {
+        self.board.keypad_at(self.cycles, key, down);
+        if self.board.next_deadline().is_some() { self.refresh_tick_budget(); }
+    }
     fn touch_input(&mut self, x: u16, y: u16, down: bool) {
         self.board.touch_at(self.cycles, x, y, down);
         if self.board.next_deadline().is_some() { self.refresh_tick_budget(); }

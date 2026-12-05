@@ -70,9 +70,10 @@ infrared output and battery behavior are outside the board model.
 
 Use `--board cardputer-adv --boot rom --rom ROM --flash-image MERGED_BIN --web 8766`.
 The page shows the 240×135 LCD and 56 keys. Enable audio in the browser to
-hear the emulated I²S output. For test scripts, `touch X Y 1` presses a key
-and `touch X Y 0` releases it. Rows Y are 0–3 and columns X are 256–269, from
-left to right, as shown on the keyboard. For example, `touch 258 2 1` presses A.
+hear the emulated I²S output. For test scripts, `keypad A down` presses A
+and `keypad A up` releases it. The commands take case-insensitive physical key
+labels, including `Fn`, `Aa` (Shift), `Enter`, `Space`, and punctuation as printed
+on the keys. Use `press g0` for the separate G0 button.
 See the [hardware-check sketch](../examples/cardputer-adv-check/) for a pinned
 build and scripts that compare the same firmware on the emulator and a device.
 Host input supplies debounced switch transitions. The TCA8418 model queues the

@@ -1,5 +1,4 @@
 // Cardputer ADV physical layout from M5Cardputer's Keyboard.h.
-// Board-coordinate input on this preset reserves x=256..269 for the keys.
 function installCardputerInput(panel, send) {
   const rows = [
     ['`', '1', '2', '3', '4', '5', '6', '7', '8', '9', '0', '-', '=', 'Del'],
@@ -96,7 +95,7 @@ function installCardputerInput(panel, send) {
       button.className = 'act';
       button.textContent = label;
       button.style.cssText = 'padding:4px 0;min-width:0;font-size:clamp(8px,1.2vw,13px);touch-action:none';
-      bindings.set(codes[y][x], bind(button, down => send({t:'touch', x:256+x, y, down:+down})));
+      bindings.set(codes[y][x], bind(button, down => send({t:'keypad', key:label, down:+down})));
       row.append(button);
     });
     box.append(row);

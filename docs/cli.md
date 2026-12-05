@@ -206,6 +206,18 @@ One action per line, `<seconds> <cmd> [args]`; buttons/encoder are active low.
 real-time keep-up (push gaps, lag, audio delivered); `hw/wsaudio.py [port] [seconds]` listens to the
 UI's audio stream and reports sample counts/peak (how to check sound without listening).
 
+### Cardputer ADV keypad
+
+Use `keypad <key> <down|up>` with the `cardputer-adv` board. Key names are the
+physical labels and ignore case. This script holds Fn while tapping A.
+
+```text
+0.4  keypad Fn down
+0.6  keypad A down
+0.8  keypad A up
+1.0  keypad Fn up
+```
+
 ### ADC inputs
 
 Scripts accept `adc <gpio> <volts>` for a constant voltage and

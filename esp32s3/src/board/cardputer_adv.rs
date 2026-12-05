@@ -25,7 +25,13 @@ const KEY_ADDRESS: u8 = 0x34;
 const CODEC_ADDRESS: u8 = 0x18;
 const WIDTH: usize = 240;
 const HEIGHT: usize = 135;
-const KEY_X: u16 = 256;
+// Physical key labels in M5Cardputer 1.1.1 Keyboard.h, in display row order.
+const KEY_NAMES: [[&str; 14]; 4] = [
+    ["`", "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "-", "=", "Del"],
+    ["Tab", "Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P", "[", "]", "\\"],
+    ["Fn", "Aa", "A", "S", "D", "F", "G", "H", "J", "K", "L", ";", "'", "Enter"],
+    ["Ctrl", "Opt", "Alt", "Z", "X", "C", "V", "B", "N", "M", ",", ".", "/", "Space"],
+];
 
 // ST7789V2 RDDID, in wire byte order. M5GFX reads the first byte as the low byte.
 const PANEL_ID: [u8; 4] = [0x81, 0, 0, 0];
@@ -365,11 +371,16 @@ impl BoardModel for CardputerAdv {
         match name { "g0" | "boot" => Some(0), _ => None }
     }
 
-    fn touch_at(&mut self, cycle: VirtualCycle, x: u16, y: u16, down: bool) {
-        // Reuse the web/script coordinate input transport. Reserve x >= 256
-        // for keys, keeping clicks and pointer releases on the LCD out.
-        if (KEY_X..KEY_X + 14).contains(&x) && y < 4 {
-            self.keypad.lock().unwrap().key((x - KEY_X) as usize, y as usize, down);
+    fn keypad_key(&self, name: &str) -> Option<u8> {
+        KEY_NAMES.iter().flatten().position(|key| key.eq_ignore_ascii_case(name)).map(|key| key as u8)
+    }
+
+    fn keypad_at(&mut self, cycle: VirtualCycle, key: u8, down: bool) {
+        let key = usize::from(key);
+        let columns = KEY_NAMES[0].len();
+        let (x, y) = (key % columns, key / columns);
+        if y < KEY_NAMES.len() {
+            self.keypad.lock().unwrap().key(x, y, down);
             self.irq_due = Some(cycle.saturating_add(1));
         }
     }

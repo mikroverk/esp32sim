@@ -58,7 +58,8 @@ fn all_cardputer_positions_generate_their_press_and_release_codes() {
     for (y, row) in keys.into_iter().enumerate() {
         for (x, code) in row.into_iter().enumerate() {
             for (down, event) in [(true, code | 0x80), (false, code)] {
-                board.touch_at(cycle, KEY_X + x as u16, y as u16, down);
+                let key = board.keypad_key(KEY_NAMES[y][x]).unwrap();
+                board.keypad_at(cycle, key, down);
                 assert_eq!(board.next_deadline(), Some(cycle + 1));
                 board.advance_to(cycle + 1);
                 edge(&mut board, cycle + 1, false);
@@ -71,9 +72,11 @@ fn all_cardputer_positions_generate_their_press_and_release_codes() {
             }
         }
     }
-    board.touch_at(cycle, KEY_X - 1, 0, true);
-    board.touch_at(cycle, KEY_X + 14, 0, true);
-    board.touch_at(cycle, KEY_X, 4, true);
+    assert_eq!(board.keypad_key("Fn"), Some(28));
+    assert_eq!(board.keypad_key("a"), Some(30));
+    assert_eq!(board.keypad_key("F12"), None);
+    board.touch_at(cycle, 200, 20, true);
+    board.touch_at(cycle, 258, 2, true);
     assert_eq!(board.next_deadline(), None);
     assert_eq!(read(&mut *port, KEY_EVENT_A), [0]);
     assert_eq!(board.named_pin("g0"), Some(0));
@@ -85,8 +88,8 @@ fn overlapping_keys_keep_event_order_and_irq_asserted_until_software_clears_it()
     let mut port = keypad_port(&mut board, 1);
     setup(&mut *port, KEY_INT);
     // Fn and A may overlap. Duplicate host events should not enqueue twice.
-    for (cycle, x, down) in [(1, 0, true), (2, 2, true), (3, 2, true), (4, 0, false), (5, 2, false)] {
-        board.touch_at(cycle, KEY_X + x, 2, down);
+    for (cycle, name, down) in [(1, "Fn", true), (2, "A", true), (3, "A", true), (4, "Fn", false), (5, "A", false)] {
+        board.keypad_at(cycle, board.keypad_key(name).unwrap(), down);
         board.advance_to(cycle + 1);
     }
     edge(&mut board, 2, false);
@@ -132,8 +135,8 @@ fn overflow_drop_wrap_and_irq_enable_follow_ti_errata() {
         let mut board = CardputerAdv::new();
         let mut port = keypad_port(&mut board, 0);
         setup(&mut *port, OVERFLOW | if wrap { CFG_OVERFLOW_WRAP } else { 0 });
-        for x in 0..11 {
-            board.touch_at(0, KEY_X + x, 0, true);
+        for name in &KEY_NAMES[0][..11] {
+            board.keypad_at(0, board.keypad_key(name).unwrap(), true);
         }
         board.advance_to(1);
         if wrap { edge(&mut board, 1, false); } else { assert!(board.take_edges().is_empty()); }
@@ -156,7 +159,7 @@ fn interrupt_pulse_mode_reasserts_after_fifty_microseconds_if_keys_remain() {
     let mut board = CardputerAdv::new();
     let mut port = keypad_port(&mut board, 0);
     setup(&mut *port, KEY_INT | CFG_INTERRUPT_PULSE);
-    board.touch_at(0, KEY_X, 0, true);
+    board.keypad_at(0, board.keypad_key("`").unwrap(), true);
     board.advance_to(1);
     edge(&mut board, 1, false);
     write(&mut *port, INT_STAT, &[KEY_INT]);

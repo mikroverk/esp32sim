@@ -106,6 +106,10 @@ pub trait BoardModel {
     /// Addressable LED modules besides `leds()`, each with the port it sits in and a change
     /// counter: (id, colours, updates). The UI draws one square grid per entry.
     fn led_grids(&self) -> Vec<(&'static str, &[[u8; 3]], u64)> { Vec::new() }
+    /// Resolve a physical keypad name to this board's key index.
+    fn keypad_key(&self, _name: &str) -> Option<u8> { None }
+    /// Deliver a press or release for a key index obtained from keypad_key.
+    fn keypad_at(&mut self, _cycle: VirtualCycle, _key: u8, _down: bool) {}
     /// Touch input from the UI (panel coordinates).
     fn touch(&mut self, _x: u16, _y: u16, _down: bool) {}
     /// Touch input observed at a specific bus horizon. Untimed boards use the ordinary input path.
