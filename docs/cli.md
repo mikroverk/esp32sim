@@ -374,9 +374,9 @@ notifications sent faster than the guest reads do not pile up. At most 128
 commands wait; the next is refused with `BLE command queue is full`. Answers to
 the guest go out at once, whatever the client has outstanding or the guest has
 not read, as do the controller's HCI events, and unchanged once checked against
-what the guest has outstanding:
-a response or Error Response to the guest's request, or `att 1e` (Handle Value
-Confirmation, the opcode alone) to its indication. Raw mode does not confirm
+what the guest has outstanding: a response or Error Response to the guest's
+request, or `att 1e` (Handle Value Confirmation, the opcode alone) to its
+indication. Raw mode does not confirm
 indications for the client, so the guest sends its next indication only after
 the client confirms. PDUs above the 251-byte ACL data length reach the guest as
 HCI fragments. The peer's security manager still answers Pairing Not Supported.
@@ -395,23 +395,16 @@ the link, or a count of events lost. A host claims them before its first `att`
 (`Session::claim_att`, `Soc::ble_att_claim`) and takes them with
 `Session::take_att` or `Session::deliver_att` (`Soc::ble_att_deliver`), which
 leaves an event the host cannot take yet first in line. Claimed events wait for
-the host: while 32 of the link's own events wait, the controller withholds the
-guest's ACL buffer credits (Number Of Completed Packets), so its host stack
-congests as on a busy link, and its next notification fails for lack of buffers
-rather than being lost here. Events of a link that has ended still wait in
-order, its end last, across a guest reboot too. They are no part of the next
-link's 32, but they take places in the queue, which keeps at most 128 events,
-markers included. Credits also wait while 96 events wait in all, so the 8 buffers
-a guest still holds find room: a guest honoring its credits loses nothing, unless
-its host leaves link after link unread until the queue is full (each new link
-frees the guest's 8 buffers). Behind up to 64 events of ended links (a link
-honoring its credits leaves at most 41), the next raw session has its whole
-window; behind more, its credits wait sooner, from its first PDU once 96 wait. A
-scripted link's credits never wait. A guest that ignores its credits loses PDUs
-past 126, counted in the marker before the next event, and the link's end always
-fits. Only when an earlier link's end still waits in the last places does a later
-link, none of whose events found room, count its end with its PDUs; the last end
-in the queue then still says the link is down. Without a host, as in a CLI
+the host in a queue of 128 places, loss counts included; the events of a link
+that has ended stay in order, its end last, across a guest reboot too. While the
+host falls behind, the controller withholds the guest's ACL buffer credits
+(Number Of Completed Packets), so its host stack congests as on a busy link and
+its next notification fails for lack of buffers rather than being lost here. A
+guest that sends only on its credits loses nothing unless its host leaves link
+after link unread; one that ignores them loses PDUs once the queue is full,
+counted in a `Dropped` event, and the end of a link is always reported. A
+scripted link's credits are never withheld. The rustdoc of `AttRx` in
+`esp-soc/src/ble/peer.rs` gives the exact counts. Without a host, as in a CLI
 script, the events are `[ble] att-rx HEX` lines in order with the other lines
 (`att-rx disconnected` for the end) and never congest the guest.
 

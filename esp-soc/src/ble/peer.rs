@@ -265,15 +265,10 @@ pub const ACL_TO_GUEST_MAX: usize = 32;
 /// The ACL packets a PDU of `len` bytes takes on its way to the guest (`Controller::l2cap`).
 fn acl_packets(len: usize) -> usize { (len + 4).div_ceil(ACL_DATA_MAX) }
 /// Raw ATT events of the link up now waiting for their host before the peer reports itself busy
-/// and the guest's ACL credits wait (`LinkQueues::peer_busy`).
+/// and the guest's ACL credits wait (`LinkQueues::peer_busy`, `AttRx`).
 pub const ATT_RX_WINDOW: usize = 32;
 /// Raw ATT events kept at most, the `Dropped` markers included, of the link up now and of links
-/// that have ended. Credits also wait while `ATT_RX_MAX - ATT_RX_WINDOW` events wait in all, so
-/// a window's worth of places stays for what a guest still sends on the buffers it holds (8):
-/// a guest honoring its credits loses nothing unless its host leaves link after link unread
-/// (each new link frees its 8 buffers), and unread events of ended links leave the next link its
-/// whole window up to one link's worth (64) of them. Past this bound, PDUs are dropped and
-/// counted. PDUs stop two places short, so a link's end and the count before it always fit.
+/// that have ended (`AttRx`). Past it, PDUs are dropped and counted.
 pub const ATT_RX_MAX: usize = 128;
 
 /// What the guest's side of a raw ATT session produced, in order (`Session::take_att`).
@@ -288,7 +283,26 @@ pub enum AttEvent {
     Dropped(u64),
 }
 
-/// The raw ATT events waiting for their host, in order, at most `ATT_RX_MAX` with the markers.
+/// The raw ATT events waiting for their host, in order, in at most `ATT_RX_MAX` places: each
+/// event takes one, and a loss count waiting for the next event one more.
+///
+/// A raw link's credits wait (`full`) while `ATT_RX_WINDOW` (32) of its own events wait, or
+/// `ATT_RX_MAX - ATT_RX_WINDOW` (96) in all, so a window's worth of places stays for what the
+/// guest still sends on the 8 buffers it holds. A scripted link's credits never wait
+/// (`Peer::update_busy`).
+///
+/// The events of links that have ended still wait in order, each link's end last, across a guest
+/// reboot too. They take places but are no part of the next link's window. A link whose guest
+/// honors its credits leaves at most 41 (its window, the 8 buffers, its end); behind up to 64
+/// events of ended links the next raw link has its whole window, and behind more its credits wait
+/// sooner, from its first PDU once 96 wait. So a guest honoring its credits loses nothing unless
+/// its host leaves link after link unread: each new link frees its 8 buffers, and a host that
+/// reads nothing across about five links loses PDUs.
+///
+/// A guest ignoring its credits loses PDUs past `ATT_RX_MAX - 2` (126), counted in the marker
+/// before the next event (`pdu`). The two places kept mean a link's end, and the count before it,
+/// always fit; only when an earlier link's end still waits in the last places is a later end
+/// counted with its PDUs (`end`).
 #[derive(Default)]
 struct AttRx {
     events: VecDeque<AttEvent>,
