@@ -1,0 +1,3 @@
+{ "board": "none", "flash_mb": 4, "psram_mb": 0,
+  "files": { "rom": "esp32s3_rev0_rom.elf", "bootloader": "public/s3-ble-candle-bootloader.bin", "ptable": "public/s3-ble-candle-ptable.bin", "app": "public/s3-ble-candle.bin" },
+  "ble": "public/s3-ble-candle.symbols.elf" }
