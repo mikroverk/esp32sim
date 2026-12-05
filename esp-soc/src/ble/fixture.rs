@@ -435,6 +435,42 @@ mod tests {
         g.notify(b"y").unwrap();
     }
 
+    /// 37 events of a link the host has not read yet wait across the reconnect, with its end. They
+    /// hold back none of the next link's credits: its first answer joins them at once, its own
+    /// window fills, then the guest's 8 buffers and its queue, and the guest congests before any
+    /// PDU is lost. A guest reset then ends the link after all of them, in order.
+    #[test]
+    fn an_unread_ended_link_leaves_the_next_its_whole_window_and_nothing_is_lost() {
+        let mut g = connected();
+        assert_eq!(one(&mut g, "1206000100"), [0x13]);
+        g.session.command("att 0a0300").unwrap();
+        g.pump();
+        for i in 0..36 { g.notify(&[i]).unwrap(); }
+        assert_eq!(g.queued(), 0, "a window and five of the guest's buffers");
+        g.disconnect();
+        g.pump();
+        g.advertise();
+        g.session.command("connect").unwrap();
+        g.pump();
+        g.session.command("att 1206000100").unwrap();
+        g.pump();
+        assert_eq!(g.credits(), 8, "the old link's events charge the new one nothing");
+        let mut sent = 0;
+        while sent < 4 * ATT_RX_WINDOW && g.notify(&[sent as u8]).is_ok() { sent += 1; }
+        assert_eq!(g.credits(), 0);
+        assert_eq!(sent, ATT_RX_WINDOW - 1 + 8 + TX_QUEUE_MAX, "the new link's own window (its answer first), the 8 buffers, the queue");
+        g.session.reset();
+        let events: Vec<_> = std::iter::from_fn(|| g.session.take_att()).collect();
+        let notification = |i: usize| AttEvent::Pdu(vec![0x1b, NOTIFY as u8, 0, i as u8]);
+        let mut expected = vec![AttEvent::Pdu(b"\x0bhello".to_vec())];
+        expected.extend((0..36).map(notification));
+        expected.extend([AttEvent::Disconnected, AttEvent::Pdu(vec![0x13])]);
+        // What the reset caught in the guest's queue never went out.
+        expected.extend((0..ATT_RX_WINDOW - 1 + 8).map(notification));
+        expected.push(AttEvent::Disconnected);
+        assert_eq!(events, expected);
+    }
+
     #[test]
     fn raw_att_ends_with_either_side_disconnecting_and_a_new_link_starts_clean() {
         let mut g = connected();

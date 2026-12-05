@@ -2,7 +2,7 @@
 mod opcodes;
 pub mod log;
 pub mod peer;
-#[cfg(any(test, feature = "ble-fixture"))]
+#[cfg(test)]
 pub mod fixture;
 pub mod vhci;
 use opcodes::*;
@@ -40,6 +40,10 @@ pub struct LinkQueues {
     /// (Number Of Completed Packets) until it clears, so the guest's host stack congests as it
     /// would on a busy link instead of the peer dropping what it sent.
     pub peer_busy: bool,
+    /// ACL data packets the controller holds for the guest's host that it has not read yet. The
+    /// peer's commands send no PDU past `peer::ACL_TO_GUEST_MAX` of them; a replacement controller
+    /// keeps the count too.
+    pub guest_unread: usize,
 }
 pub enum LinkEvent {
     Advertising(Vec<u8>, Vec<u8>),
@@ -121,7 +125,14 @@ impl Controller {
             resolving: Vec::new(),
         }
     }
-    pub fn pop_packet(&mut self) -> Option<Vec<u8>> { self.packets.pop_front() }
+    pub fn pop_packet(&mut self) -> Option<Vec<u8>> {
+        let packet = self.packets.pop_front()?;
+        if packet[0] == 2 {
+            let mut link = self.link.borrow_mut();
+            link.guest_unread = link.guest_unread.saturating_sub(1);
+        }
+        Some(packet)
+    }
     fn emit(&mut self, event: LinkEvent) { self.link.borrow_mut().to_peer.push_back(event); }
     fn event(&mut self, event: u8, data: &[u8]) {
         let mut p = vec![4, event, data.len() as u8];
@@ -146,6 +157,7 @@ impl Controller {
             p.extend_from_slice(&(part.len() as u16).to_le_bytes());
             p.extend_from_slice(part);
             self.packets.push_back(p);
+            self.link.borrow_mut().guest_unread += 1;
         }
     }
     fn completed(&mut self, count: u16) { self.event(0x13, &[1, HANDLE as u8, 0, count as u8, (count >> 8) as u8]); }
@@ -256,6 +268,7 @@ impl Controller {
                 self.scan_response.clear();
                 self.active_scan = false;
                 self.packets.clear();
+                self.link.borrow_mut().guest_unread = 0;
                 self.resolving.clear();
                 self.complete(op, &[0]);
             }

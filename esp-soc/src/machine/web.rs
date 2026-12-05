@@ -251,12 +251,13 @@ impl<S: Soc> Machine<S> {
                 }
                 // the page's Restart on a native run: the board's reset button
                 "reset" if self.web_restart => { self.button_reset = true; self.bus.request_reset(esp_periph::RST_POWERON); *self.bus.irq_dirty() = true; }
-                // A virtual peer command, as a script's `ble` line; `att HEX` makes this page the host of
-                // the raw ATT session (`ble-att` messages) before it runs, so the guest's answer or its
-                // end of the link finds the host. Each command is answered with its result.
+                // A virtual peer command, as a script's `ble` line; a valid `att HEX` makes this page the
+                // host of the raw ATT session (`ble-att` messages) before it runs, so the guest's answer
+                // or its end of the link finds the host. One refused at parsing claims nothing. Each
+                // command is answered with its result.
                 "ble" => {
                     let command = field("command").unwrap_or_default();
-                    if command.split_whitespace().next() == Some("att") {
+                    if matches!(command.parse(), Ok(crate::ble::peer::Command::Att(_))) {
                         self.bus.ble_att_claim();
                         self.web_ble_att = true;
                     }
@@ -276,8 +277,6 @@ impl<S: Soc> Machine<S> {
 mod tests {
     use super::*;
 
-    /// What the page gets of the audio: what was produced since the last push, as far as the
-    /// capture still holds it; a stream that started again from zero, from its start.
     #[test]
     fn raw_att_events_become_ble_att_messages() {
         use crate::ble::peer::AttEvent;
@@ -286,6 +285,8 @@ mod tests {
         assert_eq!(ble_att_message(&AttEvent::Dropped(2)), r#"{"t":"ble-att","event":"dropped","count":2}"#);
     }
 
+    /// What the page gets of the audio: what was produced since the last push, as far as the
+    /// capture still holds it; a stream that started again from zero, from its start.
     #[test]
     fn audio_push_sends_what_is_new_and_still_held() {
         assert_eq!(audio_new(1000, 1000, 500), 0, "nothing new");

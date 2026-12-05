@@ -370,10 +370,15 @@ GATT procedures. The session owns the link's ATT until the link ends: scripted
 an `att` waits in the queue, and an `att` queued behind scripted commands waits
 for them. The peer keeps one request of the client's outstanding (Core 5.4 Vol 3
 Part F 3.3.2): commands queue behind it and the next request waits for the
-guest's response. Answers to the guest go out at once, whatever the client has
-outstanding, and unchanged once checked against what the guest has outstanding:
-a response or Error Response to the guest's request, or `att 1e` (Handle Value
-Confirmation, the opcode alone) to its indication. Raw mode does not confirm
+guest's response. Commands also wait while the guest has 32 ACL packets it has
+not read: the next PDU goes out as the guest reads, so Write Commands or
+notifications sent faster than the guest reads do not pile up. At most 128
+commands wait; the next is refused with `BLE command queue is full`. Answers to
+the guest go out at once, whatever the client has outstanding or the guest has
+not read, as do the controller's HCI events, and unchanged once checked against
+what the guest has outstanding: a response or Error Response to the guest's
+request, or `att 1e` (Handle Value Confirmation, the opcode alone) to its
+indication. Raw mode does not confirm
 indications for the client, so the guest sends its next indication only after
 the client confirms. PDUs above the 251-byte ACL data length reach the guest as
 HCI fragments. The peer's security manager still answers Pairing Not Supported.
@@ -392,23 +397,24 @@ the link, or a count of events lost. A host claims them before its first `att`
 (`Session::claim_att`, `Soc::ble_att_claim`) and takes them with
 `Session::take_att` or `Session::deliver_att` (`Soc::ble_att_deliver`), which
 leaves an event the host cannot take yet first in line. Claimed events wait for
-the host: while 32 of the link's wait, the controller withholds the guest's ACL
-buffer credits (Number Of Completed Packets), so its host stack congests as on a
-busy link, and its next notification fails for lack of buffers rather than being
-lost here. Events of a link that has ended still wait in order, its end last,
-across a guest reboot too, but hold back no credits of the next link. The queue
-keeps at most 64 events, markers included: a guest that ignores its credits
-loses PDUs past 62, counted in the marker before the next event, and the link's
-end always fits. Only when an earlier link's end still waits in the last places
-does a later link, none of whose events found room, count its end with its PDUs;
-the last end in the queue then still says the link is down. Without a host, as
-in a CLI script, the events are `[ble] att-rx HEX` lines in order with the other
-lines (`att-rx disconnected` for the end) and never congest the guest.
+the host in a queue of 128 places, loss counts included; the events of a link
+that has ended stay in order, its end last, across a guest reboot too. While the
+host falls behind, the controller withholds the guest's ACL buffer credits
+(Number Of Completed Packets), so its host stack congests as on a busy link and
+its next notification fails for lack of buffers rather than being lost here. A
+guest that sends only on its credits loses nothing unless its host leaves link
+after link unread; one that ignores them loses PDUs once the queue is full,
+counted in a `Dropped` event, and the end of a link is always reported. A
+scripted link's credits are never withheld. The rustdoc of `AttRx` in
+`esp-soc/src/ble/peer.rs` gives the exact counts. Without a host, as in a CLI
+script, the events are `[ble] att-rx HEX` lines in order with the other lines
+(`att-rx disconnected` for the end) and never congest the guest.
 
 With `--web`, a page sends `{"t":"ble","command":"att 0a0300"}` (any `ble`
 script command) and gets `{"t":"ble-command","ok":true,"error":""}`. Its first
-`att` makes it the host before the command runs, so the guest's answer cannot
-reach the `[ble]` lines first; it receives the guest's ATT as
+valid `att` makes it the host before the command runs, so the guest's answer
+cannot reach the `[ble]` lines first; an `att` refused as malformed makes it
+nothing. It receives the guest's ATT as
 `{"t":"ble-att","pdu":"0b68656c6c6f"}`,
 `{"t":"ble-att","event":"disconnected"}` or
 `{"t":"ble-att","event":"dropped","count":N}`. An event leaves the peer only
@@ -417,13 +423,6 @@ the display and audio frames, which are dropped as before when it is full): a
 slow page congests the guest as a busy link does, and while no page is
 connected the events wait for the next one. The web server listens on the
 loopback interface only.
-
-`ble::fixture::GattGuest` (feature `ble-fixture`) is a firmware-free guest for
-these tests: a small GATT server that drives the controller through H4 packets
-and sends only against its ACL credits, as NimBLE does. Its service
-`7a3f0001-5e1d-4c2b-9a8e-0f1e2d3c4b5a` has a readable and writable value, a
-notifying and an indicating characteristic with their CCCs, and a characteristic
-that answers Insufficient Authentication.
 
 `--ble full` selects the experimental C3 link-controller register model and excludes
 `--ble` HCI substitution. It runs the original guest controller without ELF hooks.
