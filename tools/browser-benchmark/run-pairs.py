@@ -74,10 +74,34 @@ def production_environment(env, rustflags=None):
     return env
 
 
+def tree_state(tree, output=None):
+    # Tracked edits and untracked files both make HEAD an incomplete name for what was built; the
+    # campaign's own output directory, if it lies inside the tree, does not count.
+    # Unstripped: a porcelain line can begin with a space (" M path").
+    status = subprocess.check_output(['git', 'status', '--porcelain', '--untracked-files=all'], cwd=tree, text=True).splitlines()
+    if output is not None and output.resolve().is_relative_to(tree):
+        inside = output.resolve().relative_to(tree).as_posix() + '/'
+        status = [line for line in status if not line[3:].strip('"').startswith(inside)]
+    return {'dirty': bool(status), 'status': status}
+
+
+def wasm_origin(record):
+    # Which commit the timed WASM comes from, only where that is established: a build of a clean
+    # tree here, or a supplied artifact whose own build record matches its hash and says it was clean.
+    if record.get('suppliedWasm') is None:
+        return ('built', None if record['treeDirty'] else record['commit'])
+    original = record.get('artifactBuild')
+    if original is None:
+        return ('supplied, no matching build record', None)
+    clean = original.get('treeDirty') is False and original.get('suppliedWasm') is None
+    return ('supplied, build record matches', original.get('commit') if clean else None)
+
+
 def prepare(out, name, tree, wasm, assets, rustflags=None):
     tree = tree.resolve()
     arm = out / name
     arm.mkdir()
+    state = tree_state(tree, out)
     tracked = set(command(['git', 'ls-files'], cwd=tree).splitlines())
     workspace = tomllib.loads((tree / 'Cargo.toml').read_text())
     for member in workspace['workspace']['members']:
@@ -86,7 +110,8 @@ def prepare(out, name, tree, wasm, assets, rustflags=None):
                if (tree / p).is_file() and (p.endswith(('.rs', '.toml', '.lock', '.mjs', '.js')))}
     record = {'tree': str(tree), 'commit': command(['git', 'rev-parse', 'HEAD'], cwd=tree),
               'sourceSha256': sources, 'suppliedWasm': str(wasm.resolve()) if wasm else None,
-              'rustflags': rustflags, 'buildFeatures': [] if wasm is None else 'external artifact; inspect provenance'}
+              'rustflags': rustflags, 'buildFeatures': [] if wasm is None else 'external artifact; inspect provenance',
+              'treeDirty': state['dirty'], 'treeStatus': state['status']}
     (arm / 'source.patch').write_text(command(['git', 'diff', 'HEAD', '--'], cwd=tree))
     if wasm is None:
         env = os.environ.copy()
@@ -120,6 +145,7 @@ def prepare(out, name, tree, wasm, assets, rustflags=None):
             if original.get('wasmSha256') == sha(wasm):
                 validate_timing_build(original)
                 record['artifactBuild'] = original
+    record['wasmOrigin'], record['wasmCommit'] = wasm_origin(record)
     shutil.copy2(wasm, arm / 'main.wasm')
     shutil.copytree(tree / 'web/wasm', arm / 'web/wasm', ignore=shutil.ignore_patterns('*.wasm'))
     record['wasmSha256'] = sha(arm / 'main.wasm')
@@ -147,6 +173,7 @@ def await_server(url, process):
 
 
 def validate(raw, expected, workload='tinydraw'):
+    # `expected=None` leaves the instruction total to the caller (run-realtime's candidate mode).
     r = raw['result']
     if r.get('workload', 'tinydraw') != workload:
         raise ValueError(f"capture ran workload {r.get('workload', 'tinydraw')}, expected {workload}")
@@ -156,9 +183,9 @@ def validate(raw, expected, workload='tinydraw'):
         raise ValueError('battery did not complete successfully')
     if workload == 'tinydraw':
         comparator.validate_verdict(r.get('verdict'))
-    elif not r.get('checks') or any(check['count'] < check['min'] for check in r['checks']):
+    elif not r.get('checks') or any(check['count'] < check['min'] or check.get('passed') is False for check in r['checks']):
         raise ValueError('workload checks failed')
-    if r['instructions'] != expected:
+    if expected is not None and r['instructions'] != expected:
         raise ValueError(f'instruction total {r["instructions"]} != {expected}')
     if r['jit']['failed'] != 0 or r['jit']['compiled'] <= 0:
         raise ValueError('JIT failures or JIT not exercised')
@@ -205,7 +232,8 @@ def capture(arm, run, chrome, expected, workload='tinydraw'):
         raise ValueError('captured WASM differs from arm artifact')
     shutil.rmtree(run / 'chrome-profile')
     checked = comparator.read_run(run)
-    return {'consoleSha256': checked['consoleSha256'], 'browser': checked['browser'], 'v8': checked['v8'], 'provenance': checked['provenance'], 'wallSeconds': r['wallSeconds'], 'guestSeconds': r['guestSeconds'], 'realtimeRatio': r['guestSeconds'] / r['wallSeconds'], 'instructions': r['instructions'], 'passed': r['passed'], 'jitFailed': r['jit']['failed'], 'jitBytes': r['jit']['bytes'], 'run': str(run)}
+    return {'consoleSha256': checked['consoleSha256'], 'browser': checked['browser'], 'v8': checked['v8'], 'provenance': checked['provenance'], 'wallSeconds': r['wallSeconds'], 'guestSeconds': r['guestSeconds'], 'realtimeRatio': r['guestSeconds'] / r['wallSeconds'], 'instructions': r['instructions'], 'passed': r['passed'], 'jitFailed': r['jit']['failed'], 'jitBytes': r['jit']['bytes'], 'jitInstructions': r['jit'].get('instructions'),
+            'board': r.get('board'), 'flashMb': r.get('flashMb'), 'psramMb': r.get('psramMb'), 'cpuHz': r.get('cpuHz'), 'run': str(run)}
 
 
 def main():
