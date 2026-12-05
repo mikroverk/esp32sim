@@ -220,7 +220,10 @@ impl<S: Soc> Machine<S> {
     pub fn take_button_reset(&mut self) -> bool { std::mem::take(&mut self.button_reset) }
 
     // ------------------------------------------------------------------ observers
+    /// Attach an observer, after handing those already attached what the bus has recorded (the
+    /// page's GPIO trace attaches mid-run); the new one sees the run from here on.
     pub fn add_observer(&mut self, o: Box<dyn Observer<S>>) {
+        self.deliver_events();
         self.probes = self.probes | o.wants();
         self.observers.push(o);
         self.bus.misc().mmio_log = if self.probes.contains(Wants::MMIO) { Some(Vec::new()) } else { None };

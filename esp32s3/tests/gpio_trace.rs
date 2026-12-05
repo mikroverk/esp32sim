@@ -70,6 +70,16 @@ impl Observer<esp32s3::S3> for Tap {
     fn on_gpio(&mut self, cycle: u64, pin: u8, level: bool) { self.0.lock().unwrap().push((cycle, pin, level)); }
 }
 
+/// An MMIO access as observers get it: (pc, address, value, write).
+type MmioAccess = (u32, u32, u32, bool);
+/// Every MMIO access as observers get it.
+struct MmioTap(Arc<Mutex<Vec<MmioAccess>>>);
+impl Observer<esp32s3::S3> for MmioTap {
+    fn name(&self) -> &'static str { "mmio-tap" }
+    fn wants(&self) -> Wants { Wants::MMIO }
+    fn on_mmio(&mut self, _cx: &esp_soc::Ctx, pc: u32, addr: u32, value: u32, write: bool) { self.0.lock().unwrap().push((pc, addr, value, write)); }
+}
+
 fn fixture(board: Toggler) -> (esp32s3::Machine, WebServer, Arc<AtomicU64>) {
     let taken = board.taken.clone();
     let (machine, web) = fixture_with(Box::new(board));
@@ -600,4 +610,22 @@ fn a_small_trace_through_overflow_late_reports_a_save_and_a_restart() {
     assert_eq!(stat_trace(&last_stat(&pushed)), Some(vec![second_gen, 1, 4, 2, 2, 0, 0]));
     let (old_page, _) = page_ids(&pushed, first_gen);
     assert_eq!(old_page.len(), 11, "the old generation's stream is as it was");
+}
+
+/// The page's start attaches the trace mid-run, from `web_poll_input`, before the round's events
+/// reach the observers. Attaching it first hands the observers already there (`--vcd`,
+/// `--buslog`) what the bus recorded for them; the new trace gets nothing from before its start.
+#[test]
+fn a_start_hands_the_other_observers_what_the_bus_recorded() {
+    let (mut machine, _web, _) = fixture(Toggler::new(IRQ, MS, 0, 0));
+    let (gpio, mmio) = (Arc::new(Mutex::new(Vec::new())), Arc::new(Mutex::new(Vec::new())));
+    machine.add_observer(Box::new(Tap(gpio.clone())));
+    machine.add_observer(Box::new(MmioTap(mmio.clone())));
+    machine.bus.gpio_events.as_mut().expect("GPIO observed").push((5, 3, true));
+    machine.bus.periph.misc.mmio_log.as_mut().expect("MMIO observed").push((0x4037_0000, 0x6000_4008, 1 << 3, true));
+    let trace = machine.start_gpio_trace(16, &[]);
+    machine.run_until_cycle(MS);
+    assert_eq!((gpio.lock().unwrap().clone(), mmio.lock().unwrap().clone()), (vec![(5, 3, true)], vec![(0x4037_0000, 0x6000_4008, 1 << 3, true)]));
+    let t = trace.lock().unwrap();
+    assert_eq!((t.total(), t.waiting()), (0, 0), "the trace starts after the event");
 }
