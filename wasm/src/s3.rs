@@ -451,6 +451,10 @@ mod block_jit_insns_tests {
             // SAFETY: the test owns the live emulator.
             let n = unsafe { esp32sim_block_jit_insns(e) };
             assert_eq!(n, if counted { 7.0 } else { 0.0 }, "{board}");
+            if board == "esp32" {
+                // SAFETY: the test owns the live classic emulator.
+                assert_eq!(unsafe { crate::psram_tests::esp32sim_test_classic_jit_insns(e) }, n, "qualification counter");
+            }
             // SAFETY: created above, not used again.
             unsafe { esp32sim_delete(e) };
         }
