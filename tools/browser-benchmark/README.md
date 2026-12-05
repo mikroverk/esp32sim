@@ -136,7 +136,10 @@ python3 tools/browser-benchmark/run-realtime.py target/realtime --rounds 6 --max
 `--wasm`) and checks it with `node tools/check-wasm-sections.mjs --timing` (no DWARF, name
 section kept, none of the exports diagnostic builds add). A supplied WASM is checked first,
 with the run-pairs build record beside it if that record matches its hash (no diagnostic
-feature), and refused before anything is written. It identifies every input before
+feature), and refused before anything is written. A supplied WASM without a build record is
+checked by its exports only, so a sub-crate diagnostic feature that adds no export passes:
+`--features xtensa-lx7/wasm-cpu-profile` compiles in the census counting without the
+`esp32sim_kernel_census` export. It identifies every input before
 timing: the ROMs against `tools/fetch-rom-elfs.sh`, the hello images against this
 checkout's committed files, the sketch images against the example's `SHA256SUMS`. Then it
 runs every workload once per round, each in a fresh headless Chrome process, through
