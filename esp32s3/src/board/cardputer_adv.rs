@@ -1,12 +1,17 @@
 //! M5Stack Cardputer ADV (K132-Adv): ST7789V2, TCA8418 keypad, ES8311 and BMI270.
 //! Wiring: https://docs.m5stack.com/en/core/Cardputer-Adv
 use std::collections::VecDeque;
+use std::sync::atomic::Ordering::Relaxed;
 use std::sync::{Arc, Mutex};
 
 use esp_soc::board::{BoardEdge, BoardModel, SpiPins, VirtualCycle};
 use esp_soc::devices::{BMI270_ADDRESS, Bmi270, DcsPanel};
+use esp_soc::devices::imu_motion::ImuMotion;
 
-use crate::i2c::{I2cDevice, Reg8Device};
+use crate::i2c::I2cDevice;
+
+mod es8311;
+use es8311::Es8311;
 
 const LCD_RST: u8 = 33;
 const LCD_DC: u8 = 34;
@@ -25,37 +30,53 @@ const KEY_X: u16 = 256;
 // ST7789V2 RDDID, in wire byte order. M5GFX reads the first byte as the low byte.
 const PANEL_ID: [u8; 4] = [0x81, 0, 0, 0];
 
-// TI TCA8418 (Rev. G), §§8.6.2–8.6.15. GPIO configuration registers are retained,
+// TI TCA8418 (SCPS215G), §§8.3.1, 8.3.5 and 8.6.2. GPIO configuration registers are retained,
 // but the attached matrix is the only source of events.
 const CFG: usize = 0x01;
 const INT_STAT: usize = 0x02;
 const KEY_COUNT: usize = 0x03;
 const KEY_EVENT_A: usize = 0x04;
+const KEY_EVENT_B: usize = 0x05;
+const KEY_EVENT_J: usize = 0x0d;
 const KP_GPIO_1: usize = 0x1d;
 const KP_GPIO_2: usize = 0x1e;
+const GPIO_PULL_3: usize = 0x2e;
+const CFG_AUTO_INCREMENT: u8 = 1 << 7;
+const CFG_OVERFLOW_WRAP: u8 = 1 << 5;
+const CFG_INTERRUPT_PULSE: u8 = 1 << 4;
 const KEY_INT: u8 = 1;
 const OVERFLOW: u8 = 1 << 3;
+const KEY_IRQ_PULSE_CYCLES: VirtualCycle = crate::periph::CPU_HZ / 1_000_000 * 50;
 
 struct Keypad {
     regs: [u8; 0x2f],
     held: [u16; 4],
     events: VecDeque<u8>,
+    reg: usize,
+    cycle: VirtualCycle,
+    irq_pulse_until: Option<VirtualCycle>,
 }
 impl Default for Keypad {
     fn default() -> Self {
         let mut regs = [0; 0x2f];
-        regs[0] = 0x12;
-        regs[0x2c..=0x2e].fill(0xff);
-        Self { regs, held: [0; 4], events: VecDeque::with_capacity(10) }
+        // Register 0 is reserved in SCPS215G but returned 0xc4 on the Cardputer ADV.
+        // CFG still takes the documented power-on value: the SDK enables the IRQs.
+        regs[0] = 0xc4;
+        Self { regs, held: [0; 4], events: VecDeque::with_capacity(10), reg: 0, cycle: 0, irq_pulse_until: None }
     }
 }
 impl Keypad {
     fn irq_high(&self) -> bool {
-        self.regs[CFG] & self.regs[INT_STAT] & (KEY_INT | OVERFLOW) == 0
+        let cfg = self.regs[CFG];
+        let pending = cfg & self.regs[INT_STAT];
+        // The overflow interrupt requires wrap mode in addition to its enable bit (TI §8.6.4).
+        let key_irq = pending & KEY_INT != 0;
+        let overflow_irq = pending & OVERFLOW != 0 && cfg & CFG_OVERFLOW_WRAP != 0;
+        self.irq_pulse_until.is_some_and(|until| self.cycle < until) || !(key_irq || overflow_irq)
     }
 
     fn key(&mut self, x: usize, y: usize, down: bool) {
-        // Inverse of M5Cardputer KeyboardReader/TCA8418.cpp's remap.
+        // Inverse of M5Cardputer 1.1.1's KeyboardReader/TCA8418.cpp remap.
         let row = x / 2;
         let col = y + 4 * (x % 2);
         let bit = 1 << x;
@@ -68,7 +89,7 @@ impl Keypad {
         if down { self.held[y] |= bit; } else { self.held[y] &= !bit; }
         if self.events.len() == 10 {
             self.regs[INT_STAT] |= OVERFLOW;
-            if self.regs[CFG] & (1 << 5) == 0 { return; }
+            if self.regs[CFG] & CFG_OVERFLOW_WRAP == 0 { return; }
             self.events.pop_front();
         }
         self.events.push_back((row * 10 + col + 1) as u8 | if down { 0x80 } else { 0 });
@@ -78,11 +99,18 @@ impl Keypad {
     fn write(&mut self, reg: usize, value: u8) {
         match reg {
             INT_STAT => {
+                let was_low = !self.irq_high();
                 self.regs[INT_STAT] &= !value;
                 if !self.events.is_empty() { self.regs[INT_STAT] |= KEY_INT; }
+                if was_low && value & (KEY_INT | OVERFLOW) != 0 && !self.irq_high()
+                    && self.regs[CFG] & CFG_INTERRUPT_PULSE != 0
+                {
+                    self.irq_pulse_until = Some(self.cycle.saturating_add(KEY_IRQ_PULSE_CYCLES));
+                }
             }
-            KEY_COUNT => self.regs[KEY_COUNT] = value & 0x70,
-            CFG | 0x0e..=0x2e => self.regs[reg] = value,
+            KEY_COUNT => self.regs[KEY_COUNT] = value & 0x40,
+            0x19 | 0x1c | 0x1f | 0x22 | 0x25 | 0x28 | 0x2b | GPIO_PULL_3 => self.regs[reg] = value & 0x03,
+            CFG | 0x0e..=0x10 | 0x17..=GPIO_PULL_3 => self.regs[reg] = value,
             _ => {}
         }
     }
@@ -91,14 +119,20 @@ impl Keypad {
         match reg {
             KEY_COUNT => self.regs[KEY_COUNT] | self.events.len() as u8,
             KEY_EVENT_A => self.events.pop_front().unwrap_or(0),
+            KEY_EVENT_B..=KEY_EVENT_J => self.events.get(reg - KEY_EVENT_A).copied().unwrap_or(0),
             _ => self.regs.get(reg).copied().unwrap_or(0),
+        }
+    }
+
+    fn advance_register(&mut self) {
+        if self.regs[CFG] & CFG_AUTO_INCREMENT != 0 && self.reg <= GPIO_PULL_3 {
+            self.reg = if self.reg == GPIO_PULL_3 { 0 } else { self.reg + 1 };
         }
     }
 }
 
 struct KeypadPort {
     keypad: Arc<Mutex<Keypad>>,
-    reg: u8,
     select: bool,
 }
 impl I2cDevice for KeypadPort {
@@ -108,26 +142,36 @@ impl I2cDevice for KeypadPort {
         true
     }
     fn write(&mut self, value: u8) -> bool {
+        let mut keypad = self.keypad.lock().unwrap();
         if self.select {
-            self.reg = value;
+            keypad.reg = usize::from(value);
             self.select = false;
         } else {
-            self.keypad.lock().unwrap().write(self.reg as usize, value);
-            self.reg = self.reg.wrapping_add(1);
+            let reg = keypad.reg;
+            keypad.write(reg, value);
+            keypad.advance_register();
         }
         true
     }
     fn read(&mut self) -> u8 {
-        let reg = self.reg;
-        // The event registers mirror the FIFO; each read consumes its oldest entry.
-        self.reg = self.reg.wrapping_add(1);
-        let reg = if (KEY_EVENT_A..KEY_EVENT_A + 10).contains(&(reg as usize)) {
-            KEY_EVENT_A
-        } else {
-            reg as usize
-        };
-        self.keypad.lock().unwrap().read(reg)
+        let mut keypad = self.keypad.lock().unwrap();
+        let reg = keypad.reg;
+        let value = keypad.read(reg);
+        keypad.advance_register();
+        value
     }
+}
+
+/// The ESP32-S3 can route either controller to the same physical I2C bus.
+/// Both controllers see the same peripheral state, including its register pointer.
+struct InternalI2c<T: I2cDevice>(Arc<Mutex<T>>);
+
+impl<T: I2cDevice> I2cDevice for InternalI2c<T> {
+    fn pins(&self) -> Option<(u8, u8)> { Some((I2C_SDA, I2C_SCL)) }
+    fn start(&mut self, read: bool) -> bool { self.0.lock().unwrap().start(read) }
+    fn write(&mut self, value: u8) -> bool { self.0.lock().unwrap().write(value) }
+    fn read(&mut self) -> u8 { self.0.lock().unwrap().read() }
+    fn stop(&mut self) { self.0.lock().unwrap().stop(); }
 }
 
 /// Address-only software I2C probe used by M5GFX before it opens a hardware
@@ -176,6 +220,9 @@ impl I2cProbe {
 pub struct CardputerAdv {
     panel: DcsPanel,
     i2c_probe: I2cProbe,
+    motion: Arc<ImuMotion>,
+    imu: Arc<Mutex<Bmi270>>,
+    codec: Arc<Mutex<Es8311>>,
     keypad: Arc<Mutex<Keypad>>,
     irq_high: bool,
     irq_due: Option<VirtualCycle>,
@@ -191,8 +238,15 @@ pub struct CardputerAdv {
 }
 impl CardputerAdv {
     pub fn new() -> Self {
+        let motion = Arc::new(ImuMotion::default());
+        // M5Stack's Cardputer-Adv orientation diagram: +X right, +Y towards
+        // the screen's top, +Z out of the case. The handling script uses +Y
+        // towards the bottom and +Z into the case.
+        let imu = Bmi270::new(motion.clone(), crate::periph::CPU_HZ).with_motion_signs([1.0, -1.0, -1.0]);
         Self {
             panel: DcsPanel::st7789(), i2c_probe: I2cProbe::default(), keypad: Default::default(), irq_high: true,
+            motion, imu: Arc::new(Mutex::new(imu)),
+            codec: Arc::default(),
             irq_due: None, edges: Vec::new(), release_data: false, data_level: None,
             clock: false, soft_byte: 0, soft_bits: 0, read_bit: 0, command: 0, version: 0,
         }
@@ -266,11 +320,13 @@ impl BoardModel for CardputerAdv {
 
     fn uses_spi_pins(&self) -> bool { true }
     fn spi_transfer_pins(&mut self, _host: u8, pins: SpiPins, tx: &[u8], rx_len: usize) -> Vec<u8> {
-        if pins.sclk & (1 << LCD_CLOCK) == 0 || pins.mosi & (1 << LCD_DATA) == 0
+        let panel_read = self.panel.dc && self.command == 0x2e && tx.is_empty() && rx_len > 0;
+        if pins.sclk & (1 << LCD_CLOCK) == 0 || (!panel_read && pins.mosi & (1 << LCD_DATA) == 0)
             || pins.cs & (1 << LCD_CS) == 0
         {
             return vec![0xff; rx_len];
         }
+        if panel_read { return (0..rx_len).map(|_| self.panel.read_gram_byte()).collect(); }
         for &byte in tx { self.panel_byte(byte); }
         let mut rx = vec![0; rx_len];
         if self.command == 4 {
@@ -286,13 +342,17 @@ impl BoardModel for CardputerAdv {
         let mut devices: Vec<(u8, u8, Box<dyn I2cDevice>)> = Vec::new();
         for bus in 0..2 {
             devices.push((bus, KEY_ADDRESS, Box::new(KeypadPort {
-                keypad: self.keypad.clone(), reg: 0, select: false,
+                keypad: self.keypad.clone(), select: false,
             })));
-            devices.push((bus, CODEC_ADDRESS, Box::new(Reg8Device::new("es8311", &[(0xfd, 0x83), (0xfe, 0x11)]))));
-            devices.push((bus, BMI270_ADDRESS, Box::new(Bmi270::new(Default::default(), crate::periph::CPU_HZ))));
+            devices.push((bus, CODEC_ADDRESS, Box::new(InternalI2c(self.codec.clone()))));
+            // Cardputer-Adv schematic p. 3, U7: SDO pulled high, 7-bit address 0x69.
+            devices.push((bus, BMI270_ADDRESS, Box::new(InternalI2c(self.imu.clone()))));
         }
         devices
     }
+
+    fn set_imu_motion(&mut self, mode: u32) -> bool { self.motion.mode.store(mode, Relaxed); true }
+    fn imu_motion(&self) -> u32 { self.motion.mode.load(Relaxed) }
 
     fn input_levels(&self) -> Vec<(u8, bool)> {
         vec![(0, true), (I2C_SDA, true), (I2C_SCL, true), (KEY_IRQ, self.keypad.lock().unwrap().irq_high())]
@@ -311,10 +371,16 @@ impl BoardModel for CardputerAdv {
         }
     }
 
-    fn next_deadline(&self) -> Option<VirtualCycle> { self.irq_due }
+    fn next_deadline(&self) -> Option<VirtualCycle> {
+        self.irq_due.into_iter().chain(self.keypad.lock().unwrap().irq_pulse_until).min()
+    }
     fn advance_to(&mut self, cycle: VirtualCycle) {
+        self.motion.cycle.store(cycle, Relaxed);
         if self.irq_due.is_some_and(|due| cycle >= due) { self.irq_due = None; }
-        let level = self.keypad.lock().unwrap().irq_high();
+        let mut keypad = self.keypad.lock().unwrap();
+        keypad.cycle = cycle;
+        if keypad.irq_pulse_until.is_some_and(|until| cycle >= until) { keypad.irq_pulse_until = None; }
+        let level = keypad.irq_high();
         if self.irq_high != level {
             self.irq_high = level;
             self.edges.push(BoardEdge { cycle, pin: KEY_IRQ, level });
@@ -351,3 +417,74 @@ impl BoardModel for CardputerAdv {
             self.panel.frames, self.panel.pixels_written, self.panel.madctl)
     }
 }
+
+#[cfg(test)]
+mod i2c_tests {
+    use super::*;
+
+    fn read_at<const N: usize>(sensor: &mut dyn I2cDevice, reg: u8) -> [u8; N] {
+        assert!(sensor.start(false));
+        assert!(sensor.write(reg));
+        assert!(sensor.start(true));
+        let result = std::array::from_fn(|_| sensor.read());
+        sensor.stop();
+        result
+    }
+
+    fn write_at(sensor: &mut dyn I2cDevice, reg: u8, value: u8) {
+        assert!(sensor.start(false));
+        assert!(sensor.write(reg));
+        assert!(sensor.write(value));
+        sensor.stop();
+    }
+
+    #[test]
+    fn cardputer_ports_share_the_devices_on_the_internal_bus() {
+        let mut devices = CardputerAdv::new().i2c_devices();
+        let mut endpoints = Vec::new();
+        for (controller, address, device) in &devices {
+            assert_eq!(device.pins(), Some((8, 9)));
+            endpoints.push((*controller, *address));
+        }
+        assert_eq!(endpoints, [(0, 0x34), (0, 0x18), (0, 0x69), (1, 0x34), (1, 0x18), (1, 0x69)]);
+
+        for (address, id_reg, id, config) in [(0x18, 0xfd, 0x83, 0x32), (0x69, 0, 0x24, 0x43)] {
+            let mut endpoints = devices.iter_mut().filter(|(_, addr, _)| *addr == address);
+            let (_, _, first) = endpoints.next().unwrap();
+            let (_, _, second) = endpoints.next().unwrap();
+            assert_eq!(read_at(&mut **first, id_reg), [id]);
+            write_at(&mut **first, config, 4);
+            assert_eq!(read_at(&mut **second, config), [4]);
+        }
+    }
+
+    #[test]
+    fn cardputer_bmi270_clock_and_motion_follow_the_board() {
+        let mut board = CardputerAdv::new();
+        let mut devices = board.i2c_devices();
+        let (_, _, imu) = devices.iter_mut().find(|(_, addr, _)| *addr == 0x69).unwrap();
+        write_at(&mut **imu, 0x7d, 0x06); // Enable accelerometer and gyro.
+        let accel = |device: &mut dyn I2cDevice| {
+            let raw: [u8; 6] = read_at(device, 0x0c);
+            std::array::from_fn::<_, 3, _>(|axis| i16::from_le_bytes([raw[2 * axis], raw[2 * axis + 1]]))
+        };
+        assert_eq!(board.imu_motion(), 0);
+        assert_eq!(accel(&mut **imu), [0, 0, 4096], "face up, +1 g on raw Z");
+        board.advance_to(2 * crate::periph::CPU_HZ);
+        assert_eq!(read_at(&mut **imu, 0x18), [0x00, 0xc8, 0x00]);
+        assert!(board.set_imu_motion(1));
+        assert_eq!(board.imu_motion(), 1);
+        assert_eq!(accel(&mut **imu), [0, 4096, 0], "upright, +1 g on raw Y");
+        board.advance_to(13 * crate::periph::CPU_HZ / 2);
+        let [x, y, z] = accel(&mut **imu);
+        assert!(x < 0 && y > 0 && z > 0, "screen roll/lean in raw sensor axes: {x}, {y}, {z}");
+        board.set_imu_motion(0);
+        assert_eq!(accel(&mut **imu), [0, 0, 4096]);
+    }
+}
+
+#[cfg(test)]
+mod display_tests;
+
+#[cfg(test)]
+mod keypad_tests;

@@ -869,7 +869,7 @@ fn setup_s31(o: &Opts) -> esp32s31::Machine {
 fn set_imu_motion(board: &mut dyn esp_soc::BoardModel, o: &Opts) {
     let Some(mode) = o.imu_motion else { return };
     if mode > 1 { usage_error("--imu-motion: modes are 0 (at rest) and 1 (the 30 s handling script)"); }
-    if !board.set_imu_motion(mode) { usage_error(&format!("--imu-motion: board '{}' has no sensor model (waveshare-amoled18-v2 on the S3, mosaico on the S31, custom on the S3)", board.name())); }
+    if !board.set_imu_motion(mode) { usage_error(&format!("--imu-motion: board '{}' has no scripted IMU (S3: cardputer-adv, waveshare-amoled18-v2, custom; S31: mosaico)", board.name())); }
 }
 
 /// Everything after the chip is set up: images, boot, observers, the run, the reports.
