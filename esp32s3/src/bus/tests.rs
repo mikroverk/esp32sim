@@ -1760,6 +1760,12 @@ fn spi3_routes_come_from_its_matrix_signals() {
     let pins = bus.periph.spi3_pins();
     assert_eq!((pins.sclk, pins.mosi, pins.miso, pins.cs), (1 << 6, 1 << 5, Some(4), 1 << 7));
     assert_eq!(bus.periph.spi2_pins().sclk, 0, "SPI2 is routed nowhere");
+    bus.write32(0x6000_4154 + 4 * 68, 0x80 | 5).unwrap();               // SPI3_D from GPIO5
+    bus.write32(SPI3 + 0x10, (1 << 28) | (1 << 17)).unwrap();           // RX only, three-wire SIO
+    let pins = bus.periph.spi3_pins();
+    assert_eq!((pins.mosi, pins.miso), (0, Some(5)), "SIO receives on D even in an RX-only phase");
+    bus.write32(0x6000_9004 + 4 * 5, 1 << 12).unwrap();               // disable the D input
+    assert_eq!(bus.periph.spi3_pins().miso, None, "the Q input does not feed an SIO read");
 }
 
 /// A descriptor fault on SPI3's DMA is recorded in `spi3_dma_fault` and cleared by the next USR

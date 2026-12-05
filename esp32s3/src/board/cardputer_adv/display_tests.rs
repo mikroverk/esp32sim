@@ -27,6 +27,9 @@ fn cardputer_display_draws_to_the_glass_and_reads_the_same_window() {
     window(&mut board, pins, 0x2e, &[]);
     let read = SpiPins { mosi: 0, ..pins };
     assert_eq!(board.spi_transfer_pins(3, SpiPins { cs: 0, ..read }, &[], 2), [0xff, 0xff]);
+    for miso in [None, Some(LCD_DC)] {
+        assert_eq!(board.spi_transfer_pins(3, SpiPins { miso, ..read }, &[], 3), [0xff; 3]);
+    }
     assert_eq!(board.spi_transfer_pins(3, read, &[], 3), [0, 0, 248]);
     assert_eq!(board.spi_transfer_pins(3, read, &[], 5), [0, 0, 0, 252, 0]);
 }

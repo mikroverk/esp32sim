@@ -326,7 +326,10 @@ impl BoardModel for CardputerAdv {
         {
             return vec![0xff; rx_len];
         }
-        if panel_read { return (0..rx_len).map(|_| self.panel.read_gram_byte()).collect(); }
+        if panel_read {
+            if pins.miso != Some(LCD_DATA) { return vec![0xff; rx_len]; }
+            return (0..rx_len).map(|_| self.panel.read_gram_byte()).collect();
+        }
         for &byte in tx { self.panel_byte(byte); }
         let mut rx = vec![0; rx_len];
         if self.command == 4 {
