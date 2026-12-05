@@ -1,4 +1,4 @@
-/// A display controller of the ST77xx family driven over 4-wire SPI with a D/C line: the
+/// A DCS display controller (ST77xx and ILI panels) driven over 4-wire SPI with a D/C line: the
 /// MIPI DCS commands that place pixels are interpreted (column/page window, RAMWR, MADCTL,
 /// COLMOD, inversion, on/off, sleep, software reset, and on the ST7789 RAMCTRL's byte order); the
 /// panel-specific porch, gamma and voltage commands are accepted and ignored. The RAM is the controller's, not the glass's — a
@@ -13,6 +13,9 @@ pub struct DcsPanel {
     /// `LV_COLOR_16_SWAP`); Waveshare's driver for the 1.47" module does (`0xB0: 0x00, 0xE8`).
     pub little_endian: bool,
     ramctrl: bool,
+    /// ILI9486 and ILI9488 SPI use three bytes per pixel, including after an unsupported 0x55 COLMOD.
+    spi_rgb666: bool,
+    pixel_green: Option<u8>,
     /// the D/C line: low = command, high = parameter or pixel data. Idles low, as the GPIO does.
     pub dc: bool,
     cmd: u8, args: [u8; 4], argn: u8,
@@ -29,25 +32,29 @@ impl DcsPanel {
     /// 18-bit colour, the window the whole RAM).
     pub fn new(cols: usize, rows: usize) -> Self {
         DcsPanel { cols, rows, gram: vec![0; cols * rows], madctl: 0, colmod: 0x66, inverted: false, sleeping: true, on: false, dc: false,
-                   little_endian: false, ramctrl: false, cmd: 0, args: [0; 4], argn: 0, x0: 0, x1: cols as u16 - 1, y0: 0, y1: rows as u16 - 1, xc: 0, yc: 0,
+                   little_endian: false, ramctrl: false, spi_rgb666: false, pixel_green: None, cmd: 0, args: [0; 4], argn: 0, x0: 0, x1: cols as u16 - 1, y0: 0, y1: rows as u16 - 1, xc: 0, yc: 0,
                    pixel_hi: None, frames: 0, pixels_written: 0, resets: 0 }
     }
     /// ST7735: 132 × 162 of RAM behind the 0.96" and 1.8" modules.
     pub fn st7735() -> Self { Self::new(132, 162) }
     /// ST7789: 240 × 320 of RAM behind the 1.47", 1.69" and 2.0" modules.
     pub fn st7789() -> Self { let mut p = Self::new(240, 320); p.ramctrl = true; p }
+    /// ILI9486_SPEC_V001 §7.7.2: SPI RGB666, one component per byte.
+    pub fn ili9486() -> Self { let mut p = Self::new(320, 480); p.spi_rgb666 = true; p }
+    /// ILI9488_IDT_V100_20121128 §4.7.2.2: SPI RGB666, one component per byte.
+    pub fn ili9488() -> Self { let mut p = Self::new(320, 480); p.spi_rgb666 = true; p }
 
     /// A hardware or software reset: every register back to power-on, the RAM kept (as on silicon).
     pub fn reset(&mut self) {
-        let (gram, resets, dc, ramctrl) = (std::mem::take(&mut self.gram), self.resets + 1, self.dc, self.ramctrl);
+        let (gram, resets, dc, ramctrl, spi_rgb666) = (std::mem::take(&mut self.gram), self.resets + 1, self.dc, self.ramctrl, self.spi_rgb666);
         *self = Self::new(self.cols, self.rows);
-        self.gram = gram; self.resets = resets; self.dc = dc; self.ramctrl = ramctrl;
+        self.gram = gram; self.resets = resets; self.dc = dc; self.ramctrl = ramctrl; self.spi_rgb666 = spi_rgb666;
     }
 
     /// One byte from the SPI master, a command or data depending on `dc`.
     pub fn byte(&mut self, b: u8) {
         if !self.dc {
-            self.cmd = b; self.argn = 0; self.pixel_hi = None;
+            self.cmd = b; self.argn = 0; self.pixel_hi = None; self.pixel_green = None;
             match b {
                 0x01 => self.reset(),
                 0x11 => self.sleeping = false, 0x10 => self.sleeping = true,
@@ -70,6 +77,15 @@ impl DcsPanel {
             0x36 => self.madctl = b,
             0x3a => self.colmod = b,
             0xb0 if self.ramctrl => { if self.argn == 1 { self.little_endian = b & 0x08 != 0; } self.argn = self.argn.saturating_add(1); }
+            // V100 §4.7.2 lists 0x55 but only illustrates RGB666 for SPI; real drivers also
+            // use RGB666. Keep 0x55 visible, but do not pretend two-byte SPI pixels work.
+            0x2c if self.spi_rgb666 => {
+                if self.pixel_hi.is_none() { self.pixel_hi = Some(b); }
+                else if self.pixel_green.is_none() { self.pixel_green = Some(b); }
+                else if let (Some(r), Some(g)) = (self.pixel_hi.take(), self.pixel_green.take()) {
+                    self.write_pixel(((r as u16 & 0xf8) << 8) | ((g as u16 & 0xfc) << 3) | (b as u16 >> 3));
+                }
+            }
             0x2c => match self.pixel_hi.take() {
                 None => self.pixel_hi = Some(b),
                 Some(first) => self.write_pixel(if self.little_endian { u16::from_le_bytes([first, b]) } else { u16::from_be_bytes([first, b]) }),
@@ -138,6 +154,43 @@ mod tests {
         cmd(&mut p, 0x01, &[]);
         assert!(p.sleeping && p.madctl == 0 && p.colmod == 0x66 && p.dc && p.resets == 1);
         assert_eq!((p.gram[0], p.cols, p.rows), (0xabcd, 132, 162));
+    }
+
+    #[test]
+    fn ili9486_spi_rgb666_clips_window() {
+        let mut p = DcsPanel::ili9486();
+        assert_eq!((p.cols, p.rows), (320, 480));
+        cmd(&mut p, 0x3a, &[0x55]); cmd(&mut p, 0x11, &[]); cmd(&mut p, 0x29, &[]);
+        cmd(&mut p, 0x2a, &[1, 0x3f, 1, 0x40]); cmd(&mut p, 0x2b, &[1, 0xdf, 1, 0xdf]);
+        cmd(&mut p, 0x2c, &[0xf8, 0, 0, 0, 0xfc, 0]);
+        assert_eq!(p.gram[320 * 480 - 1], 0xf800);
+        assert_eq!(p.pixels_written, 1);
+    }
+
+    #[test]
+    fn command_discards_partial_rgb666_pixel() {
+        for mut p in [DcsPanel::ili9486(), DcsPanel::ili9488()] {
+            cmd(&mut p, 0x2c, &[0xf8, 0xfc]);
+            cmd(&mut p, 0x36, &[0]);
+            cmd(&mut p, 0x2c, &[0, 0, 0xf8]);
+            assert_eq!(p.pixels_written, 1);
+            assert_eq!(p.gram[0], 0x001f);
+        }
+    }
+
+    #[test]
+    fn ili9488_spi_rgb666_and_reset() {
+        let mut p = DcsPanel::ili9488();
+        assert_eq!((p.cols, p.rows), (320, 480));
+        cmd(&mut p, 0x3a, &[0x66]); cmd(&mut p, 0x2c, &[0xfc, 0x80]);
+        assert_eq!(p.pixels_written, 0);
+        p.byte(0x04); p.byte(0); p.byte(0xfc); p.byte(0);
+        assert_eq!(&p.gram[..2], &[0xfc00, 0x07e0]);
+        cmd(&mut p, 0x3a, &[0x55]); cmd(&mut p, 0x2c, &[0, 0, 0xfc]);
+        assert_eq!((p.colmod, p.gram[0]), (0x55, 0x001f));
+        cmd(&mut p, 0x2c, &[0xff]); cmd(&mut p, 0x01, &[]);
+        cmd(&mut p, 0x2c, &[0xfc, 0, 0]);
+        assert_eq!((p.colmod, p.gram[0], p.resets), (0x66, 0xf800, 1));
     }
 
     /// RAMCTRL's endian bit, as Waveshare's ST7789 driver sets it (`0xB0: 0x00, 0xE8`): pixels
