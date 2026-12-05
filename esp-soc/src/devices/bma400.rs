@@ -1,7 +1,8 @@
 //! Bosch BMA400 12-bit I2C accelerometer (0x14/0x15), driven by the board's motion script.
 // BST-BMA400-DS000-14 rev 2.3: Register map p. 48; STATUS, ACC_CONFIG0/1 and
 // TEMP_DATA register tables; Data Ready Interrupt p. 26, Latched mode p. 35,
-// Interrupt behavior during power mode switching p. 36, Power Modes p. 17.
+// Interrupt behavior during power mode switching p. 36, Power Modes p. 17;
+// EVENT.por_detected (set by power-up or soft reset, cleared on read) p. 56.
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::Arc;
 use esp_periph::i2c::I2cDevice;
@@ -18,7 +19,7 @@ impl Bma400 {
     fn now(&self) -> u64 { self.motion.cycle.load(Relaxed) }
     fn reset(&mut self) {
         self.regs = [0; 256]; self.regs[0] = 0x90; self.regs[1] = 0x88;
-        self.regs[3] = 0x10; self.regs[0x1a] = 0x49; self.regs[0x58] = 0x06; self.next = None; self.int_until = None;
+        self.regs[3] = 0x10; self.regs[0x0d] = 1; self.regs[0x1a] = 0x49; self.regs[0x58] = 0x06; self.next = None; self.int_until = None;
     }
     fn mode(&self) -> u8 { match self.regs[0x19] & 3 { 1 => 1, 2 => 2, _ => 0 } }
     fn period(&self) -> u64 {
@@ -70,6 +71,7 @@ impl I2cDevice for Bma400 {
     fn read(&mut self) -> u8 {
         let r = self.ptr; let value = self.regs[r as usize];
         if (4..=9).contains(&r) { self.regs[3] &= !0x80; }
+        if r == 0x0d { self.regs[0x0d] = 0; }
         if r == 0x0e { self.regs[0x0e] = 0; self.int_until = None; }
         self.ptr = self.ptr.wrapping_add(1); value
     }
@@ -83,7 +85,8 @@ mod tests {
     #[test]
     fn bma400_id_reset_and_sparkfun_sequence() {
         let clock = Arc::new(ImuMotion::default()); let mut d = Bma400::new(clock.clone(), 1_000_000);
-        wr(&mut d, 0x7e, 0xb6); assert_eq!(rd(&mut d, 2, 1), [0]);
+        assert_eq!(rd(&mut d, 0x0d, 1), [1]); assert_eq!(rd(&mut d, 0x0d, 1), [0]);
+        wr(&mut d, 0x7e, 0xb6); assert_eq!(rd(&mut d, 0x0d, 1), [1]); assert_eq!(rd(&mut d, 0x0d, 1), [0]);
         assert_eq!(rd(&mut d, 0, 2), [0x90, 0x88]); assert_eq!(rd(&mut d, 0x19, 3), [0, 0x49, 0]);
         let config = rd(&mut d, 0x19, 1)[0]; wr(&mut d, 0x19, (config & !3) | 2); clock.cycle.store(5000, Relaxed);
         assert_eq!(rd(&mut d, 3, 1)[0] & 0x86, 0x84);
@@ -99,9 +102,11 @@ mod tests {
         wr(&mut d, 0x1f, 0x80); clock.cycle.store(10_000, Relaxed);
         assert_eq!(rd(&mut d, 4, 1), [0]); assert_eq!(rd(&mut d, 0x0e, 1), [0x80]); assert_eq!(rd(&mut d, 0x0e, 1), [0]);
         clock.cycle.store(15_625, Relaxed); assert_eq!(rd(&mut d, 0x0e, 1), [0]);
-        wr(&mut d, 0x20, 0x80); clock.cycle.store(20_900, Relaxed);
+        clock.cycle.store(20_000, Relaxed); rd(&mut d, 4, 1); assert_eq!(d.regs[0x0e], 0x80);
+        clock.cycle.store(20_700, Relaxed); assert_eq!(rd(&mut d, 0x0e, 1), [0]);
+        wr(&mut d, 0x20, 0x80); clock.cycle.store(25_900, Relaxed);
         assert_eq!(rd(&mut d, 0x0e, 1), [0x80]); assert_eq!(rd(&mut d, 0x0e, 1), [0]);
-        clock.cycle.store(25_000, Relaxed); d.sync(); wr(&mut d, 0x19, 0); assert_eq!(rd(&mut d, 0x0e, 1), [0]);
+        clock.cycle.store(30_000, Relaxed); d.sync(); wr(&mut d, 0x19, 0); assert_eq!(rd(&mut d, 0x0e, 1), [0]);
     }
     #[test]
     fn bma400_readonly_sleep_motion_and_saturation() {

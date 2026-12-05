@@ -81,9 +81,10 @@ report is skipped, and output files (`--vcd`, `--pcap`, `--wav`, profiles) may b
 
 The emulator connects and exchanges `hello` while it sets the chip up, before it loads the ROM and
 the images. It refuses before connecting the flags that need a board model in the emulator
-(`--cam-image`, `--imu-motion`, `--measured-te`) and those the chip does not take. A run that fails after that (no mask ROM, an image it cannot read) closes the
-connection without `stop`, as one that is killed does, so a peer has to treat the end of the
-stream as the end of the run either way.
+(`--cam-image`, `--imu-motion`, `--measured-te`) and those the chip does not take. A run that
+fails after the `hello` (no mask ROM, an image it cannot read) closes the connection without
+`stop`, as one that is killed does, so a peer has to treat the end of the stream as the end of the
+run either way.
 
 The queue keeps one byte of memory per received byte, plus each message's bookkeeping, and
 finding the next byte due costs the same however many messages are queued, so a replay can go
