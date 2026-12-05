@@ -1,8 +1,10 @@
 // web/webble/bluetooth.mjs against a scripted virtual peer: the edges the demo in
-// tools/webble-browser-test.mjs does not reach. node --test tools/webble-adapter.test.mjs
+// tools/webble-browser-test.mjs does not reach. The last tests are of web/webble/demo.mjs, the demo the
+// launcher frames. node --test tools/webble-adapter.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createBluetooth, BluetoothUUID } from '../web/webble/bluetooth.mjs';
+import { DEMOS, demoPage, fetchDemo, framed, contain, POLICY } from '../web/webble/demo.mjs';
 
 // The peer's lines for a guest with one service (0x180f; 0x2a19 read, write, notify; its CCCD 4),
 // advertising flags, the service and manufacturer 0x0102's data aa bb.
@@ -369,4 +371,72 @@ test('a guest that stops (the transport closes) settles everything and refuses w
   await tick();
   u.close('the emulator was stopped');
   await assert.rejects(within(connecting), { name: 'NetworkError' });
+});
+
+// ---- web/webble/demo.mjs
+const LAUNCHER = 'https://mikroverk.github.io/esp32sim/webble/?fw=s3-ble-candle';
+const CANDLE = 'https://mikroverk.github.io/esp32sim/webble/demos/playbulb-candle/index.html';
+
+test('?demo= names a demo the site ships; any other value, a path or URL included, is refused', () => {
+  assert.deepEqual(Object.keys(DEMOS), ['playbulb-candle']);
+  assert.equal(demoPage(null, LAUNCHER).href, CANDLE, 'the default');
+  assert.equal(demoPage('playbulb-candle', LAUNCHER).href, CANDLE);
+  // each as the launcher reads it: URLSearchParams decodes the query once
+  const queries = [
+    'no-such-demo', 'PLAYBULB-CANDLE', 'playbulb-candle%20', 'playbulb-candle/', 'demos/playbulb-candle/',
+    'demos/playbulb-candle/index.html', '/esp32sim/webble/demos/playbulb-candle/index.html',
+    '..', '../webble/demos/playbulb-candle/', 'playbulb-candle/../../wasm/', '%2e%2e%2fwasm%2f',
+    '..%2F..%2Fother-project%2F', '%252e%252e%252f', '.%2Fplaybulb-candle',
+    'https://example.com/', 'https%3A%2F%2Fexample.com%2Fdemo.html', '//example.com/', '%2F%2Fexample.com%2F',
+    'https://mikroverk.github.io/other-project/', 'javascript:alert(1)', 'data:text/html,<p>',
+    '__proto__', 'constructor', 'toString', 'hasOwnProperty',
+  ];
+  for (const query of queries) {
+    const name = new URLSearchParams('demo=' + query).get('demo');
+    assert.throws(() => demoPage(name, LAUNCHER), /^Error: \?demo= names no demo of this site \(playbulb-candle\)/, query);
+  }
+});
+
+test('the demo page is fetched without following a redirect, and must answer from its own URL', async () => {
+  const page = demoPage(null, LAUNCHER);
+  const calls = [];
+  const answer = (r) => async (url, init) => { calls.push([url, init]); if (r instanceof Error) throw r; return { ok: true, status: 200, url: page.href, redirected: false, text: async () => '<html>', ...r }; };
+  assert.equal(await fetchDemo(page, answer({})), '<html>');
+  assert.deepEqual(calls[0], [CANDLE, { redirect: 'error' }]);
+  // a redirect: fetch with redirect: 'error' fails with a TypeError
+  await assert.rejects(fetchDemo(page, answer(new TypeError('Failed to fetch'))), /did not load \(it redirected, which is refused/);
+  // a fetch that followed one anyway, or an answer from another URL
+  await assert.rejects(fetchDemo(page, answer({ redirected: true, url: 'https://mikroverk.github.io/other-project/' })), /answered from another URL \(https:\/\/mikroverk\.github\.io\/other-project\/\)/);
+  await assert.rejects(fetchDemo(page, answer({ url: 'https://example.com/index.html' })), /answered from another URL/);
+  await assert.rejects(fetchDemo(page, answer({ ok: false, status: 404 })), /HTTP 404 — fetch it: tools\/fetch-webble-demo\.sh$/);
+  await assert.rejects(fetchDemo(page, answer({ ok: false, status: 500 })), /HTTP 500$/);
+});
+
+test('the frame gets the policy, a <base> and the install line first in the demo\'s <head>', () => {
+  const page = new URL(CANDLE);
+  const tags = `<meta http-equiv="Content-Security-Policy" content="${POLICY}"><base href="${CANDLE}"><script>parent.esp32simWebBle.install(window)</script>`;
+  assert.equal(framed('<!doctype html><html><head lang="en"><title>t</title></head></html>', page), `<!doctype html><html><head lang="en">${tags}<title>t</title></head></html>`);
+  assert.equal(framed('<p>no head</p>', page), tags + '<p>no head</p>');
+  assert.equal(POLICY, "default-src 'self' 'unsafe-inline'; img-src 'self' data:");
+});
+
+test('in the frame: no service worker is registered, and what the policy refuses is recorded', async () => {
+  const listeners = {};
+  const registered = [];
+  const win = {
+    document: { addEventListener: (type, f) => { listeners[type] = f; } },
+    navigator: { serviceWorker: { register: (url) => { registered.push(url); return Promise.resolve({}); } } },
+  };
+  const record = { blocked: [], serviceWorker: [] };
+  contain(win, record);
+  let settled = false;
+  win.navigator.serviceWorker.register('sw.js').then(() => { settled = true; }, () => { settled = true; });
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(settled, false, 'the registration never settles');
+  assert.deepEqual(registered, [], 'the browser\'s register is never called');
+  assert.deepEqual(record.serviceWorker, ['sw.js']);
+  listeners.securitypolicyviolation({ blockedURI: 'https://fonts.googleapis.com/icon?family=Material+Icons' });
+  assert.deepEqual(record.blocked, ['https://fonts.googleapis.com/icon?family=Material+Icons']);
+  // a frame without service workers (not a secure context) is left as it is
+  contain({ document: { addEventListener() {} }, navigator: {} }, record);
 });

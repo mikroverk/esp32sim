@@ -45,9 +45,9 @@ jobs:
           test "$(grep -o "v=$v" web/run.html | wc -l)" -eq 3
           grep -c "v=$v" web/run.html web/emu.js
           # web/webble: its modules, and the worker and wasm module it starts, which must be one build
-          sed -i "s|from './bluetooth.mjs'|from './bluetooth.mjs?v=$v'|; s|from './emulator.mjs'|from './emulator.mjs?v=$v'|" web/webble/index.html
+          sed -i "s|from './bluetooth.mjs'|from './bluetooth.mjs?v=$v'|; s|from './emulator.mjs'|from './emulator.mjs?v=$v'|; s|from './demo.mjs'|from './demo.mjs?v=$v'|" web/webble/index.html
           sed -i "s|new URL('worker.js', root)|new URL('worker.js?v=$v', root)|; s|new URL('esp32sim.wasm', root)|new URL('esp32sim.wasm?v=$v', root)|" web/webble/emulator.mjs
-          test "$(grep -o "v=$v" web/webble/index.html | wc -l)" -eq 2
+          test "$(grep -o "v=$v" web/webble/index.html | wc -l)" -eq 3
           test "$(grep -o "v=$v" web/webble/emulator.mjs | wc -l)" -eq 2
       - uses: actions/upload-pages-artifact@v3
         with:

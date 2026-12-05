@@ -12,11 +12,14 @@ tools/fetch-webble-demo.sh                 # the unchanged demo, pinned by commi
 python3 -m http.server -d web 8790         # then open http://127.0.0.1:8790/webble/
 ```
 
-The page boots `wasm/fw/s3-ble-candle.json` (`?fw=` picks another manifest) and loads the demo
-(`?demo=`, a directory or page on the same site) into a frame beside the guest's UART0 and the
-virtual peer's lines. A demo that does not load (HTTP 404 and the like, or a redirect off the site)
-shows the reason in the frame instead; after a redirect on the site, the demo's files resolve against
-the URL it came from. Click **CONNECT** in the demo, then the colour wheel: the guest's LED on GPIO 2
+The page boots `wasm/fw/s3-ble-candle.json` (`?fw=` picks another manifest). It loads the demo into a
+frame beside the guest's UART0 and the virtual peer's lines. `?demo=` takes the name of a demo the site
+ships (`web/webble/demo.mjs`): `playbulb-candle`, the default and the only one. Any other value, a path
+or URL included, is refused before anything is fetched. The page is fetched with `redirect: "error"`,
+so a redirect is refused too, and so is an answer from any URL but the page's own. The frame is
+same-origin with the launcher and can reach all of it, and on Pages the origin is shared by every
+project site of the account. If the demo does not load (refused, a redirect, HTTP 404), the frame shows
+the reason instead. Click **CONNECT** in the demo, then the colour wheel: the guest's LED on GPIO 2
 follows the colour (`candle: color color=00rrggbb mode=ff led=on` on UART0) and the guest's
 notification turns the demo's label to *Candle ON*, or *Candle OFF* for black.
 
@@ -50,7 +53,7 @@ notification turns the demo's label to *Candle ON*, or *Candle OFF* for black.
 Everything comes from the site it is served from: the page asks no other host for anything and
 registers no service worker. The browser test fails otherwise.
 
-- The launcher: `webble/index.html`, `bluetooth.mjs` and `emulator.mjs`.
+- The launcher: `webble/index.html`, `bluetooth.mjs`, `emulator.mjs` and `demo.mjs`.
 - The emulator: `wasm/worker.js` with the modules it imports (`jit.mjs`, `pacing.mjs`,
   `experiments.mjs`), `wasm/esp32sim.wasm`, and `wasm/fw/s3-ble-candle.json` with the files it names.
   Those are the bootloader, partition table, application and symbols ELF under `wasm/fw/public/`, and
@@ -159,7 +162,15 @@ ESP32SIM_ROM_DIR=roms node tools/webble-browser-test.mjs [OUTPUT_DIR]
 ```
 
 Headless Chrome (`$CHROME`, `google-chrome`/`chromium` on the path, or Playwright's Chromium) over the
-DevTools protocol, no npm packages. It serves `web/` on 127.0.0.1 and refuses every other host. The
+DevTools protocol, no npm packages. It serves `web/` on 127.0.0.1 and refuses every other host. It
+first checks the refusals, none of which may fetch anything for the demo:
+- seven `?demo=` values: another name, the demo's path, `..` plain, percent-encoded and double-encoded,
+  another origin, and a scheme-relative URL;
+- then, from its server, a demo page that redirects (to the site's root page, which is never asked
+  for) and one that answers 404.
+
+Next comes a negative control for its error check: one load of the demo has an extra inline script
+that throws, and that exception must be reported with its `about:srcdoc` location. Then the
 demo's own flow with real mouse clicks and typing: CONNECT (`requestDevice`, `connect`, discovery,
 reads of the name and battery level, `startNotifications`), the colour wheel (a write, the LED on, the
 notification shown as *Candle ON*), a click outside the wheel (black: LED off, *Candle OFF*), the name
@@ -172,11 +183,7 @@ the name written before and ends an overlapping start and stop of notifications 
 request the page, the frame and the worker make is recorded. The test fails if one goes to another host,
 if `sw.js` is fetched, or if a service worker is registered. It also checks that the policy refused
 the Google Fonts stylesheet and that the demo's call to register `sw.js` was recorded. Last, the demo's
-run must log no exception and none of its own `Argh!` errors; nothing is filtered out. A negative control
-proves the check works: one load of the demo has an extra inline script that throws, and its
-`about:srcdoc` exception must be reported. It
-first loads a demo that does not exist (the frame shows HTTP 404 and gets no adapter) and then the
-demo by its directory without the slash, which the server redirects as GitHub Pages does. With
+run must log no exception and none of its own `Argh!` errors; nothing is filtered out. With
 `OUTPUT_DIR` it writes a screenshot and the steps, lines and UART0 lines as JSON.
 [EX273](evidence/web-bluetooth/README.md) has a run.
 
@@ -185,7 +192,8 @@ node --test tools/webble-adapter.test.mjs tools/webble-worker.test.mjs
 ```
 
 The adapter against a scripted peer (filters, errors, link ends, overlapping connects, late results,
-notifications, `forget()`, a guest that stops), and the worker's `ble` messages against a fake module
+notifications, `forget()`, a guest that stops); `demo.mjs` (25 refused `?demo=` values, the fetch that
+refuses a redirect or another URL, the three tags, the service worker stub); and the worker's `ble` messages against a fake module
 whose peer queues commands as esp-soc's does (refusals without a running emulator or a link, lines
 before the answer, a new emulator). Two of the worker file's tests run the page's whole stack, the
 adapter over `emulator.mjs`'s transport over the worker. Each starts with notifications on and a

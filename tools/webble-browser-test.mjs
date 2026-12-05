@@ -1,7 +1,8 @@
 // The unchanged PLAYBULB Candle demo (tools/fetch-webble-demo.sh) against the emulated ESP32-S3 candle
 // (examples/s3-ble-candle) through web/webble's navigator.bluetooth, in headless Chrome over CDP:
 // connect, read, write, notify, write without response, stop notifications, disconnect, reconnect
-// (two overlapping connect() calls), and a demo that is missing or loaded through a redirect.
+// (two overlapping connect() calls); ?demo= values that name no demo of the site, and a demo page
+// that redirects or is missing.
 //   tools/wasm-build.sh && tools/fetch-webble-demo.sh
 //   ESP32SIM_ROM_DIR=roms node tools/webble-browser-test.mjs [OUTPUT_DIR]
 // Chrome: $CHROME, else google-chrome / chromium on PATH, else Playwright's Chromium. The page is
@@ -23,21 +24,25 @@ for (const need of ['wasm/esp32sim.wasm', 'webble/demos/playbulb-candle/index.ht
   if (!existsSync(join(root, need))) throw new Error(`web/${need} is missing: run ${need.endsWith('.wasm') ? 'tools/wasm-build.sh' : 'tools/fetch-webble-demo.sh'}`);
 
 // ---- a static server for web/
-// A negative control for the error check: while set, the demo's page has one more inline script, which
-// throws (a parser-inserted script of the frame, as the demo's own are).
+// The demo page's answer for one load: 'throws' (a negative control for the error check: one more
+// inline script, which throws, parser-inserted as the demo's own are), 'redirect' (to a page of the
+// site that is no demo) or 'missing' (HTTP 404); null, the page as it is.
+const DEMO_PAGE = '/webble/demos/playbulb-candle/index.html';
 const CONTROL = 'negative control: an inline script of the demo threw';
-let controlRun = false;
+let demoAnswer = null;
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.css': 'text/css', '.png': 'image/png', '.wasm': 'application/wasm' };
 const server = createServer(async (req, res) => {
   const path = decodeURIComponent(new URL(req.url, 'http://x').pathname);
   let file = resolve(join(root, path.endsWith('/') ? path + 'index.html' : path));
   if (!file.startsWith(root + sep)) { res.writeHead(403).end(); return; }
+  if (path === DEMO_PAGE && demoAnswer === 'redirect') { res.writeHead(302, { location: '/index.html' }).end(); return; }
+  if (path === DEMO_PAGE && demoAnswer === 'missing') { res.writeHead(404).end(); return; }
   // a directory without its slash moves, as on GitHub Pages
   if (!path.endsWith('/') && existsSync(file) && statSync(file).isDirectory()) { res.writeHead(301, { location: path + '/' }).end(); return; }
   if (!existsSync(file) && romDir && /^\/wasm\/fw\/[\w.]+_rom\.elf$/.test(path)) file = join(romDir, path.split('/').pop());
   try {
     let body = await readFile(file);
-    if (controlRun && path === '/webble/demos/playbulb-candle/index.html') body = body.toString().replace('</body>', `<script>throw new Error('${CONTROL}')</script></body>`);
+    if (demoAnswer === 'throws' && path === DEMO_PAGE) body = body.toString().replace('</body>', `<script>throw new Error('${CONTROL}')</script></body>`);
     res.writeHead(200, { 'content-type': TYPES[extname(file)] || 'application/octet-stream', 'cache-control': 'no-store' }).end(body); }
   catch { res.writeHead(404).end(); }
 });
@@ -113,30 +118,51 @@ try {
   };
   const F = `document.getElementById('demo').contentWindow`;
 
-  // ---- a demo that is not there: an error in the frame, nothing of a 404 page injected
-  await send('Page.navigate', { url: `${origin}/webble/?fw=s3-ble-candle&demo=demos/no-such-demo/` }, sessionId);
-  const missing = await until('the missing demo reported', `window.esp32simWebBle?.record.demoError && ${F}.document.body?.textContent.includes('did not load')
+  // ---- ?demo= takes the name of a demo the site ships; anything else, a path or URL included, is
+  // refused before any request for it: an error in the frame, and no adapter in it
+  const notLoaded = (what) => until(what, `window.esp32simWebBle?.record.demoError && ${F}.document.body?.textContent.includes('did not load')
     && { error: window.esp32simWebBle.record.demoError, adapter: Object.hasOwn(${F}.navigator, 'bluetooth') }`);
-  assert.match(missing.error, /HTTP 404/);
-  assert.equal(missing.adapter, false);
-  step('a missing demo: HTTP 404 shown in the frame, no page injected', missing);
+  const refused = [];
+  for (const query of ['no-such-demo', 'demos/playbulb-candle/', '../webble/demos/playbulb-candle/', '%2e%2e%2fwasm%2fworker.js', '..%252Fwasm', 'https%3A%2F%2Fexample.com%2F', '%2F%2Fexample.com%2Fdemo%2F']) {
+    const before = requests.length;
+    await send('Page.navigate', { url: `${origin}/webble/?fw=s3-ble-candle&demo=${query}` }, sessionId);
+    const r = await notLoaded(`?demo=${query} refused`);
+    assert.match(r.error, /^\?demo= names no demo of this site \(playbulb-candle\)/, query);
+    assert.equal(r.adapter, false, query);
+    const asked = requests.slice(before).filter((u) => !u.startsWith(origin + '/') || u.startsWith(origin + '/webble/demos/'));
+    assert.deepEqual(asked, [], `nothing fetched for ?demo=${query}`);
+    refused.push(query);
+  }
+  step('?demo= that names no demo of the site (another name, a path, .., encoded .., another origin) is refused before any request for it', { refused });
+  // a demo page that redirects (to a page of the site that is no demo) or is missing
+  for (const [answer, error] of [['redirect', /^the demo \/webble\/demos\/playbulb-candle\/index\.html did not load \(it redirected, which is refused/], ['missing', /HTTP 404 — fetch it: tools\/fetch-webble-demo\.sh$/]]) {
+    demoAnswer = answer;
+    const before = requests.length;
+    await send('Page.navigate', { url: `${origin}/webble/?fw=s3-ble-candle&demo=playbulb-candle` }, sessionId);
+    const r = await notLoaded(`the ${answer} demo reported`);
+    demoAnswer = null;
+    assert.match(r.error, error);
+    assert.equal(r.adapter, false);
+    assert(requests.slice(before).includes(origin + DEMO_PAGE), 'the demo page was asked for');
+    assert(!requests.slice(before).includes(`${origin}/index.html`), 'the redirect is not followed');
+    step(`a demo page that ${answer === 'redirect' ? 'redirects is refused, the redirect not followed' : 'is missing: HTTP 404'}`, r);
+  }
 
   // ---- the negative control: an exception from an inline script of the demo's page is an error
   // (the check at the end filters nothing out)
   const isError = (l) => /^exception|Argh/.test(l);
-  controlRun = true;
-  await send('Page.navigate', { url: `${origin}/webble/?fw=s3-ble-candle&demo=demos/playbulb-candle/` }, sessionId);
+  demoAnswer = 'throws';
+  await send('Page.navigate', { url: `${origin}/webble/?fw=s3-ble-candle&demo=playbulb-candle` }, sessionId);
   for (const t0 = Date.now(); !consoleLines.some((l) => l.includes(CONTROL)) && Date.now() - t0 < 30000;) await new Promise((r) => setTimeout(r, 50));
-  controlRun = false;
+  demoAnswer = null;
   const control = consoleLines.filter(isError);
   assert.equal(control.length, 1, 'the negative control is reported, and nothing else');
   assert.match(control[0], new RegExp(`^exception: Error: ${CONTROL}\\n\\s+at about:srcdoc:\\d+:\\d+`));
   step('a negative control: an inline script of the demo\'s page that throws is reported as an error', { error: control[0].replace(/\n\s+/g, ' ') });
 
-  // ---- the demo by its directory without the slash: the site redirects, and the demo's files
-  // resolve against the URL it came from (the rest of the run uses this page)
+  // ---- the demo by its name (the rest of the run uses this page)
   const demoRun = requests.length, demoLines = consoleLines.length;
-  await send('Page.navigate', { url: `${origin}/webble/?fw=s3-ble-candle&demo=demos/playbulb-candle` }, sessionId);
+  await send('Page.navigate', { url: `${origin}/webble/?fw=s3-ble-candle&demo=playbulb-candle` }, sessionId);
   const uart = () => evaluate('window.esp32simWebBle.record.uart');
   const ble = () => evaluate('window.esp32simWebBle.record.ble');
   // A real mouse click at an element of the demo's frame (CSS pixels of the top page).
@@ -148,8 +174,8 @@ try {
 
   await until('the demo frame with the adapter', `${F}?.navigator.bluetooth && ${F}.document.readyState === 'complete' && ${F}.getComputedStyle(${F}.document.querySelector('#connect')).display !== 'none'`);
   const base = await evaluate(`${F}.document.baseURI`);
-  assert.equal(base, `${origin}/webble/demos/playbulb-candle/`, 'the redirected URL, which the server answers with index.html');
-  step('the unchanged demo, loaded through a redirect, sees navigator.bluetooth and shows CONNECT', { base: base.slice(origin.length) });
+  assert.equal(base, `${origin}${DEMO_PAGE}`, 'its files resolve against its page');
+  step('the unchanged demo, by its name, sees navigator.bluetooth and shows CONNECT', { base: base.slice(origin.length) });
   await until('the guest advertising', `window.esp32simWebBle.record.ble.some((l) => / advertising service=ff02 name="esp32sim candle"/.test(l))`, 120000);
   step('the emulated S3 advertises the candle service');
 

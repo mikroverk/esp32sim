@@ -31,14 +31,15 @@
   </aside>
 </main>
 <script type="module">
-// The demo page (?demo=, a directory or page on this site; default the PLAYBULB Candle demo) runs as it
-// is in the frame on the left. Its HTML gets three tags at the top of <head>: a Content Security
-// Policy that keeps its requests on this site, a <base> for its own files, and one line that installs
-// this page's navigator.bluetooth into the frame before its scripts run. The emulator (?fw=, a
-// manifest in wasm/fw/) boots at once, so the guest is advertising by the time the demo asks for a
-// device.
+// The demo (?demo=, one of the demos this site ships, by name: demo.mjs; default the PLAYBULB Candle
+// demo) runs as it is in the frame on the left. Its HTML gets three tags at the top of <head>: a
+// Content Security Policy that keeps its requests on this site, a <base> for its own files, and one
+// line that installs this page's navigator.bluetooth into the frame before its scripts run. The
+// emulator (?fw=, a manifest in wasm/fw/) boots at once, so the guest is advertising by the time the
+// demo asks for a device.
 import { installBluetooth } from './bluetooth.mjs';
 import { startEmulator } from './emulator.mjs';
+import { demoPage, fetchDemo, framed, contain } from './demo.mjs';
 const q = new URLSearchParams(location.search);
 const $ = (id) => document.getElementById(id);
 const append = (el, text) => { const atEnd = el.scrollTop + el.clientHeight >= el.scrollHeight - 4; el.textContent += text; if (el.textContent.length > 200000) el.textContent = el.textContent.slice(-150000); if (atEnd) el.scrollTop = el.scrollHeight; };
@@ -53,37 +54,17 @@ const emulator = startEmulator({
   onStatus: (s) => { $('status').textContent = s; },
 });
 emulator.transport.onLine((line) => { record.ble.push(line); append($('ble'), line + '\n'); });
-// The frame's policy: its scripts, styles, images and other requests come from this site only (the
-// demo's Google Fonts stylesheet is refused; the page uses none of its icons), and inline scripts and
-// styles run, as the demo's do. Its own images are data: URLs (Material Design Lite's).
-const POLICY = "default-src 'self' 'unsafe-inline'; img-src 'self' data:";
-// The injected line, before the demo's scripts run: this page's navigator.bluetooth, and no service
-// worker. The demo registers sw.js, which on this origin would cache what it fetches and delete the
-// origin's other caches, so its registration is recorded and never settles (and the site serves no
-// sw.js: tools/fetch-webble-demo.sh leaves it out).
+// The injected line, before the demo's scripts run: no service worker, and this page's
+// navigator.bluetooth (demo.mjs's contain()).
 function install(win) {
-  win.document.addEventListener('securitypolicyviolation', (e) => record.blocked.push(e.blockedURI));
-  const workers = win.navigator.serviceWorker;
-  if (workers) Object.defineProperty(workers, 'register', { configurable: true, value: (url) => { record.serviceWorker.push(String(url)); return new Promise(() => {}); } });
+  contain(win, record);
   return installBluetooth(win, emulator.transport, { onChoose: (d) => { $('device').textContent = 'chosen: ' + d.name; } });
 }
 window.esp32simWebBle = { record, emulator, install };
-// The demo is fetched, not framed by URL, so it must be a page of this site (after any redirect: the
-// frame is same-origin with this page) and the request must succeed; its files resolve against the
-// URL it came from.
+// The demo is fetched, not framed by URL: only a demo of this site, and no redirect.
 async function loadDemo() {
-  const demo = new URL(q.get('demo') || 'demos/playbulb-candle/', location.href);
-  if (demo.origin !== location.origin) throw new Error('the demo must be on this site');
-  const page = demo.pathname.endsWith('/') ? new URL('index.html', demo) : demo;
-  const r = await fetch(page);
-  const final = new URL(r.url || page.href);
-  if (final.origin !== location.origin) throw new Error(`the demo redirected off this site (${final.origin})`);
-  if (!r.ok) throw new Error(`the demo ${page.pathname}: HTTP ${r.status}` + (r.status === 404 && !q.get('demo') ? ' — fetch it: tools/fetch-webble-demo.sh' : ''));
-  const html = await r.text();
-  const base = final.href.replace(/"/g, '%22');
-  const inject = `<meta http-equiv="Content-Security-Policy" content="${POLICY}"><base href="${base}"><script>parent.esp32simWebBle.install(window)<\/script>`;
-  const head = /<head(\s[^>]*)?>/i;
-  $('demo').srcdoc = head.test(html) ? html.replace(head, (m) => m + inject) : inject + html;
+  const page = demoPage(q.get('demo') || null, location.href);
+  $('demo').srcdoc = framed(await fetchDemo(page), page);
 }
 loadDemo().catch((e) => {
   record.demoError = e.message;
