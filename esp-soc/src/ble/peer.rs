@@ -956,6 +956,21 @@ mod tests {
     }
 
     /// The guest's notifications, as a guest ignoring its credits sends them.
+    /// An HCI reset ends the link and the credits withheld for it: none comes back afterwards for
+    /// a handle that no longer exists, even once the host takes the events they waited on.
+    #[test]
+    fn an_hci_reset_returns_no_credit_withheld_before_it() {
+        let mut c = Session::default(); connect(&mut c);
+        c.claim_att();
+        c.command("att 0a0300").unwrap();
+        while c.pop_packet().is_some() {}
+        notifications(&mut c, ATT_RX_WINDOW + 2);
+        assert_eq!(credits(&mut c), ATT_RX_WINDOW, "two credits are withheld");
+        cmd(&mut c, 0x0c03, &[]);
+        assert_eq!(std::iter::from_fn(|| c.pop_packet()).collect::<Vec<_>>(), [vec![4, 14, 4, 1, 3, 12, 0]], "the reset completes, and nothing else");
+        while c.take_att().is_some() {}
+        assert_eq!(credits(&mut c), 0);
+    }
     fn notifications(c: &mut Session, n: usize) { for i in 0..n { acl(c, &[0x1b, 5, 0, i as u8]); } }
     /// The ATT PDU of the next ACL packet the peer sent the guest, past any credits.
     fn sent(c: &mut Session) -> Vec<u8> {
