@@ -246,17 +246,25 @@ class SuppliedWasmTests(unittest.TestCase):
 
 class ReceiptTests(unittest.TestCase):
     def test_receipt_has_no_local_paths(self):
-        summary = {'build': {'tree': str(realtime.ROOT), 'suppliedWasm': '/home/someone/build/main.wasm', 'treeStatus': [' M x']},
+        summary = {'build': {'tree': str(realtime.ROOT), 'suppliedWasm': '/home/someone/build/main.wasm',
+                             'treeStatus': [' M tools/browser-benchmark/battery.mjs', '?? notes/private-plan.md', '?? scratch/']},
                    'runs': [{'run': '/tmp/out/1-hello-s3', 'wallSeconds': 1}],
                    'workloads': {'hello-s3': {'inputs': {'app': {'path': str(realtime.PUBLIC / 'hello_world.bin')},
                                                          'rom': {'path': '/opt/roms/esp32s3_rev0_rom.elf'}}}}}
         receipt = realtime.portable(summary)
         self.assertNotIn('tree', receipt['build'])
         self.assertEqual(receipt['build']['suppliedWasm'], 'main.wasm')
+        self.assertEqual(receipt['build']['treeStatus'], [' M tools/browser-benchmark/battery.mjs'])
+        self.assertEqual(receipt['build']['treeUntracked'], 2)
+        self.assertNotIn('private-plan', str(receipt))
         self.assertEqual(receipt['runs'], [{'wallSeconds': 1}])
         self.assertEqual(receipt['workloads']['hello-s3']['inputs']['app']['path'], 'web/wasm/fw/public/hello_world.bin')
         self.assertEqual(receipt['workloads']['hello-s3']['inputs']['rom']['path'], 'esp32s3_rev0_rom.elf')
         self.assertNotIn(str(realtime.ROOT), str(receipt))
+
+    def test_clean_tree_counts_no_untracked_files(self):
+        receipt = realtime.portable({'build': {'treeDirty': False, 'treeStatus': []}})
+        self.assertEqual(receipt['build'], {'treeDirty': False, 'treeStatus': [], 'treeUntracked': 0})
 
 
 if __name__ == '__main__':

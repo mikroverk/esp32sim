@@ -29,7 +29,8 @@ chip clock (cpuHz), not silicon time. The realtime ratio is guest seconds over w
 
 --max-load holds each capture until the 1-minute load average is below the limit, for at most
 --max-wait seconds (then the campaign stops); the load is also sampled while each capture runs.
-summary.json keeps local paths; receipt.json is the same record with them removed, for evidence.
+summary.json keeps local paths; receipt.json is the same record with them removed, and only the
+number of untracked files in the tree status, for evidence.
 """
 import argparse
 import hashlib
@@ -230,9 +231,15 @@ def check_definition(workload, row):
 
 
 def portable(value):
-    """The record without local paths: repository paths become relative, others keep their name."""
+    """The record without local paths: repository paths become relative, others keep their name.
+    A tree status keeps its tracked changes and only the number of untracked files, whose names
+    come from the developer's checkout."""
     if isinstance(value, dict):
-        return {k: portable(v) for k, v in value.items() if k not in ('run', 'tree')}
+        out = {k: portable(v) for k, v in value.items() if k not in ('run', 'tree')}
+        if isinstance(value.get('treeStatus'), list):
+            out['treeStatus'] = [line for line in out['treeStatus'] if not line.startswith('??')]
+            out['treeUntracked'] = len(value['treeStatus']) - len(out['treeStatus'])
+        return out
     if isinstance(value, list):
         return [portable(v) for v in value]
     if isinstance(value, str) and value.startswith('/'):

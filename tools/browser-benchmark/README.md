@@ -158,7 +158,9 @@ realtime ratio per workload, the board, memory and clock each run used, the JIT'
 instruction count, input identities, browser, host and build provenance: the harness
 commit, whether the tree had uncommitted changes (and which), and the commit the WASM is
 known to come from (none for a dirty tree or a supplied WASM without a matching clean build
-record). `receipt.json` is the same record without local paths, for evidence. Guest seconds
+record). `receipt.json` is the same record without local paths, for evidence; of the tree
+status it keeps the tracked changes and only the number of untracked files
+(`treeUntracked`), since their names come from the developer's checkout. Guest seconds
 are modeled: cycles counted by the emulator's timing model over the chip clock.
 `--max-load` holds each capture until the 1-minute load average is below the limit, for at
 most `--max-wait` seconds (default 900, then the campaign stops), and the load is sampled
