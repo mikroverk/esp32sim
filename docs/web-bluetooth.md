@@ -171,7 +171,10 @@ second connection, made by two overlapping `connect()` calls (one guest connecti
 the name written before and ends an overlapping start and stop of notifications with them off. Every
 request the page, the frame and the worker make is recorded. The test fails if one goes to another host,
 if `sw.js` is fetched, or if a service worker is registered. It also checks that the policy refused
-the Google Fonts stylesheet and that the demo's call to register `sw.js` was recorded. It
+the Google Fonts stylesheet and that the demo's call to register `sw.js` was recorded. Last, the demo's
+run must log no exception and none of its own `Argh!` errors; nothing is filtered out. A negative control
+proves the check works: one load of the demo has an extra inline script that throws, and its
+`about:srcdoc` exception must be reported. It
 first loads a demo that does not exist (the frame shows HTTP 404 and gets no adapter) and then the
 demo by its directory without the slash, which the server redirects as GitHub Pages does. With
 `OUTPUT_DIR` it writes a screenshot and the steps, lines and UART0 lines as JSON.

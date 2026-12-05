@@ -23,6 +23,10 @@ for (const need of ['wasm/esp32sim.wasm', 'webble/demos/playbulb-candle/index.ht
   if (!existsSync(join(root, need))) throw new Error(`web/${need} is missing: run ${need.endsWith('.wasm') ? 'tools/wasm-build.sh' : 'tools/fetch-webble-demo.sh'}`);
 
 // ---- a static server for web/
+// A negative control for the error check: while set, the demo's page has one more inline script, which
+// throws (a parser-inserted script of the frame, as the demo's own are).
+const CONTROL = 'negative control: an inline script of the demo threw';
+let controlRun = false;
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.css': 'text/css', '.png': 'image/png', '.wasm': 'application/wasm' };
 const server = createServer(async (req, res) => {
   const path = decodeURIComponent(new URL(req.url, 'http://x').pathname);
@@ -31,7 +35,10 @@ const server = createServer(async (req, res) => {
   // a directory without its slash moves, as on GitHub Pages
   if (!path.endsWith('/') && existsSync(file) && statSync(file).isDirectory()) { res.writeHead(301, { location: path + '/' }).end(); return; }
   if (!existsSync(file) && romDir && /^\/wasm\/fw\/[\w.]+_rom\.elf$/.test(path)) file = join(romDir, path.split('/').pop());
-  try { const body = await readFile(file); res.writeHead(200, { 'content-type': TYPES[extname(file)] || 'application/octet-stream', 'cache-control': 'no-store' }).end(body); }
+  try {
+    let body = await readFile(file);
+    if (controlRun && path === '/webble/demos/playbulb-candle/index.html') body = body.toString().replace('</body>', `<script>throw new Error('${CONTROL}')</script></body>`);
+    res.writeHead(200, { 'content-type': TYPES[extname(file)] || 'application/octet-stream', 'cache-control': 'no-store' }).end(body); }
   catch { res.writeHead(404).end(); }
 });
 await new Promise((r) => server.listen(0, '127.0.0.1', r));
@@ -114,9 +121,21 @@ try {
   assert.equal(missing.adapter, false);
   step('a missing demo: HTTP 404 shown in the frame, no page injected', missing);
 
+  // ---- the negative control: an exception from an inline script of the demo's page is an error
+  // (the check at the end filters nothing out)
+  const isError = (l) => /^exception|Argh/.test(l);
+  controlRun = true;
+  await send('Page.navigate', { url: `${origin}/webble/?fw=s3-ble-candle&demo=demos/playbulb-candle/` }, sessionId);
+  for (const t0 = Date.now(); !consoleLines.some((l) => l.includes(CONTROL)) && Date.now() - t0 < 30000;) await new Promise((r) => setTimeout(r, 50));
+  controlRun = false;
+  const control = consoleLines.filter(isError);
+  assert.equal(control.length, 1, 'the negative control is reported, and nothing else');
+  assert.match(control[0], new RegExp(`^exception: Error: ${CONTROL}\\n\\s+at about:srcdoc:\\d+:\\d+`));
+  step('a negative control: an inline script of the demo\'s page that throws is reported as an error', { error: control[0].replace(/\n\s+/g, ' ') });
+
   // ---- the demo by its directory without the slash: the site redirects, and the demo's files
   // resolve against the URL it came from (the rest of the run uses this page)
-  const demoRun = requests.length;
+  const demoRun = requests.length, demoLines = consoleLines.length;
   await send('Page.navigate', { url: `${origin}/webble/?fw=s3-ble-candle&demo=demos/playbulb-candle` }, sessionId);
   const uart = () => evaluate('window.esp32simWebBle.record.uart');
   const ble = () => evaluate('window.esp32simWebBle.record.ble');
@@ -242,8 +261,9 @@ try {
   const loaded = [...new Set(requests.slice(demoRun).map((u) => new URL(u).pathname))];
   step('nothing from another host and no service worker: the policy refused the Google Fonts stylesheet, the demo\'s sw.js registration was declined', { ...contained, requests: requests.length });
 
-  const errors = consoleLines.filter((l) => /^exception|Argh/.test(l) && !/serviceWorker|ServiceWorker|sw\.js|about:srcdoc/.test(l));
-  assert.deepEqual(errors, [], 'no errors from the demo');
+  // ---- no errors from the demo run: no exception anywhere (one from the demo's inline scripts names
+  // about:srcdoc) and none of the demo's own "Argh!" lines; nothing is filtered out
+  assert.deepEqual(consoleLines.slice(demoLines).filter(isError), [], 'no errors from the demo');
   if (out) {
     mkdirSync(out, { recursive: true });
     const shot = await send('Page.captureScreenshot', { format: 'png' }, sessionId);
