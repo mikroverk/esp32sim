@@ -344,7 +344,7 @@ fn edges_reported_late_reach_the_page_once_in_time_order() {
 }
 
 /// A chip reset sets the outputs low without a report: the firmware driving the LED high again
-/// after it is an edge the page gets.
+/// after it is an edge the page gets, and the VCD has the LED unknown from the reset to it.
 #[test]
 fn a_chip_reset_lets_the_next_output_change_through() {
     // GPIO_ENABLE_W1TS_REG (0x0024) and GPIO_OUT_W1TS_REG (0x0008) of DR_REG_GPIO_BASE 0x60004000:
@@ -369,6 +369,11 @@ fn a_chip_reset_lets_the_next_output_change_through() {
     assert!(edges[0].0 < reset_at && reset_at <= edges[1].0, "{edges:?}, reset at {reset_at}");
     let page = page_stream(&texts(&web), machine.gpio_trace_generation());
     assert_eq!(page, edges.iter().map(|&(c, p, l)| (ns(c), p, l)).collect::<Vec<_>>());
+    // the VCD shows the reset between the two highs: the level unknown from it to the next edge
+    let vcd = parse_vcd(&machine.gpio_trace().unwrap().lock().unwrap().to_vcd());
+    let led = format!("g{LED}");
+    assert_eq!(vcd.initial[&led], 'x');
+    assert_eq!(vcd.changes, [(ps(edges[0].0), led.clone(), '1'), (ps(reset_at), led.clone(), 'x'), (ps(edges[1].0), led, '1')]);
 }
 
 /// Every `stat` carries the trace's state, so a page that lost the answers to its commands, or a

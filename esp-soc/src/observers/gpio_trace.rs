@@ -9,7 +9,8 @@
 //! order. Placing is append-only: an edge's place in the ring, its sequence number for the page
 //! and its time order are one order, and a level repeat is judged against the pin's level just
 //! before it in time. A chip reset sets outputs low without a report, so it clears the levels
-//! repeats are judged against (`chip_reset`).
+//! repeats are judged against (`chip_reset`), and the VCD writes `x` at it for every pin whose
+//! level it had written: from the reset to the pin's next edge the trace does not know it.
 //!
 //! The cutoff (`cutoff`) is the cycle up to which reports have been placed: `SETTLE_NS` before the
 //! bus's cycle at the last `settle`, or the last report at `finish`. Every held edge is at or
@@ -67,8 +68,13 @@ pub struct GpioTrace {
     placed_to: Option<u64>,
     /// each pin's level after the placed reports (0 unknown, 1 low, 2 high)
     level: [u8; PINS],
-    /// level of each pin before the oldest edge still held, as the newest dropped edge left it
+    /// level of each pin before the oldest edge still held, as the newest dropped edge (or a
+    /// chip reset after it: unknown) left it
     base: [u8; PINS],
+    /// the chip resets placed after the newest dropped edge, oldest first: (sequence number of
+    /// the edge placed next, cycle). One with no edge since the last is not kept, so there are
+    /// at most `capacity + 1`.
+    resets: VecDeque<(u64, u64)>,
     /// pins with an edge since the start
     seen: u64,
     total: u64,
@@ -86,7 +92,7 @@ impl GpioTrace {
         let cpu_hz = cpu_hz.max(1);
         let settle = (SETTLE_NS as u128 * cpu_hz as u128 / 1_000_000_000).min(u64::MAX as u128) as u64;
         GpioTrace { cpu_hz, capacity, settle, pins: (!pins.is_empty()).then(|| pins.iter().fold(0, |m, &p| m | bit(p))), ring: VecDeque::with_capacity(capacity.min(DEFAULT_CAPACITY)),
-                    pending: VecDeque::new(), placed_to: None, level: [0; PINS], base: [0; PINS], seen: 0, total: 0, dropped: 0, late: 0 }
+                    pending: VecDeque::new(), placed_to: None, level: [0; PINS], base: [0; PINS], resets: VecDeque::new(), seen: 0, total: 0, dropped: 0, late: 0 }
     }
     pub fn capacity(&self) -> usize { self.capacity }
     /// Edges placed since the start, held or dropped; the next placed edge gets this sequence number.
@@ -160,6 +166,7 @@ impl GpioTrace {
     fn place(&mut self, r: Report) {
         if r.pin == RESET {
             self.level = [0; PINS];
+            if self.resets.back().is_none_or(|&(next, _)| next < self.total) { self.resets.push_back((self.total, r.cycle)); }
             return;
         }
         let p = r.pin as usize;
@@ -169,7 +176,12 @@ impl GpioTrace {
         self.seen |= bit(r.pin);
         self.total += 1;
         if self.ring.len() == self.capacity {
-            if let Some(old) = self.ring.pop_front() { self.base[old.pin as usize] = 1 + old.level as u8; }
+            if let Some(old) = self.ring.pop_front() {
+                // the oldest edge's number (`total` counts the new one); the resets before it go too
+                let seq = self.total - 1 - self.capacity as u64;
+                while self.resets.front().is_some_and(|&(next, _)| next <= seq) { self.resets.pop_front(); self.base = [0; PINS]; }
+                self.base[old.pin as usize] = 1 + old.level as u8;
+            }
             self.dropped += 1;
         }
         self.ring.push_back(Edge { cycle: r.cycle, pin: r.pin, level: r.level });
@@ -185,7 +197,8 @@ impl GpioTrace {
 
     /// The trace as a VCD once it settles: a `$comment` with what was captured, dropped and late,
     /// one 1-bit wire per pin that had an edge, its level before the first edge held (`x` where no
-    /// dropped edge said), then the edges in time order, at 1 ps.
+    /// dropped edge said, or a chip reset came after it), then the edges in time order, at 1 ps,
+    /// with an `x` at each chip reset for every wire whose level was written.
     pub fn to_vcd(&self) -> String {
         let t = self.settled();
         let mut s = String::with_capacity(256 + t.ring.len() * 16);
@@ -199,10 +212,20 @@ impl GpioTrace {
         s.push_str("$end\n");
         // time 0 is already open: an edge at power-on goes after the initial values, under it
         let mut last = Some(0);
-        for e in &t.ring {
-            let at = t.ps(e.cycle);
-            if last != Some(at) { let _ = writeln!(s, "#{at}"); last = Some(at); }
+        let mut at = |s: &mut String, cycle: u64| { let ps = t.ps(cycle); if last != Some(ps) { let _ = writeln!(s, "#{ps}"); last = Some(ps); } };
+        // each wire's value as written (0 x, 1 low, 2 high), and the resets between the edges
+        let mut value = t.base;
+        let mut resets = t.resets.iter().peekable();
+        let first = t.total - t.ring.len() as u64;
+        for (seq, e) in (first..).zip(t.ring.iter().map(Some).chain([None])) {
+            if let Some(&(_, cycle)) = resets.next_if(|&&(next, _)| next == seq) {
+                if value.iter().any(|&v| v != 0) { at(&mut s, cycle); }
+                for (p, v) in value.iter_mut().enumerate().filter(|(_, v)| **v != 0) { let _ = writeln!(s, "xg{p}"); *v = 0; }
+            }
+            let Some(e) = e else { break };
+            at(&mut s, e.cycle);
             let _ = writeln!(s, "{}g{}", e.level as u8, e.pin);
+            value[e.pin as usize] = 1 + e.level as u8;
         }
         s
     }
@@ -344,6 +367,39 @@ mod tests {
         t.finish();
         assert_eq!(held(&t), [(1, 7, true), (22, 7, true)]);
         assert_eq!((t.total(), t.late()), (2, 1));
+    }
+
+    /// The VCD shows a chip reset: `x` at it for every wire with a level, until the pin's next
+    /// edge, also where the edge before the reset was dropped (cap 1: high at 10, reset at 20,
+    /// high at 30 read as high throughout).
+    #[test]
+    fn the_vcd_marks_a_chip_reset() {
+        let vcd = |cap: usize, reports: &[(u64, Option<(u8, bool)>)]| {
+            let mut t = GpioTrace::new(cap, &[], 1_000_000_000);
+            for &(c, r) in reports { match r { Some((p, l)) => t.record(c, p, l), None => t.chip_reset(c) } }
+            t.finish();
+            let v = t.to_vcd();
+            v[v.find("$dumpvars").unwrap()..].replace('\n', " ")
+        };
+        assert_eq!(vcd(1, &[(10, Some((7, true))), (20, None), (30, Some((7, true)))]), "$dumpvars 1g7 $end #20000 xg7 #30000 1g7 ");
+        // after the newest held edge, and only wires with a level: none for a second reset
+        assert_eq!(vcd(8, &[(10, Some((7, true))), (12, Some((8, false))), (20, None), (21, None)]),
+                   "$dumpvars xg7 xg8 $end #10000 1g7 #12000 0g8 #20000 xg7 xg8 ");
+        // dropped with the edges after it: the start is unknown for pin 7, pin 8's dropped edge after it
+        assert_eq!(vcd(1, &[(10, Some((7, true))), (20, None), (25, Some((8, true))), (30, Some((7, true)))]),
+                   "$dumpvars xg7 1g8 $end #30000 1g7 ");
+        // a reset at power-on, before any level, writes nothing
+        assert_eq!(vcd(8, &[(0, None), (5, Some((7, true)))]), "$dumpvars xg7 $end #5000 1g7 ");
+    }
+
+    /// A boot loop with an edge between resets keeps at most one reset per held edge.
+    #[test]
+    fn the_resets_kept_are_bounded() {
+        let mut t = GpioTrace::new(4, &[], 1_000_000_000);
+        for i in 0..1000u64 { t.chip_reset(3 * i); t.chip_reset(3 * i + 1); t.record(3 * i + 2, 7, true); }
+        t.finish();
+        assert_eq!((t.total(), t.len(), t.resets.len()), (1000, 4, 4), "every report is an edge after a reset");
+        assert!(t.to_vcd().ends_with("#2997000\nxg7\n#2999000\n1g7\n"));
     }
 
     #[test]

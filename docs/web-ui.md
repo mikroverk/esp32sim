@@ -124,9 +124,13 @@ browser build turns off the unobserved fast paths (round batching and the extern
   restart it. Pins are GPIO numbers, `gpioN` in the VCD.
 - **A chip reset** sets the outputs low without a report. The trace then forgets every pin's
   level, so the first report of each pin after the reset is an edge, even when it repeats the
-  level before.
+  level before. The VCD writes `x` at the reset for every pin whose level it had written: the
+  trace does not know the level from the reset to the pin's next edge (an output went low; an
+  input the page or a board drives may have kept its level). The page's live view does not
+  mark it.
 - **In the VCD** each pin starts at the level the newest dropped edge left it at, or `x` when
-  nothing was dropped for it; an edge at power-on goes under the one `#0`.
+  nothing was dropped for it or a chip reset came after; an edge at power-on goes under the one
+  `#0`.
 
 Live pin state and duty are not part of this; it records edges only.
 
