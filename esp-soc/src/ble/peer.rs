@@ -246,6 +246,24 @@ pub fn att_read(handle: u16) -> [u8; 3] { [0x0a, handle as u8, (handle >> 8) as 
 pub const ATT_PDU_MAX: usize = 517;
 /// Commands the peer queues at most; more are refused instead of growing without bound.
 pub const COMMANDS_MAX: usize = 128;
+/// ACL data packets for the guest that it has not read, at most, before the next PDU a command
+/// sends waits (`LinkQueues::guest_unread`). A command's PDU (an `att`, or a scripted read, write
+/// or discovery step) goes to the controller only while it fits within this many. Otherwise it
+/// waits in order in the command queue and goes out as the guest reads, and once `COMMANDS_MAX`
+/// commands wait, the next is refused ("BLE command queue is full"). So however fast a host sends
+/// PDUs that have no response (Write Commands, notifications), a guest that reads nothing holds at
+/// most this many of them, and what the host sent goes out in order once the guest reads again.
+///
+/// Nothing that answers the guest waits, and no HCI event does: the response or Error Response
+/// to the guest's request and the confirmation of its indication (`att`), and the peer's own
+/// replies (MTU, L2CAP signaling, a scripted session's confirmations, the guest central's
+/// requests) go out at once, past this bound if need be. They answer what the guest sent, which
+/// it sends only on the buffer credits (8) it reads back, so a guest that reads nothing gets only
+/// a few of them, and a full queue never holds back the controller's events or the answers to
+/// what the guest asked.
+pub const ACL_TO_GUEST_MAX: usize = 32;
+/// The ACL packets a PDU of `len` bytes takes on its way to the guest (`Controller::l2cap`).
+fn acl_packets(len: usize) -> usize { (len + 4).div_ceil(ACL_DATA_MAX) }
 /// Raw ATT events of the link up now waiting for their host before the peer reports itself busy
 /// and the guest's ACL credits wait (`LinkQueues::peer_busy`).
 pub const ATT_RX_WINDOW: usize = 32;
@@ -346,6 +364,9 @@ pub struct Peer {
     /// The devices around (`set_nearby`), and the guest's scan, active or passive, while it runs.
     nearby: Vec<Nearby>,
     scanning: Option<bool>,
+    /// The next command waits for the guest to read (`ACL_TO_GUEST_MAX`): it goes out as the
+    /// guest does, without another event.
+    held: bool,
 }
 impl Peer {
     fn new(link: Link) -> Self {
@@ -367,6 +388,7 @@ impl Peer {
             guest_indication: false,
             nearby: Vec::new(),
             scanning: None,
+            held: false,
         }
     }
     /// The devices around, replacing the ones there were; a running scan hears the new list at once.
@@ -414,6 +436,7 @@ impl Peer {
         Ok(())
     }
     fn run_commands(&mut self) {
+        self.held = false;
         while self.pending.is_none() {
             let Some(command) = self.commands.front() else { break };
             if matches!(command, Command::Connect) {
@@ -425,6 +448,12 @@ impl Peer {
                 break;
             }
             if !self.connected || self.guest_central { break; }
+            // A scripted step's PDU fits ATT's default MTU (23): one ACL packet.
+            let len = if let Command::Att(p) = command { p.len() } else { 23 };
+            if self.to_guest() + acl_packets(len) > ACL_TO_GUEST_MAX {
+                self.held = true;
+                break;
+            }
             match self.commands.pop_front().unwrap() {
                 Command::Connect | Command::CentralStop | Command::Disconnect | Command::ReadUuid(..) => unreachable!(),
                 Command::Att(p) => {
@@ -464,6 +493,13 @@ impl Peer {
         }
         self.att(p);
         Ok(())
+    }
+    /// The ACL packets on their way to the guest: those the controller holds that it has not read,
+    /// and those of the PDUs the controller has yet to take.
+    fn to_guest(&self) -> usize {
+        let link = self.link.borrow();
+        let sent: usize = link.to_controller.iter().map(|a| if let LinkAction::Data(_, p) = a { acl_packets(p.len()) } else { 0 }).sum();
+        link.guest_unread + sent
     }
     fn att(&mut self, pdu: &[u8]) { self.l2cap(4, pdu); }
     fn l2cap(&mut self, cid: u16, pdu: &[u8]) { self.link.borrow_mut().to_controller.push_back(LinkAction::Data(cid, pdu.to_vec())); }
@@ -518,6 +554,8 @@ impl Peer {
             }
             self.run_commands();
         }
+        // What waited for the guest to read goes out as it reads.
+        if self.held { self.run_commands(); }
     }
     fn discover(&mut self, kind: Request, start: u16) {
         self.pending = Some(kind);
@@ -776,6 +814,10 @@ impl Session {
         self.advance_to(self.cycles);
         self.controller.poll_h4()
     }
+    /// Give the peer a command (`Command`), refused with the reason. It runs at once or waits in
+    /// the queue: for the connection, behind the request outstanding, or while the guest has
+    /// `ACL_TO_GUEST_MAX` ACL packets unread. Once `COMMANDS_MAX` wait, the next is refused with
+    /// "BLE command queue is full". An answer to the guest's request or indication never waits.
     pub fn command(&mut self, command: &str) -> Result<(), String> {
         self.peer.command(command)?;
         self.advance_to(self.cycles);
@@ -1178,6 +1220,60 @@ mod tests {
         assert!(matches!(read.receive(&page(4,5,2,characteristic)).unwrap(), ReadStep::Request(p) if p == [10,5,0]));
         assert!(read.receive(&[9]).is_err());
         assert!(matches!(read.receive(&[11]).unwrap(), ReadStep::Value(p) if p.is_empty()));
+    }
+
+    /// A host sends what has no response to a guest that reads nothing: what the guest has not
+    /// read stops at `ACL_TO_GUEST_MAX`, `COMMANDS_MAX` more wait and the rest are refused, while
+    /// the controller's events and the answer to the guest's own request still go out. Once the
+    /// guest reads, all of it goes out in order and the host sends again.
+    #[test]
+    fn a_guest_that_reads_nothing_bounds_what_a_host_sends_it() {
+        let mut c = Session::default();
+        connect(&mut c);
+        c.claim_att();
+        c.command("att 520300ff").unwrap();
+        acl(&mut c, &[0x0a, 3, 0]);
+        while c.pop_packet().is_some() {}
+        assert_eq!(c.take_att(), Some(AttEvent::Pdu(vec![0x0a, 3, 0])), "the guest asks the host something");
+        // From here the guest reads nothing.
+        let (mut accepted, mut refused) = (0, 0);
+        for _ in 0..100_000 {
+            match c.command("att 520300ff") {
+                Ok(()) => accepted += 1,
+                Err(e) => { assert_eq!(e, "BLE command queue is full"); refused += 1; }
+            }
+        }
+        assert_eq!((accepted, refused), (ACL_TO_GUEST_MAX + COMMANDS_MAX, 100_000 - ACL_TO_GUEST_MAX - COMMANDS_MAX));
+        assert_eq!(c.peer.link.borrow().guest_unread, ACL_TO_GUEST_MAX);
+        assert_eq!(c.peer.commands.len(), COMMANDS_MAX);
+        cmd(&mut c, 0x2002, &[]);
+        c.command("att 0b2a").expect("the answer to the guest's request does not wait");
+        assert_eq!(c.peer.link.borrow().guest_unread, ACL_TO_GUEST_MAX + 1);
+        let packets: Vec<_> = std::iter::from_fn(|| c.pop_packet()).collect();
+        let write = [0x52, 3, 0, 0xff];
+        let mut expected = vec![&write[..]; ACL_TO_GUEST_MAX];
+        expected.push(&[0x0b, 0x2a]);
+        expected.extend(vec![&write[..]; COMMANDS_MAX]);
+        assert_eq!(packets.iter().filter(|p| p[0] == 2).map(|p| &p[9..]).collect::<Vec<_>>(), expected);
+        let complete = packets.iter().position(|p| p[..6] == [4, 0x0e, 7, 1, 2, 0x20]).expect("LE Read Buffer Size completes");
+        assert_eq!(complete, ACL_TO_GUEST_MAX, "behind what the guest had not read, ahead of everything after");
+        assert!(c.peer.commands.is_empty());
+        assert_eq!(c.peer.link.borrow().guest_unread, 0);
+        // A PDU goes out whole or not at all: 517 bytes are three ACL packets.
+        let long = format!("att 5203{}", "00".repeat(ATT_PDU_MAX - 3));
+        for _ in 0..ACL_TO_GUEST_MAX / 3 + 1 { c.command(&long).unwrap(); }
+        assert_eq!(c.peer.link.borrow().guest_unread, ACL_TO_GUEST_MAX / 3 * 3);
+        assert_eq!(c.peer.commands.len(), 1);
+        while c.pop_packet().is_some() {}
+        assert!(c.peer.commands.is_empty());
+        // Behind a request, what waits goes out at its response, as far as the bound.
+        c.command("att 0a0300").unwrap();
+        for _ in 0..ACL_TO_GUEST_MAX + 8 { c.command("att 520300ff").unwrap(); }
+        while c.pop_packet().is_some() {}
+        assert_eq!(c.peer.commands.len(), ACL_TO_GUEST_MAX + 8, "they wait for the response");
+        acl(&mut c, &[0x0b, 1]);
+        assert_eq!(c.peer.link.borrow().guest_unread, ACL_TO_GUEST_MAX);
+        assert_eq!(c.peer.commands.len(), 8);
     }
 
     #[test]

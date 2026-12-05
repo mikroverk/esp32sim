@@ -368,8 +368,13 @@ GATT procedures. The session owns the link's ATT until the link ends: scripted
 an `att` waits in the queue, and an `att` queued behind scripted commands waits
 for them. The peer keeps one request of the client's outstanding (Core 5.4 Vol 3
 Part F 3.3.2): commands queue behind it and the next request waits for the
-guest's response. Answers to the guest go out at once, whatever the client has
-outstanding, and unchanged once checked against what the guest has outstanding:
+guest's response. Commands also wait while the guest has 32 ACL packets it has
+not read: the next PDU goes out as the guest reads, so Write Commands or
+notifications sent faster than the guest reads do not pile up. At most 128
+commands wait; the next is refused with `BLE command queue is full`. Answers to
+the guest go out at once, whatever the client has outstanding or the guest has
+not read, as do the controller's HCI events, and unchanged once checked against
+what the guest has outstanding:
 a response or Error Response to the guest's request, or `att 1e` (Handle Value
 Confirmation, the opcode alone) to its indication. Raw mode does not confirm
 indications for the client, so the guest sends its next indication only after
