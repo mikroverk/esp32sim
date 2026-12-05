@@ -1,4 +1,4 @@
-//! Waveshare ESP32-S3-Touch-AMOLED-1.75: the CO5300 466x466 panel on QSPI and one CST9217 contact.
+//! Waveshare ESP32-S3-Touch-AMOLED-1.75: the CO5300 466x466 panel on QSPI and two CST9217 contacts.
 use esp_soc::board::{BoardEdge, BoardModel, VirtualCycle};
 use esp_soc::devices::co5300::Co5300;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -27,13 +27,17 @@ pub const PIN_AMOLED175_BOOT: u8 = 0;
 /// ESP-IDF BSP with `mirror_x = 1, mirror_y = 1`. A touch at panel (x, y) is therefore reported
 /// as raw (465 - x, 465 - y).
 ///
-/// One contact. TP_INT is low while it is down: one falling edge per press, where the real
-/// controller pulses the line for every report. The PMIC, RTC, codec and expander are
+/// Two contacts. TP_INT is low while either is down, and falls again for each report that
+/// differs from the last (a second contact, a move, one of two lifting), where the real controller
+/// pulses the line for every report it makes. The PMIC, RTC, codec and expander are
 /// initialization stubs; the QMI8658, the SD socket and the panel's tear signal are not wired.
 pub struct WaveshareAmoled175 {
     pub gpio_events: u64,
     pub panel: Co5300,
-    pub touch_state: Arc<Mutex<crate::i2c::TouchState>>,
+    /// The contacts by number, in raw sensor coordinates.
+    pub touch_state: Arc<Mutex<[crate::i2c::TouchState; 2]>>,
+    /// What the host last said of each contact: the sensor point while it is down.
+    held: [Option<(u16, u16)>; 2],
     /// CST9217 reports the guest read that held a contact.
     pub contact_reports: Arc<AtomicU64>,
     cycle: VirtualCycle,
@@ -54,6 +58,7 @@ impl WaveshareAmoled175 {
             gpio_events: 0,
             panel: Co5300::new(Self::WIDTH, Self::HEIGHT, Self::X_OFFSET),
             touch_state: Default::default(),
+            held: [None; 2],
             contact_reports: Default::default(),
             cycle: 0,
             touch_irq_level: true,
@@ -79,10 +84,18 @@ impl WaveshareAmoled175 {
         }
     }
 
-    fn queue_touch(&mut self, cycle: VirtualCycle, x: u16, y: u16, down: bool) {
-        let (sx, sy) = Self::sensor_point(x, y);
-        self.touch_state.lock().expect("AMOLED 1.75 touch state mutex poisoned").update(sx, sy, down);
-        self.queue_irq_level(cycle, !down);
+    fn queue_touch(&mut self, cycle: VirtualCycle, id: u8, x: u16, y: u16, down: bool) {
+        let Some(held) = self.held.get(usize::from(id)).copied() else { return };
+        let point = Self::sensor_point(x, y);
+        let now = down.then_some(point);
+        if now.is_none() && held.is_none() { return; }
+        let was_touched = self.held.iter().any(Option::is_some);
+        self.held[usize::from(id)] = now;
+        self.touch_state.lock().expect("AMOLED 1.75 touch state mutex poisoned")[usize::from(id)].update(point.0, point.1, down);
+        let touched = self.held.iter().any(Option::is_some);
+        // Still touched and the report differs: let the line go for a cycle so that it falls again.
+        if was_touched && touched && now != held { self.queue_irq_level(cycle, true); }
+        self.queue_irq_level(cycle, !touched);
     }
 }
 
@@ -98,6 +111,7 @@ impl BoardModel for WaveshareAmoled175 {
             if pin == PIN_AMOLED175_LCD_RESET { self.panel.reset(); }
             if pin == PIN_AMOLED175_TOUCH_RESET {
                 *self.touch_state.lock().expect("AMOLED 1.75 touch state mutex poisoned") = Default::default();
+                self.held = [None; 2];
                 self.queue_irq_level(self.cycle, true);
             }
         }
@@ -126,8 +140,9 @@ impl BoardModel for WaveshareAmoled175 {
     fn input_levels(&self) -> Vec<(u8, bool)> {
         vec![(PIN_AMOLED175_BOOT, true), (PIN_AMOLED175_TOUCH_INT, self.touch_irq_level)]
     }
-    fn touch(&mut self, x: u16, y: u16, down: bool) { self.queue_touch(self.cycle, x, y, down); }
-    fn touch_at(&mut self, cycle: VirtualCycle, x: u16, y: u16, down: bool) { self.queue_touch(cycle, x, y, down); }
+    fn touch(&mut self, x: u16, y: u16, down: bool) { self.queue_touch(self.cycle, 0, x, y, down); }
+    fn touch_at(&mut self, cycle: VirtualCycle, x: u16, y: u16, down: bool) { self.queue_touch(cycle, 0, x, y, down); }
+    fn touch_contact(&mut self, cycle: VirtualCycle, id: u8, x: u16, y: u16, down: bool) { self.queue_touch(cycle, id, x, y, down); }
     fn next_deadline(&self) -> Option<VirtualCycle> { self.pending_touch_irq.map(|(cycle, _)| cycle) }
     fn advance_to(&mut self, cycle: VirtualCycle) {
         assert!(cycle >= self.cycle, "board time moved backwards from {} to {}", self.cycle, cycle);

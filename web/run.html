@@ -393,7 +393,7 @@ function handleMessage(data) {
     if (m.t === 'board' && window.EmuLink && window.EmuLink.console) document.querySelector(`.tabs button[data-src="${window.EmuLink.console}"]`)?.click();
     if (m.t === 'board' && m.name === 'waveshare-p4-lcd35') { document.querySelector('h1').textContent = 'ESP32‑P4 emulator, Waveshare ESP32‑P4‑WIFI6‑Touch‑LCD‑3.5'; $('#lcdstat').textContent = 'ST7796 320×480 over SPI2 + AXI‑GDMA, FT5x06 touch: click or drag to touch'; const lcd = $('#lcd'); const quarter = lcdRotation === 90 || lcdRotation === 270; lcd.style.width = (quarter ? 480 : 320) + 'px'; lcd.style.height = (quarter ? 320 : 480) + 'px'; $('#lcdpanel').style.display = ''; syncTitle(); }
     if (m.t === 'board' && m.name === 'mosaico') { document.querySelector('h1').textContent = 'ESP32‑S31 emulator, Espressif ESP‑Mosaico'; $('#lcdstat').textContent = 'CO5300 480×480 over QSPI (GP‑SPI2), CST9220 touch: click or drag to touch'; const lcd = $('#lcd'); lcd.style.width = '480px'; lcd.style.height = '480px'; $('#lcdpanel').style.display = ''; $('#mosaicobuttons').style.display = ''; document.querySelector(`.tabs button[data-src="${window.EmuLink && window.EmuLink.terminal ? 'term' : 'uart0'}"]`).click(); syncTitle(); }
-    if (m.t === 'board' && m.name === 'waveshare-amoled175') { document.querySelector('h1').textContent = 'ESP32‑S3 emulator, Waveshare ESP32‑S3‑Touch‑AMOLED‑1.75'; $('#lcdstat').textContent = 'CO5300 466×466 over QSPI, CST9217 touch (one contact), click to tap'; const lcd = $('#lcd'); lcd.style.width = '466px'; lcd.style.height = '466px'; $('#lcdpanel').style.display = ''; syncTitle(); }
+    if (m.t === 'board' && m.name === 'waveshare-amoled175') { document.querySelector('h1').textContent = 'ESP32‑S3 emulator, Waveshare ESP32‑S3‑Touch‑AMOLED‑1.75'; $('#lcdstat').textContent = 'CO5300 466×466 over QSPI, CST9217 touch (two contacts), click to tap, Alt‑drag to pinch'; const lcd = $('#lcd'); lcd.style.width = '466px'; lcd.style.height = '466px'; $('#lcdpanel').style.display = ''; syncTitle(); }
     if (m.t === 'board' && m.name === 'waveshare-amoled18-v2') { document.querySelector('h1').textContent = 'ESP32‑S3 emulator, Waveshare ESP32‑S3‑Touch‑AMOLED‑1.8 V2'; $('#lcdstat').textContent = 'CO5300 368×448 over QSPI, click or drag to touch'; const lcd = $('#lcd'); const quarter = lcdRotation === 90 || lcdRotation === 270; lcd.style.width = (quarter ? 448 : 368) + 'px'; lcd.style.height = (quarter ? 368 : 448) + 'px'; $('#lcdpanel').style.display = ''; syncTitle(); }
     if (m.t === 'board') {
       $('#amoled175buttons').style.display = m.name === 'waveshare-amoled175' ? '' : 'none';
@@ -486,7 +486,7 @@ window.recordTouchTrace = (entry) => {
   if (touchTrace.length >= 2048) touchTrace.shift();
   touchTrace.push(entry);
 };
-installTouchInput($('#lcd'), linkSend, { intervalMs: +(new URLSearchParams(location.search).get('touchms') ?? 8), trace: touchTrace ? window.recordTouchTrace : null, rotation: () => lcdRotation });
+installTouchInput($('#lcd'), linkSend, { intervalMs: +(new URLSearchParams(location.search).get('touchms') ?? 8), trace: touchTrace ? window.recordTouchTrace : null, rotation: () => lcdRotation, contacts: () => boardName === 'waveshare-amoled175' ? 2 : 1 });
 $('#lcdrot').onchange = (e) => setLcdRotation(e.target.value);
 // ---- camera source (waveshare-cam): send RGBA frames as binary type 3
 const camCanvas = $('#camcanvas'), camCtx = camCanvas.getContext('2d'); let camStream = null, camTimer = null, camGeneration = 0;

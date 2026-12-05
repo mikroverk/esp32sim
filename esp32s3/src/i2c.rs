@@ -130,7 +130,7 @@ impl I2cDevice for Cst820 {
 
 /// Hynitron CST9217 touch controller of the Waveshare ESP32-S3-Touch-AMOLED-1.75, as far as
 /// SensorLib 0.3.1's `TouchDrvCST92xx` reads it (`getAttribute` and `getPoint`): 16-bit register
-/// addresses, the identity words and one contact in the report at `0xD000`.
+/// addresses, the identity words and two contacts in the report at `0xD000`.
 /// - `0xD1FC`: check code, upper half `0xCACA`; `0xD1F8`: X and Y resolution, little-endian;
 /// - `0xD204`: project ID, then the chip type `0x9217`; `0xD208`: firmware version and checksum;
 /// - `0xD000`: `[id << 4 | event, x >> 4, y >> 4, (x & 15) << 4 | (y & 15), 0, count, 0xAB]`,
@@ -139,31 +139,38 @@ impl I2cDevice for Cst820 {
 /// The check code's lower half, the project ID, the firmware version and the checksum are
 /// synthetic. The second contact, gestures, the mode commands (`0xD1xx` writes are accepted and
 /// ignored) and the boot loader at address 0x1A are not modelled.
-pub struct Cst9217 { ptr: u16, phase: u8, report: [u8; 7], touch: std::sync::Arc<std::sync::Mutex<TouchState>>, contacts: std::sync::Arc<std::sync::atomic::AtomicU64>, width: u16, height: u16 }
+pub struct Cst9217 { ptr: u16, phase: u8, report: [u8; 12], touch: std::sync::Arc<std::sync::Mutex<[TouchState; 2]>>, contacts: std::sync::Arc<std::sync::atomic::AtomicU64>, width: u16, height: u16 }
 impl Cst9217 {
     pub const REPORT: u16 = 0xd000;
     pub const ACK: u8 = 0xab;
     pub const CHIP_TYPE: u16 = 0x9217;
-    /// `contacts` counts the reports read that held a contact; `width` and `height` are the
-    /// resolution the controller's firmware reports.
-    pub fn new(touch: std::sync::Arc<std::sync::Mutex<TouchState>>, contacts: std::sync::Arc<std::sync::atomic::AtomicU64>, width: u16, height: u16) -> Self {
-        Cst9217 { ptr: 0, phase: 0, report: [0, 0, 0, 0, 0, 0, Self::ACK], touch, contacts, width, height }
+    const EMPTY: [u8; 12] = [0, 0, 0, 0, 0, 0, Self::ACK, 0, 0, 0, 0, 0];
+    /// `touch` is the two contacts by number. `contacts` counts the reports read that held a
+    /// contact; `width` and `height` are the resolution the controller's firmware reports.
+    pub fn new(touch: std::sync::Arc<std::sync::Mutex<[TouchState; 2]>>, contacts: std::sync::Arc<std::sync::atomic::AtomicU64>, width: u16, height: u16) -> Self {
+        Cst9217 { ptr: 0, phase: 0, report: Self::EMPTY, touch, contacts, width, height }
     }
+    /// The contacts that are down, lowest number first, each with its number: the first record at
+    /// 0, the count at 5, the acknowledgement at 6, the second record at 7 (SensorLib 0.3.1
+    /// `TouchDrvCST92xx::getPoint`). A lifted contact has no record.
     fn latch_report(&mut self) {
         let mut touch = self.touch.lock().expect("CST9217 touch state mutex poisoned");
-        touch.observe();
-        let t = *touch;
-        self.report = [0, 0, 0, 0, 0, 0, Self::ACK];
-        if t.down {
-            self.contacts.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            self.report[..4].copy_from_slice(&[0x06, (t.x >> 4) as u8, (t.y >> 4) as u8, ((t.x & 15) << 4 | (t.y & 15)) as u8]);
-            self.report[5] = 1;
+        self.report = Self::EMPTY;
+        let mut count = 0;
+        for (id, t) in touch.iter_mut().enumerate() {
+            t.observe();
+            if !t.down { continue; }
+            let at = if count == 0 { 0 } else { 7 };
+            self.report[at..at + 4].copy_from_slice(&[(id as u8) << 4 | 0x06, (t.x >> 4) as u8, (t.y >> 4) as u8, ((t.x & 15) << 4 | (t.y & 15)) as u8]);
+            count += 1;
         }
+        self.report[5] = count;
+        if count != 0 { self.contacts.fetch_add(1, std::sync::atomic::Ordering::Relaxed); }
     }
     fn reg(&self, addr: u16) -> u8 {
         let [wl, wh] = self.width.to_le_bytes(); let [hl, hh] = self.height.to_le_bytes(); let [cl, ch] = Self::CHIP_TYPE.to_le_bytes();
         match addr {
-            0xd000..=0xd006 => self.report[usize::from(addr - 0xd000)],
+            0xd000..=0xd00b => self.report[usize::from(addr - 0xd000)],
             0xd1f8 => wl, 0xd1f9 => wh, 0xd1fa => hl, 0xd1fb => hh,
             0xd1fe | 0xd1ff => 0xca,
             0xd206 => cl, 0xd207 => ch,
@@ -405,12 +412,12 @@ mod cst9217_tests {
 
     #[test]
     fn cst9217_reports_one_contact_and_keeps_a_short_tap_until_it_is_read() {
-        let touch = std::sync::Arc::new(std::sync::Mutex::new(TouchState::default()));
+        let touch = std::sync::Arc::new(std::sync::Mutex::new([TouchState::default(); 2]));
         let contacts = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
         let mut device = Cst9217::new(touch.clone(), contacts.clone(), 466, 466);
         assert_eq!(cst9217_read(&mut device, 0xd000, 15), [0, 0, 0, 0, 0, 0, 0xab, 0, 0, 0, 0, 0, 0, 0, 0]);
-        touch.lock().unwrap().update(0x1a5, 0x0c3, true);
-        touch.lock().unwrap().update(0x1a5, 0x0c3, false);
+        touch.lock().unwrap()[0].update(0x1a5, 0x0c3, true);
+        touch.lock().unwrap()[0].update(0x1a5, 0x0c3, false);
         let report = cst9217_read(&mut device, 0xd000, 15);
         assert_eq!(report[..7], [0x06, 0x1a, 0x0c, 0x53, 0, 1, 0xab]);
         assert_eq!(report[7..], [0; 8], "no second contact");
@@ -421,11 +428,26 @@ mod cst9217_tests {
 
     #[test]
     fn cst9217_identity_reads_do_not_consume_a_contact() {
-        let touch = std::sync::Arc::new(std::sync::Mutex::new(TouchState::default()));
+        let touch = std::sync::Arc::new(std::sync::Mutex::new([TouchState::default(); 2]));
         let mut device = Cst9217::new(touch.clone(), Default::default(), 466, 466);
-        touch.lock().unwrap().update(10, 20, true);
-        touch.lock().unwrap().update(10, 20, false);
+        touch.lock().unwrap()[0].update(10, 20, true);
+        touch.lock().unwrap()[0].update(10, 20, false);
         cst9217_read(&mut device, 0xd204, 4);
         assert_eq!(cst9217_read(&mut device, 0xd000, 7)[5], 1);
+    }
+
+    #[test]
+    fn cst9217_reports_two_contacts_and_the_survivor_keeps_its_number() {
+        let touch = std::sync::Arc::new(std::sync::Mutex::new([TouchState::default(); 2]));
+        let contacts = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let mut device = Cst9217::new(touch.clone(), contacts.clone(), 466, 466);
+        touch.lock().unwrap()[0].update(0x1a5, 0x0c3, true);
+        touch.lock().unwrap()[1].update(0x012, 0x1d1, true);
+        assert_eq!(cst9217_read(&mut device, 0xd000, 15), [0x06, 0x1a, 0x0c, 0x53, 0, 2, 0xab, 0x16, 0x01, 0x1d, 0x21, 0, 0, 0, 0]);
+        touch.lock().unwrap()[0].update(0x1a5, 0x0c3, false);
+        assert_eq!(cst9217_read(&mut device, 0xd000, 15), [0x16, 0x01, 0x1d, 0x21, 0, 1, 0xab, 0, 0, 0, 0, 0, 0, 0, 0], "contact 1 alone, in the first record");
+        touch.lock().unwrap()[1].update(0x012, 0x1d1, false);
+        assert_eq!(cst9217_read(&mut device, 0xd000, 15), [0, 0, 0, 0, 0, 0, 0xab, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(contacts.load(std::sync::atomic::Ordering::Relaxed), 2, "reports, not contacts");
     }
 }
