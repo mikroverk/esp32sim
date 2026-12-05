@@ -422,13 +422,6 @@ slow page congests the guest as a busy link does, and while no page is
 connected the events wait for the next one. The web server listens on the
 loopback interface only.
 
-`ble::fixture::GattGuest` (feature `ble-fixture`) is a firmware-free guest for
-these tests: a small GATT server that drives the controller through H4 packets
-and sends only against its ACL credits, as NimBLE does. Its service
-`7a3f0001-5e1d-4c2b-9a8e-0f1e2d3c4b5a` has a readable and writable value, a
-notifying and an indicating characteristic with their CCCs, and a characteristic
-that answers Insufficient Authentication.
-
 `--ble full` selects the experimental C3 link-controller register model and excludes
 `--ble` HCI substitution. It runs the original guest controller without ELF hooks.
 It implements initialization, clock capture, timer IRQs and legacy advertising on

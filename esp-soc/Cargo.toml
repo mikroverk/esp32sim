@@ -11,5 +11,3 @@ esp-periph = { path = "../esp-periph" }
 
 [features]
 wasm-cpu-profile = []
-# The firmware-free guest GATT server of `ble::fixture`, for other crates' tests.
-ble-fixture = []

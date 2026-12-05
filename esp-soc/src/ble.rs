@@ -2,7 +2,7 @@
 mod opcodes;
 pub mod log;
 pub mod peer;
-#[cfg(any(test, feature = "ble-fixture"))]
+#[cfg(test)]
 pub mod fixture;
 pub mod vhci;
 use opcodes::*;
