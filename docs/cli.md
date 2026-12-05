@@ -417,8 +417,9 @@ script, the events are `[ble] att-rx HEX` lines in order with the other lines
 
 With `--web`, a page sends `{"t":"ble","command":"att 0a0300"}` (any `ble`
 script command) and gets `{"t":"ble-command","ok":true,"error":""}`. Its first
-`att` makes it the host before the command runs, so the guest's answer cannot
-reach the `[ble]` lines first; it receives the guest's ATT as
+valid `att` makes it the host before the command runs, so the guest's answer
+cannot reach the `[ble]` lines first; an `att` refused as malformed makes it
+nothing. It receives the guest's ATT as
 `{"t":"ble-att","pdu":"0b68656c6c6f"}`,
 `{"t":"ble-att","event":"disconnected"}` or
 `{"t":"ble-att","event":"dropped","count":N}`. An event leaves the peer only

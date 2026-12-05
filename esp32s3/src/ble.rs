@@ -240,6 +240,39 @@ mod tests {
         assert_eq!(texts.iter().filter(|t| t.contains(r#""ok":true"#)).count(), 2, "{texts:?}");
     }
 
+    /// A page's `att` refused at parsing makes it nothing: the raw events of a session a script
+    /// line starts afterwards stay `[ble] att-rx` lines and reach no page.
+    #[test]
+    fn a_web_page_whose_att_is_malformed_does_not_become_the_host() {
+        use esp_soc::SocBus as _;
+        const LOOP: u32 = BASE + 0x800;
+        let (mut bus, symbols) = fixture();
+        bus.ble_keep_log();
+        bus.ble.status = 2;
+        bus.ble.callbacks = [SEND_CB, RECV_CB];
+        guest_sends(&mut bus, &symbols, &[1, 0x0a, 0x20, 1, 1]);
+        bus.load_bytes(LOOP, &[0x06, 0xff, 0xff]).unwrap(); // j .
+        let mut m = esp_soc::Machine::<crate::S3>::new([0; 6], bus);
+        let web = esp_soc::web::WebServer::queued();
+        m.web = Some(web.clone());
+        m.cores[0] = caller(LOOP, 0);
+        web.push_incoming(r#"{"t":"ble","command":"connect"}"#.into());
+        web.push_incoming(r#"{"t":"ble","command":"att zz"}"#.into());
+        m.run(0);
+        assert!(m.bus.ble.session.is_connected());
+        m.bus.ble_command("att 0a0300").unwrap();
+        while m.bus.ble.session.pop_packet().is_some() {}
+        guest_sends(&mut m.bus, &symbols, &[2, 1, 0x20, 7, 0, 3, 0, 4, 0, 0x0b, b'h', b'i']);
+        let lines: Vec<_> = std::iter::from_fn(|| m.bus.ble_log_take()).collect();
+        assert!(lines.iter().any(|l| l.ends_with(" att-rx 0b6869")), "{lines:?}");
+        m.bus.cycles += crate::periph::CPU_HZ;
+        m.run(1);
+        let texts: Vec<String> = web.take_outbox().into_iter().filter(|(kind, _)| *kind == 1).map(|(_, d)| String::from_utf8(d).unwrap()).collect();
+        assert!(texts.iter().all(|t| !t.contains("ble-att")), "{texts:?}");
+        let refused = r#"{"t":"ble-command","ok":false,"error":"ATT requires 1 to 517 bytes of hexadecimal data"}"#;
+        assert!(texts.iter().any(|t| t == refused), "{texts:?}");
+    }
+
     /// One ATT PDU from the guest's host on the buffers it holds, as a host honoring its credits
     /// sends: with none left, it takes what the controller returned, and with none returned, it is
     /// congested and sends nothing.
