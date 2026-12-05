@@ -5,6 +5,7 @@
 import argparse
 from array import array
 import json
+import math
 from pathlib import Path
 import re
 import statistics
@@ -47,20 +48,26 @@ def check_snapshot(lines, require_readback=False):
     keypad_boot = fields(lines, "tca", "boot")
     keypad = fields(lines, "tca", "ready")
     gram = fields(lines, "gram")
-    bmi = any(re.fullmatch(r"ADV bmi addr=6[89] ack=1 id=24", line) for line in lines)
-    accel = [float(value) for value in imu.get("accel", "0,0,0").split(",")]
-    gravity = sum(value * value for value in accel) ** 0.5
+    bmi = "ADV bmi addr=69 ack=1 id=24" in lines[:end]
+    try:
+        x, y, z = map(float, imu.get("accel", "").split(","))
+    except ValueError:
+        face_up = False
+    else:
+        # Allow sensor error and a slightly uneven surface, keeping +Z up.
+        face_up = z > 0 and math.hypot(x, y) < 0.30 and 0.75 < math.hypot(x, y, z) < 1.25
     checks = {
         "board_and_memory": target == {"adv": "1", "flash": "8388608", "psram": "0"},
         "display_geometry": display.get("width") == "240" and display.get("height") == "135",
         "keypad_initialized": (keypad_boot.get("low_ok") == "1"
                                and keypad.get("low_ok") == "1"
                                and keypad.get("pullup_ok") == "1"
+                               and keypad.get("regs2c") == "00,00,00"
                                and keypad.get("irq") == "1"),
         "codec_identity": codec.get("ack") == "1" and codec.get("id") == "8311",
         "codec_single_byte_read": codec_burst.get("ack") == "1" and codec_burst.get("data") == "83ff",
         "imu_at_rest": (bmi and imu.get("enabled") == "1" and imu.get("raw_ok") == "1"
-                        and 0.75 < gravity < 1.25),
+                        and face_up),
     }
     if require_readback:
         checks["display_readback"] = gram.get("count") == "24" and gram.get("mismatches") == "0"
