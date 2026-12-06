@@ -66,7 +66,10 @@ in M5Stack's [orientation diagram](https://docs.m5stack.com/en/core/Cardputer-Ad
 X right, Y towards the top, and Z out of the case. It rests face up by default.
 Use `--imu-motion 1` for the deterministic tilt, flip, and shake script. The
 modeled audio path ends at digital PCM. SPI microSD, microphone input,
-infrared output and battery behavior are outside the board model.
+infrared output and battery behavior are outside the board model. The page
+shows the LCD regardless of the GPIO 38 backlight level. The onboard RGB
+LED (GPIO 21 data, GPIO 38 power enable) and peripherals on the Grove and
+EXT headers are outside the board model.
 
 Use `--board cardputer-adv --boot rom --rom ROM --flash-image MERGED_BIN --web 8766`.
 The page shows the 240×135 LCD and 56 keys. Enable audio in the browser to

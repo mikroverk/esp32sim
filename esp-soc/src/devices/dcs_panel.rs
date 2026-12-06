@@ -111,7 +111,8 @@ impl DcsPanel {
         self.advance_pixel();
     }
 
-    /// ST7789 RAMRD returns two dummy bytes followed by RGB666 on the 3-wire interface.
+    /// Cardputer ST7789 RAMRD returns two dummy bytes followed by RGB666, matching
+    /// `dummy_read_pixel = 16` in [M5GFX 0.3.1's `Panel_ST7789.hpp`](https://github.com/m5stack/M5GFX/blob/0.3.1/src/lgfx/v1/panel/Panel_ST7789.hpp#L30-L35).
     pub fn read_gram_byte(&mut self) -> u8 {
         if self.read_phase < 2 { self.read_phase += 1; return 0; }
         let pixel = self.pixel_index().map_or(0, |i| self.gram[i]);
