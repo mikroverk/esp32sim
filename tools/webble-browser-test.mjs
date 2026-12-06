@@ -82,7 +82,7 @@ let id = 0;
 const pending = new Map(), handlers = [];
 ws.onmessage = ({ data }) => {
   const m = JSON.parse(data);
-  if (m.id) { const p = pending.get(m.id); pending.delete(m.id); m.error ? p.reject(new Error(JSON.stringify(m.error))) : p.resolve(m.result); }
+  if (m.id) { const p = pending.get(m.id); if (!p) return; pending.delete(m.id); m.error ? p.reject(Object.assign(new Error(JSON.stringify(m.error)), { cdp: m.error })) : p.resolve(m.result); }
   else for (const h of handlers) h(m);
 };
 const send = (method, params = {}, sessionId) => new Promise((resolve, reject) => { pending.set(++id, { resolve, reject }); ws.send(JSON.stringify({ id, method, params, sessionId })); });
@@ -96,10 +96,18 @@ try {
   const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
   const consoleLines = [];
   const requests = [];   // every URL the page, its frame and its worker asked for
+  // A navigation cancels the requests the page before it still has paused, and Chrome then answers
+  // the late continue or fail with -32602 "Invalid InterceptionId.". That answer alone is expected;
+  // any other error is kept here and fails the test: at once for the calls that wait on Chrome
+  // (a navigation never ends while its request stays paused), else at the next wait or at the end.
+  const answerErrors = [];
+  const answerFailed = () => { if (answerErrors.length) throw new Error(`answering a paused request failed: ${answerErrors[0].message}`); };
+  const stale = (e) => e.cdp?.code === -32602 && e.cdp.message === 'Invalid InterceptionId.';
   handlers.push((m) => {
     if (m.sessionId !== sessionId) return;
     if (m.method === 'Fetch.requestPaused') requests.push(m.params.request.url);
-    if (m.method === 'Fetch.requestPaused') send(m.params.request.url.startsWith(origin) ? 'Fetch.continueRequest' : 'Fetch.failRequest', m.params.request.url.startsWith(origin) ? { requestId: m.params.requestId } : { requestId: m.params.requestId, errorReason: 'BlockedByClient' }, sessionId);
+    if (m.method === 'Fetch.requestPaused') send(m.params.request.url.startsWith(origin) ? 'Fetch.continueRequest' : 'Fetch.failRequest', m.params.request.url.startsWith(origin) ? { requestId: m.params.requestId } : { requestId: m.params.requestId, errorReason: 'BlockedByClient' }, sessionId)
+      .catch((e) => { if (stale(e)) return; answerErrors.push(e); for (const [k, p] of pending) { pending.delete(k); p.reject(new Error(`answering a paused request failed: ${e.message}`)); } });
     if (m.method === 'Runtime.consoleAPICalled') consoleLines.push(m.params.args.map((a) => a.value ?? a.description).join(' '));
     if (m.method === 'Runtime.exceptionThrown') consoleLines.push('exception: ' + (m.params.exceptionDetails.exception?.description || m.params.exceptionDetails.text));
   });
@@ -114,6 +122,7 @@ try {
   const until = async (what, expression, ms = 60000) => {
     const t0 = Date.now();
     for (;;) {
+      answerFailed();
       const v = await evaluate(expression).catch(() => undefined);
       if (v) return v;
       if (Date.now() - t0 > ms) throw new Error(`timed out waiting for ${what}; uart tail: ${JSON.stringify(await evaluate('window.esp32simWebBle?.record.uart.slice(-600)').catch(() => ''))}; ble tail: ${JSON.stringify(await evaluate('window.esp32simWebBle?.record.ble.slice(-8)').catch(() => ''))}; console: ${JSON.stringify(consoleLines.slice(-10))}`);
@@ -294,6 +303,7 @@ try {
   // ---- no errors from the demo run: no exception anywhere (one from the demo's inline scripts names
   // about:srcdoc) and none of the demo's own "Argh!" lines; nothing is filtered out
   assert.deepEqual(consoleLines.slice(demoLines).filter(isError), [], 'no errors from the demo');
+  answerFailed();
   if (out) {
     mkdirSync(out, { recursive: true });
     const shot = await send('Page.captureScreenshot', { format: 'png' }, sessionId);
