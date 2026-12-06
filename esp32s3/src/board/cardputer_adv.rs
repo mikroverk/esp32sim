@@ -33,7 +33,9 @@ const KEY_NAMES: [[&str; 14]; 4] = [
     ["Ctrl", "Opt", "Alt", "Z", "X", "C", "V", "B", "N", "M", ",", ".", "/", "Space"],
 ];
 
-// ST7789V2 RDDID, in wire byte order. M5GFX reads the first byte as the low byte.
+// M5GFX 0.3.1, generated/esp32s3_board_data.hpp, specs::cardputer::probe_st7789v2:
+// RDDID (0x04) matches 0x81 under mask 0xFB. The first byte is the low byte.
+// https://github.com/m5stack/M5GFX/blob/0.3.1/src/board_detect/m5/generated/esp32s3_board_data.hpp#L944-L948
 const PANEL_ID: [u8; 4] = [0x81, 0, 0, 0];
 
 // TI TCA8418 (SCPS215G), §§8.3.1, 8.3.5 and 8.6.2. GPIO configuration registers are retained,
@@ -301,8 +303,8 @@ impl BoardModel for CardputerAdv {
             self.soft_bits = 0;
             self.read_bit = 0;
         } else if reading_id {
-            // Set the next bit on the falling edge. M5GFX releases its open-drain
-            // SDA by writing one with output enable still set.
+            // M5GFX switches the shared DAT pin to input and samples it before
+            // raising SCK. Put the next bit on DAT when SCK falls.
             if clock == Some(false) && self.clock { self.read_bit = self.read_bit.saturating_add(1); }
             let id_bit = self.read_bit.checked_sub(1); // one dummy clock precedes the ID
             let level = id_bit.is_some_and(|bit|
@@ -314,7 +316,6 @@ impl BoardModel for CardputerAdv {
                 self.soft_byte = (self.soft_byte << 1) | u8::from(data);
                 self.soft_bits += 1;
                 if self.soft_bits == 8 {
-                    if let Some(dc) = drive(LCD_DC) { self.panel.dc = dc; }
                     self.panel_byte(self.soft_byte);
                     self.soft_bits = 0;
                 }
@@ -496,6 +497,9 @@ mod i2c_tests {
         assert_eq!(accel(&mut **imu), [0, 0, 4096]);
     }
 }
+
+#[cfg(test)]
+mod detection_tests;
 
 #[cfg(test)]
 mod display_tests;

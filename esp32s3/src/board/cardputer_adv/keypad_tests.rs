@@ -39,6 +39,33 @@ fn edge(board: &mut CardputerAdv, cycle: VirtualCycle, high: bool) {
 }
 
 #[test]
+fn web_keypad_delivers_press_and_release_to_the_fifo() {
+    let mut board = CardputerAdv::new();
+    let mut port = keypad_port(&mut board, 0);
+    setup(&mut *port, KEY_INT);
+
+    let mut machine = crate::machine([1, 2, 3, 4, 5, 6]);
+    machine.bus.board = Box::new(board);
+    machine.bus.attach_board_devices();
+    machine.cores[0].waiting = true;
+    machine.cores[0].ps = 0;
+    let web = esp_soc::web::WebServer::queued();
+    machine.web = Some(web.clone());
+
+    web.push_incoming(r#"{"t":"keypad","key":"A","down":1}"#.into());
+    web.push_incoming(r#"{"t":"keypad","key":"F12","down":1}"#.into());
+    web.push_incoming(r#"{"t":"keypad","key":"A","down":2}"#.into());
+    machine.run(1);
+    assert_eq!(read(&mut *port, KEY_COUNT), [1]);
+    assert_eq!(read(&mut *port, KEY_EVENT_A), [0x8d]);
+
+    web.push_incoming(r#"{"t":"keypad","key":"a","down":0}"#.into());
+    machine.run(1);
+    assert_eq!(read(&mut *port, KEY_COUNT), [1]);
+    assert_eq!(read(&mut *port, KEY_EVENT_A), [0x0d]);
+}
+
+#[test]
 fn all_cardputer_positions_generate_their_press_and_release_codes() {
     // M5Cardputer 1.1.1's remap and the TCA8418 Rev. G key-event table.
     let keys = [

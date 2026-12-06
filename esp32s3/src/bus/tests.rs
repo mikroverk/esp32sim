@@ -1764,6 +1764,9 @@ fn spi3_routes_come_from_its_matrix_signals() {
     bus.write32(SPI3 + 0x10, (1 << 28) | (1 << 17)).unwrap();           // RX only, three-wire SIO
     let pins = bus.periph.spi3_pins();
     assert_eq!((pins.mosi, pins.miso), (0, Some(5)), "SIO receives on D even in an RX-only phase");
+    bus.write32(SPI3 + 0x10, (1 << 27) | (1 << 28) | (1 << 17) | 1).unwrap(); // DOUTDIN selects full duplex
+    assert_eq!(bus.periph.spi3_pins().miso, Some(4), "DOUTDIN keeps the full-duplex Q input");
+    bus.write32(SPI3 + 0x10, (1 << 28) | (1 << 17)).unwrap();
     bus.write32(0x6000_9004 + 4 * 5, 1 << 12).unwrap();               // disable the D input
     assert_eq!(bus.periph.spi3_pins().miso, None, "the Q input does not feed an SIO read");
 }
