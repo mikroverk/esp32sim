@@ -120,6 +120,10 @@ class PocketTankTests(unittest.TestCase):
             self.capture(directory, good, 'Guru Meditation Error\n')
             with self.assertRaisesRegex(ValueError, 'firmware failure'):
                 compare.read_run(directory)
+            # Enough matches is not enough when the battery found the sequence or the count wrong.
+            self.capture(directory, [{'name': 'ticks', 'count': 19, 'min': 19, 'max': 19, 'passed': False}], 'tick\n')
+            with self.assertRaisesRegex(ValueError, 'checks failed'):
+                compare.read_run(directory)
 
     def test_comparison_matches_the_model_and_refuses_mixed_workloads(self):
         run = {'workload': 'pocket-tank', 'instructions': 100, 'consoleSha256': 'console', 'verdict': None,

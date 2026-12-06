@@ -83,6 +83,7 @@ jobs:
           node --test tools/touch-input-test.mjs
           node --test tools/stopwatch-ui-test.mjs
           node --test tools/webble-adapter.test.mjs tools/webble-worker.test.mjs
+          node --test tools/gpio-trace-ui-test.mjs
       - name: Browser benchmark verdict, configuration and receipt tests
         run: |
           node --test tools/wasm-build-policy.test.mjs

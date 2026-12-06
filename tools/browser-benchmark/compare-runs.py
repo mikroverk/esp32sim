@@ -73,7 +73,7 @@ def read_run(directory, *, legacy=False):
             raise ValueError(f'{directory}: unsupported verdict schema')
     elif workload not in WORKLOADS:
         raise ValueError(f'{directory}: unknown workload {workload}')
-    elif not result.get('checks') or any(check['count'] < check['min'] for check in result['checks']):
+    elif not result.get('checks') or any(check['count'] < check['min'] or check.get('passed') is False for check in result['checks']):
         raise ValueError(f'{directory}: workload checks failed')
     if 'HeadlessChrome/' not in version['User-Agent']:
         raise ValueError(f'{directory}: expected a headless Chrome timing capture')

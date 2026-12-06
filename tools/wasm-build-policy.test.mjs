@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { test } from 'node:test';
-import { checkProductionSections } from './check-wasm-sections.mjs';
+import { checkProductionSections, checkTimingArtifact } from './check-wasm-sections.mjs';
 
 function policy(overrides = {}) {
   const env = { ...process.env };
@@ -32,4 +32,19 @@ test('production guard accepts name but rejects DWARF, stripped names and malfor
   }
   assert.throws(() => checkProductionSections(moduleWith()), /name section/);
   assert.throws(() => checkProductionSections(Uint8Array.of(0)), WebAssembly.CompileError);
+});
+// One empty function exported under each name, then a name section.
+function exporting(...names) {
+  const bytes = names.flatMap((name, i) => [...Buffer.from([name.length]), ...Buffer.from(name), 0, i]);
+  const section = (id, content) => [id, content.length, ...content];
+  return Uint8Array.from([...header, ...section(1, [1, 0x60, 0, 0]), ...section(3, [names.length, ...names.map(() => 0)]),
+    ...section(7, [names.length, ...bytes]), ...section(10, [names.length, ...names.flatMap(() => [2, 0, 0x0b])]),
+    0, 5, 4, ...Buffer.from('name')]);
+}
+test('timing guard rejects the census, profile and qualification exports of diagnostic builds', () => {
+  assert.deepEqual(checkTimingArtifact(exporting('esp32sim_run', 'esp32sim_insns')).diagnosticExports, []);
+  for (const name of ['esp32sim_kernel_census', 'esp32sim_profile_report', 'esp32sim_test_block_jit', 'esp32sim_test_classic_jit_insns']) {
+    assert.throws(() => checkTimingArtifact(exporting('esp32sim_run', name)), new RegExp(`diagnostic exports: ${name}`));
+  }
+  assert.throws(() => checkTimingArtifact(moduleWith('name', '.debug_info')), /DWARF/);
 });
