@@ -18,6 +18,11 @@ The committed `public/c3-ble-*` files are the C3 NimBLE advertiser and GATT serv
 `examples/c3-ble-advertiser` and `examples/c3-ble-server`, with linked firmware licences in
 `public/c3-ble-NOTICE.txt`. Pages deploys these with the rest of `web/`.
 
+`s3-ble-candle.json` boots the committed `public/s3-ble-candle*`, the S3 NimBLE peripheral of
+`examples/s3-ble-candle` (our code; linked licences in `public/s3-ble-candle-NOTICE.txt`), for
+[Web Bluetooth on esp32sim](../../../docs/web-bluetooth.md). Its `ble` key names the ELF (here only its
+symbol table, `s3-ble-candle.symbols.elf`) that `web/webble/` hands to `esp32sim_ble_virtual`.
+
 For TinyDraw manifests, set `"smoothDisplay": true` to opt in to 120 Hz host
 publication without the quiet-pixel deferral on the AMOLED board. The default
 is 50 Hz with quiet-pixel deferral, including pocket-tank's full-frame rescans.

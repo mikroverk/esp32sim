@@ -1,0 +1,11 @@
+1.0 ble connect
+1.2 ble discover
+1.8 ble read 0x10
+1.85 ble read 0x1a
+1.9 ble subscribe 0x17
+2.0 ble write 0x12 00ff8000
+2.1 ble write-cmd 0x12 00000000
+2.2 ble write 0x17 0000
+2.3 ble disconnect
+2.4 ble connect
+2.6 ble read 0x12
