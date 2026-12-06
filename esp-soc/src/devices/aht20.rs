@@ -21,6 +21,7 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
 use super::imu_motion::{sin, ImuMotion};
+use super::Measured;
 
 /// The AHT20's and AHT21's fixed address, and the AHT10's: its v1.1 manual names only 0x38 (§5.3),
 /// with ADR wired to ground (§3) and one AHT10 per bus (note 3 under Figure 11). Breakouts that
@@ -116,7 +117,7 @@ impl Aht20 {
         self.humidity = humidity;
     }
 
-    /// The last conversion's reading, as a driver would decode it.
+    /// The staged reading the next conversion packs (in motion mode, the last drift sample).
     pub fn reading(&self) -> (f32, f32) { (self.temperature, self.humidity) }
 
     /// A conversion finishes at once in the model: a real part needs ~80 ms, but tying that to wall
@@ -145,6 +146,24 @@ impl Aht20 {
         self.sample[6] = crc8(&self.sample[..6]);
         self.status = STATUS_READY;
         self.conversions += 1;
+    }
+}
+
+/// Channel 0 is temperature in °C and channel 1 relative humidity in %, decoded from the frame
+/// the last trigger packed, as the datasheet's conversion formulas (v1.1 §6) give them.
+impl Measured for Aht20 {
+    fn conversions(&self) -> u64 { self.conversions }
+
+    fn measured(&self, channel: usize) -> Option<f64> {
+        if self.conversions == 0 { return None; }
+        let s = &self.sample;
+        let raw_h = (s[1] as u32) << 12 | (s[2] as u32) << 4 | (s[3] as u32) >> 4;
+        let raw_t = (s[3] as u32 & 0x0F) << 16 | (s[4] as u32) << 8 | s[5] as u32;
+        match channel {
+            0 => Some(raw_t as f64 * 200.0 / FULL_SCALE as f64 - 50.0),
+            1 => Some(raw_h as f64 * 100.0 / FULL_SCALE as f64),
+            _ => None,
+        }
     }
 }
 
@@ -241,6 +260,29 @@ mod tests {
         assert_eq!(s & 0x80, 0, "busy must be clear");
         assert_eq!(s & 0x08, 0x08, "calibration bit must be set");
         assert_eq!(s, STATUS_READY);
+    }
+
+    #[test]
+    fn measured_reports_the_last_frame_until_the_next_trigger() {
+        let mut d = Aht20::new();
+        assert_eq!((d.conversions(), d.measured(0), d.measured(1)), (0, None, None));
+        d.set_reading(31.9, 63.9);
+        trigger(&mut d);
+        let b = read_bytes(&mut d, 7);
+        let raw_h = ((b[1] as u32) << 16 | (b[2] as u32) << 8 | b[3] as u32) >> 4;
+        let raw_t = (b[3] as u32 & 0x0f) << 16 | (b[4] as u32) << 8 | b[5] as u32;
+        assert_eq!(d.conversions(), 1);
+        assert_eq!(d.measured(0), Some(raw_t as f64 * 200.0 / 1_048_576.0 - 50.0));
+        assert_eq!(d.measured(1), Some(raw_h as f64 * 100.0 / 1_048_576.0));
+        assert!((d.measured(0).unwrap() - 31.9).abs() < 0.001);
+        assert_eq!(d.measured(2), None);
+        // A new staged value is not what the firmware measured until it triggers again.
+        d.set_reading(20.0, 40.0);
+        assert!((d.measured(0).unwrap() - 31.9).abs() < 0.001);
+        trigger(&mut d);
+        assert_eq!(d.conversions(), 2);
+        assert!((d.measured(0).unwrap() - 20.0).abs() < 0.001);
+        assert!((d.measured(1).unwrap() - 40.0).abs() < 0.001);
     }
 
     #[test]

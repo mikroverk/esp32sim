@@ -263,7 +263,9 @@ esp_wifi + libpp/libnet80211        unmodified blob, drives the MAC registers
   each chip's `wifi_air_step()` in its `bus.rs` writes it into the RX ring with the chip's
   descriptor and header layout, then raises the MAC's RX interrupt. Management frames are delivered ahead of beacons so a
   response never waits behind a beacon the ring may drop.
-- **Encryption**: the four-way handshake is real (PMK, PTK, MIC, AES-key-wrapped GTK), but data
+- **Encryption**: the four-way handshake is real (PMK, PTK, MIC, AES-key-wrapped GTK; a message 2
+  whose MIC does not verify is dropped, message 1 sent again every second, and a station still
+  waiting after the fourth deauthenticated), but data
   frames carry plaintext *framed* as CCMP — protected bit, 8-byte CCMP header with the right key
   id, 8 bytes of MIC space — which is exactly what firmware sees when silicon encrypts in place.
 - **Off the subnet**: `Nat` terminates each guest flow and hands its host side to a

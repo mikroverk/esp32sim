@@ -1,0 +1,954 @@
+{
+ "schema": "realtime-302-v1",
+ "tool": "tools/browser-benchmark/run-realtime.py --rounds 5 --max-load 10",
+ "source": {
+  "upstreamCommit": "bb8300680daa7f399bcbca96957e4c064fcd459d",
+  "note": "upstream main plus this branch's harness changes (battery.mjs board selection, workloads.json entries with expectedInstructions null, run-realtime.py); the harness hashes below are the measured files"
+ },
+ "build": {
+  "command": [
+   "build",
+   "--release",
+   "--target",
+   "wasm32-unknown-unknown",
+   "-p",
+   "esp32sim-wasm"
+  ],
+  "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+  "rustflags": "-Cllvm-args=-inline-threshold=2000",
+  "profileOverrides": {
+   "CARGO_PROFILE_RELEASE_DEBUG": "0",
+   "CARGO_PROFILE_RELEASE_STRIP": "debuginfo"
+  },
+  "policySha256": "4efde895b6681de70c855e65afc23c0727eecf845e342c8ae2a0492f7264826c",
+  "wasmSha256": "914bc5cdbe57e2f5739eae4308328db62719225c161b4b1f4ff3d7e2fdfd7caf"
+ },
+ "browser": "Chrome/158.0.8127.108",
+ "v8": "15.8.62.84",
+ "host": {
+  "platform": "macOS-26.7.3-arm64-arm-64bit-Mach-O",
+  "machine": "arm64",
+  "cpu": "Apple M3 Pro",
+  "logicalCpus": 11,
+  "performanceCores": 5,
+  "efficiencyCores": 6,
+  "power": "AC adapter"
+ },
+ "gate": {
+  "maxLoad1": 10.0,
+  "note": "each capture waited until the 1-minute load average was below 10; the host idle baseline during the campaign was 6-8 from unrelated processes"
+ },
+ "harnessSha256": {
+  "harness/battery-worker.mjs": "4856f3531a83b8f81bd5118e07060a183c2b904b900f4b8b2b51e187230a3b81",
+  "harness/battery.html": "d911a9b465fb8a424bef7b669ecbce6dc6268c6b73560417389c04237053c27f",
+  "harness/battery.mjs": "f7455a1abfd97403714941eb21ab3b43175e9e00ecc4af12b084bfbd4e17e419",
+  "harness/capture-battery.mjs": "3a6eb7f654af08075d808296bf1b4eea7da5607518687594f7115dbe608a286d",
+  "harness/capture-cpu.mjs": "2a224056be6502fb5b7df1f1f63b29e75ba6946e1aa08768030de40f71ffd9cc",
+  "harness/capture-page-response.mjs": "4e4d38ef935ab2fd565d5f3665889b014321f6f2c8cb82b70d12e5db530420c1",
+  "harness/capture-response.mjs": "74a502f612e24170ba7c3fa329eed79bd3b78b01aab679f7fe67920643f3e4d6",
+  "harness/check-page-input.mjs": "1188b390807ad3096e14a9da2fe4139887b4f256b809640cf752b39edba608eb",
+  "harness/response.html": "2ded61ce3ed5449f249f1db204305ca16d0447cfef628dbe1dbe13e33c3d2051",
+  "harness/response.mjs": "edd358a836f123863a64f802c7a5d2723afbc27c45e732a444db25b2820dc7c4",
+  "harness/verdict-schema.json": "911a3e54e5d9e82212eea0cb7f13888c659bda90231838c5471921523e35c810",
+  "harness/verdict.mjs": "27214d78fe7a6f3d6f2fd2fde925c58df4cbdd339e5289205c4bc169772ec12c",
+  "harness/workloads.json": "da276f67f55da6f4f398e3e094d5a280a5ce29241231d7dc7be3f3d81450be66"
+ },
+ "workloads": {
+  "hello-esp32": {
+   "inputsSha256": {
+    "rom": "920b70635440517866aab2230964a570d2cf2b676658d93c52fbac108c1cca31",
+    "bootloader": "faa4ac0961a9ec6c02d865c874c82bfe0a01225491b89d54fe4b7393f712be2a",
+    "ptable": "7f00b6c042a89b15b0cac534f82ed988caf29278ff5700b0c511eb1b5bb7c820",
+    "app": "fa4307fe9545e6599155ac38ad61205946b3f56e92890ad10a69c1592e120cdd"
+   },
+   "guestSeconds": 8.000004,
+   "instructions": 6541650,
+   "consoleSha256": "f8ba71b485a6e674cc8a0af0f1753bfec9daa72404027884cd9c1c497364bb7f",
+   "wallSeconds": {
+    "median": 0.336,
+    "min": 0.313,
+    "max": 0.417,
+    "stdev": 0.045
+   },
+   "realtimeRatio": {
+    "median": 23.844,
+    "min": 19.192,
+    "max": 25.569,
+    "stdev": 2.768
+   },
+   "runs": 5
+  },
+  "busy-poll-esp32": {
+   "inputsSha256": {
+    "rom": "920b70635440517866aab2230964a570d2cf2b676658d93c52fbac108c1cca31",
+    "bootloader": "64f662d003e8f7548abdc368068655a41170758bf0b7bee1687976d027b9c093",
+    "ptable": "148b959cbff1c38aa8e1d5c0ba9d612c54997b945e56a63f41223eef650653a1",
+    "app": "2e4e7462190281259ccd1adfa75e7f57dc8863dabc014f5c874191f204b802fc"
+   },
+   "guestSeconds": 20.0,
+   "instructions": 4823762982,
+   "consoleSha256": "af1f2716896a1d299606d297247110271e15688ea10c7b5d38e596cc15ed35cf",
+   "wallSeconds": {
+    "median": 54.09,
+    "min": 50.89,
+    "max": 58.375,
+    "stdev": 3.176
+   },
+   "realtimeRatio": {
+    "median": 0.37,
+    "min": 0.343,
+    "max": 0.393,
+    "stdev": 0.022
+   },
+   "runs": 5
+  },
+  "delay-esp32": {
+   "inputsSha256": {
+    "rom": "920b70635440517866aab2230964a570d2cf2b676658d93c52fbac108c1cca31",
+    "bootloader": "64f662d003e8f7548abdc368068655a41170758bf0b7bee1687976d027b9c093",
+    "ptable": "148b959cbff1c38aa8e1d5c0ba9d612c54997b945e56a63f41223eef650653a1",
+    "app": "1b5bd3beebc7bcc89d4b896e667bddf6b163041883cf7bd7186244c8becd28a1"
+   },
+   "guestSeconds": 20.0,
+   "instructions": 55664891,
+   "consoleSha256": "72721082d318526f2540d2539d12a9555e6db1633b2847e059be6bbf30038043",
+   "wallSeconds": {
+    "median": 1.704,
+    "min": 1.551,
+    "max": 1.804,
+    "stdev": 0.111
+   },
+   "realtimeRatio": {
+    "median": 11.738,
+    "min": 11.083,
+    "max": 12.894,
+    "stdev": 0.801
+   },
+   "runs": 5
+  },
+  "hello-s3": {
+   "inputsSha256": {
+    "rom": "c0ce0f338d1de1bdc6efbef1591779a2a42c1ab7d759d3c6ae8ae63a7dd34cfd",
+    "bootloader": "7efecb4df4463ece11ab286068a505ecd174f66fd4aacc53d887fcb9c18f0579",
+    "ptable": "7f00b6c042a89b15b0cac534f82ed988caf29278ff5700b0c511eb1b5bb7c820",
+    "app": "d9142e72453e8b71f6903f4dd869a4ee09c34d94cfafcb4f4309f8d2bf9040c9"
+   },
+   "guestSeconds": 8,
+   "instructions": 5674938,
+   "consoleSha256": "ec36d903293379d77300114df8089f2eb26b5c278b7055a4a1372b4e9733b7d9",
+   "wallSeconds": {
+    "median": 0.37,
+    "min": 0.304,
+    "max": 0.462,
+    "stdev": 0.065
+   },
+   "realtimeRatio": {
+    "median": 21.63,
+    "min": 17.306,
+    "max": 26.35,
+    "stdev": 3.796
+   },
+   "runs": 5
+  },
+  "busy-poll-s3": {
+   "inputsSha256": {
+    "rom": "c0ce0f338d1de1bdc6efbef1591779a2a42c1ab7d759d3c6ae8ae63a7dd34cfd",
+    "bootloader": "b5314a6372d8645c760bbe72fa7e4a8b15e8e002193b5433dc9f217dee12f9ab",
+    "ptable": "1d9cca96de0fe07ad7fc0648b9878ddecd9ce565e38b589ad20fea698ed4c80c",
+    "app": "44265c43779fad72c36795f34ec575648939a9bff76be2fcaa971036c804b865"
+   },
+   "guestSeconds": 20,
+   "instructions": 4833647442,
+   "consoleSha256": "60b04087493b4bc8dee201fad6a3863dd387f1e8a4a98ac33c775737913fe2df",
+   "wallSeconds": {
+    "median": 35.246,
+    "min": 32.584,
+    "max": 36.67,
+    "stdev": 1.78
+   },
+   "realtimeRatio": {
+    "median": 0.567,
+    "min": 0.545,
+    "max": 0.614,
+    "stdev": 0.03
+   },
+   "runs": 5
+  },
+  "delay-s3": {
+   "inputsSha256": {
+    "rom": "c0ce0f338d1de1bdc6efbef1591779a2a42c1ab7d759d3c6ae8ae63a7dd34cfd",
+    "bootloader": "b5314a6372d8645c760bbe72fa7e4a8b15e8e002193b5433dc9f217dee12f9ab",
+    "ptable": "1d9cca96de0fe07ad7fc0648b9878ddecd9ce565e38b589ad20fea698ed4c80c",
+    "app": "521d7bf449123c4ee91ec0467ea925dd23362df78a5ab89d0be9798f92b772d3"
+   },
+   "guestSeconds": 20,
+   "instructions": 58114511,
+   "consoleSha256": "dc2458edaa450c44cfc6ed0f29558d46599c887f633b32be805a96ea4627c6de",
+   "wallSeconds": {
+    "median": 1.201,
+    "min": 1.063,
+    "max": 1.26,
+    "stdev": 0.073
+   },
+   "realtimeRatio": {
+    "median": 16.655,
+    "min": 15.874,
+    "max": 18.817,
+    "stdev": 1.102
+   },
+   "runs": 5
+  }
+ },
+ "runs": [
+  {
+   "round": 1,
+   "workload": "hello-esp32",
+   "wallSeconds": 0.3134500000476837,
+   "guestSeconds": 8.000004,
+   "realtimeRatio": 25.522424625244845,
+   "instructions": 6541650,
+   "consoleSha256": "f8ba71b485a6e674cc8a0af0f1753bfec9daa72404027884cd9c1c497364bb7f",
+   "jitFailed": 0,
+   "jitBytes": 822288,
+   "loadWaitSeconds": 0.0,
+   "loadBefore": [
+    8.02,
+    11.38,
+    60.3
+   ],
+   "loadAfter": [
+    8.16,
+    11.3,
+    59.7
+   ],
+   "wallWindowSamples": 2,
+   "load1Median": 8.09,
+   "allProcessCpuPercentMedian": 588.0
+  },
+  {
+   "round": 1,
+   "workload": "busy-poll-esp32",
+   "wallSeconds": 50.88972499990463,
+   "guestSeconds": 20.000000020833333,
+   "realtimeRatio": 0.3930066436961649,
+   "instructions": 4823762982,
+   "consoleSha256": "af1f2716896a1d299606d297247110271e15688ea10c7b5d38e596cc15ed35cf",
+   "jitFailed": 0,
+   "jitBytes": 1325617,
+   "loadWaitSeconds": 0.0,
+   "loadBefore": [
+    8.16,
+    11.3,
+    59.7
+   ],
+   "loadAfter": [
+    8.4,
+    10.84,
+    56.76
+   ],
+   "wallWindowSamples": 7,
+   "load1Median": 8.16,
+   "allProcessCpuPercentMedian": 662.7
+  },
+  {
+   "round": 1,
+   "workload": "delay-esp32",
+   "wallSeconds": 1.5510899999141694,
+   "guestSeconds": 20.000000020833333,
+   "realtimeRatio": 12.89415831572639,
+   "instructions": 55664891,
+   "consoleSha256": "72721082d318526f2540d2539d12a9555e6db1633b2847e059be6bbf30038043",
+   "jitFailed": 0,
+   "jitBytes": 1228833,
+   "loadWaitSeconds": 0.0,
+   "loadBefore": [
+    8.4,
+    10.84,
+    56.76
+   ],
+   "loadAfter": [
+    8.6,
+    10.84,
+    56.5
+   ],
+   "wallWindowSamples": 2,
+   "load1Median": 8.56,
+   "allProcessCpuPercentMedian": 813.6
+  },
+  {
+   "round": 1,
+   "workload": "hello-s3",
+   "wallSeconds": 0.30360999989509585,
+   "guestSeconds": 8,
+   "realtimeRatio": 26.349593237258922,
+   "instructions": 5674938,
+   "consoleSha256": "ec36d903293379d77300114df8089f2eb26b5c278b7055a4a1372b4e9733b7d9",
+   "jitFailed": 0,
+   "jitBytes": 5047568,
+   "loadWaitSeconds": 0.0,
+   "loadBefore": [
+    8.6,
+    10.84,
+    56.5
+   ],
+   "loadAfter": [
+    8.72,
+    10.83,
+    56.22
+   ],
+   "wallWindowSamples": 2,
+   "load1Median": 8.56,
+   "allProcessCpuPercentMedian": 813.6
+  },
+  {
+   "round": 1,
+   "workload": "busy-poll-s3",
+   "wallSeconds": 32.58354500007629,
+   "guestSeconds": 20,
+   "realtimeRatio": 0.6138067542973968,
+   "instructions": 4833647442,
+   "consoleSha256": "60b04087493b4bc8dee201fad6a3863dd387f1e8a4a98ac33c775737913fe2df",
+   "jitFailed": 0,
+   "jitBytes": 7981567,
+   "loadWaitSeconds": 0.0,
+   "loadBefore": [
+    8.72,
+    10.83,
+    56.22
+   ],
+   "loadAfter": [
+    8.02,
+    10.43,
+    54.25
+   ],
+   "wallWindowSamples": 6,
+   "load1Median": 8.46,
+   "allProcessCpuPercentMedian": 637.2
+  },
+  {
+   "round": 1,
+   "workload": "delay-s3",
+   "wallSeconds": 1.062869999885559,
+   "guestSeconds": 20,
+   "realtimeRatio": 18.816976678383465,
+   "instructions": 58114511,
+   "consoleSha256": "dc2458edaa450c44cfc6ed0f29558d46599c887f633b32be805a96ea4627c6de",
+   "jitFailed": 0,
+   "jitBytes": 8083360,
+   "loadWaitSeconds": 0.0,
+   "loadBefore": [
+    8.02,
+    10.43,
+    54.25
+   ],
+   "loadAfter": [
+    8.02,
+    10.43,
+    54.25
+   ],
+   "wallWindowSamples": 2,
+   "load1Median": 8.23,
+   "allProcessCpuPercentMedian": 637.2
+  },
+  {
+   "round": 2,
+   "workload": "hello-esp32",
+   "wallSeconds": 0.3128800001144409,
+   "guestSeconds": 8.000004,
+   "realtimeRatio": 25.568920982721394,
+   "instructions": 6541650,
+   "consoleSha256": "f8ba71b485a6e674cc8a0af0f1753bfec9daa72404027884cd9c1c497364bb7f",
+   "jitFailed": 0,
+   "jitBytes": 822288,
+   "loadWaitSeconds": 0.0,
+   "loadBefore": [
+    8.02,
+    10.43,
+    54.25
+   ],
+   "loadAfter": [
+    8.18,
+    10.43,
+    53.99
+   ],
+   "wallWindowSamples": 3,
+   "load1Median": 8.28,
+   "allProcessCpuPercentMedian": 655.3
+  },
+  {
+   "round": 2,
+   "workload": "busy-poll-esp32",
+   "wallSeconds": 50.93876999998093,
+   "guestSeconds": 20.000000020833333,
+   "realtimeRatio": 0.39262824800914553,
+   "instructions": 4823762982,
+   "consoleSha256": "af1f2716896a1d299606d297247110271e15688ea10c7b5d38e596cc15ed35cf",
+   "jitFailed": 0,
+   "jitBytes": 1325617,
+   "loadWaitSeconds": 0.0,
+   "loadBefore": [
+    8.18,
+    10.43,
+    53.99
+   ],
+   "loadAfter": [
+    8.6,
+    10.18,
+    51.41
+   ],
+   "wallWindowSamples": 7,
+   "load1Median": 8.39,
+   "allProcessCpuPercentMedian": 665.2
+  },
+  {
+   "round": 2,
+   "workload": "delay-esp32",
+   "wallSeconds": 1.5680349998474121,
+   "guestSeconds": 20.000000020833333,
+   "realtimeRatio": 12.7548173495997,
+   "instructions": 55664891,
+   "consoleSha256": "72721082d318526f2540d2539d12a9555e6db1633b2847e059be6bbf30038043",
+   "jitFailed": 0,
+   "jitBytes": 1228833,
+   "loadWaitSeconds": 0.0,
+   "loadBefore": [
+    8.6,
+    10.18,
+    51.41
+   ],
+   "loadAfter": [
+    8.95,
+    10.22,
+    51.18
+   ],
+   "wallWindowSamples": 2,
+   "load1Median": 8.98,
+   "allProcessCpuPercentMedian": 786.8
+  },
+  {
+   "round": 2,
+   "workload": "hello-s3",
+   "wallSeconds": 0.31436500000953677,
+   "guestSeconds": 8,
+   "realtimeRatio": 25.44812558572776,
+   "instructions": 5674938,
+   "consoleSha256": "ec36d903293379d77300114df8089f2eb26b5c278b7055a4a1372b4e9733b7d9",
+   "jitFailed": 0,
+   "jitBytes": 5047568,
+   "loadWaitSeconds": 0.0,
+   "loadBefore": [
+    8.95,
+    10.22,
+    51.18
+   ],
+   "loadAfter": [
+    9.36,
+    10.29,
+    50.97
+   ],
+   "wallWindowSamples": 2,
+   "load1Median": 8.98,
+   "allProcessCpuPercentMedian": 786.8
+  },
+  {
+   "round": 2,
+   "workload": "busy-poll-s3",
+   "wallSeconds": 32.73768499994278,
+   "guestSeconds": 20,
+   "realtimeRatio": 0.6109167462523681,
+   "instructions": 4833647442,
+   "consoleSha256": "60b04087493b4bc8dee201fad6a3863dd387f1e8a4a98ac33c775737913fe2df",
+   "jitFailed": 0,
+   "jitBytes": 7981567,
+   "loadWaitSeconds": 0.0,
+   "loadBefore": [
+    9.36,
+    10.29,
+    50.97
+   ],
+   "loadAfter": [
+    10.25,
+    10.4,
+    49.37
+   ],
+   "wallWindowSamples": 6,
+   "load1Median": 9.68,
+   "allProcessCpuPercentMedian": 801.5
+  },
+  {
+   "round": 2,
+   "workload": "delay-s3",
+   "wallSeconds": 1.1693700001239777,
+   "guestSeconds": 20,
+   "realtimeRatio": 17.103226521870393,
+   "instructions": 58114511,
+   "consoleSha256": "dc2458edaa450c44cfc6ed0f29558d46599c887f633b32be805a96ea4627c6de",
+   "jitFailed": 0,
+   "jitBytes": 8083360,
+   "loadWaitSeconds": 25.0,
+   "loadBefore": [
+    9.94,
+    10.31,
+    48.21
+   ],
+   "loadAfter": [
+    10.58,
+    10.44,
+    48.03
+   ],
+   "wallWindowSamples": 3,
+   "load1Median": 10.11,
+   "allProcessCpuPercentMedian": 986.8
+  },
+  {
+   "round": 3,
+   "workload": "hello-esp32",
+   "wallSeconds": 0.3355149998664856,
+   "guestSeconds": 8.000004,
+   "realtimeRatio": 23.843953334973136,
+   "instructions": 6541650,
+   "consoleSha256": "f8ba71b485a6e674cc8a0af0f1753bfec9daa72404027884cd9c1c497364bb7f",
+   "jitFailed": 0,
+   "jitBytes": 822288,
+   "loadWaitSeconds": 40.1,
+   "loadBefore": [
+    9.9,
+    10.3,
+    46.25
+   ],
+   "loadAfter": [
+    11.19,
+    10.56,
+    46.13
+   ],
+   "wallWindowSamples": 2,
+   "load1Median": 10.63,
+   "allProcessCpuPercentMedian": 664.1
+  },
+  {
+   "round": 3,
+   "workload": "busy-poll-esp32",
+   "wallSeconds": 55.467745000123976,
+   "guestSeconds": 20.000000020833333,
+   "realtimeRatio": 0.3605699135738911,
+   "instructions": 4823762982,
+   "consoleSha256": "af1f2716896a1d299606d297247110271e15688ea10c7b5d38e596cc15ed35cf",
+   "jitFailed": 0,
+   "jitBytes": 1325617,
+   "loadWaitSeconds": 30.0,
+   "loadBefore": [
+    9.93,
+    10.31,
+    44.81
+   ],
+   "loadAfter": [
+    9.87,
+    10.23,
+    42.62
+   ],
+   "wallWindowSamples": 8,
+   "load1Median": 9.9,
+   "allProcessCpuPercentMedian": 762.1
+  },
+  {
+   "round": 3,
+   "workload": "delay-esp32",
+   "wallSeconds": 1.804494999885559,
+   "guestSeconds": 20.000000020833333,
+   "realtimeRatio": 11.083433327386183,
+   "instructions": 55664891,
+   "consoleSha256": "72721082d318526f2540d2539d12a9555e6db1633b2847e059be6bbf30038043",
+   "jitFailed": 0,
+   "jitBytes": 1228833,
+   "loadWaitSeconds": 0.0,
+   "loadBefore": [
+    9.87,
+    10.23,
+    42.62
+   ],
+   "loadAfter": [
+    9.8,
+    10.21,
+    42.42
+   ],
+   "wallWindowSamples": 2,
+   "load1Median": 9.77,
+   "allProcessCpuPercentMedian": 840.5
+  },
+  {
+   "round": 3,
+   "workload": "hello-s3",
+   "wallSeconds": 0.46225499987602237,
+   "guestSeconds": 8,
+   "realtimeRatio": 17.306465050990504,
+   "instructions": 5674938,
+   "consoleSha256": "ec36d903293379d77300114df8089f2eb26b5c278b7055a4a1372b4e9733b7d9",
+   "jitFailed": 0,
+   "jitBytes": 5047568,
+   "loadWaitSeconds": 0.0,
+   "loadBefore": [
+    9.8,
+    10.21,
+    42.42
+   ],
+   "loadAfter": [
+    9.66,
+    10.17,
+    42.22
+   ],
+   "wallWindowSamples": 3,
+   "load1Median": 9.87,
+   "allProcessCpuPercentMedian": 943.9
+  },
+  {
+   "round": 3,
+   "workload": "busy-poll-s3",
+   "wallSeconds": 36.669814999818804,
+   "guestSeconds": 20,
+   "realtimeRatio": 0.54540771476755,
+   "instructions": 4833647442,
+   "consoleSha256": "60b04087493b4bc8dee201fad6a3863dd387f1e8a4a98ac33c775737913fe2df",
+   "jitFailed": 0,
+   "jitBytes": 7981567,
+   "loadWaitSeconds": 0.0,
+   "loadBefore": [
+    9.66,
+    10.17,
+    42.22
+   ],
+   "loadAfter": [
+    10.96,
+    10.52,
+    40.88
+   ],
+   "wallWindowSamples": 6,
+   "load1Median": 11.13,
+   "allProcessCpuPercentMedian": 781.1
+  },
+  {
+   "round": 3,
+   "workload": "delay-s3",
+   "wallSeconds": 1.2042949998378754,
+   "guestSeconds": 20,
+   "realtimeRatio": 16.607226636905775,
+   "instructions": 58114511,
+   "consoleSha256": "dc2458edaa450c44cfc6ed0f29558d46599c887f633b32be805a96ea4627c6de",
+   "jitFailed": 0,
+   "jitBytes": 8083360,
+   "loadWaitSeconds": 35.0,
+   "loadBefore": [
+    9.95,
+    10.32,
+    39.58
+   ],
+   "loadAfter": [
+    9.87,
+    10.29,
+    39.4
+   ],
+   "wallWindowSamples": 2,
+   "load1Median": 10.04,
+   "allProcessCpuPercentMedian": 788.8
+  },
+  {
+   "round": 4,
+   "workload": "hello-esp32",
+   "wallSeconds": 0.41684999990463256,
+   "guestSeconds": 8.000004,
+   "realtimeRatio": 19.191565315653715,
+   "instructions": 6541650,
+   "consoleSha256": "f8ba71b485a6e674cc8a0af0f1753bfec9daa72404027884cd9c1c497364bb7f",
+   "jitFailed": 0,
+   "jitBytes": 822288,
+   "loadWaitSeconds": 0.0,
+   "loadBefore": [
+    9.87,
+    10.29,
+    39.4
+   ],
+   "loadAfter": [
+    9.72,
+    10.26,
+    39.21
+   ],
+   "wallWindowSamples": 2,
+   "load1Median": 9.93,
+   "allProcessCpuPercentMedian": 832.2
+  },
+  {
+   "round": 4,
+   "workload": "busy-poll-esp32",
+   "wallSeconds": 58.374875,
+   "guestSeconds": 20.000000020833333,
+   "realtimeRatio": 0.3426131537041121,
+   "instructions": 4823762982,
+   "consoleSha256": "af1f2716896a1d299606d297247110271e15688ea10c7b5d38e596cc15ed35cf",
+   "jitFailed": 0,
+   "jitBytes": 1325617,
+   "loadWaitSeconds": 0.0,
+   "loadBefore": [
+    9.72,
+    10.26,
+    39.21
+   ],
+   "loadAfter": [
+    11.43,
+    10.74,
+    37.43
+   ],
+   "wallWindowSamples": 8,
+   "load1Median": 11.39,
+   "allProcessCpuPercentMedian": 848.7
+  },
+  {
+   "round": 4,
+   "workload": "delay-esp32",
+   "wallSeconds": 1.7039049999713898,
+   "guestSeconds": 20.000000020833333,
+   "realtimeRatio": 11.737743607283946,
+   "instructions": 55664891,
+   "consoleSha256": "72721082d318526f2540d2539d12a9555e6db1633b2847e059be6bbf30038043",
+   "jitFailed": 0,
+   "jitBytes": 1228833,
+   "loadWaitSeconds": 55.1,
+   "loadBefore": [
+    9.94,
+    10.46,
+    35.65
+   ],
+   "loadAfter": [
+    10.74,
+    10.62,
+    35.56
+   ],
+   "wallWindowSamples": 3,
+   "load1Median": 10.29,
+   "allProcessCpuPercentMedian": 860.5
+  },
+  {
+   "round": 4,
+   "workload": "hello-s3",
+   "wallSeconds": 0.3698600001335144,
+   "guestSeconds": 8,
+   "realtimeRatio": 21.629805864684233,
+   "instructions": 5674938,
+   "consoleSha256": "ec36d903293379d77300114df8089f2eb26b5c278b7055a4a1372b4e9733b7d9",
+   "jitFailed": 0,
+   "jitBytes": 5047568,
+   "loadWaitSeconds": 30.0,
+   "loadBefore": [
+    9.86,
+    10.42,
+    34.63
+   ],
+   "loadAfter": [
+    9.87,
+    10.42,
+    34.48
+   ],
+   "wallWindowSamples": 2,
+   "load1Median": 9.99,
+   "allProcessCpuPercentMedian": 726.1
+  },
+  {
+   "round": 4,
+   "workload": "busy-poll-s3",
+   "wallSeconds": 35.245569999933245,
+   "guestSeconds": 20,
+   "realtimeRatio": 0.5674471997484473,
+   "instructions": 4833647442,
+   "consoleSha256": "60b04087493b4bc8dee201fad6a3863dd387f1e8a4a98ac33c775737913fe2df",
+   "jitFailed": 0,
+   "jitBytes": 7981567,
+   "loadWaitSeconds": 0.0,
+   "loadBefore": [
+    9.87,
+    10.42,
+    34.48
+   ],
+   "loadAfter": [
+    9.65,
+    10.29,
+    33.47
+   ],
+   "wallWindowSamples": 6,
+   "load1Median": 9.68,
+   "allProcessCpuPercentMedian": 768.8
+  },
+  {
+   "round": 4,
+   "workload": "delay-s3",
+   "wallSeconds": 1.259960000038147,
+   "guestSeconds": 20,
+   "realtimeRatio": 15.873519793798591,
+   "instructions": 58114511,
+   "consoleSha256": "dc2458edaa450c44cfc6ed0f29558d46599c887f633b32be805a96ea4627c6de",
+   "jitFailed": 0,
+   "jitBytes": 8083360,
+   "loadWaitSeconds": 0.0,
+   "loadBefore": [
+    9.65,
+    10.29,
+    33.47
+   ],
+   "loadAfter": [
+    9.52,
+    10.25,
+    33.32
+   ],
+   "wallWindowSamples": 2,
+   "load1Median": 9.53,
+   "allProcessCpuPercentMedian": 723.3
+  },
+  {
+   "round": 5,
+   "workload": "hello-esp32",
+   "wallSeconds": 0.3736900000572205,
+   "guestSeconds": 8.000004,
+   "realtimeRatio": 21.408129729923246,
+   "instructions": 6541650,
+   "consoleSha256": "f8ba71b485a6e674cc8a0af0f1753bfec9daa72404027884cd9c1c497364bb7f",
+   "jitFailed": 0,
+   "jitBytes": 822288,
+   "loadWaitSeconds": 0.0,
+   "loadBefore": [
+    9.52,
+    10.25,
+    33.32
+   ],
+   "loadAfter": [
+    10.04,
+    10.35,
+    33.21
+   ],
+   "wallWindowSamples": 3,
+   "load1Median": 9.53,
+   "allProcessCpuPercentMedian": 713.4
+  },
+  {
+   "round": 5,
+   "workload": "busy-poll-esp32",
+   "wallSeconds": 54.08989499998093,
+   "guestSeconds": 20.000000020833333,
+   "realtimeRatio": 0.3697548316712463,
+   "instructions": 4823762982,
+   "consoleSha256": "af1f2716896a1d299606d297247110271e15688ea10c7b5d38e596cc15ed35cf",
+   "jitFailed": 0,
+   "jitBytes": 1325617,
+   "loadWaitSeconds": 35.0,
+   "loadBefore": [
+    9.84,
+    10.29,
+    32.27
+   ],
+   "loadAfter": [
+    10.05,
+    10.29,
+    30.9
+   ],
+   "wallWindowSamples": 8,
+   "load1Median": 10.07,
+   "allProcessCpuPercentMedian": 810.0
+  },
+  {
+   "round": 5,
+   "workload": "delay-esp32",
+   "wallSeconds": 1.7448650000095367,
+   "guestSeconds": 20.000000020833333,
+   "realtimeRatio": 11.46220482428384,
+   "instructions": 55664891,
+   "consoleSha256": "72721082d318526f2540d2539d12a9555e6db1633b2847e059be6bbf30038043",
+   "jitFailed": 0,
+   "jitBytes": 1228833,
+   "loadWaitSeconds": 5.0,
+   "loadBefore": [
+    9.8,
+    10.24,
+    30.76
+   ],
+   "loadAfter": [
+    10.22,
+    10.32,
+    30.66
+   ],
+   "wallWindowSamples": 3,
+   "load1Median": 10.12,
+   "allProcessCpuPercentMedian": 813.7
+  },
+  {
+   "round": 5,
+   "workload": "hello-s3",
+   "wallSeconds": 0.40345499992370604,
+   "guestSeconds": 8,
+   "realtimeRatio": 19.82872935398697,
+   "instructions": 5674938,
+   "consoleSha256": "ec36d903293379d77300114df8089f2eb26b5c278b7055a4a1372b4e9733b7d9",
+   "jitFailed": 0,
+   "jitBytes": 5047568,
+   "loadWaitSeconds": 5.0,
+   "loadBefore": [
+    9.96,
+    10.26,
+    30.52
+   ],
+   "loadAfter": [
+    10.12,
+    10.29,
+    30.42
+   ],
+   "wallWindowSamples": 3,
+   "load1Median": 10.12,
+   "allProcessCpuPercentMedian": 905.7
+  },
+  {
+   "round": 5,
+   "workload": "busy-poll-s3",
+   "wallSeconds": 35.29176999998093,
+   "guestSeconds": 20,
+   "realtimeRatio": 0.5667043619521154,
+   "instructions": 4833647442,
+   "consoleSha256": "60b04087493b4bc8dee201fad6a3863dd387f1e8a4a98ac33c775737913fe2df",
+   "jitFailed": 0,
+   "jitBytes": 7981567,
+   "loadWaitSeconds": 5.0,
+   "loadBefore": [
+    9.87,
+    10.23,
+    30.28
+   ],
+   "loadAfter": [
+    9.67,
+    10.13,
+    29.43
+   ],
+   "wallWindowSamples": 6,
+   "load1Median": 9.7,
+   "allProcessCpuPercentMedian": 798.4
+  },
+  {
+   "round": 5,
+   "workload": "delay-s3",
+   "wallSeconds": 1.2008650000095367,
+   "guestSeconds": 20,
+   "realtimeRatio": 16.65466143141916,
+   "instructions": 58114511,
+   "consoleSha256": "dc2458edaa450c44cfc6ed0f29558d46599c887f633b32be805a96ea4627c6de",
+   "jitFailed": 0,
+   "jitBytes": 8083360,
+   "loadWaitSeconds": 0.0,
+   "loadBefore": [
+    9.67,
+    10.13,
+    29.43
+   ],
+   "loadAfter": [
+    9.61,
+    10.11,
+    29.31
+   ],
+   "wallWindowSamples": 2,
+   "load1Median": 9.7,
+   "allProcessCpuPercentMedian": 798.0
+  }
+ ]
+}
