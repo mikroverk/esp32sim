@@ -143,8 +143,10 @@ impl Ble {
         Ok(())
     }
 
-    pub fn reset(&mut self) {
+    /// A guest reset at `cycles`: a link it ends is reported then (`Session::reset`).
+    pub fn reset(&mut self, cycles: u64, hz: u64) {
         self.session.reset();
+        self.log(cycles, hz);
         self.status = 0;
         self.callbacks = [0; 2];
         self.send_ready = false;
@@ -288,6 +290,7 @@ pub fn intercept<C: Core, B: VhciBus>(cpu: &mut C, bus: &mut B, redirect: impl F
                 bus.ble().yield_to_host = false;
                 // keep one task per boot; delete it when memory release is modeled.
                 bus.ble().session.reset();
+                bus.ble().log(cycles, abi.hz);
             }
         }
         Hook::Status => result = bus.ble().status,
