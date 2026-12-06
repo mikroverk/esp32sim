@@ -40,15 +40,23 @@ pub struct GpSpi { pub regs: RegRam, pub w: [u32; 16], pub int_raw: u32, pub int
                    pub dma_rx: Option<Vec<u8>>,
                    /// The chip's bus collects `dma_rx` and scatters it through its GDMA (the S3, C3, C6
                    /// and S31). Off (the P4), MISO always lands in W0..W15, whatever DMA_RX_ENA says.
-                   pub dma_rx_divert: bool }
+                   pub dma_rx_divert: bool,
+                   /// INT_RAW (0x3c) takes software writes (the C3, which has no INT_SET).
+                   pub int_raw_writable: bool }
 impl Default for GpSpi { fn default() -> Self { Self::new() } }
 
 impl GpSpi {
-    pub fn new() -> Self { GpSpi { regs: RegRam::new(), w: [0; 16], int_raw: 0, int_ena: 0, transfers: 0, log: false, host: 2, dma_tx_pending: None, pending: None, dma_rx: None, dma_rx_divert: false } }
+    pub fn new() -> Self { GpSpi { regs: RegRam::new(), w: [0; 16], int_raw: 0, int_ena: 0, transfers: 0, log: false, host: 2, dma_tx_pending: None, pending: None, dma_rx: None, dma_rx_divert: false, int_raw_writable: false } }
     /// The same block as GP-SPI `host` (2 or 3), for its log lines.
     pub fn with_host(host: u8) -> Self { GpSpi { host, ..Self::new() } }
     /// The bus collects DMA-received MISO (`dma_rx`) instead of W0..W15 (see `dma_rx_divert`).
     pub fn diverting_dma_rx(self) -> Self { GpSpi { dma_rx_divert: true, ..self } }
+    /// The C3's INT_RAW: SPI_TRANS_DONE_INT_RAW is R/W/WTC/SS there (soc/esp32c3 spi_reg.h:953 in
+    /// IDF v5.5.5 and v4.4.8; R/WTC/SS on the S3 and C6), and the C3 has no SPI_DMA_INT_SET_REG.
+    /// Its `spi_ll_set_int_stat` raises TRANS_DONE with `hw->dma_int_raw.trans_done = 1`
+    /// (hal/esp32c3/include/hal/spi_ll.h:1170-1173 in v5.5.5, :1056-1059 in v4.4.8), the kick the
+    /// queued-transfer ISR needs (see 0x44 below).
+    pub fn with_writable_int_raw(self) -> Self { GpSpi { int_raw_writable: true, ..self } }
     pub fn irq(&self) -> bool { self.int_raw & self.int_ena != 0 }
     pub fn read(&self, off: u32) -> u32 {
         match off {
@@ -64,6 +72,7 @@ impl GpSpi {
         match off {
             0x00 => { self.regs.write(0, v & !((1 << 23) | (1 << 24))); if v & (1 << 24) != 0 && self.pending.is_none() { self.transfer(); } }
             0x34 => self.int_ena = v, 0x38 => self.int_raw &= !v,
+            0x3c if self.int_raw_writable => self.int_raw = v,
             // SPI_DMA_INT_SET_REG (0x44, bit 12 SPI_TRANS_DONE_INT_SET: "the software set bit for
             // SPI_TRANS_DONE_INT"; components/soc/esp32s3/register/soc/spi_reg.h, IDF v5.5.2) raises
             // raw status. The IDF driver depends on it: spi_hal_init forces TRANS_DONE through
@@ -309,6 +318,17 @@ mod tests {
         spi.write(0x38, 1 << 12);
         assert_eq!(spi.read(0x3c), 0, "INT_CLR clears it again");
         assert!(!spi.irq());
+    }
+    /// The C3's INT_RAW takes the driver's read-modify-write; elsewhere a write leaves it alone.
+    #[test]
+    fn int_raw_write_raises_trans_done_only_where_it_is_writable() {
+        for writable in [false, true] {
+            let mut spi = if writable { GpSpi::new().with_writable_int_raw() } else { GpSpi::new() };
+            spi.write(0x34, 1 << 12);
+            spi.write(0x3c, spi.read(0x3c) | (1 << 12));
+            assert_eq!(spi.irq(), writable);
+            assert_eq!(spi.read(0x3c), if writable { 1 << 12 } else { 0 });
+        }
     }
 }
 
