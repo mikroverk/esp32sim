@@ -1935,6 +1935,33 @@ fn gpspi_full_duplex_dma_sends_from_out_and_receives_into_in() {
     assert_eq!(bus.read32(RX_DESC + 12).unwrap(), 4 | (1 << 31), "the second descriptor stays the DMA's");
 }
 
+/// Full duplex with `rxlength` below `length`: IDF builds the IN chain for `rxlength` bytes while
+/// the MISO phase lasts `length` (hal/spi_hal_iram.c:176-181, IDF v5.5.5). The chain gets the first bytes, the
+/// transfer still completes, and GDMA reports IN_DSCR_EMPTY (gdma_reg.h:107-110). The model's
+/// added IN_DSCR_ERR is not pinned here: silicon keeps it for malformed descriptors.
+#[test]
+fn gpspi_rx_dma_longer_than_the_in_chain_fills_it_and_reports_dscr_empty() {
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let mut bus = SocBus::new(1024, 1024, [0; 6]);
+    bus.board = Box::new(ProbeBoard { events: events.clone() });
+    bus.write32(RX_DESC, 4 | (1 << 31)).unwrap();                       // one 4-byte descriptor
+    bus.write32(RX_DESC + 4, RX_BUF).unwrap();
+    bus.write32(RX_DESC + 8, 0).unwrap();
+    bus.write32(RX_BUF + 4, 0xeeee_eeee).unwrap();
+    bus.write32(GDMA + 0x48, 0).unwrap();
+    bus.write32(GDMA + 0x20, (1 << 22) | (RX_DESC & 0xf_ffff)).unwrap();
+    bus.write32(SPI2 + 0x30, 1 << 27).unwrap();
+    bus.write32(SPI2 + 0x10, (1 << 27) | (1 << 28) | 1).unwrap();      // DOUTDIN, MOSI from W0
+    bus.write32(SPI2 + 0x1c, 8 * 8 - 1).unwrap();
+    bus.write32(SPI2, 1 << 24).unwrap();
+    assert_eq!(bus.read32(RX_BUF).unwrap(), 0x5352_5150, "the first rxlength bytes");
+    assert_eq!(bus.read32(RX_BUF + 4).unwrap(), 0xeeee_eeee, "nothing past the chain");
+    assert_eq!(bus.read32(RX_DESC).unwrap(), 4 | (4 << 12), "full, owner CPU");
+    assert_ne!(bus.periph.gdma.inp[0].int_raw & (1 << 4), 0, "IN_DSCR_EMPTY");
+    assert!(!bus.periph.gdma.inp[0].running);
+    assert_ne!(bus.periph.spi2.int_raw & (1 << 12), 0, "TRANS_DONE");
+}
+
 /// DMA_RX_ENA without a running IN channel: the transfer completes, the bytes go nowhere.
 #[test]
 fn gpspi_rx_dma_without_an_in_channel_completes_and_drops_the_bytes() {

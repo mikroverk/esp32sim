@@ -515,7 +515,9 @@ impl SocBus {
     /// MISO of a GP-SPI2 transfer with DMA_CONF.DMA_RX_ENA (bit 27) into the GDMA IN channel of
     /// trigger 0 (IDF v5.5.5 soc/esp32c6 gdma_channel.h:11), ended with SUC_EOF: a master's inlink
     /// EOF is its transfer's end, whether SPI_RX_EOF_EN counts the bytes or waits for TRANS_DONE
-    /// (register/soc/spi_reg.h:917-933). Without a running IN channel the bytes are dropped.
+    /// (register/soc/spi_reg.h:917-933). Without a running IN channel the bytes are dropped. A MISO
+    /// phase longer than the chain fills the chain and raises IN_DSCR_EMPTY, plus the shared
+    /// scatter's IN_DSCR_ERR (see the S3's `gpspi_dma_rx`).
     #[cold]
     #[inline(never)]
     fn spi2_dma_rx(&mut self, data: &[u8]) {

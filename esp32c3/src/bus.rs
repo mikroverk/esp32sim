@@ -339,7 +339,8 @@ impl SocBus {
     /// trigger 0 (soc/esp32c3 gdma_channel.h:11 in IDF v5.5.5, :19 in v4.4.8), ended with SUC_EOF:
     /// a master's inlink EOF is its transfer's end, whether SPI_RX_EOF_EN counts the bytes or waits
     /// for TRANS_DONE (spi_reg.h:601-615, the same lines in v5.5.5 and v4.4.8). Without a running
-    /// IN channel the bytes are dropped.
+    /// IN channel the bytes are dropped. A MISO phase longer than the chain fills the chain and
+    /// raises IN_DSCR_EMPTY, plus the shared scatter's IN_DSCR_ERR (see the S3's `gpspi_dma_rx`).
     #[cold]
     #[inline(never)]
     fn spi2_dma_rx(&mut self, data: &[u8]) {
@@ -350,6 +351,7 @@ impl SocBus {
         let mut channel = self.periph.gdma.gdma.inp[ch];
         let mut irq_changed = false;
         let _ = channel.receive(self, data, Some(data.len() as u32), false, Self::is_periph, &mut irq_changed);
+        self.irq_dirty |= irq_changed;
         self.periph.gdma.gdma.inp[ch] = channel;
     }
 

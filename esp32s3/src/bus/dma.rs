@@ -218,6 +218,9 @@ impl SocBus {
     /// v4.4.8), ended with SUC_EOF: a master's inlink EOF is its transfer's end, whether
     /// SPI_RX_EOF_EN counts the bytes or waits for TRANS_DONE (register/soc/spi_reg.h:773-787,
     /// IDF v5.5.5; v4.4.8 include/soc/spi_reg.h:781-795). Without a running IN channel the bytes are dropped.
+    /// A MISO phase longer than the chain (full duplex: IDF sizes the chain by `rxlength` and the
+    /// phase by `length`) fills the chain and raises IN_DSCR_EMPTY (gdma_reg.h:107-110), plus the
+    /// shared scatter's IN_DSCR_ERR, which silicon keeps for malformed descriptors (:115-118).
     #[cold]
     #[inline(never)]
     fn gpspi_dma_rx(&mut self, host: u8, data: &[u8]) {
