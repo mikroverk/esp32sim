@@ -159,6 +159,7 @@
 <script src="terminal.js"></script>
 <script src="workbench.js"></script>
 <script src="netmon.js"></script>
+<script src="gpiotrace.js"></script>
 <script>
 const $ = s => document.querySelector(s);
 const con = $('#console'); let ws, view = 'usb', netInit = false, boardName = null; const lines = [];   // {src, text}
@@ -435,8 +436,9 @@ function handleMessage(data) {
       });
     }
     else if (m.t === 'ring') { ringLeds = m.leds; drawRing(); if (m.leds.length === 1) { const [r, g, b] = m.leds[0]; paintLed(boardName === 'xiao-esp32c6' ? $('#xiaoled') : boardName === 'mosaico' ? $('#mosaicomotor') : $('#lcdled'), r, g, b); } }
+    else if (m.t === 'gpio_trace' || m.t === 'gpio_trace_vcd' || m.t === 'gpio_trace_error') { if (window.GpioTrace) window.GpioTrace.message(m); }
     else if (m.t === 'camera-error') { stopWebcam(); $('#campanel').style.display = ''; $('#camstat').textContent = m.message; }
-    else if (m.t === 'stat') { $('#stat').textContent = `t = ${m.time.toFixed(2)} s · ${(m.insns/1e6).toFixed(1)} M insns · ${m.frames} frames` + (m.speed == null ? '' : m.speed < 0.95 ? ` · ⚠ ${Math.floor(m.speed * 100)}% of real time` : ' · real time') + (m.resyncs ? ` · ${m.resyncs} resync` : '') + (m.cam ? ` · ${m.cam} camera frames` : ''); $('#stat').style.color = m.speed != null && m.speed < 0.95 ? '#f66' : ''; }
+    else if (m.t === 'stat') { if (window.GpioTrace) window.GpioTrace.stat(m.gpio_trace); $('#stat').textContent = `t = ${m.time.toFixed(2)} s · ${(m.insns/1e6).toFixed(1)} M insns · ${m.frames} frames` + (m.speed == null ? '' : m.speed < 0.95 ? ` · ⚠ ${Math.floor(m.speed * 100)}% of real time` : ' · real time') + (m.resyncs ? ` · ${m.resyncs} resync` : '') + (m.cam ? ` · ${m.cam} camera frames` : ''); $('#stat').style.color = m.speed != null && m.speed < 0.95 ? '#f66' : ''; }
 }
 function setEmulatorStatus(status) {
   $('#status').textContent = status;
@@ -445,7 +447,7 @@ function setEmulatorStatus(status) {
 function connect() {
   if (window.EmuLink) { link = window.EmuLink.connect(handleMessage, setEmulatorStatus); return; }
   ws = new WebSocket(`ws://${location.host}/ws`); ws.binaryType = 'arraybuffer';
-  ws.onopen = () => $('#status').textContent = 'connected';
+  ws.onopen = () => { $('#status').textContent = 'connected'; if (window.GpioTrace) window.GpioTrace.forget(); };
   ws.onclose = () => { setEmulatorStatus('disconnected — retrying'); link = null; setTimeout(connect, 1000); };
   ws.onmessage = ev => handleMessage(ev.data);
   link = { send: (d) => { if (ws.readyState === 1) ws.send(d); } };

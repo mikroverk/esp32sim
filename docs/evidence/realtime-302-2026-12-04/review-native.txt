@@ -1,0 +1,31 @@
+# Review follow-up, native CLI: the S3 images with the devkit's memory (8 MB flash, no PSRAM).
+# target/release/esp32sim from upstream main bb830068 (no Rust change on this branch affects the CLI),
+# rustc 1.100.1; the receipt's native-summary.json and census used the CLI default for the S3, 2 MB PSRAM.
+
+$ target/release/esp32sim --chip s3 --rom web/wasm/fw/esp32s3_rev0_rom.elf --board none --psram-mb 0 --boot rom --no-dump --console uart0 --bootloader examples/arduino-busy-poll/.pio/build/s3-busy-poll/bootloader.bin --ptable examples/arduino-busy-poll/.pio/build/s3-busy-poll/partitions.bin --app examples/arduino-busy-poll/.pio/build/s3-busy-poll/firmware.bin --max-seconds 20
+[emu] stop: Halted — core0 35899826 + core1 4797738509 insns; emulated 20.000s (4800000000 cycles); 201497 exceptions, 40073 interrupts
+
+$ target/release/esp32sim --chip s3 --rom web/wasm/fw/esp32s3_rev0_rom.elf --board none --psram-mb 0 --boot rom --no-dump --console uart0 --bootloader examples/arduino-busy-poll/.pio/build/s3-delay/bootloader.bin --ptable examples/arduino-busy-poll/.pio/build/s3-delay/partitions.bin --app examples/arduino-busy-poll/.pio/build/s3-delay/firmware.bin --max-seconds 20
+[emu] stop: Halted — core0 34104770 + core1 23999307 insns; emulated 20.000s (4800000000 cycles); 163382 exceptions, 40093 interrupts
+
+$ target/release/esp32sim --chip s3 --rom web/wasm/fw/esp32s3_rev0_rom.elf --board none --psram-mb 0 --boot rom --no-dump --console uart0 --bootloader examples/arduino-busy-poll/.pio/build/s3-busy-poll/bootloader.bin --ptable examples/arduino-busy-poll/.pio/build/s3-busy-poll/partitions.bin --app examples/arduino-busy-poll/.pio/build/s3-busy-poll/firmware.bin --elf examples/arduino-busy-poll/.pio/build/s3-busy-poll/firmware.elf --profile-blocks --max-seconds 5
+[emu] stop: Halted — core0 11269826 + core1 1197797961 insns; emulated 5.000s (1200000000 cycles); 52593 exceptions, 10073 interrupts
+
+$ target/release/esp32sim --chip s3 --rom web/wasm/fw/esp32s3_rev0_rom.elf --board none --psram-mb 0 --boot rom --no-dump --console uart0 --bootloader examples/arduino-busy-poll/.pio/build/s3-delay/bootloader.bin --ptable examples/arduino-busy-poll/.pio/build/s3-delay/partitions.bin --app examples/arduino-busy-poll/.pio/build/s3-delay/firmware.bin --elf examples/arduino-busy-poll/.pio/build/s3-delay/firmware.elf --profile-blocks --max-seconds 5
+[emu] stop: Halted — core0 10822145 + core1 6683597 insns; emulated 5.000s (1200000000 cycles); 43082 exceptions, 10078 interrupts
+
+# Outcome: identical to the 2 MB runs. busy-poll-s3 35899826 + 4797738509 = 4833638335 and
+# delay-s3 34104770 + 23999307 = 58104077, as native-summary.json; both census stop lines and every
+# census-s3-*.txt function total identical. The native wall times in native-summary.json are from
+# the 2 MB configuration and were not repeated.
+
+# Poll length in the benchmark images (no poll counter). Per-call instructions on the poll path, from
+#   xtensa-esp32-elf-objdump / xtensa-esp32s3-elf-objdump -d --disassemble=<function> .pio/build/<env>/firmware.elf
+# classic: loopTask loop 8 (l32r, l8ui, beqz, call8, l32r, beqz, call8, j), loop 8 (no tick), millis 8,
+#   serialEventRun 8 (three null serialEvent hooks), esp_timer_get_time 6
+# S3:      loopTask loop 8, loop 8, millis 9, serialEventRun 8, esp_timer_get_time 9, systimer_ticks_to_us 5
+# Polls in 5 guest s = census total of loop / 8:
+# classic: 78919498 / 8 = 9,864,937 polls (1.973 M/s); poll functions 1185363640 / polls = 120.2; core 1 1188500332 / polls = 120.5; __udivdi3 41.0, esp_timer_impl_get_counter_reg 41.2 per poll
+# S3: 80935315 / 8 = 10,116,914 polls (2.023 M/s); poll functions 1194660923 / polls = 118.1; core 1 1197797961 / polls = 118.4; __udivdi3 44.0, systimer_hal_get_counter_value 27.0 per poll
+# The receipt's 127 (classic) and 122 (S3) divided core-1 instructions by the poll rate of the
+# -DWORKLOAD_COUNT_POLLS build (polls.txt: 1.870 and 1.962 M/s), whose counter adds instructions to each poll.
