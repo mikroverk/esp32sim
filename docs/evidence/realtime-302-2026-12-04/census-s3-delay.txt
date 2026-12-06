@@ -1,0 +1,26 @@
+# s3-delay: --profile-blocks, 5 guest seconds, native CLI (upstream main bb830068 + this branch's sketch images)
+[emu] stop: Halted — core0 10822145 + core1 6683597 insns; emulated 5.000s (1200000000 cycles); 43082 exceptions, 10078 interrupts
+[profile-blocks] top 20 functions of 17762496 instructions (9106 blocks seen)
+   10.63%       1887277  vTaskSwitchContext
+    8.12%       1441983  403cd000
+    6.29%       1118002  xPortEnterCriticalTimeout
+    5.76%       1023558  ets_delay_us
+    4.63%        822451  vPortExitCritical
+    3.52%        624900  _xt_context_save
+    3.35%        594602  _xt_lowint1
+    3.20%        568041  _xtos_set_intlevel
+    3.06%        543213  systimer_hal_get_counter_value
+    3.05%        541087  esp_vApplicationIdleHook
+    2.78%        493862  esp_vApplicationTickHook
+    2.49%        442194  __udivdi3
+    2.47%        438992  SysTickIsrHandler
+    2.42%        430300  40374000
+    2.31%        410826  esp_cpu_compare_and_set
+    2.16%        383030  xthal_window_spill
+    2.11%        375031  xPortInIsrContext
+    1.99%        352730  esp_cpu_set_watchpoint
+    1.78%        316425  memcpy
+    1.70%        302340  _frxt_dispatch
+
+delay: tick 1 at 1013 ms
+delay: tick 2 at 2013 ms

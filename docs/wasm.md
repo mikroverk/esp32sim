@@ -168,7 +168,7 @@ Custom WASM hosts must provide `host_jit_compile` and `host_jit_release` from
 Append `&jit=0` to the page URL, or configure `esp32sim_set_jit(emu, 0)` before
 running, to compare with the interpreter;
 `esp32sim_block_jit_insns(emu)` counts retired instructions through compiled blocks, including
-memory helpers. `createJitHost` exposes compilation, failure, release and compile-time counters.
+memory helpers, on the S3 and the classic ESP32 (0 on the RISC-V chips, whose blocks keep no count). `createJitHost` exposes compilation, failure, release and compile-time counters.
 `ESP32SIM_NO_WASM_JIT=1 node tools/wasm-test.mjs ...` exercises the interpreter on the same build.
 
 `tools/wasm-jit-test.sh` builds a separate test-enabled module and runs generated-code

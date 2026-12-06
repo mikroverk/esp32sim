@@ -1,0 +1,26 @@
+# esp32-busy-poll: --profile-blocks, 5 guest seconds, native CLI (upstream main bb830068 + this branch's sketch images)
+[emu] stop: Halted — core0 12106037 + core1 1188500332 insns; emulated 5.000s (1200000000 cycles); 48830 exceptions, 10007 interrupts
+[profile-blocks] top 20 functions of 1200852416 instructions (9317 blocks seen)
+   33.81%     406029468  esp_timer_impl_get_counter_reg
+   33.68%     404445281  __udivdi3
+    6.57%      78919498  _Z4loopv
+    6.57%      78919140  millis
+    6.57%      78915751  _Z14serialEventRunv
+    6.57%      78915406  _Z8loopTaskPv
+    4.93%      59219096  esp_timer_impl_get_time
+    0.13%       1553410  4007a000
+    0.12%       1404058  vTaskSwitchContext
+    0.09%       1066670  xPortEnterCriticalTimeout
+    0.08%        928447  __bswapsi2
+    0.07%        784763  40079000
+    0.06%        738968  vPortExitCritical
+    0.05%        623402  _xt_context_save
+    0.04%        511285  _xt_lowint1
+    0.04%        500300  xthal_set_intclear
+    0.04%        488065  40080000
+    0.04%        486260  _xtos_set_intlevel
+    0.04%        485198  esp_vApplicationTickHook
+    0.03%        361464  esp_cpu_compare_and_set
+
+busy-poll: tick 1 at 1003 ms
+busy-poll: tick 2 at 2003 ms
