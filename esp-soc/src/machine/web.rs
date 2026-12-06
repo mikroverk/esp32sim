@@ -1,5 +1,6 @@
 //! Browser input validation and publication of machine state.
 use super::*;
+use crate::observers::{gpio_trace, GpioTrace};
 use crate::web::{frame, json_escape};
 
 /// `[[r,g,b],…]` for the web protocol.
@@ -38,6 +39,39 @@ fn camera_message(rgb: &[u8]) -> Vec<u8> {
 /// whichever of its two streams has produced more), but a chip that rebuilds its I2S without the
 /// capture would otherwise stay silent until it passed the old count.
 fn audio_new(frames: u64, sent: u64, held: usize) -> usize { frames.checked_sub(sent).unwrap_or(frames).min(held as u64) as usize }
+
+/// `gpio_trace` for the page: the trace's generation and counts, and `edges` (`[ns,pin,level]`,
+/// joined), the first numbered `first`.
+fn trace_message(t: &GpioTrace, gen: u64, on: bool, first: u64, edges: &str) -> String {
+    format!("{{\"t\":\"gpio_trace\",\"gen\":{gen},\"on\":{},\"cap\":{},\"len\":{},\"total\":{},\"dropped\":{},\"late\":{},\"first\":{first},\"edges\":[{edges}]}}",
+            on as u8, t.capacity(), t.len(), t.total(), t.dropped(), t.late())
+}
+
+/// Most trace edges one push carries to the page (50 pushes a second); the ring keeps the rest.
+const TRACE_LIVE_MAX: u64 = 512;
+
+/// The `cap` of a `gpio_trace` start: none for the default, else a whole number of edges, clamped
+/// to 1..=`MAX_CAPACITY` in 64 bits (so alike on the 32-bit browser build); more digits than 64
+/// bits hold is the most.
+fn trace_capacity(text: Option<&str>) -> Result<usize, String> {
+    let Some(text) = text.map(str::trim).filter(|t| !t.is_empty()) else { return Ok(gpio_trace::DEFAULT_CAPACITY) };
+    if !text.bytes().all(|b| b.is_ascii_digit()) { return Err(format!("cap: {} is not a number of edges", text.chars().take(16).collect::<String>())); }
+    Ok(text.parse::<u64>().unwrap_or(u64::MAX).clamp(1, gpio_trace::MAX_CAPACITY as u64) as usize)
+}
+
+/// The `pins` of a `gpio_trace` start: GPIO numbers separated by commas or spaces, or none (or
+/// `all`) for every pin. Anything that is not a GPIO of the chip (`exists`) refuses the start.
+fn trace_pins(text: &str, exists: impl Fn(u8) -> bool) -> Result<Vec<u8>, String> {
+    if text.trim().eq_ignore_ascii_case("all") { return Ok(Vec::new()); }
+    let mut pins = Vec::new();
+    for word in text.split(|c: char| c == ',' || c.is_whitespace()).filter(|w| !w.is_empty()) {
+        match word.parse::<u8>() {
+            Ok(p) if exists(p) => if !pins.contains(&p) { pins.push(p); },
+            _ => return Err(format!("pins: {} is not a GPIO of this chip", word.chars().take(16).collect::<String>())),
+        }
+    }
+    Ok(pins)
+}
 
 impl<S: Soc> Machine<S> {
     // ------------------------------------------------------------------ web UI
@@ -129,6 +163,8 @@ impl<S: Soc> Machine<S> {
             self.ws.ring_updates = updates;
             w.send_text(&format!("{{\"t\":\"ring\",\"leds\":[{}]}}", leds_json(leds)));
         } }
+        self.web_push_gpio_trace(&w);
+        let board = self.bus.board_ref();
         // snapshot for late-joining clients: backlog, frame, ring
         if w.needs_hello() {
             let mut hello: Vec<Vec<u8>> = Vec::new();
@@ -155,7 +191,64 @@ impl<S: Soc> Machine<S> {
             for (id, leds, _) in board.led_grids() { hello.push(frame(1, format!("{{\"t\":\"grid\",\"id\":\"{}\",\"leds\":[{}]}}", id, leds_json(leds)).as_bytes())); }
             w.set_hello(hello);
         }
-        w.send_text(&format!("{{\"t\":\"stat\",\"time\":{:.2},\"insns\":{},\"frames\":{},\"behind\":{:.2},\"resyncs\":{},\"speed\":{},\"cam\":{},\"gpio_in\":\"{:x}\"}}", self.seconds(), self.insns(), board.display_frames(), self.rt.behind, self.rt.resyncs, self.rt.speed.map_or_else(|| "null".to_string(), |s| format!("{:.3}", s)), self.bus.camera_frames(), self.bus.gpio_input()));
+        // the trace's state in every `stat`: a page that lost a message, joined late or reconnected
+        // has it again within a push, and one whose trace is gone (a new machine) sees no field
+        let trace = match self.ws.gpio_trace.as_ref().and_then(|t| t.lock().ok()) {
+            Some(t) => format!(",\"gpio_trace\":[{},{},{},{},{},{},{}]", self.ws.trace_gen, self.has_observer("gpio-trace") as u8, t.capacity(), t.len(), t.total(), t.dropped(), t.late()),
+            None => String::new(),
+        };
+        w.send_text(&format!("{{\"t\":\"stat\",\"time\":{:.2},\"insns\":{},\"frames\":{},\"behind\":{:.2},\"resyncs\":{},\"speed\":{},\"cam\":{},\"gpio_in\":\"{:x}\"{trace}}}", self.seconds(), self.insns(), board.display_frames(), self.rt.behind, self.rt.resyncs, self.rt.speed.map_or_else(|| "null".to_string(), |s| format!("{:.3}", s)), self.bus.camera_frames(), self.bus.gpio_input()));
+    }
+
+    /// The page's GPIO trace, when it has new edges or the page has not had its state: the
+    /// generation and counts, and the newest edges placed since the last push (at most
+    /// `TRACE_LIVE_MAX`; `first` numbers the first, so the page sees what it missed). While the
+    /// trace is on, what has waited `SETTLE_NS` is placed first. Nothing until a trace is started.
+    fn web_push_gpio_trace(&mut self, w: &WebServer) {
+        let Some(trace) = self.ws.gpio_trace.clone() else { return };
+        let on = self.has_observer("gpio-trace");
+        if on { self.deliver_events(); }
+        let Ok(mut t) = trace.lock() else { return };
+        if on { t.settle(self.bus.cycles()); }
+        if t.total() == self.ws.trace_sent && self.ws.trace_state { return; }
+        let (first, edges) = t.since(self.ws.trace_sent.max(t.total().saturating_sub(TRACE_LIVE_MAX)));
+        let edges = edges.map(|e| format!("[{},{},{}]", t.ns(e.cycle), e.pin, e.level as u8)).collect::<Vec<_>>().join(",");
+        w.send_text(&trace_message(&t, self.ws.trace_gen, on, first, &edges));
+        self.ws.trace_sent = t.total();
+        self.ws.trace_state = true;
+    }
+
+    /// `gpio_trace` from the page: `cmd` `start` (optional `cap`, `pins` as `"0,11"`), `stop`, or
+    /// `vcd`. A start the emulator cannot take, or a `vcd` with no trace, answers
+    /// `gpio_trace_error`. Once there is a trace, every command is answered with its state.
+    fn web_gpio_trace(&mut self, w: &WebServer, cmd: &str, cap: Option<String>, pins: Option<String>) {
+        match cmd {
+            "start" => {
+                // the chips that describe their pins (`gpio_state`) refuse the numbers they lack
+                let described = (0..gpio_trace::PINS as u8).any(|p| self.bus.gpio_state(p).is_some());
+                let exists = |p: u8| (p as usize) < gpio_trace::PINS && (!described || self.bus.gpio_state(p).is_some());
+                match (trace_capacity(cap.as_deref()), trace_pins(pins.as_deref().unwrap_or_default(), exists)) {
+                    (Ok(cap), Ok(pins)) => { self.start_gpio_trace(cap, &pins); }
+                    (Err(e), _) | (_, Err(e)) => w.send_text(&format!("{{\"t\":\"gpio_trace_error\",\"error\":\"{}\"}}", json_escape(&e))),
+                }
+            }
+            "stop" => self.stop_gpio_trace(),
+            "vcd" => {
+                // what the bus has seen up to now, this message's own batch included, and what waits
+                if self.has_observer("gpio-trace") { self.deliver_events(); }
+                match self.ws.gpio_trace.as_ref().and_then(|t| t.lock().ok()) {
+                    Some(t) => {
+                        let t = t.settled();
+                        w.send_text(&format!("{{\"t\":\"gpio_trace_vcd\",\"gen\":{},\"total\":{},\"dropped\":{},\"late\":{},\"vcd\":\"{}\"}}",
+                                             self.ws.trace_gen, t.total(), t.dropped(), t.late(), json_escape(&t.to_vcd())));
+                    }
+                    None => w.send_text("{\"t\":\"gpio_trace_error\",\"error\":\"no trace to save: start one first\"}"),
+                }
+            }
+            _ => {}
+        }
+        self.ws.trace_state = false;
+        self.web_push_gpio_trace(w);
     }
 
     pub(super) fn poll_camera_input(&mut self) {
@@ -239,6 +332,7 @@ impl<S: Soc> Machine<S> {
                 "reset" if self.web_restart => { self.button_reset = true; self.bus.request_reset(esp_periph::RST_POWERON); *self.bus.irq_dirty() = true; }
                 "touch" => { let x: u16 = field("x").and_then(|v| v.parse().ok()).unwrap_or(0); let y: u16 = field("y").and_then(|v| v.parse().ok()).unwrap_or(0);
                              let down = field("down").unwrap_or_default() == "1"; self.bus.touch_input(x, y, down); }
+                "gpio_trace" => self.web_gpio_trace(&w, &field("cmd").unwrap_or_default(), field("cap"), field("pins")),
                 _ => {}
             }
         }
