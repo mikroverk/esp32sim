@@ -37,6 +37,7 @@
       return;
     }
     if (m.log !== undefined) { console.log(m.log); onmessage && onmessage(JSON.stringify({ t: 'emu', msg: m.log })); return; }
+    if (m.ble !== undefined) { onmessage && onmessage(JSON.stringify({ t: 'emu', msg: '[ble] ' + m.ble })); return; }
     if (m.ready) { ready = true; setStatus(failure || 'wasm loaded — choose firmware'); flush(); }
     if (m.created !== undefined) { const r = pending.get('created'); pending.delete('created'); r && r(m.created); }
     if (m.loaded !== undefined) { const r = pending.get('load' + m.loaded); pending.delete('load' + m.loaded); r && r(m.ok); }
@@ -142,6 +143,8 @@
     // one access point per line; with WiFi the station's frames go to the Network panel, as with --web
     if (cfg.wifi) post({ op: 'wifi', spec: cfg.wifi, netmon: true });
     if (cfg.wifiNearby) post({ op: 'wifi-nearby', spec: cfg.wifiNearby });
+    // a manifest's `ble`: the virtual BLE controller, located by that ELF's symbols (web/webble drives its peer)
+    if (cfg.ble) post({ op: 'ble-virtual', elf: cfg.ble }, [cfg.ble]);
     post({ op: 'start', appDirect: !!cfg.appDirect });
   }
   // A network manifest boots several motes on one medium (esp32sim_net_*): the same files go to
@@ -209,6 +212,7 @@
       for (const [off, u] of Object.entries((man.coproc || {}).flash_at || {})) { const r = await fetch(`wasm/fw/${u}`, { cache: 'no-cache' }); if (!r.ok) { fail(missing(u, r.status)); return; } files.push(['flash', await r.arrayBuffer(), (parseInt(off, 16) | 0x80000000) >>> 0]); }
       // `wifi`: an access point or a list of them; `wifi_nearby`: the networks around them (--wifi-nearby specs)
       const cfg = { board, flash_mb: flashMb, psram_mb: psramMb, console: man.console, wifi: [].concat(man.wifi || []).join('\n'), wifiNearby: [].concat(man.wifi_nearby || []).join('\n'), stubs: man.stubs || [], symbols: man.symbols || {}, appDirect: !!man.app_direct, nodes: man.nodes, slice_ns: man.slice_ns, imuMotion: man.imu_motion | 0 };
+      if (man.ble) { const r = await fetch(`wasm/fw/${man.ble}`, { cache: 'no-cache' }); if (!r.ok) { fail(missing(man.ble, r.status)); return; } cfg.ble = await r.arrayBuffer(); }
       const nodeFiles = [];
       for (const node of man.nodes || []) { const own = []; for (const [kind, url] of Object.entries(node.files || {})) for (const u of [].concat(url)) { const r = await fetch(`wasm/fw/${u}`, { cache: 'no-cache' }); if (!r.ok) { fail(missing(u, r.status)); return; } own.push([kind, await r.arrayBuffer()]); } nodeFiles.push(own); }
       const wait = () => ready ? (man.nodes ? bootNet(cfg, files, nodeFiles) : boot(cfg, files)) : setTimeout(wait, 50);

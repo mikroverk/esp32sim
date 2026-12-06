@@ -1,0 +1,68 @@
+{
+  "base": "#455 e65f6f82 (raw ATT bridge, the peer's disconnect and link-end lines), merged into this branch; on upstream main bb830068 (Merge pull request #452)",
+  "code": "49e13bab (the commit before this receipt)",
+  "host": "macOS 26.7.3, arm64; Node v26.12.1; rustc 1.100.1 (rustup stable, tools/wasm-build.sh); Chrome/158.0.8127.108 headless (Playwright's Chromium build)",
+  "firmware": {
+    "source": "examples/s3-ble-candle (this repository)",
+    "source_files": {
+      "CMakeLists.txt": {
+        "bytes": 128,
+        "sha256": "c58d789a86448fcacf409b32f4ee44413c18ef7fccb7ebde5565fd1184b4ff1d"
+      },
+      "sdkconfig.defaults": {
+        "bytes": 349,
+        "sha256": "a390937180fdc0a1ac8a78a434df5c9487a0720fc8232f7f7b12058dfdbe3503"
+      },
+      "main/CMakeLists.txt": {
+        "bytes": 98,
+        "sha256": "a6709c6cb59a437d45f4948e9a693e6f1cee219d2ebce62978bafd06e99dd6fb"
+      },
+      "main/main.c": {
+        "bytes": 6046,
+        "sha256": "1726f5d29f3f014d727b79fff2e3df63f0a628d2cb264a9225716475229f81b2"
+      }
+    },
+    "build": "ESP-IDF v5.5.5, commit b774170ff46c393eeb5e495ea37936038d3f4f4f with its pinned submodules; xtensa-esp-elf esp-14.2.0_20260121; idf.py -B build -DIDF_TARGET=esp32s3 build; symbols ELF: objcopy --only-keep-debug, then --strip-debug",
+    "reproducible": "two builds from different source and build directories gave identical bytes for every file below; a third, from only the committed files of examples/s3-ble-candle (sdkconfig.defaults included) with the README recipe (rm -rf build sdkconfig; idf.py), gave the same bytes again",
+    "files": {
+      "s3-ble-candle-bootloader.bin": {
+        "bytes": 20768,
+        "sha256": "950effccaf1d3d98a74141c561e538fa20877053dd67e4634a54fff36df3d2fd"
+      },
+      "s3-ble-candle-ptable.bin": {
+        "bytes": 3072,
+        "sha256": "7f00b6c042a89b15b0cac534f82ed988caf29278ff5700b0c511eb1b5bb7c820"
+      },
+      "s3-ble-candle.bin": {
+        "bytes": 452016,
+        "sha256": "ee7339092baed63dbed688edb04b1803fa9880acbb87b78b92122a071dce8c12"
+      },
+      "ble_candle.elf (not committed)": {
+        "bytes": 6097072,
+        "sha256": "d9026b4d7754de24600e7d00f642b9f10d20c10ae17c7b095cc0d40103b06634"
+      },
+      "s3-ble-candle.symbols.elf": {
+        "bytes": 235100,
+        "sha256": "4c3ff272e0df69fde60c5388144eda5dcbd857d660ab854b7c280773f364f426"
+      }
+    }
+  },
+  "mask_rom": {
+    "source": "tools/fetch-rom-elfs.sh (esp-rom-elfs 20260528)",
+    "esp32s3_rev0_rom.elf": "c0ce0f338d1de1bdc6efbef1591779a2a42c1ab7d759d3c6ae8ae63a7dd34cfd"
+  },
+  "demo": {
+    "source": "https://github.com/WebBluetoothCG/demos, playbulb-candle/, commit 7b7397df596888b51043586a187a5b2e08f14ecd (2021-04-27), Apache-2.0",
+    "fetch": "tools/fetch-webble-demo.sh (each file pinned by SHA-256, sw.js left out; index.html 7d84741b2e34543689bf97f2aa079befd8cfb6842d00dc0894b5dcaf14a7a188, app.js fe606dbc0162250f6efebbf6dca95475f706b340869cc7ac41593d7d3272d231, playbulbCandle.js c420b715160b8e4b58453be992c9d6dffbf6b3e76fa7761b8d166d54e2d87e42)"
+  },
+  "wasm_module": {
+    "path": "web/wasm/esp32sim.wasm (tools/wasm-build.sh at 49e13bab; the module of runs/browser-chrome.json)",
+    "sha256": "552079cd1e22d5898462b35f3d44e52c9aa27a035c66b521bc4835ee576fc01d"
+  },
+  "commands": [
+    "ESP32SIM_ROM_DIR=web/wasm/fw node tools/webble-browser-test.mjs OUT  (runs/browser-chrome.json is OUT/webble-result.json; the first of the runs in README.md)",
+    "node --test tools/webble-adapter.test.mjs tools/webble-worker.test.mjs",
+    "esp32sim --chip s3 --boot rom --rom web/wasm/fw/esp32s3_rev0_rom.elf --board none --flash-mb 4 --psram-mb 0 --bootloader s3-ble-candle-bootloader.bin --ptable s3-ble-candle-ptable.bin --app s3-ble-candle.bin --elf s3-ble-candle.symbols.elf --ble --console uart0 --no-dump --script cli-script.txt --max-seconds 3 | grep -E '^\\[ble\\]|^candle:|^\\[script\\]'  (runs/cli-s3.txt)",
+    "esp32sim --chip s3 --boot rom --rom web/wasm/fw/esp32s3_rev0_rom.elf --board none --flash-mb 4 --psram-mb 0 --bootloader s3-ble-candle-bootloader.bin --ptable s3-ble-candle-ptable.bin --app s3-ble-candle.bin --elf s3-ble-candle.symbols.elf --ble --console uart0 --no-dump --script cli-race-script.txt --max-seconds 4 | grep -E '^\\[ble\\]|^candle:|^\\[script\\]'  (runs/cli-race.txt)"
+  ]
+}

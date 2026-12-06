@@ -142,7 +142,7 @@ mod tests {
         assert_eq!(bus.ble.status, 1);
         assert!(bus.ble.task_created);
         let hooks = bus.ble.hooks.clone();
-        bus.ble.reset();
+        bus.ble.reset(0, crate::periph::CPU_HZ);
         assert_eq!(bus.ble.status, 0);
         assert!(!bus.ble.task_created);
         assert_eq!(bus.ble.hooks, hooks);
