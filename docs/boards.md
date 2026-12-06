@@ -147,6 +147,50 @@ Waveshare does not opt into this scan. Its existing GPIO13 oscillator remains
 unchanged, including its optional measured 16,773 us period / 578 us high variant;
 STE and TE commands do not change that legacy waveform.
 
+## `waveshare-amoled175` — Waveshare ESP32-S3-Touch-AMOLED-1.75
+
+Selected with `--board waveshare-amoled175` (alias `amoled175`). It needs `--flash-mb 16 --psram-mb 8`.
+The wiring is Waveshare's `examples/arduino/libraries/Mylibrary/pin_config.h`
+([waveshareteam/ESP32-S3-Touch-AMOLED-1.75](https://github.com/waveshareteam/ESP32-S3-Touch-AMOLED-1.75)
+at `54816190`).
+
+| Device | Bus | Model |
+| --- | --- | --- |
+| CO5300 466×466 panel | SPI2 QSPI: SIO0-SIO3 4/5/6/7, SCLK 38, CS 12; reset GPIO 39, active low | `Co5300::new(466, 466, 6)`: CASET 6..471, RASET 0..465, RGB565 frame memory; reset low clears it. The pins are not decoded: every SPI2 transfer goes to the panel |
+| CST9217 touch at 0x5A | I2C0: SCL 14, SDA 15; interrupt GPIO 11, active low; reset GPIO 40, active low | `Cst9217`: the identity words and the report at `0xD000` that SensorLib's `TouchDrvCST92xx` reads; two contacts, each with its number |
+| TCA9554 at 0x20 | I2C0 | disconnected register-RAM initialization stub; the PWR key on EXIO4 is not modelled |
+| AXP2101 at 0x34, PCF85063A at 0x51, ES8311 at 0x18 | I2C0 | initialization-compatible register stubs, not behavioral models |
+| BOOT button | GPIO 0, active low | released-high input; script name `boot`; a button on the page |
+
+The display, `--tft-png` (466×466) and `--gram-png` (932×932, the same memory at 2×) show the
+panel's own RAM orientation, as Arduino_GFX draws it at rotation 0. A firmware that mounts the
+panel turned can be viewed with the page's `?rotate=90`.
+
+The touch sensor is half a turn from the panel. Waveshare's LVGL sketches undo that with
+`setMaxCoordinates(466, 466)` and `setMirrorXY(true, true)` (`06_LVGL_Widgets.ino`), and its ESP-IDF
+BSP with `mirror_x = 1, mirror_y = 1`. A touch at panel (x, y), from a script's `touch x y 1` or a
+click on the page, is reported as raw (465 − x, 465 − y). (SensorLib's mirror computes 466 − raw, so
+those sketches see the touch one pixel right and down of where it was made.)
+
+Limits:
+- Two contacts: a script's `touch x y 1 1` is the second (the fourth field is the contact, 0 when
+  absent), and on the page a second finger, or Alt held on a mouse press, which adds the contact
+  opposite the pointer through the panel centre. A report holds the contacts that are down, the
+  lower number first, each with its own number: when contact 0 lifts, contact 1 is alone in the
+  first record and is still contact 1. That order was not compared with a board. Gestures and the
+  cover-screen bit are not modelled.
+- TP_INT is low while a contact is down. It falls once per press, and again (high for one CPU
+  cycle) whenever the report changes: a second contact, a move, one of two lifting. The real
+  controller pulses the line for each report it makes, so a held, still contact that it would
+  keep reporting gives an edge-driven firmware one report here.
+- The controller's mode commands are accepted and ignored. The check code's lower half, the project
+  ID, the firmware version and its checksum are synthetic; the boot loader at 0x1A is absent.
+- The QMI8658 at 0x6B, the microSD socket, the tear signal, brightness, sleep and the display rail
+  are not modelled. Battery, PWR key, clock and audio are behind the stubs above.
+- Nothing here was compared with a board. The directed tests are `esp32s3 --test waveshare_amoled175`.
+
+`examples/waveshare-amoled175/` runs two unmodified Waveshare sketches on it.
+
 ## `stopwatch` — M5Stack StopWatch (ESP32-S3)
 
 Selected with `--board stopwatch` (alias `m5stack-stopwatch`). The native CLI

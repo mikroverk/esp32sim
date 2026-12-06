@@ -221,6 +221,8 @@ pub trait SocBus: Bus {
     fn has_touch_pad(&self, _pin: u8) -> bool { false }
     /// Deliver host touch at the bus's current time horizon.
     fn touch_input(&mut self, x: u16, y: u16, down: bool) { self.board().touch(x, y, down); }
+    /// Deliver one of several host contacts (`BoardModel::touch_contact`); contact 0 is `touch_input`.
+    fn touch_contact_input(&mut self, id: u8, x: u16, y: u16, down: bool) { if id == 0 { self.touch_input(x, y, down); } }
     fn gpio_input(&self) -> u64;
     /// GPIO latch, enable and IO_MUX pulls. None for an unavailable pin or unsupported chip.
     /// Pulls describe the programmed bits; they do not change the input level.

@@ -1,0 +1,208 @@
+//! Waveshare ESP32-S3-Touch-AMOLED-1.75: the CO5300 466x466 panel on QSPI and two CST9217 contacts.
+use esp_soc::board::{BoardEdge, BoardModel, VirtualCycle};
+use esp_soc::devices::co5300::Co5300;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+
+// Pins from Waveshare's `examples/arduino/libraries/Mylibrary/pin_config.h`
+// (waveshareteam/ESP32-S3-Touch-AMOLED-1.75 at 54816190).
+pub const PIN_AMOLED175_SDIO0: u8 = 4;
+pub const PIN_AMOLED175_SDIO1: u8 = 5;
+pub const PIN_AMOLED175_SDIO2: u8 = 6;
+pub const PIN_AMOLED175_SDIO3: u8 = 7;
+pub const PIN_AMOLED175_SCLK: u8 = 38;
+pub const PIN_AMOLED175_CS: u8 = 12;
+pub const PIN_AMOLED175_LCD_RESET: u8 = 39;
+pub const PIN_AMOLED175_I2C_SCL: u8 = 14;
+pub const PIN_AMOLED175_I2C_SDA: u8 = 15;
+pub const PIN_AMOLED175_TOUCH_INT: u8 = 11;
+pub const PIN_AMOLED175_TOUCH_RESET: u8 = 40;
+pub const PIN_AMOLED175_BOOT: u8 = 0;
+
+/// Waveshare ESP32-S3-Touch-AMOLED-1.75: CO5300 on SPI2 in QSPI mode, CST9217 on I2C0.
+///
+/// The display is the panel's own RAM orientation, as Arduino_GFX draws it at rotation 0. The
+/// touch sensor is half a turn from it: Waveshare's LVGL sketches undo that with
+/// `setMaxCoordinates(466, 466)` and `setMirrorXY(true, true)` (`06_LVGL_Widgets.ino`), and its
+/// ESP-IDF BSP with `mirror_x = 1, mirror_y = 1`. A touch at panel (x, y) is therefore reported
+/// as raw (465 - x, 465 - y).
+///
+/// Two contacts. TP_INT is low while either is down, and falls again for each report that
+/// differs from the last (a second contact, a move, one of two lifting), where the real controller
+/// pulses the line for every report it makes. The PMIC, RTC, codec and expander are
+/// initialization stubs; the QMI8658, the SD socket and the panel's tear signal are not wired.
+pub struct WaveshareAmoled175 {
+    pub gpio_events: u64,
+    pub panel: Co5300,
+    /// The contacts by number, in raw sensor coordinates.
+    pub touch_state: Arc<Mutex<[crate::i2c::TouchState; 2]>>,
+    /// What the host last said of each contact: the sensor point while it is down.
+    held: [Option<(u16, u16)>; 2],
+    /// CST9217 reports the guest read that held a contact.
+    pub contact_reports: Arc<AtomicU64>,
+    cycle: VirtualCycle,
+    touch_irq_level: bool,
+    /// At most two touch IRQ transitions: the first observable edge and a coalesced final level.
+    pending_touch_irq: Option<(VirtualCycle, bool)>,
+    pending_touch_final: Option<bool>,
+    edges: Vec<BoardEdge>,
+}
+
+impl WaveshareAmoled175 {
+    pub const WIDTH: usize = 466;
+    pub const HEIGHT: usize = 466;
+    pub const X_OFFSET: u16 = 6;
+
+    pub fn new() -> Self {
+        Self {
+            gpio_events: 0,
+            panel: Co5300::new(Self::WIDTH, Self::HEIGHT, Self::X_OFFSET),
+            touch_state: Default::default(),
+            held: [None; 2],
+            contact_reports: Default::default(),
+            cycle: 0,
+            touch_irq_level: true,
+            pending_touch_irq: None,
+            pending_touch_final: None,
+            edges: Vec::new(),
+        }
+    }
+
+    /// Raw CST9217 coordinates of a touch at panel (x, y), clamped to the glass.
+    pub fn sensor_point(x: u16, y: u16) -> (u16, u16) {
+        (Self::WIDTH as u16 - 1 - x.min(Self::WIDTH as u16 - 1), Self::HEIGHT as u16 - 1 - y.min(Self::HEIGHT as u16 - 1))
+    }
+
+    fn queue_irq_level(&mut self, cycle: VirtualCycle, level: bool) {
+        let queued_level = self.pending_touch_final.or(self.pending_touch_irq.map(|(_, level)| level)).unwrap_or(self.touch_irq_level);
+        if level != queued_level {
+            match self.pending_touch_irq {
+                Some((_, first_level)) if level == first_level => self.pending_touch_final = None,
+                Some(_) => self.pending_touch_final = Some(level),
+                None => self.pending_touch_irq = Some((cycle.max(self.cycle).saturating_add(1), level)),
+            }
+        }
+    }
+
+    fn queue_touch(&mut self, cycle: VirtualCycle, id: u8, x: u16, y: u16, down: bool) {
+        let Some(held) = self.held.get(usize::from(id)).copied() else { return };
+        let point = Self::sensor_point(x, y);
+        let now = down.then_some(point);
+        if now.is_none() && held.is_none() { return; }
+        let was_touched = self.held.iter().any(Option::is_some);
+        self.held[usize::from(id)] = now;
+        {
+            let mut state = self.touch_state.lock().expect("AMOLED 1.75 touch state mutex poisoned");
+            let contact = &mut state[usize::from(id)];
+            // A move is not a new press: if the contact lifts before the move is read, it is gone,
+            // where a press not yet read stays for one report.
+            if held.is_some() && down { contact.x = point.0; contact.y = point.1; } else { contact.update(point.0, point.1, down); }
+        }
+        let touched = self.held.iter().any(Option::is_some);
+        // Still touched and the report differs: let the line go for a cycle so that it falls again.
+        if was_touched && touched && now != held { self.queue_irq_level(cycle, true); }
+        self.queue_irq_level(cycle, !touched);
+    }
+}
+
+impl Default for WaveshareAmoled175 { fn default() -> Self { Self::new() } }
+
+impl BoardModel for WaveshareAmoled175 {
+    fn name(&self) -> &'static str { "waveshare-amoled175" }
+    fn gpio_changes(&mut self, changes: &[(u8, bool)]) {
+        self.gpio_events += changes.len() as u64;
+        for &(pin, level) in changes {
+            if level { continue; }
+            // Both resets are active low.
+            if pin == PIN_AMOLED175_LCD_RESET { self.panel.reset(); }
+            if pin == PIN_AMOLED175_TOUCH_RESET {
+                *self.touch_state.lock().expect("AMOLED 1.75 touch state mutex poisoned") = Default::default();
+                self.held = [None; 2];
+                self.queue_irq_level(self.cycle, true);
+            }
+        }
+    }
+    fn gpio_events(&self) -> u64 { self.gpio_events }
+    fn spi_transfer(&mut self, host: u8, tx: &[u8], rx_len: usize) -> Vec<u8> {
+        if host == 2 { self.panel.transaction(tx); }
+        vec![0xff; rx_len]
+    }
+    fn i2c_devices(&mut self) -> Vec<(u8, u8, Box<dyn crate::i2c::I2cDevice>)> {
+        use crate::i2c::*;
+        vec![
+            (0, 0x18, Box::new(Reg8Device::new("es8311-codec-initialization-stub", &[]))),
+            (0, 0x20, Box::new(Tca9554::register_ram_stub())),
+            (0, 0x34, Box::new(Reg8Device::new("axp2101-pmic-initialization-stub", &[(0x03, 0x4a)]))),
+            (0, 0x51, Box::new(Reg8Device::new("pcf85063a-rtc-initialization-stub", &[]))),
+            (0, 0x5a, Box::new(Cst9217::new(self.touch_state.clone(), self.contact_reports.clone(), Self::WIDTH as u16, Self::HEIGHT as u16))),
+        ]
+    }
+    fn display(&self) -> Option<(u32, u32, Vec<u16>, u64)> {
+        Some((Self::WIDTH as u32, Self::HEIGHT as u32, self.panel.frame.clone(), self.panel.pixels_written))
+    }
+    fn gram(&self) -> Option<(Vec<u16>, usize, usize)> { Some((self.panel.frame.clone(), Self::WIDTH, Self::HEIGHT)) }
+    fn display_version(&self) -> u64 { self.panel.pixels_written }
+    fn display_frames(&self) -> u64 { self.panel.frames }
+    fn input_levels(&self) -> Vec<(u8, bool)> {
+        vec![(PIN_AMOLED175_BOOT, true), (PIN_AMOLED175_TOUCH_INT, self.touch_irq_level)]
+    }
+    fn touch(&mut self, x: u16, y: u16, down: bool) { self.queue_touch(self.cycle, 0, x, y, down); }
+    fn touch_at(&mut self, cycle: VirtualCycle, x: u16, y: u16, down: bool) { self.queue_touch(cycle, 0, x, y, down); }
+    fn touch_contact(&mut self, cycle: VirtualCycle, id: u8, x: u16, y: u16, down: bool) { self.queue_touch(cycle, id, x, y, down); }
+    fn next_deadline(&self) -> Option<VirtualCycle> { self.pending_touch_irq.map(|(cycle, _)| cycle) }
+    fn advance_to(&mut self, cycle: VirtualCycle) {
+        assert!(cycle >= self.cycle, "board time moved backwards from {} to {}", self.cycle, cycle);
+        while let Some((deadline, level)) = self.pending_touch_irq.filter(|(deadline, _)| *deadline <= cycle) {
+            self.touch_irq_level = level;
+            self.edges.push(BoardEdge { cycle: deadline, pin: PIN_AMOLED175_TOUCH_INT, level });
+            self.pending_touch_irq = self.pending_touch_final.take().filter(|final_level| *final_level != level).map(|final_level| (deadline.saturating_add(1), final_level));
+        }
+        self.cycle = cycle;
+    }
+    fn take_edges(&mut self) -> Vec<BoardEdge> { std::mem::take(&mut self.edges) }
+    fn named_pin(&self, name: &str) -> Option<u8> {
+        match name {
+            "boot" => Some(PIN_AMOLED175_BOOT),
+            _ => None,
+        }
+    }
+    fn report(&self) -> String {
+        format!("[amoled175] size={}x{} frames={} pixels={} touch_contact_reports={}", Self::WIDTH, Self::HEIGHT,
+            self.panel.frames, self.panel.pixels_written, self.contact_reports.load(Ordering::Relaxed))
+    }
+}
+
+#[cfg(test)]
+mod amoled175_tests {
+    use super::*;
+
+    #[test]
+    fn board_name_and_alias_select_this_board() {
+        assert_eq!(crate::board::make_board("waveshare-amoled175").unwrap().name(), "waveshare-amoled175");
+        assert_eq!(crate::board::make_board("amoled175").unwrap().name(), "waveshare-amoled175");
+        assert!(crate::board::make_board("waveshare-amoled17").is_none());
+    }
+
+    #[test]
+    fn touch_burst_keeps_the_first_edge_and_coalesces_to_the_final_level() {
+        let mut board = WaveshareAmoled175::new();
+        for index in 0..1000 { board.touch(100, 200, index % 2 == 0); }
+        assert_eq!(board.pending_touch_irq, Some((1, false)));
+        assert_eq!(board.pending_touch_final, Some(true));
+        board.advance_to(2);
+        assert_eq!(board.take_edges(), [
+            BoardEdge { cycle: 1, pin: PIN_AMOLED175_TOUCH_INT, level: false },
+            BoardEdge { cycle: 2, pin: PIN_AMOLED175_TOUCH_INT, level: true },
+        ]);
+        assert_eq!(board.next_deadline(), None);
+        assert_eq!(board.input_levels(), [(PIN_AMOLED175_BOOT, true), (PIN_AMOLED175_TOUCH_INT, true)]);
+    }
+
+    #[test]
+    fn sensor_axes_are_half_a_turn_from_the_panel() {
+        assert_eq!(WaveshareAmoled175::sensor_point(0, 0), (465, 465));
+        assert_eq!(WaveshareAmoled175::sensor_point(465, 465), (0, 0));
+        assert_eq!(WaveshareAmoled175::sensor_point(120, 340), (345, 125));
+        assert_eq!(WaveshareAmoled175::sensor_point(9999, 9999), (0, 0), "clamped to the glass");
+    }
+}

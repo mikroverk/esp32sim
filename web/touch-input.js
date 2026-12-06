@@ -9,10 +9,14 @@ window.panelPoint = function (x, y, width, height, rotate) {
   }
 };
 
-// One active contact, sampled at most once per interval. Always deliver the
-// newest pending move, including before a release; never assign guest times.
-window.installTouchInput = function (canvas, send, { intervalMs = 40, trace = null, rotation = () => 0 } = {}) {
-  let pointer = null, last = 0, pending = null, timer = null, sequence = 0;
+// Up to `contacts()` simultaneous contacts (one unless the board's controller reports more), each
+// sampled at most once per interval. Always deliver a contact's newest pending move, including
+// before its release; never assign guest times. The first pointer is contact 0, whose messages
+// carry no id; a second pointer is contact 1. With two contacts and a mouse, holding Alt on the
+// press adds contact 1 opposite the pointer through the panel centre, for a pinch.
+window.installTouchInput = function (canvas, send, { intervalMs = 40, trace = null, rotation = () => 0, contacts = () => 1 } = {}) {
+  const slots = [0, 1].map((id) => ({ id, pointer: null, last: 0, pending: null, timer: null, mirror: false }));
+  let sequence = 0;
   const now = () => performance.timeOrigin + performance.now();
   const sample = (e) => {
     const r = canvas.getBoundingClientRect();
@@ -20,36 +24,50 @@ window.installTouchInput = function (canvas, send, { intervalMs = 40, trace = nu
     const y = Math.max(0, Math.min(canvas.height - 1, Math.round((e.clientY - r.top) * canvas.height / r.height)));
     return { ...window.panelPoint(x, y, canvas.width, canvas.height, rotation()), id: ++sequence, event: e.type, arrivalMs: now() };
   };
-  const publish = (point, down) => {
-    last = performance.now();
+  const opposite = (point) => {
+    const [width, height] = rotation() % 180 ? [canvas.height, canvas.width] : [canvas.width, canvas.height];
+    return { x: width - 1 - point.x, y: height - 1 - point.y };
+  };
+  const publish = (slot, point, down) => {
+    slot.last = performance.now();
     const timing = trace ? { ...point, down: down ? 1 : 0, sentMs: now() } : undefined;
     if (timing) trace({ stage: 'page-send', ...timing });
-    send(JSON.stringify({ t: 'touch', x: point.x, y: point.y, down: down ? 1 : 0 }), timing);
+    const message = { t: 'touch', x: point.x, y: point.y, down: down ? 1 : 0 };
+    if (slot.id) message.id = slot.id;
+    send(JSON.stringify(message), timing);
+    if (slot.mirror) send(JSON.stringify({ t: 'touch', ...opposite(point), down: down ? 1 : 0, id: 1 }));
   };
-  const flush = () => {
-    if (timer !== null) clearTimeout(timer);
-    timer = null;
-    if (pending) { const point = pending; pending = null; publish(point, true); }
+  const flush = (slot) => {
+    if (slot.timer !== null) clearTimeout(slot.timer);
+    slot.timer = null;
+    if (slot.pending) { const point = slot.pending; slot.pending = null; publish(slot, point, true); }
   };
+  const held = (e) => slots.find((slot) => slot.pointer === e.pointerId);
   canvas.addEventListener('pointerdown', (e) => {
-    if (pointer !== null) return;
-    pointer = e.pointerId;
-    canvas.setPointerCapture(pointer);
-    publish(sample(e), true);
+    const count = Math.min(slots.length, contacts());
+    const slot = slots.slice(0, count).find((free) => free.pointer === null && !(free.id === 1 && slots[0].mirror));
+    if (!slot || held(e)) return;
+    slot.pointer = e.pointerId;
+    slot.mirror = slot.id === 0 && count > 1 && !!e.altKey && slots[1].pointer === null;
+    canvas.setPointerCapture(slot.pointer);
+    publish(slot, sample(e), true);
   });
   canvas.addEventListener('pointermove', (e) => {
-    if (e.pointerId !== pointer) return;
-    pending = sample(e);
-    if (trace) trace({ stage: 'page-arrival', ...pending });
-    const remaining = intervalMs - (performance.now() - last);
-    if (remaining <= 0) flush();
-    else if (timer === null) timer = setTimeout(flush, remaining);
+    const slot = held(e);
+    if (!slot) return;
+    slot.pending = sample(e);
+    if (trace) trace({ stage: 'page-arrival', ...slot.pending });
+    const remaining = intervalMs - (performance.now() - slot.last);
+    if (remaining <= 0) flush(slot);
+    else if (slot.timer === null) slot.timer = setTimeout(() => flush(slot), remaining);
   });
   const release = (e) => {
-    if (e.pointerId !== pointer) return;
-    flush();
-    publish(sample(e), false);
-    pointer = null;
+    const slot = held(e);
+    if (!slot) return;
+    flush(slot);
+    publish(slot, sample(e), false);
+    slot.pointer = null;
+    slot.mirror = false;
   };
   canvas.addEventListener('pointerup', release);
   canvas.addEventListener('pointercancel', release);

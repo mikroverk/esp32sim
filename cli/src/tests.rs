@@ -448,6 +448,9 @@ fn analog_scripts_validate_inputs_and_keep_panel_touch_separate() {
     assert!(matches!(m.script.events[1], (48_000_000, ScriptAction::TouchPad(4, true))));
     assert!(matches!(m.script.events[2], (72_000_000, ScriptAction::Analog(34, esp_periph::AnalogSource::Const(1.650)))));
     assert!(matches!(m.script.events[3], (96_000_000, ScriptAction::Touch(450, 30, true))));
+    m.load_script("0.1 touch 10 20 1 0\n0.2 touch 30 40 1 1\n0.3 touch 30 40 0 1").unwrap();
+    assert!(matches!(m.script.events[..], [(_, ScriptAction::Touch(10, 20, true)), (_, ScriptAction::TouchContact(1, 30, 40, true)), (_, ScriptAction::TouchContact(1, 30, 40, false))]));
+    assert!(m.load_script("0 touch 10 20 1 second").is_err());
     for command in ["adc 34", "adc 34 nope", "adc 256 1", "adc -1 1", "touchpad 4", "touchpad 4 2", "touchpad 4 1 extra", "touchpad 64 0", "touchpad 5 1", "touchpad 34 1"] {
         assert!(m.load_script(&format!("0 {command}")).is_err(), "accepted {command}");
     }

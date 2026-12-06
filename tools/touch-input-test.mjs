@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import vm from 'node:vm';
 
 const source = readFileSync(new URL('../web/touch-input.js', import.meta.url), 'utf8');
-function panel() {
+function panel(options) {
   let clock = 0, nextTimer = 0;
   const timers = new Map(), messages = [];
   const canvas = Object.assign(new EventTarget(), {
@@ -18,11 +18,11 @@ function panel() {
     clearTimeout: id => timers.delete(id),
   };
   vm.runInNewContext(source, context);
-  context.window.installTouchInput(canvas, data => messages.push(JSON.parse(data)));
+  context.window.installTouchInput(canvas, data => messages.push(JSON.parse(data)), options);
   return {
     messages,
-    event(type, x, y = 100, pointerId = 1) {
-      canvas.dispatchEvent(Object.assign(new Event(type), {clientX: x + 10, clientY: y + 20, pointerId}));
+    event(type, x, y = 100, pointerId = 1, altKey = false) {
+      canvas.dispatchEvent(Object.assign(new Event(type), {clientX: x + 10, clientY: y + 20, pointerId, altKey}));
     },
     advance(ms) {
       const end = clock + ms;
@@ -123,4 +123,37 @@ test('the touch handler sends panel coordinates for a rotated view', () => {
   canvas.dispatchEvent(Object.assign(new Event('pointerdown'), {clientX: 0, clientY: 0, pointerId: 1}));
   canvas.dispatchEvent(Object.assign(new Event('pointerup'), {clientX: 447, clientY: 367, pointerId: 1}));
   assert.deepEqual(messages, [{t: 'touch', x: 0, y: 447, down: 1}, {t: 'touch', x: 367, y: 0, down: 0}]);
+});
+
+test('two pointers are contacts 0 and 1 when the board reports two, and either may lift first', () => {
+  const p = panel({ contacts: () => 2 });
+  const second = (x, down = 1) => ({...touch(x, down), id: 1});
+  p.event('pointerdown', 10);
+  p.event('pointerdown', 200, 100, 2);
+  p.event('pointerdown', 300, 100, 3);
+  p.advance(50); p.event('pointermove', 220, 100, 2);
+  p.advance(50); p.event('pointermove', 5);
+  p.event('pointerup', 5);
+  p.advance(50); p.event('pointermove', 230, 100, 2);
+  p.event('pointerdown', 40, 100, 4);
+  p.event('pointerup', 230, 100, 2);
+  p.event('pointerup', 40, 100, 4);
+  assert.deepEqual(p.messages, [touch(10), second(200), second(220), touch(5), touch(5, 0), second(230), touch(40), second(230, 0), touch(40, 0)]);
+});
+
+test('Alt on the press adds the opposite contact, only when the board reports two', () => {
+  const p = panel({ contacts: () => 2 });
+  const second = (x, y, down = 1) => ({t: 'touch', x, y, down, id: 1});
+  p.event('pointerdown', 100, 200, 1, true);
+  p.event('pointerdown', 300, 100, 2);
+  p.advance(50); p.event('pointermove', 80, 180);
+  p.event('pointerup', 80, 180);
+  assert.deepEqual(p.messages, [touch(100, 1, 200), second(267, 247), touch(80, 1, 180), second(287, 267), touch(80, 0, 180), second(287, 267, 0)]);
+  p.event('pointerdown', 10);
+  p.event('pointerup', 10);
+  assert.deepEqual(p.messages.slice(6), [touch(10), touch(10, 0)], 'a press without Alt is one contact again');
+  const one = panel();
+  one.event('pointerdown', 100, 200, 1, true);
+  one.event('pointerup', 100, 200);
+  assert.deepEqual(one.messages, [touch(100, 1, 200), touch(100, 0, 200)]);
 });

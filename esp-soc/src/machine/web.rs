@@ -331,7 +331,8 @@ impl<S: Soc> Machine<S> {
                 // the page's Restart on a native run: the board's reset button
                 "reset" if self.web_restart => { self.button_reset = true; self.bus.request_reset(esp_periph::RST_POWERON); *self.bus.irq_dirty() = true; }
                 "touch" => { let x: u16 = field("x").and_then(|v| v.parse().ok()).unwrap_or(0); let y: u16 = field("y").and_then(|v| v.parse().ok()).unwrap_or(0);
-                             let down = field("down").unwrap_or_default() == "1"; self.bus.touch_input(x, y, down); }
+                             let down = field("down").unwrap_or_default() == "1";
+                             let id: u8 = field("id").and_then(|v| v.parse().ok()).unwrap_or(0); self.bus.touch_contact_input(id, x, y, down); }
                 "gpio_trace" => self.web_gpio_trace(&w, &field("cmd").unwrap_or_default(), field("cap"), field("pins")),
                 _ => {}
             }

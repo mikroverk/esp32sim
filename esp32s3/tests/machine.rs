@@ -498,6 +498,24 @@ fn scripts_use_the_board() {
 }
 
 #[test]
+fn browser_touch_with_a_contact_id_reaches_the_second_cst9217_contact() {
+    let mut m = machine();
+    let board = esp32s3::board::WaveshareAmoled175::new();
+    let touch = board.touch_state.clone();
+    m.bus.board = Box::new(board);
+    let web = esp_soc::web::WebServer::queued();
+    web.push_incoming(r#"{"t":"touch","x":"183","y":"233","down":"1"}"#.to_string());
+    web.push_incoming(r#"{"t":"touch","x":"283","y":"233","down":"1","id":"1"}"#.to_string());
+    m.web = Some(web);
+    park(&mut m, 0, IRAM, &SPIN);
+    m.max_cycles = 64;
+
+    assert!(matches!(m.run(u64::MAX), Stop::Halted));
+    let state = *touch.lock().expect("AMOLED 1.75 touch state mutex poisoned");
+    assert_eq!(state.map(|contact| (contact.down, contact.x, contact.y)), [(true, 282, 232), (true, 182, 232)]);
+}
+
+#[test]
 fn browser_touch_reaches_the_amoled_controller_and_gpio() {
     let mut m = machine();
     let board = esp32s3::board::WaveshareAmoled18V2::new();
