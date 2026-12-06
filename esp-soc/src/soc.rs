@@ -219,6 +219,11 @@ pub trait SocBus: Bus {
     fn set_touch_input(&mut self, _pin: u8, _touched: bool) {}
     /// True for a GPIO with a capacitive touch pad; the script rejects `touchpad` elsewhere.
     fn has_touch_pad(&self, _pin: u8) -> bool { false }
+    /// Deliver host keypad input at the bus's current time horizon.
+    fn keypad_input(&mut self, key: u8, down: bool) {
+        let cycle = self.cycles();
+        self.board().keypad_at(cycle, key, down);
+    }
     /// Deliver host touch at the bus's current time horizon.
     fn touch_input(&mut self, x: u16, y: u16, down: bool) { self.board().touch(x, y, down); }
     fn gpio_input(&self) -> u64;

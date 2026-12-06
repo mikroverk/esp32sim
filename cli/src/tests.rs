@@ -461,6 +461,23 @@ fn analog_scripts_validate_inputs_and_keep_panel_touch_separate() {
 }
 
 #[test]
+fn cardputer_scripts_schedule_named_keypad_edges() {
+    use esp_soc::{soc::SocBus, ScriptAction};
+    let mut m = esp32s3::machine([0; 6]);
+    m.bus.board = esp32s3::board::make_board("cardputer-adv").unwrap();
+    m.load_script("0 keypad Fn down\n0.2 keypad a down\n0.3 keypad A up # release A\n0.4 keypad fn up").unwrap();
+    assert!(matches!(m.script.events[0], (0, ScriptAction::Keypad(28, true))));
+    assert!(matches!(m.script.events[1], (48_000_000, ScriptAction::Keypad(30, true))));
+    assert!(matches!(m.script.events[2], (72_000_000, ScriptAction::Keypad(30, false))));
+    assert!(matches!(m.script.events[3], (96_000_000, ScriptAction::Keypad(28, false))));
+    for command in ["keypad", "keypad A", "keypad A 1", "keypad A up extra", "keypad F12 down"] {
+        assert!(m.load_script(&format!("0 {command}")).is_err(), "accepted {command}");
+    }
+    assert_eq!(m.bus.board_ref().keypad_key("Aa"), Some(29));
+    assert!(esp32s3::machine([0; 6]).load_script("0 keypad A down").is_err());
+}
+
+#[test]
 fn analog_scripts_reach_classic_adc_and_touch_registers() {
     let mut m = esp32::machine([0; 6], 4 << 20);
     m.bus.write32(0x3ff4_8800, 1 << 28).unwrap(); // ADC1 data inversion

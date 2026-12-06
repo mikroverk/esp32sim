@@ -52,6 +52,35 @@ to true; `NoBoard` returns false so C3 skips its deadline and edge callbacks.
 The SoC model produces the events; the board interprets them. `make_board(name)` maps the
 `--board` argument to an implementation.
 
+## `cardputer-adv` — M5Stack Cardputer ADV (K132-Adv)
+
+This preset uses the ESP32-S3 with 8 MiB of flash and no PSRAM. It models the
+ST7789V2 LCD on GPIO 33–37, including RGB666 panel-memory readback over
+the half-duplex SPI link. The TCA8418 keypad uses I²C address 0x34 and an
+active-low interrupt on GPIO 11. Host keys enter the matrix as debounced
+transitions. G0 is available as a runtime button. The ES8311 responds at
+address 0x18 and returns one byte per addressed read. The S3 I²S engine
+provides PCM output through the web UI and `--wav`.
+A BMI270 is attached at I²C address 0x69. Its raw axes follow the mounting shown
+in M5Stack's [orientation diagram](https://docs.m5stack.com/en/core/Cardputer-Adv):
+X right, Y towards the top, and Z out of the case. It rests face up by default.
+Use `--imu-motion 1` for the deterministic tilt, flip, and shake script. The
+modeled audio path ends at digital PCM. SPI microSD, microphone input,
+infrared output and battery behavior are outside the board model.
+
+Use `--board cardputer-adv --boot rom --rom ROM --flash-image MERGED_BIN --web 8766`.
+The page shows the 240×135 LCD and 56 keys. Enable audio in the browser to
+hear the emulated I²S output. For test scripts, `keypad A down` presses A
+and `keypad A up` releases it. The commands take case-insensitive physical key
+labels, including `Fn`, `Aa` (Shift), `Enter`, `Space`, and punctuation as printed
+on the keys. Use `press g0` for the separate G0 button.
+See the [hardware-check sketch](../examples/cardputer-adv-check/) for a pinned
+build and scripts that compare the same firmware on the emulator and a device.
+Host input supplies debounced switch transitions. The TCA8418 model queues the
+transitions in its 10-event FIFO and drives the active-low interrupt. It models
+register auto-increment and the optional interrupt pulse. The physical ADV
+returned `0xc4` from register 0 and zero from the pull-up-disable registers.
+
 ## `atech14` (default) — Atech 14-port board, Pocket Synth
 
 | Device | Pins | Model |

@@ -19,17 +19,20 @@
 //!   (aux bit 0, gyr bit 1, acc bit 2, temp bit 3) are kept. Data registers 0x0C-0x11 (accel x,
 //!   y, z) and 0x12-0x17 (gyro x, y, z) are little-endian two's complement in the configured
 //!   range, zero for a disabled sensor; STATUS 0x03 has drdy_acc (bit 7), drdy_gyr (bit 6) for
-//!   an enabled sensor and cmd_rdy (bit 4). SENSORTIME 0x18-0x1A counts 39.0625 us; TEMPERATURE
+//!   a new sample and cmd_rdy (bit 4). The clear-on-read data-ready bits in INT_STATUS_1 0x1D
+//!   follow the configured output rates when mapped via INT_MAP_DATA 0x58. SENSORTIME 0x18-0x1A
+//!   counts 39.0625 us; TEMPERATURE
 //!   0x22/0x23 is 1/512 K per LSB around 23 C (we report 25 C).
 //!
 //! The device is at rest, face up: accel (0, 0, +1 g), gyro 0. With the shared scripted motion
-//! (`ImuMotion` mode 1) the handling script is played in the board's screen frame instead.
+//! (`ImuMotion` mode 1) the handling script starts in the board's screen frame and the board
+//! may invert axes to match the sensor's mounting.
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::Arc;
 use esp_periph::i2c::I2cDevice;
 use super::imu_motion::{motion_script_screen, ImuMotion};
 
-/// SDO high, as on the ESP-Mosaico.
+/// SDO high, as on the ESP-Mosaico and Cardputer ADV.
 pub const BMI270_ADDRESS: u8 = 0x69;
 pub const BMI270_CHIP_ID: u8 = 0x24;
 /// Size of the configuration file the Bosch API uploads (`bmi270_config_file`).
@@ -38,7 +41,9 @@ pub const BMI270_CONFIG_SIZE: usize = 8192;
 const CHIP_ID: usize = 0x00;
 const STATUS: usize = 0x03;
 const DATA_ACC: usize = 0x0c;
+const DATA_GYR: usize = 0x12;
 const SENSORTIME: usize = 0x18;
+const INT_STATUS_1: usize = 0x1d;
 const INTERNAL_STATUS: usize = 0x21;
 const TEMPERATURE: usize = 0x22;
 const FEAT_PAGE: u8 = 0x2f;
@@ -47,6 +52,7 @@ const ACC_CONF: usize = 0x40;
 const ACC_RANGE: usize = 0x41;
 const GYR_CONF: usize = 0x42;
 const GYR_RANGE: usize = 0x43;
+const INT_MAP_DATA: usize = 0x58;
 const INIT_CTRL: u8 = 0x59;
 const INIT_ADDR_0: usize = 0x5b;
 const INIT_ADDR_1: usize = 0x5c;
@@ -54,6 +60,8 @@ const INIT_DATA: u8 = 0x5e;
 const PWR_CONF: usize = 0x7c;
 const PWR_CTRL: usize = 0x7d;
 const CMD: u8 = 0x7e;
+const DATA_READY_ACC: u8 = 1 << 7;
+const DATA_READY_GYR: u8 = 1 << 6;
 
 pub struct Bmi270 {
     regs: [u8; 256],
@@ -65,6 +73,8 @@ pub struct Bmi270 {
     ptr: u8,
     first: bool,
     motion: Arc<ImuMotion>,
+    motion_signs: [f64; 3],
+    sample_slots: [Option<u64>; 2],
     /// Rate of `motion.cycle` (ticks per second of guest time).
     clock_hz: u64,
     pub resets: u32,
@@ -73,9 +83,14 @@ pub struct Bmi270 {
 impl Bmi270 {
     pub fn new(motion: Arc<ImuMotion>, clock_hz: u64) -> Self {
         let mut d = Bmi270 { regs: [0; 256], pages: [[0; 16]; 8], config: vec![0; BMI270_CONFIG_SIZE], config_bytes: 0,
-                             ptr: 0, first: true, motion, clock_hz, resets: 0 };
+                             ptr: 0, first: true, motion, motion_signs: [1.0; 3], sample_slots: [None; 2], clock_hz, resets: 0 };
         d.reset();
         d
+    }
+    /// Direction of each scripted screen axis in the sensor's frame, +1 or -1.
+    pub fn with_motion_signs(mut self, signs: [f64; 3]) -> Self {
+        self.motion_signs = signs;
+        self
     }
     /// Reset values, datasheet section 5.2.
     fn reset(&mut self) {
@@ -89,12 +104,37 @@ impl Bmi270 {
         self.regs[PWR_CONF] = 0x03;         // adv_power_save, fifo_self_wake_up
         self.pages = [[0; 16]; 8];
         self.config_bytes = 0;
+        self.sample_slots = [None; 2];
     }
     pub fn initialized(&self) -> bool { self.regs[INTERNAL_STATUS] & 0x0f == 0x01 }
     fn seconds(&self) -> f64 { self.motion.cycle.load(Relaxed) as f64 / self.clock_hz as f64 }
+    fn refresh_data_ready(&mut self) {
+        let cycle = self.motion.cycle.load(Relaxed);
+        // Bosch BST-BMI270-DS000-07 §§4.6.6, 4.6.13, 4.9, 5.2.34, 5.2.36,
+        // 5.2.63. ODR code 1 is 25/32 Hz; each higher code doubles the rate.
+        let sensors = [(ACC_CONF, 4, 1..=12, DATA_READY_ACC), (GYR_CONF, 2, 6..=13, DATA_READY_GYR)];
+        for (index, (config, power, valid, flag)) in sensors.into_iter().enumerate() {
+            let odr = self.regs[config] & 0x0f;
+            if self.regs[PWR_CTRL] & power == 0 || !valid.contains(&odr) {
+                self.sample_slots[index] = None;
+                self.regs[STATUS] &= !flag;
+                self.regs[INT_STATUS_1] &= !flag;
+                continue;
+            }
+            let period = (self.clock_hz * 32).div_ceil(25 << (odr - 1)).max(1);
+            let slot = Some(cycle / period);
+            if self.sample_slots[index] != slot {
+                self.sample_slots[index] = slot;
+                self.regs[STATUS] |= flag;
+                if self.regs[INT_MAP_DATA] & 0x44 != 0 { self.regs[INT_STATUS_1] |= flag; }
+            }
+        }
+    }
     /// Sample the outputs, sensortime and status for a read.
     fn latch(&mut self) {
-        let (accel, gyro) = if self.motion.mode.load(Relaxed) != 0 { motion_script_screen(self.seconds()) } else { ([0.0, 0.0, 1.0], [0.0; 3]) };
+        self.refresh_data_ready();
+        let scripted = self.motion.mode.load(Relaxed) != 0;
+        let (accel, gyro) = if scripted { motion_script_screen(self.seconds()) } else { ([0.0, 0.0, 1.0], [0.0; 3]) };
         let pwr = self.regs[PWR_CTRL];
         // ACC_RANGE bits 1:0: +-2/4/8/16 g -> 16384 >> range LSB/g; GYR_RANGE bits 2:0:
         // +-2000/1000/500/250/125 dps -> 16.4 << range LSB/dps (datasheet 5.2, ACC_RANGE/GYR_RANGE).
@@ -102,12 +142,12 @@ impl Bmi270 {
         let gyr_lsb = 16.384 * f64::from(1u32 << (self.regs[GYR_RANGE] & 7).min(4));
         let q = |v: f64| { let r = if v < 0.0 { v - 0.5 } else { v + 0.5 }; (r.clamp(-32768.0, 32767.0) as i32 as i16).to_le_bytes() };
         for axis in 0..3 {
-            let a = if pwr & 4 != 0 { q(accel[axis] * acc_lsb) } else { [0; 2] };
-            let g = if pwr & 2 != 0 { q(gyro[axis] * gyr_lsb) } else { [0; 2] };
+            let sign = if scripted { self.motion_signs[axis] } else { 1.0 };
+            let a = if pwr & 4 != 0 { q(sign * accel[axis] * acc_lsb) } else { [0; 2] };
+            let g = if pwr & 2 != 0 { q(sign * gyro[axis] * gyr_lsb) } else { [0; 2] };
             self.regs[DATA_ACC + 2 * axis..DATA_ACC + 2 * axis + 2].copy_from_slice(&a);
             self.regs[DATA_ACC + 6 + 2 * axis..DATA_ACC + 8 + 2 * axis].copy_from_slice(&g);
         }
-        self.regs[STATUS] = 0x10 | if pwr & 4 != 0 { 0x80 } else { 0 } | if pwr & 2 != 0 { 0x40 } else { 0 };
         let ticks = (self.seconds() * 25600.0) as u32;  // 39.0625 us per LSB
         self.regs[SENSORTIME..SENSORTIME + 3].copy_from_slice(&ticks.to_le_bytes()[..3]);
         // 0x0000 is 23 C, 1/512 K per LSB; 0x8000 means invalid (temperature sensor off).
@@ -138,6 +178,12 @@ impl Bmi270 {
                     let ok = self.config_bytes >= BMI270_CONFIG_SIZE;
                     self.regs[INTERNAL_STATUS] = if ok { 0x01 } else { 0x02 };
                 }
+            }
+            r if usize::from(r) == PWR_CTRL => {
+                let changed = self.regs[PWR_CTRL] ^ b;
+                if changed & 4 != 0 { self.sample_slots[0] = None; }
+                if changed & 2 != 0 { self.sample_slots[1] = None; }
+                self.regs[PWR_CTRL] = b;
             }
             r @ FEATURES..=0x3f => self.pages[page][usize::from(r - FEATURES)] = b,
             // Read-only: chip id, error, status, data, sensortime, events, internal status, temperature.
@@ -172,6 +218,12 @@ impl I2cDevice for Bmi270 {
             }
             r => self.regs[usize::from(r)],
         };
+        match usize::from(self.ptr) {
+            INT_STATUS_1 => self.regs[INT_STATUS_1] = 0,
+            DATA_ACC..DATA_GYR => self.regs[STATUS] &= !DATA_READY_ACC,
+            DATA_GYR..SENSORTIME => self.regs[STATUS] &= !DATA_READY_GYR,
+            _ => {}
+        }
         self.ptr = self.ptr.wrapping_add(1);
         v
     }
@@ -228,6 +280,34 @@ mod tests {
         assert_eq!(rd(&mut d, 0x30, 2), [0, 0]);
         wr(&mut d, FEAT_PAGE, &[1]);
         assert_eq!(rd(&mut d, 0x30, 2), [0x11, 0x22]);
+    }
+
+    #[test]
+    fn data_ready_interrupts_clear_and_follow_each_output_rate() {
+        let motion = Arc::new(ImuMotion::default());
+        let mut d = Bmi270::new(motion.clone(), 1_000_000_000);
+        wr(&mut d, INT_MAP_DATA as u8, &[0x44]);
+        assert_eq!(rd(&mut d, INT_STATUS_1 as u8, 1), [0]);
+        wr(&mut d, PWR_CTRL as u8, &[0x06]);
+        assert_eq!(rd(&mut d, INT_STATUS_1 as u8, 1), [0xc0]);
+        assert_eq!(rd(&mut d, INT_STATUS_1 as u8, 1), [0]);
+        assert_eq!(rd(&mut d, STATUS as u8, 1), [0xd0], "reading INT_STATUS_1 leaves STATUS pending");
+        rd(&mut d, DATA_ACC as u8, 1);
+        assert_eq!(rd(&mut d, STATUS as u8, 1), [0x50]);
+        rd(&mut d, DATA_GYR as u8, 1);
+        assert_eq!(rd(&mut d, STATUS as u8, 1), [0x10]);
+
+        motion.cycle.store(5_000_000, Relaxed); // Default gyro 200 Hz, accelerometer 100 Hz.
+        assert_eq!(rd(&mut d, INT_STATUS_1 as u8, 1), [0x40]);
+        motion.cycle.store(10_000_000, Relaxed);
+        assert_eq!(rd(&mut d, INT_STATUS_1 as u8, 1), [0xc0]);
+        wr(&mut d, PWR_CTRL as u8, &[0x04]);
+        motion.cycle.store(20_000_000, Relaxed);
+        assert_eq!(rd(&mut d, INT_STATUS_1 as u8, 1), [0x80]);
+        wr(&mut d, INT_MAP_DATA as u8, &[0]);
+        motion.cycle.store(30_000_000, Relaxed);
+        assert_eq!(rd(&mut d, INT_STATUS_1 as u8, 1), [0]);
+        assert_eq!(rd(&mut d, STATUS as u8, 1), [0x90]);
     }
 
     #[test]

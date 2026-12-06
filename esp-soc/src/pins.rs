@@ -110,9 +110,14 @@ impl PinRoutes<'_> {
             }
         }
         if user & (1 << 28) != 0 {
-            pins.miso = self.matrix_input(signals[1] as usize);
-            if self.gpio.func_in_sel[signals[1] as usize] & self.chip.input_select == 0 {
-                pins.miso = native.iter().find_map(|&(f, _, _, pin, _)| {
+            // SPI_USER.SIO shares the D pin for half-duplex transmit and receive
+            // (ESP-IDF v5.5.5, ESP32-S3/C3/C6 soc/spi_reg.h).
+            let single_io = user & ((1 << 17) | 1) == (1 << 17);
+            let input = signals[if single_io { 2 } else { 1 }] as usize;
+            pins.miso = self.matrix_input(input);
+            if self.gpio.func_in_sel[input] & self.chip.input_select == 0 {
+                pins.miso = native.iter().find_map(|&(f, _, mosi, miso, _)| {
+                    let pin = if single_io { mosi } else { miso };
                     self.input_function(pin, f).then_some(pin as u8)
                 });
             }

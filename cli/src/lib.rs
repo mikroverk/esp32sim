@@ -24,7 +24,7 @@ fn help(chip: &str, code: i32) -> ! {
     eprintln!();
     eprintln!("  --rom F               the chip's mask ROM ELF; default: $ESP32SIM_ROM_DIR, then ~/.espressif/tools/esp-rom-elfs/*/");
     eprintln!("                        (Espressif's, not in the tarball: tools/fetch-rom-elfs.sh DIR downloads all of them)");
-    eprintln!("  --board NAME          board model (S3: atech14, waveshare-lcd4b, waveshare-amoled18-v2, waveshare-cam, stopwatch, none;");
+    eprintln!("  --board NAME          board model (S3: atech14, waveshare-lcd4b, waveshare-amoled18-v2, waveshare-cam, stopwatch, cardputer-adv, none;");
     eprintln!("                        C6: waveshare-c6-lcd147, xiao-esp32c6, none; P4: waveshare-p4-lcd35, none; S31: mosaico, none;");
     eprintln!("                        classic: ttgo-tdisplay, cyd, ulanzi-tc001, ai-thinker-cam, waveshare-ros-driver, esp32dev, none;");
     eprintln!("                        waveshare-ros-driver,sim=HOST:PORT links a physics simulation and implies --realtime;");
@@ -568,7 +568,7 @@ fn setup_s3(o: &Opts) -> esp32s3::Machine {
         if !o.devices.is_empty() { usage_error("--device requires --board custom"); }
         m.bus.board = match socket_board::Endpoint::parse(&o.board) {
             Some(endpoint) => socket_board::<esp32s3::S3>(endpoint),
-            None => esp32s3::board::make_board(&o.board).unwrap_or_else(|| { eprintln!("unknown board '{}' (atech14, waveshare-cam, waveshare-lcd4b, waveshare-amoled18-v2, stopwatch, none, custom, socket:PATH, tcp:HOST:PORT)", o.board); std::process::exit(2) }),
+            None => esp32s3::board::make_board(&o.board).unwrap_or_else(|| { eprintln!("unknown board '{}' (atech14, waveshare-cam, waveshare-lcd4b, waveshare-amoled18-v2, stopwatch, cardputer-adv, none, custom, socket:PATH, tcp:HOST:PORT)", o.board); std::process::exit(2) }),
         };
     }
     if o.measured_te {
@@ -587,7 +587,11 @@ fn setup_s3(o: &Opts) -> esp32s3::Machine {
     m.bus.periph.lcd_cam.frame_cycles = (esp32s3::periph::CPU_HZ as f64 / o.cam_fps) as u64;
     let stopwatch = m.bus.board.name() == "stopwatch";
     let flash_mb = o.flash_mb.unwrap_or(if stopwatch { 16 } else { 8 });
-    let psram_mb = o.psram_mb.unwrap_or(if stopwatch { 8 } else { 2 });
+    let psram_mb = o.psram_mb.unwrap_or(match m.bus.board.name() {
+        "stopwatch" => 8,
+        "cardputer-adv" => 0,
+        _ => 2,
+    });
     if flash_mb != 8 { m.bus.set_flash_size(flash_mb << 20); }
     if psram_mb != 2 { m.bus.set_psram_size(psram_mb << 20).unwrap(); }
     if o.flash_octal { m.bus.set_flash_octal(true); }
@@ -881,7 +885,7 @@ fn setup_s31(o: &Opts) -> esp32s31::Machine {
 fn set_imu_motion(board: &mut dyn esp_soc::BoardModel, o: &Opts) {
     let Some(mode) = o.imu_motion else { return };
     if mode > 1 { usage_error("--imu-motion: modes are 0 (at rest) and 1 (the 30 s handling script)"); }
-    if !board.set_imu_motion(mode) { usage_error(&format!("--imu-motion: board '{}' has no sensor model (waveshare-amoled18-v2 on the S3, mosaico on the S31, custom on the S3)", board.name())); }
+    if !board.set_imu_motion(mode) { usage_error(&format!("--imu-motion: board '{}' has no scripted IMU (S3: cardputer-adv, waveshare-amoled18-v2, custom; S31: mosaico)", board.name())); }
 }
 
 /// Everything after the chip is set up: images, boot, observers, the run, the reports.

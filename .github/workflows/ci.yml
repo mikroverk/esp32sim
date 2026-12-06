@@ -75,8 +75,11 @@ jobs:
           node tools/worker-pacing-test.mjs
           node tools/worker-channel-test.mjs
           node --test tools/touch-input-test.mjs
+          node --test tools/cardputer-input-test.mjs
           node --test tools/stopwatch-ui-test.mjs
           node --test tools/gpio-trace-ui-test.mjs
+      - name: Cardputer hardware comparison checker
+        run: python3 -m unittest discover -s examples/cardputer-adv-check
       - name: Browser benchmark verdict, configuration and receipt tests
         run: |
           node --test tools/wasm-build-policy.test.mjs
