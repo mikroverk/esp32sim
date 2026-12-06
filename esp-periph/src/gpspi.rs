@@ -35,10 +35,11 @@ pub struct GpSpi { pub regs: RegRam, pub w: [u32; 16], pub int_raw: u32, pub int
                    pub host: u8,
                    /// bit length of a MOSI phase that DMA must supply, until the bus completes it
                    pub dma_tx_pending: Option<u32>, pending: Option<GpSpiTransfer>,
-                   /// MISO bytes of a finished transfer with DMA_RX_ENA: the bus scatters them through GDMA.
+                   /// MISO bytes of a finished transfer with DMA_RX_ENA, `rx_len` of them (absent input
+                   /// reads as ones, as in W0..W15): the bus scatters them through GDMA.
                    pub dma_rx: Option<Vec<u8>>,
-                   /// The chip's bus collects `dma_rx` and scatters it through its GDMA (the S31). Off,
-                   /// MISO always lands in W0..W15 as before, whatever DMA_RX_ENA says.
+                   /// The chip's bus collects `dma_rx` and scatters it through its GDMA (the S3, C3, C6
+                   /// and S31). Off (the P4), MISO always lands in W0..W15, whatever DMA_RX_ENA says.
                    pub dma_rx_divert: bool }
 impl Default for GpSpi { fn default() -> Self { Self::new() } }
 
@@ -176,7 +177,11 @@ impl GpSpi {
     pub fn finish_transfer(&mut self, transfer: GpSpiTransfer, rx: &[u8]) {
         if transfer.rx_len != 0 {
             // DMA_CONF (0x30) bit 27 DMA_RX_ENA: MISO goes to the GDMA IN channel, not W0..W15.
-            if self.dma_rx_divert && self.regs.read(0x30) & (1 << 27) != 0 { self.dma_rx = Some(rx[..transfer.rx_len.min(rx.len())].to_vec()); }
+            if self.dma_rx_divert && self.regs.read(0x30) & (1 << 27) != 0 {
+                let mut data = rx[..transfer.rx_len.min(rx.len())].to_vec();
+                data.resize(transfer.rx_len, 0xff);
+                self.dma_rx = Some(data);
+            }
             else { fill_spi_w!(self.w, transfer.rx_word_base, transfer.rx_len, rx); }
         }
         if self.log { eprintln!("[spi{}] transfer tx={} rx={}: {:02x?} (dma_conf {:#x}, user {:#x})", self.host, transfer.tx.len(), transfer.rx_len, &transfer.tx[..transfer.tx.len().min(16)], self.regs.read(0x30), self.regs.read(0x10)); }
@@ -339,7 +344,7 @@ mod octal_timing_tests {
     }
     #[test]
     fn dma_rx_ena_keeps_miso_in_the_buffer_unless_the_bus_diverts_it() {
-        // S3/C3/C6/P4 buses do not collect `dma_rx`: their MISO must stay in W0..W15.
+        // The P4's bus does not collect `dma_rx`: its MISO must stay in W0..W15.
         for divert in [false, true] {
             let mut spi = GpSpi { dma_rx_divert: divert, ..GpSpi::new() };
             spi.write(0x30, 1 << 27);                                     // DMA_RX_ENA
@@ -347,6 +352,16 @@ mod octal_timing_tests {
             spi.finish_transfer(t, &[0x12, 0x34]);
             if divert { assert_eq!(spi.dma_rx.as_deref(), Some(&[0x12, 0x34][..])); }
             else { assert_eq!(spi.dma_rx, None); assert_eq!(spi.read(0x98) & 0xffff, 0x3412); }
+        }
+    }
+    #[test]
+    fn dma_rx_is_the_transfer_length_with_absent_input_as_ones() {
+        for (rx, expected) in [(&[0x12][..], &[0x12, 0xff, 0xff][..]), (&[1, 2, 3, 4][..], &[1, 2, 3][..])] {
+            let mut spi = GpSpi::new().diverting_dma_rx();
+            spi.write(0x30, 1 << 27);
+            spi.finish_transfer(GpSpiTransfer { tx: vec![], rx_len: 3, data_len: 0, rx_word_base: 0 }, rx);
+            assert_eq!(spi.dma_rx.as_deref(), Some(expected));
+            assert_eq!(spi.w, [0; 16], "W0..W15 keep their contents");
         }
     }
 

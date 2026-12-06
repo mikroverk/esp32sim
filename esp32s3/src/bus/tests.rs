@@ -1861,3 +1861,91 @@ fn mmio_write_delivers_pending_time_and_leaves_the_post_write_budget() {
         assert_eq!(bus.periph.usb.int_raw & 2, raw, "write {reg:#x}={value}");
     }
 }
+
+// ------------------------------------------------------------------ GP-SPI RX DMA
+
+const RX_DESC: u32 = 0x3fc9_0400;
+const RX_BUF: u32 = 0x3fc9_0500;
+
+/// Two 4-byte IN descriptors owned by DMA, linked, on GDMA IN channel `ch` started on `trigger`
+/// through PERI_IN_SEL (0x48) and IN_LINK START (0x20, bit 22), as `gdma_start` does.
+fn rx_chain(bus: &mut SocBus, ch: u32, trigger: u32) {
+    for i in 0..2 {
+        let at = RX_DESC + 12 * i;
+        bus.write32(at, 4 | (1 << 31)).unwrap();                        // size 4, owner DMA
+        bus.write32(at + 4, RX_BUF + 4 * i).unwrap();
+        bus.write32(at + 8, if i == 0 { at + 12 } else { 0 }).unwrap();
+    }
+    for i in 0..2 { bus.write32(RX_BUF + 4 * i, 0xeeee_eeee).unwrap(); }
+    let base = GDMA + crate::periph::GDMA_CH_STRIDE * ch;
+    bus.write32(base + 0x48, trigger).unwrap();
+    bus.write32(base + 0x20, (1 << 22) | (RX_DESC & 0xf_ffff)).unwrap();
+}
+
+/// IDF's master with a DMA bus receives MISO through DMA (`s_spi_dma_prepare_data`,
+/// esp_driver_spi/src/gpspi/spi_master.c, IDF v5.5.5): DMA_RX_ENA on, the IN link started on the
+/// host's trigger. The bytes go to the chain, W0..W15 keep their contents, and the last
+/// descriptor comes back with its length, SUC_EOF and the owner cleared.
+#[test]
+fn gpspi_rx_dma_scatters_miso_into_the_in_channel_of_its_trigger() {
+    for (spi, host, ch) in [(SPI2, 2u8, 1usize), (SPI3, 3, 2)] {
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let mut bus = SocBus::new(1024, 1024, [0; 6]);
+        bus.board = Box::new(ProbeBoard { events: events.clone() });
+        rx_chain(&mut bus, 0, 3 - u32::from(host));                    // channel 0 on the other host's trigger
+        rx_chain(&mut bus, ch as u32, u32::from(host - 2));
+        bus.write32(spi + 0x30, 1 << 27).unwrap();                     // DMA_RX_ENA
+        bus.write32(spi + 0x10, 1 << 28).unwrap();                     // MISO only
+        bus.write32(spi + 0x1c, 6 * 8 - 1).unwrap();
+        bus.write32(spi + 0x98, 0x1234_5678).unwrap();
+        bus.write32(spi, 1 << 24).unwrap();
+        assert_eq!(&*events.lock().unwrap(), &[format!("spi:{host}:[]:6")]);
+        assert_eq!(bus.read32(RX_BUF).unwrap(), 0x5352_5150);
+        assert_eq!(bus.read32(RX_BUF + 4).unwrap(), 0xeeee_5554, "two bytes into the second buffer");
+        assert_eq!(bus.read32(spi + 0x98).unwrap(), 0x1234_5678, "W0 untouched");
+        assert_eq!(bus.read32(RX_DESC).unwrap(), 4 | (4 << 12), "first: full, owner CPU");
+        assert_eq!(bus.read32(RX_DESC + 12).unwrap(), 4 | (2 << 12) | (1 << 30), "last: length 2, SUC_EOF");
+        let c = bus.periph.gdma.inp[ch];
+        assert_eq!((c.int_raw & 3, c.eof_desc, c.running), (3, RX_DESC + 12, false), "IN_DONE | IN_SUC_EOF");
+        assert_eq!(bus.periph.gdma.inp[0].int_raw, 0, "the other host's channel");
+        assert_ne!(bus.periph.gpspi(host).int_raw & (1 << 12), 0, "TRANS_DONE");
+    }
+}
+
+/// Full duplex with both directions by DMA: MOSI from the OUT channel reaches the board, its
+/// MISO goes to the IN channel of the same trigger.
+#[test]
+fn gpspi_full_duplex_dma_sends_from_out_and_receives_into_in() {
+    const DATA: u32 = 0x3fc9_0200;
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let mut bus = dma_bus();
+    bus.board = Box::new(ProbeBoard { events: events.clone() });
+    bus.write32(DATA, 0x4433_2211).unwrap();
+    bus.write32(FIRST_DESC, 4 | (4 << 12) | (1 << 30) | (1 << 31)).unwrap();
+    bus.write32(FIRST_DESC + 4, DATA).unwrap();
+    bus.write32(FIRST_DESC + 8, 0).unwrap();
+    rx_chain(&mut bus, 0, 0);
+    bus.write32(SPI2 + 0x30, (1 << 28) | (1 << 27)).unwrap();
+    bus.write32(SPI2 + 0x10, (1 << 27) | (1 << 28) | 1).unwrap();      // DOUTDIN
+    bus.write32(SPI2 + 0x1c, 31).unwrap();
+    bus.write32(SPI2, 1 << 24).unwrap();
+    assert_eq!(&*events.lock().unwrap(), &["spi:2:[11, 22, 33, 44]:4"]);
+    assert_eq!(bus.read32(RX_BUF).unwrap(), 0x5352_5150);
+    assert_eq!(bus.read32(RX_DESC).unwrap(), 4 | (4 << 12) | (1 << 30));
+    assert_eq!(bus.read32(RX_DESC + 12).unwrap(), 4 | (1 << 31), "the second descriptor stays the DMA's");
+}
+
+/// DMA_RX_ENA without a running IN channel: the transfer completes, the bytes go nowhere.
+#[test]
+fn gpspi_rx_dma_without_an_in_channel_completes_and_drops_the_bytes() {
+    let mut bus = SocBus::new(1024, 1024, [0; 6]);
+    bus.board = Box::new(ProbeBoard { events: Arc::new(Mutex::new(Vec::new())) });
+    bus.write32(SPI2 + 0x30, 1 << 27).unwrap();
+    bus.write32(SPI2 + 0x10, 1 << 28).unwrap();
+    bus.write32(SPI2 + 0x1c, 31).unwrap();
+    bus.write32(SPI2, 1 << 24).unwrap();
+    assert_eq!(bus.read32(SPI2).unwrap() & (1 << 24), 0, "USR done");
+    assert_ne!(bus.periph.spi2.int_raw & (1 << 12), 0);
+    assert_eq!(bus.read32(SPI2 + 0x98).unwrap(), 0, "W0 untouched");
+    assert!(bus.periph.spi2.dma_rx.is_none());
+}
