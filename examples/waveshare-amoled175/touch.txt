@@ -1,0 +1,5 @@
+# two taps at panel (x, y); 10_Touch_CST9217 prints the raw CST9217 coordinates, (465 - x, 465 - y)
+2.0  touch 120 340 1
+2.3  touch 120 340 0
+3.0  touch 400 60 1
+3.3  touch 400 60 0

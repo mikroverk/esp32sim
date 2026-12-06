@@ -1,0 +1,187 @@
+//! Waveshare ESP32-S3-Touch-AMOLED-1.75 board: panel window, CST9217 over I2C0 as SensorLib 0.3.1
+//! reads it, and TP_INT on GPIO11. GPIO addresses are ESP-IDF v5.5.4
+//! `components/soc/esp32s3/register/soc/gpio_reg.h` (GPIO_IN_REG 0x3c, GPIO_STATUS_REG 0x44,
+//! GPIO_STATUS_W1TC_REG 0x4c, GPIO_PIN11_REG 0x74 + 4 * 11) and `interrupt_core0_reg.h`
+//! (INTERRUPT_CORE0_GPIO_INTERRUPT_PRO_MAP_REG 0x40).
+use emu_core::Bus;
+use esp_periph::i2c::I2cDevice;
+use esp_soc::soc::SocBus as _;
+use esp32s3::board::{make_board, BoardEdge, BoardModel, WaveshareAmoled175};
+
+type Devices = Vec<(u8, u8, Box<dyn I2cDevice>)>;
+
+const TOUCH: u8 = 0x5a;
+const TP_INT: u8 = 11;
+
+fn device(devices: &mut Devices, address: u8) -> &mut dyn I2cDevice {
+    &mut *devices.iter_mut().find(|(bus, addr, _)| *bus == 0 && *addr == address).unwrap().2
+}
+
+/// `writeThenRead` of SensorLib: a two-byte register address, a repeated start, `count` bytes.
+fn read16(devices: &mut Devices, reg: u16, count: usize) -> Vec<u8> {
+    let dev = device(devices, TOUCH);
+    assert!(dev.start(false));
+    for byte in reg.to_be_bytes() { assert!(dev.write(byte)); }
+    assert!(dev.start(true));
+    let bytes = (0..count).map(|_| dev.read()).collect();
+    dev.stop();
+    bytes
+}
+
+fn write16(devices: &mut Devices, reg: u16, data: &[u8]) {
+    let dev = device(devices, TOUCH);
+    assert!(dev.start(false));
+    for byte in reg.to_be_bytes().iter().chain(data) { assert!(dev.write(*byte)); }
+    dev.stop();
+}
+
+/// `TouchDrvCST92xx::getPoint`: 15 bytes from 0xD000, the acknowledgement, then the decode.
+fn get_point(devices: &mut Devices) -> Vec<(u16, u16)> {
+    let report = read16(devices, 0xd000, 15);
+    write16(devices, 0xd000, &[0xab]);
+    if report[6] != 0xab { return Vec::new(); }
+    let count = usize::from(report[5] & 0x7f);
+    if count == 0 || count > 2 { return Vec::new(); }
+    let points: Vec<_> = (0..count).map(|i| {
+        let data = &report[i * 5 + if i == 0 { 0 } else { 2 }..];
+        assert_eq!(data[0] & 0x0f, 6, "event of point {i}");
+        (u16::from(data[1]) << 4 | u16::from(data[3] >> 4), u16::from(data[2]) << 4 | u16::from(data[3] & 15))
+    }).collect();
+    points
+}
+
+fn command(board: &mut dyn BoardModel, command: u8, data: &[u8]) {
+    let mut tx = vec![0x02, 0, command, 0];
+    tx.extend_from_slice(data);
+    assert_eq!(board.spi_transfer(2, &tx, 1), [0xff]);
+}
+
+#[test]
+fn factory_devices_display_size_and_inputs() {
+    for name in ["waveshare-amoled175", "amoled175"] {
+        let mut board = make_board(name).unwrap();
+        assert_eq!(board.name(), "waveshare-amoled175");
+        assert_eq!(board.i2c_devices().iter().map(|(bus, addr, _)| (*bus, *addr)).collect::<Vec<_>>(),
+            [(0, 0x18), (0, 0x20), (0, 0x34), (0, 0x51), (0, 0x5a)]);
+        assert_eq!(board.named_pin("boot"), Some(0));
+        assert_eq!(board.named_pin("missing"), None);
+        assert_eq!(board.input_levels(), [(0, true), (TP_INT, true)]);
+        assert_eq!(board.display().map(|(w, h, frame, _)| (w, h, frame.len())), Some((466, 466, 466 * 466)));
+        assert_eq!(board.gram().map(|(frame, cols, rows)| (frame.len(), cols, rows)), Some((466 * 466, 466, 466)));
+    }
+}
+
+#[test]
+fn full_window_with_column_offset_6_keeps_all_four_corners() {
+    let mut board = WaveshareAmoled175::new();
+    // Arduino_CO5300 with col_offset1 = 6: CASET 6..471, RASET 0..465.
+    command(&mut board, 0x2a, &[0, 6, 1, 0xd7]);
+    command(&mut board, 0x2b, &[0, 0, 1, 0xd1]);
+    let mut pixels = vec![0u8; 466 * 466 * 2];
+    for (index, colour) in [(0, 0xf800u16), (465, 0x07e0), (466 * 465, 0x001f), (466 * 466 - 1, 0xffff)] {
+        pixels[2 * index..2 * index + 2].copy_from_slice(&colour.to_be_bytes());
+    }
+    board.spi_transfer(2, &[0x32, 0, 0x2c, 0], 0);
+    board.spi_transfer(2, &pixels, 0);
+    let (_, _, frame, version) = board.display().unwrap();
+    assert_eq!([frame[0], frame[465], frame[466 * 465], frame[466 * 466 - 1]], [0xf800, 0x07e0, 0x001f, 0xffff]);
+    assert_eq!(version, 466 * 466);
+    assert_eq!(board.display_frames(), 1);
+    assert_eq!(board.gram().unwrap().0, frame, "the debug PNG is the same panel RAM");
+    board.spi_transfer(3, &[0x02, 0, 0x2c, 0, 0x12, 0x34], 0);
+    assert_eq!(board.display_version(), version, "only SPI2 reaches the panel");
+}
+
+#[test]
+fn lcd_reset_low_clears_the_panel() {
+    let mut board = WaveshareAmoled175::new();
+    command(&mut board, 0x2a, &[0, 6, 0, 6]);
+    command(&mut board, 0x2b, &[0, 0, 0, 0]);
+    command(&mut board, 0x2c, &[0x12, 0x34]);
+    assert_eq!(board.display().unwrap().2[0], 0x1234);
+    board.gpio_changes(&[(39, true)]);
+    assert_eq!(board.display().unwrap().2[0], 0x1234, "releasing reset changes nothing");
+    board.gpio_changes(&[(39, false)]);
+    assert!(board.display().unwrap().2.iter().all(|&pixel| pixel == 0));
+}
+
+#[test]
+fn sensorlib_begin_sequence_finds_a_cst9217() {
+    let mut board = WaveshareAmoled175::new();
+    let mut devices = board.i2c_devices();
+    board.gpio_changes(&[(40, false)]);
+    board.gpio_changes(&[(40, true)]);
+    write16(&mut devices, 0xd101, &[]);
+    let check = u32::from_le_bytes(read16(&mut devices, 0xd1fc, 4).try_into().unwrap());
+    assert_eq!(check & 0xffff_0000, 0xcaca_0000);
+    let resolution = read16(&mut devices, 0xd1f8, 4);
+    assert_eq!((u16::from_le_bytes([resolution[0], resolution[1]]), u16::from_le_bytes([resolution[2], resolution[3]])), (466, 466));
+    let kind = read16(&mut devices, 0xd204, 4);
+    assert_eq!(u16::from_le_bytes([kind[2], kind[3]]), 0x9217);
+    let version = read16(&mut devices, 0xd208, 8);
+    assert_ne!(u32::from_le_bytes(version[..4].try_into().unwrap()), 0xa5a5_a5a5);
+}
+
+#[test]
+fn one_contact_is_reported_half_a_turn_from_the_panel_and_released() {
+    let mut board = WaveshareAmoled175::new();
+    let mut devices = board.i2c_devices();
+    assert_eq!(get_point(&mut devices), []);
+    for (panel, raw) in [((120, 340), (345, 125)), ((400, 60), (65, 405)), ((0, 0), (465, 465)), ((465, 465), (0, 0)), ((999, 999), (0, 0))] {
+        board.touch(panel.0, panel.1, true);
+        assert_eq!(get_point(&mut devices), [raw], "panel {panel:?}");
+        assert_eq!(get_point(&mut devices), [raw], "still down");
+        board.touch(panel.0, panel.1, false);
+        assert_eq!(get_point(&mut devices), [], "released");
+    }
+    assert_eq!(board.report(), "[amoled175] size=466x466 frames=0 pixels=0 touch_contact_reports=10");
+}
+
+#[test]
+fn a_tap_shorter_than_one_poll_is_still_read_once() {
+    let mut board = WaveshareAmoled175::new();
+    let mut devices = board.i2c_devices();
+    board.touch(10, 20, true);
+    board.touch(10, 20, false);
+    assert_eq!(get_point(&mut devices), [(455, 445)]);
+    assert_eq!(get_point(&mut devices), []);
+}
+
+#[test]
+fn touch_reset_low_drops_the_contact_and_releases_the_interrupt_line() {
+    let mut board = WaveshareAmoled175::new();
+    let mut devices = board.i2c_devices();
+    board.touch(10, 20, true);
+    board.advance_to(1);
+    assert_eq!(board.take_edges(), [BoardEdge { cycle: 1, pin: TP_INT, level: false }]);
+    board.gpio_changes(&[(40, false)]);
+    assert_eq!(get_point(&mut devices), []);
+    board.advance_to(2);
+    assert_eq!(board.take_edges(), [BoardEdge { cycle: 2, pin: TP_INT, level: true }]);
+    assert_eq!(board.input_levels(), [(0, true), (TP_INT, true)]);
+}
+
+#[test]
+fn a_press_drives_a_falling_edge_interrupt_on_gpio11() {
+    let mut bus = esp32s3::bus::SocBus::new(1024, 1024, [0; 6]);
+    bus.board = Box::new(WaveshareAmoled175::new());
+    bus.attach_board_devices();
+    bus.gpio_events = Some(Vec::new());
+    bus.write32(0x6000_40a0, (2 << 7) | (1 << 13)).unwrap(); // GPIO_PIN11: falling edge, PRO CPU interrupt
+    bus.write32(0x600c_2040, 9).unwrap();                    // GPIO source to CPU interrupt 9
+    bus.tick(1000);
+    assert_ne!(bus.read32(0x6000_403c).unwrap() & (1 << 11), 0, "TP_INT idles high");
+    assert_eq!(bus.read32(0x6000_4044).unwrap() & (1 << 11), 0);
+    bus.touch_input(120, 340, true);
+    bus.tick(1000);
+    assert_eq!(bus.read32(0x6000_403c).unwrap() & (1 << 11), 0, "low while the contact is down");
+    assert_eq!(bus.read32(0x6000_4044).unwrap(), 1 << 11);
+    assert_eq!(bus.periph.cpu_lines(0), 1 << 9);
+    bus.write32(0x6000_404c, 1 << 11).unwrap();
+    bus.touch_input(120, 340, false);
+    bus.tick(1000);
+    assert_ne!(bus.read32(0x6000_403c).unwrap() & (1 << 11), 0);
+    assert_eq!(bus.read32(0x6000_4044).unwrap(), 0, "the release is a rising edge: no second interrupt");
+    let events = bus.gpio_events.as_deref().unwrap();
+    assert_eq!(events.iter().map(|&(_, pin, level)| (pin, level)).collect::<Vec<_>>(), [(TP_INT, false), (TP_INT, true)]);
+}
