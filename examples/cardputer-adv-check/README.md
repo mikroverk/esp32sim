@@ -74,7 +74,9 @@ python3 examples/cardputer-adv-check/capture.py --out cardputer-result.json
 ```
 
 The capture starts with the device flat and the screen facing up. Hold **Fn**, tap **A**, release
-**Fn**, then tap **G0**. Stand the device on its long edge when prompted.
+**Fn**, then tap **G0**. When prompted, rest it on the bottom long edge (+Y up)
+and the left short edge (+X up), using the keyboard as the reference for bottom
+and left. The report records the three labeled IMU readings.
 Check the corner colors and listen for the brief tone. The script records
 what the firmware saw and asks for the two visual and audio observations.
 It detects a single connected ESP32-S3 USB Serial/JTAG device automatically.
@@ -82,8 +84,8 @@ Pass `--port` to select a specific USB serial port.
 
 Use `--probe` to collect the static checks without key presses, motion, or
 sound. The `d` command also requests an RGB565 panel-memory read of 24 pixels.
-The result is recorded for comparison. Add `--require-readback` when testing a
-simulator that implements ST7789 `RAMRD`.
+The check passed on a physical K132-Adv and in the emulator. Add
+`--require-readback` to make readback mismatches fail the capture.
 
 The fixture listens on hardware USB and UART0 at 115200. `?` repeats the
 snapshot, `i` samples the IMU, `d` reads the color strip, and `t` plays the

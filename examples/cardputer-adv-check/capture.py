@@ -38,6 +38,19 @@ def fields(lines, kind, phase=None):
     return {}
 
 
+def imu_axis_up(imu, axis):
+    if imu.get("enabled") != "1" or imu.get("raw_ok") != "1":
+        return False
+    try:
+        x, y, z = map(float, imu.get("accel", "").split(","))
+    except ValueError:
+        return False
+    axes = (x, y, z)
+    lateral = math.hypot(*(value for index, value in enumerate(axes) if index != axis))
+    # Allow sensor error and a slightly uneven surface while checking sign and axis.
+    return axes[axis] > 0 and lateral < 0.30 and 0.75 < math.hypot(*axes) < 1.25
+
+
 def check_snapshot(lines, require_readback=False):
     target = fields(lines, "target")
     display = fields(lines, "display")
@@ -49,13 +62,6 @@ def check_snapshot(lines, require_readback=False):
     keypad = fields(lines, "tca", "ready")
     gram = fields(lines, "gram")
     bmi = "ADV bmi addr=69 ack=1 id=24" in lines[:end]
-    try:
-        x, y, z = map(float, imu.get("accel", "").split(","))
-    except ValueError:
-        face_up = False
-    else:
-        # Allow sensor error and a slightly uneven surface, keeping +Z up.
-        face_up = z > 0 and math.hypot(x, y) < 0.30 and 0.75 < math.hypot(x, y, z) < 1.25
     checks = {
         "board_and_memory": target == {"adv": "1", "flash": "8388608", "psram": "0"},
         "display_geometry": display.get("width") == "240" and display.get("height") == "135",
@@ -66,8 +72,7 @@ def check_snapshot(lines, require_readback=False):
                                and keypad.get("irq") == "1"),
         "codec_identity": codec.get("ack") == "1" and codec.get("id") == "8311",
         "codec_single_byte_read": codec_burst.get("ack") == "1" and codec_burst.get("data") == "83ff",
-        "imu_at_rest": (bmi and imu.get("enabled") == "1" and imu.get("raw_ok") == "1"
-                        and face_up),
+        "imu_at_rest": bmi and imu_axis_up(imu, 2),
     }
     if require_readback:
         checks["display_readback"] = gram.get("count") == "24" and gram.get("mismatches") == "0"
@@ -147,8 +152,7 @@ def capture(args):
     port.port, port.dtr, port.rts = port_name, True, False
     with port:
         if not args.automatic:
-            print("Set the Cardputer flat, screen facing up, for the first reading.", flush=True)
-            time.sleep(2)
+            input("Set the Cardputer flat with the screen facing up, then press Enter. ")
         for _ in range(5):
             if record(port, lines, 1, b"?", "ADV snapshot-end")[-1:] == ["ADV snapshot-end"]:
                 break
@@ -162,15 +166,14 @@ def capture(args):
             print("Hold Fn, tap A, release Fn, then tap G0. I’ll record for 15 seconds.", flush=True)
             inputs = record(port, lines, 15, stop="ADV g0 down=0")
             checks.update(check_inputs(inputs))
-            print("Stand the Cardputer on its long edge and hold it still for five seconds.", flush=True)
-            for _ in range(5):
-                record(port, lines, 1, b"i")
-            before = fields(lines[:lines.index("ADV snapshot-end")], "imu")
-            after = fields(lines, "imu")
-            if "accel" in before and "accel" in after:
-                starting = [float(n) for n in before["accel"].split(",")]
-                ending = [float(n) for n in after["accel"].split(",")]
-                checks["imu_orientation_changed"] = sum((a - b) ** 2 for a, b in zip(starting, ending)) > 0.25
+            observations["imu_face_up"] = fields(lines[:lines.index("ADV snapshot-end")], "imu")
+            # Name the edge touching the table with the keyboard oriented for typing.
+            for pose, edge, axis in [("bottom_edge", "bottom long", 1), ("left_edge", "left short", 0)]:
+                input(f"Set the Cardputer on its {edge} edge, hold it still, then press Enter. ")
+                samples = record(port, lines, 1, b"i", "ADV imu")
+                imu = fields(samples, "imu")
+                observations[f"imu_{pose}"] = imu
+                checks[f"imu_{pose}_axis_up"] = imu.get("fresh") == "1" and imu_axis_up(imu, axis)
         if not args.automatic:
             print("Listen for a short tone on the Cardputer.", flush=True)
         if args.tone or not args.automatic:

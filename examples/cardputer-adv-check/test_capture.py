@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 import unittest
 
-from capture import check_snapshot
+from capture import check_snapshot, imu_axis_up
 
 
 class CardputerSnapshotTests(unittest.TestCase):
@@ -31,6 +31,17 @@ class CardputerSnapshotTests(unittest.TestCase):
         for accel in ("1,0,0", "0,0,-1", "0,0,0.5", "0,0,1.5", "bad", "0,1"):
             with self.subTest(accel=accel):
                 self.assertFalse(check_snapshot(self.snapshot(accel=accel))["imu_at_rest"])
+
+    def test_edge_poses_require_the_expected_axis_and_sign(self):
+        for axis, positive, negative, wrong_axis in [
+            (0, "1.01,-0.02,0.03", "-1.01,-0.02,0.03", "0.01,0.99,0.02"),
+            (1, "0.02,0.98,-0.06", "0.02,-0.98,-0.06", "1.01,0.02,-0.06"),
+        ]:
+            imu = {"enabled": "1", "raw_ok": "1"}
+            with self.subTest(axis=axis):
+                self.assertTrue(imu_axis_up(dict(imu, accel=positive), axis))
+                self.assertFalse(imu_axis_up(dict(imu, accel=negative), axis))
+                self.assertFalse(imu_axis_up(dict(imu, accel=wrong_axis), axis))
 
 
 if __name__ == "__main__":
