@@ -154,13 +154,14 @@ pub unsafe extern "C" fn esp32sim_test_classic_reboot(e: *mut Emu) {
 #[test]
 fn classic_psram_abi_lifecycle() { assert_eq!(esp32sim_test_classic_psram(), 4); }
 
-/// Qualification-only counter, since the production profiling query is S3-only.
+/// The classic's compiled-block instruction count, the number the production
+/// `esp32sim_block_jit_insns` reports, for the PSRAM qualification; any other chip panics.
 /// # Safety
 /// e must be a live exclusively owned classic emulator.
 #[no_mangle]
 pub unsafe extern "C" fn esp32sim_test_classic_jit_insns(e: *mut Emu) -> f64 {
     // SAFETY: caller supplies a live exclusive emulator.
     let e = unsafe { &mut *e };
-    let MachineKind::Esp32(m) = &mut e.m else { panic!("classic only") };
-    m.cores.iter().map(|c| c.blocks.jit_instructions).sum::<u64>() as f64
+    let MachineKind::Esp32(_) = &e.m else { panic!("classic only") };
+    e.m.xtensa_jit_instructions().map_or(0.0, |n| n as f64)
 }
