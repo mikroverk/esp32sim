@@ -1,0 +1,26 @@
+# s3-busy-poll: --profile-blocks, 5 guest seconds, native CLI (upstream main bb830068 + this branch's sketch images)
+[emu] stop: Halted — core0 11269826 + core1 1197797961 insns; emulated 5.000s (1200000000 cycles); 52593 exceptions, 10073 interrupts
+[profile-blocks] top 20 functions of 1209199360 instructions (9154 blocks seen)
+   36.85%     445562067  __udivdi3
+   22.62%     273550278  systimer_hal_get_counter_value
+    7.53%      91094738  esp_timer_impl_get_time
+    7.53%      91050920  millis
+    6.69%      80935315  _Z4loopv
+    6.69%      80930484  _Z14serialEventRunv
+    6.69%      80930090  _Z8loopTaskPv
+    4.19%      50607031  systimer_ticks_to_us
+    0.12%       1441885  403cd000
+    0.12%       1407228  vTaskSwitchContext
+    0.08%       1023558  ets_delay_us
+    0.08%        907721  xPortEnterCriticalTimeout
+    0.06%        667234  vPortExitCritical
+    0.05%        629355  _xt_context_save
+    0.05%        594307  _xt_lowint1
+    0.04%        525410  40374000
+    0.04%        493862  esp_vApplicationTickHook
+    0.04%        438992  SysTickIsrHandler
+    0.04%        433077  _xtos_set_intlevel
+    0.03%        382840  xthal_window_spill
+
+busy-poll: tick 1 at 1012 ms
+busy-poll: tick 2 at 2012 ms
