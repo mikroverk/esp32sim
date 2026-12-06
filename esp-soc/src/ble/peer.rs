@@ -145,6 +145,8 @@ pub enum Command {
     Discover,
     Read(u16),
     Write(u16, Vec<u8>),
+    /// ATT Write Command (opcode 0x52, Core 5.4 Vol 3 Part F 3.4.5.3): no response, so nothing waits for one.
+    WriteCmd(u16, Vec<u8>),
     ReadUuid([u8; 16], [u8; 16]),
 }
 impl std::str::FromStr for Command {
@@ -159,8 +161,8 @@ impl std::str::FromStr for Command {
             ["read-uuid", service, characteristic] => return Ok(Self::ReadUuid(parse_uuid(service)?, parse_uuid(characteristic)?)),
             ["att", pdu] => return crate::web::hex_decode(pdu).filter(|p| (1..=ATT_PDU_MAX).contains(&p.len())).map(Self::Att)
                 .ok_or_else(|| format!("ATT requires 1 to {ATT_PDU_MAX} bytes of hexadecimal data")),
-            ["read" | "subscribe", _] | ["write", _, _] => {}
-            _ => return Err("expected connect, central-stop, disconnect, discover, read HANDLE, read-uuid SERVICE CHARACTERISTIC, write HANDLE HEX, subscribe CCC_HANDLE, att PDU".into()),
+            ["read" | "subscribe", _] | ["write" | "write-cmd", _, _] => {}
+            _ => return Err("expected connect, central-stop, disconnect, discover, read HANDLE, read-uuid SERVICE CHARACTERISTIC, write HANDLE HEX, write-cmd HANDLE HEX, subscribe CCC_HANDLE, att PDU".into()),
         }
         let handle =
             if let Some(h) = parts[1].strip_prefix("0x") { u16::from_str_radix(h, 16) } else { parts[1].parse() }
@@ -170,11 +172,11 @@ impl std::str::FromStr for Command {
         Ok(match parts[0] {
             "read" => Self::Read(handle),
             "subscribe" => Self::Write(handle, vec![1, 0]),
-            _ => {
+            kind => {
                 let value = parts[2];
                 let bytes = crate::web::hex_decode(value).filter(|b| b.len() <= 20)
                     .ok_or("BLE write requires at most 20 bytes of hexadecimal data")?;
-                Self::Write(handle, bytes)
+                if kind == "write" { Self::Write(handle, bytes) } else { Self::WriteCmd(handle, bytes) }
             }
         })
     }
@@ -486,6 +488,12 @@ impl Peer {
                     let mut p = vec![0x12, handle as u8, (handle >> 8) as u8];
                     p.extend(value);
                     self.att(&p);
+                }
+                Command::WriteCmd(handle, value) => {
+                    let mut p = vec![0x52, handle as u8, (handle >> 8) as u8];
+                    p.extend(value);
+                    self.att(&p);
+                    self.log.push(format!("write command handle=0x{handle:04x}"));
                 }
             }
         }
@@ -1411,6 +1419,20 @@ mod tests {
         assert!(c.peer.log.iter().any(|s| s.contains("text=\"hello\"")));
         assert!(c.peer.log.iter().any(|s| s.contains("notification handle=0x0003 value=00000000")));
         assert!(c.command("write 3 invalid").is_err());
+    }
+    #[test]
+    fn write_commands_need_no_response() {
+        let mut c = Session::default();
+        assert_eq!("write-cmd 0x10 00ff".parse::<Command>().unwrap(), Command::WriteCmd(0x10, vec![0, 255]));
+        assert!("write-cmd 0x10 zz".parse::<Command>().is_err());
+        assert!(format!("write-cmd 3 {}", "00".repeat(21)).parse::<Command>().is_err());
+        connect(&mut c);
+        c.command("write-cmd 3 2a").unwrap();
+        c.command("read 3").unwrap();
+        let packets: Vec<_> = std::iter::from_fn(|| c.pop_packet()).collect();
+        assert_eq!(&packets[0][9..], &[0x52, 3, 0, 42]);
+        assert_eq!(&packets[1][9..], &[0x0a, 3, 0], "the read goes out at once: a write command waits for nothing");
+        assert!(c.peer.log.iter().any(|s| s == "write command handle=0x0003"));
     }
     #[test]
     fn malformed_commands_and_discovery_do_not_advance_state() {
