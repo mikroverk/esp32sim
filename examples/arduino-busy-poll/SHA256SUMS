@@ -1,0 +1,15 @@
+64f662d003e8f7548abdc368068655a41170758bf0b7bee1687976d027b9c093  .pio/build/esp32-busy-poll/bootloader.bin
+64f662d003e8f7548abdc368068655a41170758bf0b7bee1687976d027b9c093  .pio/build/esp32-delay/bootloader.bin
+b5314a6372d8645c760bbe72fa7e4a8b15e8e002193b5433dc9f217dee12f9ab  .pio/build/s3-busy-poll/bootloader.bin
+b5314a6372d8645c760bbe72fa7e4a8b15e8e002193b5433dc9f217dee12f9ab  .pio/build/s3-delay/bootloader.bin
+148b959cbff1c38aa8e1d5c0ba9d612c54997b945e56a63f41223eef650653a1  .pio/build/esp32-busy-poll/partitions.bin
+148b959cbff1c38aa8e1d5c0ba9d612c54997b945e56a63f41223eef650653a1  .pio/build/esp32-delay/partitions.bin
+1d9cca96de0fe07ad7fc0648b9878ddecd9ce565e38b589ad20fea698ed4c80c  .pio/build/s3-busy-poll/partitions.bin
+1d9cca96de0fe07ad7fc0648b9878ddecd9ce565e38b589ad20fea698ed4c80c  .pio/build/s3-delay/partitions.bin
+2e4e7462190281259ccd1adfa75e7f57dc8863dabc014f5c874191f204b802fc  .pio/build/esp32-busy-poll/firmware.bin
+1b5bd3beebc7bcc89d4b896e667bddf6b163041883cf7bd7186244c8becd28a1  .pio/build/esp32-delay/firmware.bin
+44265c43779fad72c36795f34ec575648939a9bff76be2fcaa971036c804b865  .pio/build/s3-busy-poll/firmware.bin
+521d7bf449123c4ee91ec0467ea925dd23362df78a5ab89d0be9798f92b772d3  .pio/build/s3-delay/firmware.bin
+c15e34cfff7256cafc081be91eeac281ca918e2eb040b9bf221dac648ddfcde9  src/main.cpp
+723628cf8bfe49b58fa40abbed3fab35028c0e6207182d48fba29ca3de930c26  platformio.ini
+23797190b968116f74344ea72ddaf20772a6fd3489fd0e4e678615b1e5c7e5fb  reproducible.py

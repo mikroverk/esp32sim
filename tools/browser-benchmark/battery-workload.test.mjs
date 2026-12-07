@@ -44,12 +44,12 @@ function mockExports(lines, calls) {
   };
 }
 
-async function run(lines, config = workload) {
+async function run(lines, config = workload, extraExports = {}) {
   const {module, temp} = await importBattery();
   const realInstantiate = WebAssembly.instantiate;
   const calls = [];
   try {
-    WebAssembly.instantiate = async () => ({instance: {exports: {...mockExports(lines, calls), ...Object.fromEntries((config.exports ?? []).map(([name]) => [name, (_emu, ...args) => { calls.push([name, ...args]); return 0; }]))}}});
+    WebAssembly.instantiate = async () => ({instance: {exports: {...mockExports(lines, calls), ...extraExports, ...Object.fromEntries((config.exports ?? []).map(([name]) => [name, (_emu, ...args) => { calls.push([name, ...args]); return 0; }]))}}});
     const result = await module.runBattery(async () => new Uint8Array(), () => {}, true, false, config);
     return {result, calls};
   } finally {
@@ -93,4 +93,67 @@ test('pocket-tank rejects a firmware panic even when the checks pass', async () 
   const {result} = await run('I (1) advisor: x [1 ms, 24.3 tok/s]\nI (2) display: 62.5 fps\nGuru Meditation Error: simulated\n');
   assert.equal(result.status, 'firmware-failure');
   assert.equal(result.passed, false);
+});
+
+const ticks = (word, list) => `${word}: start\r\n` + list.map(([n, ms]) => `${word}: tick ${n} at ${ms} ms\n`).join('');
+const nineteen = Array.from({length: 19}, (_, i) => [i + 1, 1003 + 1000 * i]);
+
+test('realtime checks hold exact counts, consecutive tick numbers and millisecond steps', async () => {
+  const {module, temp} = await importBattery();
+  try {
+    for (const key of ['busy-poll-esp32', 'delay-s3']) {
+      const word = key.startsWith('busy') ? 'busy-poll' : 'delay';
+      const evaluate = serial => workloads[key].checks.map(check => module.evaluateCheck(check, serial));
+      assert.ok(evaluate(ticks(word, nineteen)).every(check => check.passed), key);
+      const failures = {
+        'a skipped tick': nineteen.filter(([n]) => n !== 7),
+        'a restart': [...nineteen.slice(0, 9), ...nineteen.slice(0, 10)],
+        'a late tick': nineteen.map(([n, ms]) => [n, n === 12 ? ms + 5 : ms]),
+        'a frozen clock': nineteen.map(([n, ms]) => [n, n > 15 ? 15003 : ms]),
+      };
+      for (const [name, list] of Object.entries(failures)) {
+        assert.ok(evaluate(ticks(word, list)).some(check => !check.passed), `${key}: ${name}`);
+      }
+      const twice = evaluate(ticks(word, nineteen) + `${word}: start\r\n`);
+      assert.equal(twice.find(check => check.name === 'start').passed, false, `${key}: a second start line`);
+    }
+    const hello = serial => workloads['hello-s3'].checks.map(check => module.evaluateCheck(check, serial));
+    const countdown = n => Array.from({length: n}, (_, i) => `Restarting in ${10 - i} seconds...\n`).join('');
+    assert.ok(hello('Hello world!\n' + countdown(8)).every(check => check.passed));
+    assert.equal(hello('Hello world!\n' + countdown(7)).every(check => check.passed), false, 'one line short');
+    assert.equal(hello('Hello world!\n' + countdown(3) + 'Hello world!\n' + countdown(5)).every(check => check.passed), false, 'a reboot');
+  } finally {
+    await fs.rm(temp, {recursive: true, force: true});
+  }
+});
+
+test('a failed sequence fails the run even when every pattern matched often enough', async () => {
+  const config = {name: 'busy-poll-esp32', key: 'busy-poll-esp32', ...workloads['busy-poll-esp32'], guestSeconds: 1};
+  const {result} = await run(ticks('busy-poll', nineteen.map(([n, ms]) => [n === 3 ? 4 : n, ms])), config);
+  assert.equal(result.status, 'completed');
+  assert.ok(result.checks.every(check => check.count >= check.min));
+  assert.equal(result.passed, false);
+  assert.match(result.checks.find(check => check.name === 'ticks').problems[0], /counts 4, expected 3/);
+});
+
+test('results keep the board, memory and clock the run used', async () => {
+  const config = {name: 'hello-esp32', key: 'hello-esp32', ...workloads['hello-esp32'], guestSeconds: 1};
+  const {result} = await run('', config);
+  assert.deepEqual([result.board, result.flashMb, result.psramMb, result.cpuHz], ['esp32dev', 4, 0, 240_000_000]);
+  const {result: amoled} = await run('');
+  assert.deepEqual([amoled.board, amoled.flashMb, amoled.psramMb], ['waveshare-amoled18-v2', 16, 8]);
+});
+
+test('any diagnostic export marks the capture instrumented, the CPU census included', async () => {
+  const {result: production} = await run('');
+  assert.equal(production.instrumented, false);
+  for (const name of ['esp32sim_kernel_census', 'esp32sim_profile_report', 'esp32sim_test_block_jit', 'esp32sim_test_classic_jit_insns']) {
+    const {result} = await run('', workload, {[name]: () => 0});
+    assert.equal(result.instrumented, true, name);
+    assert.deepEqual(result.diagnosticExports, [name]);
+  }
+  const {module, temp} = await importBattery();
+  const sections = await import(pathToFileURL(path.join(root, 'tools/check-wasm-sections.mjs')).href);
+  assert.equal(module.DIAGNOSTIC_EXPORT.source, sections.DIAGNOSTIC_EXPORT.source, 'the battery and the static check agree');
+  await fs.rm(temp, {recursive: true, force: true});
 });

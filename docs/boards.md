@@ -368,7 +368,7 @@ confused with Waveshare's General Driver for Robots (WAVE ROVER, UGV01), a diffe
 Not a board of its own: `--board custom --device SPEC` (repeatable) starts from the SoC with no
 preset peripherals and attaches exactly the devices named. Every spec is `BUS:ADDR:MODEL` for I2C
 (bus 0 or 1, address 0x08 to 0x77, decimal or `0x` hex), `PIN:LEDS:ws2812`,
-`SCLK:MOSI:CS:DC:st7735` or `ili9341`, `SCLK:MOSI:CS:RS:nt7534`, or
+`SCLK:MOSI:CS:DC:st7735`, `ili9341`, `ili9486` or `ili9488`, `SCLK:MOSI:CS:RS:nt7534`, or
 `HOST:WIDTH:HEIGHT:XOFF:co5300` for a QSPI panel.
 
 Models, and where they answer:
@@ -393,7 +393,7 @@ Models, and where they answer:
 | `aht20` | I2C 0x38 | temperature and humidity, CRC-checked frame |
 | `aht21` | I2C 0x38 | the AHT20's protocol and frame |
 | `tcs34725` | I2C 0x29 | RGBC counts, integration time and gain |
-| `vl6180x` | I2C 0x29 | single-shot proximity and ambient light |
+| `vl6180x` | I2C 0x29 by default; any configured address, and the guest can move it through I2C_SLAVE__DEVICE_ADDRESS (0x212) | single-shot proximity and ambient light |
 | `max30102` | I2C 0x57 | red/IR optical FIFO, sample rate and LED amplitude; SparkFun's default three-LED setup assumes a MAX30105, so select two LEDs for MAX30102 |
 | `htu21d`, `sht21`, `si7021` | I2C 0x40 | temperature and humidity, CRC-checked frame |
 | `lsm6ds3` | I2C 0x6A or 0x6B | IMU with a die temperature; follows `--imu-motion` |
@@ -403,14 +403,15 @@ Models, and where they answer:
 | `sh1106` | I2C 0x3C or 0x3D | 128×64 monochrome OLED; the glass shows GDDRAM columns 2..129 |
 | `ws2812` | any output pin | addressable strip on an RMT channel |
 | `st7735` / `ili9341` | three output pins + D/C | 160×80 / 240×320 panel |
+| `ili9486` / `ili9488` | three output pins + D/C | 320×480 panel; SPI uses three-byte RGB666 even if COLMOD 0x55 is requested (ILI9486_SPEC_V001 §7.7.2; ILI9488_IDT_V100_20121128 §4.7.2.2); SPI-to-16-bit front ends are not modelled |
 | `nt7534` | three output pins + RS | 128×64 monochrome LCD; the glass shows GDDRAM columns 1..128 |
 | `co5300` | GP-SPI host | QSPI panel with its geometry |
 
 Two rules the CLI enforces, because the board has one slot for each: no two devices may share a
-(bus, address), and no second panel of a kind (a second `st7735`, `ili9341`, `nt7534`, `sh1106` or
+(bus, address), and no second panel of a kind (a second `st7735`, `ili9341`, `ili9486`, `ili9488`, `nt7534`, `sh1106` or
 `co5300`) — a duplicate used to replace the first silently.
 
-**Software or hardware SPI, on the same wires.** `st7735`, `ili9341` and `nt7534` take their
+**Software or hardware SPI, on the same wires.** `st7735`, `ili9341`, `ili9486`, `ili9488` and `nt7534` take their
 SCLK/MOSI/CS wires toggled by software, or a GP-SPI host routed onto them through the GPIO matrix or
 IO_MUX (Adafruit's two-pin hardware-SPI constructors, for one): a transaction
 reaches the panel when the host's clock and data land on its SCLK and MOSI and its CS is asserted,

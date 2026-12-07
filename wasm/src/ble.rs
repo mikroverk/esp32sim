@@ -86,9 +86,10 @@ pub unsafe extern "C" fn esp32sim_ble_virtual(e: *mut Emu, ptr: *const u8, len: 
 }
 
 /// Give the virtual peer a command, as the CLI script's `ble` commands take it: `connect`,
-/// `discover`, `read HANDLE`, `write HANDLE HEX` or `subscribe CCC_HANDLE` (the others are full
-/// BLE's). It runs from the current emulated time; the results come as `[ble]` lines. Returns 0,
-/// or 1 for a bad command or no virtual controller (the reason goes to `host_log`).
+/// `discover`, `read HANDLE`, `write HANDLE HEX`, `write-cmd HANDLE HEX` or `subscribe CCC_HANDLE`
+/// (the others are full BLE's). It runs from the current emulated time; the results come as
+/// `[ble]` lines. Returns 0, or 1 for a bad command or no virtual controller (the reason goes to
+/// `host_log`).
 /// # Safety
 /// `e` must be live and exclusive; `ptr` must be readable for `len` bytes.
 #[no_mangle]

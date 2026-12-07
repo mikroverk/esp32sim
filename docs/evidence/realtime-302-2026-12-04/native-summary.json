@@ -1,0 +1,401 @@
+{
+ "schema": "realtime-302-native-v1",
+ "command": "target/release/esp32sim --chip {esp32|s3} --rom web/wasm/fw/{esp32_rev300|esp32s3_rev0}_rom.elf --board {esp32dev|none} --boot rom --no-dump --console uart0 --bootloader B --ptable P --app A --max-seconds {8|20}",
+ "build": "cargo build --release -p esp32sim on upstream main bb830068 (this branch changes no Rust); rustc 1.99.1 stable at build time, the binary embeds rustc/58cf8f9c3",
+ "binarySha256": "cc02cfedc9812a892b3a70eb53fe0d0db05a91468757ed9c7aa5d879a5755658",
+ "order": "3 rounds, the six workloads in turn each round, one process per run; wall and rusage from wait4",
+ "workloads": {
+  "hello-esp32": {
+   "runs": 3,
+   "guestSeconds": 8.0,
+   "instructions": 6540022,
+   "wallSeconds": {
+    "median": 0.162,
+    "min": 0.16,
+    "max": 0.379
+   },
+   "userSeconds": {
+    "median": 0.155,
+    "min": 0.154,
+    "max": 0.198
+   },
+   "realtimeRatio": {
+    "median": 49.406,
+    "min": 21.087,
+    "max": 50.107
+   }
+  },
+  "busy-poll-esp32": {
+   "runs": 3,
+   "guestSeconds": 20.0,
+   "instructions": 4824191897,
+   "wallSeconds": {
+    "median": 33.11,
+    "min": 31.475,
+    "max": 36.528
+   },
+   "userSeconds": {
+    "median": 32.459,
+    "min": 31.334,
+    "max": 34.532
+   },
+   "realtimeRatio": {
+    "median": 0.604,
+    "min": 0.548,
+    "max": 0.635
+   }
+  },
+  "delay-esp32": {
+   "runs": 3,
+   "guestSeconds": 20.0,
+   "instructions": 55668042,
+   "wallSeconds": {
+    "median": 0.901,
+    "min": 0.829,
+    "max": 0.926
+   },
+   "userSeconds": {
+    "median": 0.882,
+    "min": 0.821,
+    "max": 0.902
+   },
+   "realtimeRatio": {
+    "median": 22.204,
+    "min": 21.6,
+    "max": 24.138
+   }
+  },
+  "hello-s3": {
+   "runs": 3,
+   "guestSeconds": 8.0,
+   "instructions": 5674996,
+   "wallSeconds": {
+    "median": 0.115,
+    "min": 0.106,
+    "max": 0.132
+   },
+   "userSeconds": {
+    "median": 0.106,
+    "min": 0.099,
+    "max": 0.115
+   },
+   "realtimeRatio": {
+    "median": 69.593,
+    "min": 60.759,
+    "max": 75.294
+   }
+  },
+  "busy-poll-s3": {
+   "runs": 3,
+   "guestSeconds": 20.0,
+   "instructions": 4833638335,
+   "wallSeconds": {
+    "median": 27.104,
+    "min": 25.824,
+    "max": 29.73
+   },
+   "userSeconds": {
+    "median": 26.944,
+    "min": 25.788,
+    "max": 28.703
+   },
+   "realtimeRatio": {
+    "median": 0.738,
+    "min": 0.673,
+    "max": 0.774
+   }
+  },
+  "delay-s3": {
+   "runs": 3,
+   "guestSeconds": 20.0,
+   "instructions": 58104077,
+   "wallSeconds": {
+    "median": 0.59,
+    "min": 0.548,
+    "max": 0.597
+   },
+   "userSeconds": {
+    "median": 0.579,
+    "min": 0.54,
+    "max": 0.589
+   },
+   "realtimeRatio": {
+    "median": 33.916,
+    "min": 33.515,
+    "max": 36.508
+   }
+  }
+ },
+ "runs": [
+  {
+   "round": 1,
+   "workload": "hello-esp32",
+   "wallSeconds": 0.379,
+   "userSeconds": 0.198,
+   "systemSeconds": 0.012,
+   "instructions": 6540022,
+   "guestSeconds": 8.0,
+   "realtimeRatio": 21.087,
+   "loadBefore": [
+    8.85,
+    8.9,
+    15.39
+   ]
+  },
+  {
+   "round": 1,
+   "workload": "busy-poll-esp32",
+   "wallSeconds": 36.528,
+   "userSeconds": 34.532,
+   "systemSeconds": 0.393,
+   "instructions": 4824191897,
+   "guestSeconds": 20.0,
+   "realtimeRatio": 0.548,
+   "loadBefore": [
+    8.85,
+    8.9,
+    15.39
+   ]
+  },
+  {
+   "round": 1,
+   "workload": "delay-esp32",
+   "wallSeconds": 0.926,
+   "userSeconds": 0.902,
+   "systemSeconds": 0.012,
+   "instructions": 55668042,
+   "guestSeconds": 20.0,
+   "realtimeRatio": 21.6,
+   "loadBefore": [
+    8.18,
+    8.73,
+    15.03
+   ]
+  },
+  {
+   "round": 1,
+   "workload": "hello-s3",
+   "wallSeconds": 0.132,
+   "userSeconds": 0.115,
+   "systemSeconds": 0.008,
+   "instructions": 5674996,
+   "guestSeconds": 8.0,
+   "realtimeRatio": 60.759,
+   "loadBefore": [
+    8.18,
+    8.73,
+    15.03
+   ]
+  },
+  {
+   "round": 1,
+   "workload": "busy-poll-s3",
+   "wallSeconds": 29.73,
+   "userSeconds": 28.703,
+   "systemSeconds": 0.262,
+   "instructions": 4833638335,
+   "guestSeconds": 20.0,
+   "realtimeRatio": 0.673,
+   "loadBefore": [
+    8.18,
+    8.73,
+    15.03
+   ]
+  },
+  {
+   "round": 1,
+   "workload": "delay-s3",
+   "wallSeconds": 0.59,
+   "userSeconds": 0.579,
+   "systemSeconds": 0.006,
+   "instructions": 58104077,
+   "guestSeconds": 20.0,
+   "realtimeRatio": 33.916,
+   "loadBefore": [
+    8.74,
+    8.81,
+    14.84
+   ]
+  },
+  {
+   "round": 2,
+   "workload": "hello-esp32",
+   "wallSeconds": 0.162,
+   "userSeconds": 0.155,
+   "systemSeconds": 0.004,
+   "instructions": 6540022,
+   "guestSeconds": 8.0,
+   "realtimeRatio": 49.406,
+   "loadBefore": [
+    8.74,
+    8.81,
+    14.84
+   ]
+  },
+  {
+   "round": 2,
+   "workload": "busy-poll-esp32",
+   "wallSeconds": 33.11,
+   "userSeconds": 32.459,
+   "systemSeconds": 0.199,
+   "instructions": 4824191897,
+   "guestSeconds": 20.0,
+   "realtimeRatio": 0.604,
+   "loadBefore": [
+    8.74,
+    8.81,
+    14.84
+   ]
+  },
+  {
+   "round": 2,
+   "workload": "delay-esp32",
+   "wallSeconds": 0.901,
+   "userSeconds": 0.882,
+   "systemSeconds": 0.009,
+   "instructions": 55668042,
+   "guestSeconds": 20.0,
+   "realtimeRatio": 22.204,
+   "loadBefore": [
+    8.0,
+    8.61,
+    14.52
+   ]
+  },
+  {
+   "round": 2,
+   "workload": "hello-s3",
+   "wallSeconds": 0.115,
+   "userSeconds": 0.106,
+   "systemSeconds": 0.006,
+   "instructions": 5674996,
+   "guestSeconds": 8.0,
+   "realtimeRatio": 69.593,
+   "loadBefore": [
+    8.0,
+    8.61,
+    14.52
+   ]
+  },
+  {
+   "round": 2,
+   "workload": "busy-poll-s3",
+   "wallSeconds": 27.104,
+   "userSeconds": 26.944,
+   "systemSeconds": 0.062,
+   "instructions": 4833638335,
+   "guestSeconds": 20.0,
+   "realtimeRatio": 0.738,
+   "loadBefore": [
+    8.0,
+    8.61,
+    14.52
+   ]
+  },
+  {
+   "round": 2,
+   "workload": "delay-s3",
+   "wallSeconds": 0.597,
+   "userSeconds": 0.589,
+   "systemSeconds": 0.005,
+   "instructions": 58104077,
+   "guestSeconds": 20.0,
+   "realtimeRatio": 33.515,
+   "loadBefore": [
+    7.35,
+    8.4,
+    14.27
+   ]
+  },
+  {
+   "round": 3,
+   "workload": "hello-esp32",
+   "wallSeconds": 0.16,
+   "userSeconds": 0.154,
+   "systemSeconds": 0.003,
+   "instructions": 6540022,
+   "guestSeconds": 8.0,
+   "realtimeRatio": 50.107,
+   "loadBefore": [
+    7.35,
+    8.4,
+    14.27
+   ]
+  },
+  {
+   "round": 3,
+   "workload": "busy-poll-esp32",
+   "wallSeconds": 31.475,
+   "userSeconds": 31.334,
+   "systemSeconds": 0.043,
+   "instructions": 4824191897,
+   "guestSeconds": 20.0,
+   "realtimeRatio": 0.635,
+   "loadBefore": [
+    7.35,
+    8.4,
+    14.27
+   ]
+  },
+  {
+   "round": 3,
+   "workload": "delay-esp32",
+   "wallSeconds": 0.829,
+   "userSeconds": 0.821,
+   "systemSeconds": 0.005,
+   "instructions": 55668042,
+   "guestSeconds": 20.0,
+   "realtimeRatio": 24.138,
+   "loadBefore": [
+    7.17,
+    8.21,
+    13.97
+   ]
+  },
+  {
+   "round": 3,
+   "workload": "hello-s3",
+   "wallSeconds": 0.106,
+   "userSeconds": 0.099,
+   "systemSeconds": 0.004,
+   "instructions": 5674996,
+   "guestSeconds": 8.0,
+   "realtimeRatio": 75.294,
+   "loadBefore": [
+    7.17,
+    8.21,
+    13.97
+   ]
+  },
+  {
+   "round": 3,
+   "workload": "busy-poll-s3",
+   "wallSeconds": 25.824,
+   "userSeconds": 25.788,
+   "systemSeconds": 0.025,
+   "instructions": 4833638335,
+   "guestSeconds": 20.0,
+   "realtimeRatio": 0.774,
+   "loadBefore": [
+    7.17,
+    8.21,
+    13.97
+   ]
+  },
+  {
+   "round": 3,
+   "workload": "delay-s3",
+   "wallSeconds": 0.548,
+   "userSeconds": 0.54,
+   "systemSeconds": 0.005,
+   "instructions": 58104077,
+   "guestSeconds": 20.0,
+   "realtimeRatio": 36.508,
+   "loadBefore": [
+    6.26,
+    7.92,
+    13.69
+   ]
+  }
+ ]
+}

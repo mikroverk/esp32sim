@@ -280,14 +280,17 @@ fn external_full_ble_server_reconnects_without_uuid_corruption() {
 #[test]
 fn full_ble_accepts_c3_alias_and_rejects_hci_script_without_panic() {
     let script = std::env::temp_dir().join(format!("esp32sim-full-ble-{}.txt", std::process::id()));
-    std::fs::write(&script, "0 ble discover\n").unwrap();
-    let result = Command::new(env!("CARGO_BIN_EXE_esp32sim")).args(["--chip", "esp32c3", "--ble", "full", "--script"])
-        .arg(&script).output().unwrap();
+    // every command full BLE does not run fails here, before boot, not as a [ble] line at its time
+    for command in ["discover", "read 3", "write 3 01", "write-cmd 3 01", "subscribe 4", "att 0a0300"] {
+        std::fs::write(&script, format!("0 ble {command}\n")).unwrap();
+        let result = Command::new(env!("CARGO_BIN_EXE_esp32sim")).args(["--chip", "esp32c3", "--ble", "full", "--script"])
+            .arg(&script).output().unwrap();
+        assert_eq!(result.status.code(), Some(2), "{command}");
+        let stderr = String::from_utf8_lossy(&result.stderr);
+        assert!(stderr.contains("line 1: command requires HCI --ble"), "{command}: {stderr}");
+        assert!(!stderr.contains("panicked") && !stderr.contains("ROM loaded"), "{command}: {stderr}");
+    }
     std::fs::remove_file(script).unwrap();
-    assert_eq!(result.status.code(), Some(2));
-    let stderr = String::from_utf8_lossy(&result.stderr);
-    assert!(stderr.contains("line 1: command requires HCI --ble"), "{stderr}");
-    assert!(!stderr.contains("panicked") && !stderr.contains("ROM loaded"), "{stderr}");
 }
 
 #[test]
