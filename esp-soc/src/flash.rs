@@ -53,6 +53,18 @@ pub fn write(path: &Path, image: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
+/// Whether [`write`] can put an image at `path`: its directory exists and takes a new file. Checked
+/// before a run, so a typo in the path does not cost the whole run.
+pub fn check_writable(path: &Path) -> Result<(), String> {
+    let file_name = path.file_name().ok_or_else(|| format!("{}: not a file name", path.display()))?;
+    if path.is_dir() { return Err(format!("{}: is a directory", path.display())); }
+    let dir = match path.parent() { Some(d) if !d.as_os_str().is_empty() => d, _ => Path::new(".") };
+    let tmp = temporary(dir, &file_name.to_string_lossy());
+    std::fs::File::create(&tmp).map_err(|e| format!("{}: {e}", tmp.display()))?;
+    let _ = std::fs::remove_file(&tmp);
+    Ok(())
+}
+
 fn temporary(dir: &Path, name: &str) -> PathBuf {
     dir.join(format!(".{}.{}.tmp", name, std::process::id()))
 }
@@ -144,6 +156,18 @@ mod tests {
         assert_eq!(std::fs::read(&path).unwrap(), [0x22; 4]);
         let left: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name()).collect();
         assert_eq!(left, [path.file_name().unwrap().to_owned()]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_target_in_a_missing_directory_is_refused_before_the_run() {
+        let dir = scratch("check");
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(check_writable(&dir.join("flash.bin")).is_ok());
+        assert!(check_writable(&dir.join("nodir").join("flash.bin")).is_err());
+        assert!(check_writable(&dir).is_err(), "a directory is not a flash file");
+        let left: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().collect();
+        assert!(left.is_empty(), "the check leaves no file behind");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
