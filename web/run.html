@@ -399,7 +399,7 @@ function handleMessage(data) {
     if (m.t === 'board') {
       $('#amoled175buttons').style.display = m.name === 'waveshare-amoled175' ? '' : 'none';
       $('#stopwatchbuttons').style.display = m.name === 'stopwatch' ? '' : 'none';
-      $('#lcd').classList.toggle('round', m.name === 'mosaico');   // the Mosaico's AMOLED is round
+      $('#lcd').classList.toggle('round', m.name === 'mosaico' || m.name === 'waveshare-amoled175');   // round AMOLED panels
       if (m.name === 'stopwatch') {
         document.querySelector('h1').textContent = 'ESP32‑S3 emulator — M5Stack StopWatch';
         $('#lcdstat').textContent = PANEL_TEXT.stopwatch;

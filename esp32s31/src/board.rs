@@ -73,8 +73,8 @@ pub struct Mosaico {
     pub gpio_events: u64,
     /// transactions the panel could not take: unpowered or held in reset
     pub dropped: u64,
-    /// the finger the CST9220 reports
-    pub touch: std::sync::Arc<std::sync::Mutex<crate::cst9220::Touch>>,
+    /// the contacts the CST9220 reports
+    pub touch: esp_soc::devices::Cst92xxContacts,
     /// the storage NAND on GP-SPI3 (the BSP's MOSAICO_NAND)
     pub nand: crate::spi_nand::SpiNand,
     /// TE: the level now and the edges not yet delivered (`advance_to` takes emulated nanoseconds)
@@ -165,7 +165,7 @@ impl BoardModel for Mosaico {
         Some(self.touch_release_at.map_or(te, |t| t.min(te)))
     }
     fn i2c_devices(&mut self) -> Vec<(u8, u8, Box<dyn esp_periph::i2c::I2cDevice>)> {
-        vec![(0, crate::cst9220::ADDRESS, Box::new(crate::cst9220::Cst9220::new(self.touch.clone(), Self::WIDTH as u16, Self::HEIGHT as u16))),
+        vec![(0, esp_soc::devices::CST92XX_ADDRESS, Box::new(esp_soc::devices::Cst92xx::new(esp_soc::devices::CST9220, Self::WIDTH as u16, Self::HEIGHT as u16, self.touch.clone()))),
              (0, crate::bq27220::ADDRESS, Box::new(crate::bq27220::Bq27220::new())),
              (0, ES8311_ADDRESS, Box::new(esp_periph::i2c::Reg8Device::new("es8311", &[(0xfd, 0x83), (0xfe, 0x11)]))),
              (0, BMI270_ADDRESS, Box::new(esp_soc::devices::Bmi270::new(self.imu.clone(), 1_000_000_000))),
@@ -175,7 +175,12 @@ impl BoardModel for Mosaico {
     fn set_imu_motion(&mut self, mode: u32) -> bool { self.imu.mode.store(mode, std::sync::atomic::Ordering::Relaxed); true }
     fn imu_motion(&self) -> u32 { self.imu.mode.load(std::sync::atomic::Ordering::Relaxed) }
     fn touch(&mut self, x: u16, y: u16, down: bool) {
-        *self.touch.lock().unwrap() = crate::cst9220::Touch { down, x, y };
+        {
+            let mut touch = self.touch.lock().expect("Mosaico touch state mutex poisoned");
+            let contact = &mut touch[0];
+            if contact.down && !contact.release_pending && down { contact.x = x; contact.y = y; }
+            else { contact.update(x, y, down); }
+        }
         // A new report: INT falls (again, for a move while down) and, on release, rises 1 ms later.
         if self.touch_int_low { self.te_edges.push(esp_soc::board::BoardEdge { cycle: self.te_now, pin: PIN_TOUCH_INT, level: true }); }
         self.touch_int_low = true;
@@ -248,5 +253,28 @@ mod tests {
         assert_eq!(b.named_pin("ai"), Some(7));
         assert_eq!(b.named_pin("boot"), Some(61));
         assert!(b.input_levels().contains(&(PIN_AI_BUTTON, true)) && b.input_levels().contains(&(PIN_BOOT_BUTTON, true)), "released: high");
+    }
+
+    #[test]
+    fn touch_drives_shared_cst92xx_and_int_edges() {
+        let mut b = Mosaico::new();
+        let mut devs = b.i2c_devices();
+        let touch = &mut *devs.iter_mut().find(|(bus, addr, _)| *bus == 0 && *addr == 0x5a).unwrap().2;
+        let mut read16 = |reg: u16, n: usize| -> Vec<u8> {
+            touch.start(false); touch.write((reg >> 8) as u8); touch.write(reg as u8); touch.stop();
+            touch.start(true); (0..n).map(|_| touch.read()).collect()
+        };
+        assert_eq!(u16::from_le_bytes(read16(0xd204, 4)[2..4].try_into().unwrap()), 0x9220);
+        b.touch(300, 123, true);
+        assert_eq!(b.take_edges(), [esp_soc::board::BoardEdge { cycle: 0, pin: PIN_TOUCH_INT, level: false }]);
+        assert_eq!(read16(0xd000, 7), [0x06, 0x12, 0x07, 0xcb, 0, 1, 0xab]);
+        // A move followed by a lift before the next poll still releases instead of sticking down.
+        b.touch(310, 123, true);
+        b.touch(310, 123, false);
+        let _ = b.take_edges();
+        assert_eq!(read16(0xd000, 7), [0x00, 0x13, 0x07, 0x6b, 0, 1, 0xab], "event-0 release record");
+        assert_eq!(read16(0xd000, 7), [0, 0, 0, 0, 0, 0, 0xab], "then count 0");
+        b.advance_to(TOUCH_RELEASE_NS);
+        assert!(b.take_edges().contains(&esp_soc::board::BoardEdge { cycle: TOUCH_RELEASE_NS, pin: PIN_TOUCH_INT, level: true }));
     }
 }

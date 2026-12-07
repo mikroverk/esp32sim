@@ -156,10 +156,11 @@ at `54816190`).
 
 | Device | Bus | Model |
 | --- | --- | --- |
-| CO5300 466×466 panel | SPI2 QSPI: SIO0-SIO3 4/5/6/7, SCLK 38, CS 12; reset GPIO 39, active low | `Co5300::new(466, 466, 6)`: CASET 6..471, RASET 0..465, RGB565 frame memory; reset low clears it. The pins are not decoded: every SPI2 transfer goes to the panel |
-| CST9217 touch at 0x5A | I2C0: SCL 14, SDA 15; interrupt GPIO 11, active low; reset GPIO 40, active low | `Cst9217`: the identity words and the report at `0xD000` that SensorLib's `TouchDrvCST92xx` reads; two contacts, each with its number |
+| CO5300 466×466 round panel | SPI2 QSPI: SIO0-SIO3 4/5/6/7, SCLK 38, CS 12; reset GPIO 39, active low | `Co5300::new(466, 466, 6)`: CASET 6..471, RASET 0..465, RGB565 frame memory; reset low clears it. The pins are not decoded: every SPI2 transfer goes to the panel |
+| CST9217 touch at 0x5A | I2C0: SCL 14, SDA 15; interrupt GPIO 11, active low; reset GPIO 40, active low | `Cst92xx` (`0x9217`): identity words and the report at `0xD000` (SensorLib's `TouchDrvCST92xx` and `esp_lcd_touch_cst9220`); two contacts, each with its number. On the first report after the last contact lifts, one release record is sent with event 0 (`count = 1`), then `count = 0` |
+| QMI8658 at 0x6B | I2C0 | SensorLib reset and command acknowledgments. Mode 0 (default) provides initialization registers. Mode 1 (`--imu-motion 1` or `imu_motion: 1` in a web manifest) adds accelerometer and gyro samples from the shared 30 s handling script |
 | TCA9554 at 0x20 | I2C0 | disconnected register-RAM initialization stub; the PWR key on EXIO4 is not modelled |
-| AXP2101 at 0x34, PCF85063A at 0x51, ES8311 at 0x18 | I2C0 | initialization-compatible register stubs, not behavioral models |
+| AXP2101 at 0x34, PCF85063A at 0x51, ES8311 at 0x18, ES7210 at 0x40 | I2C0 | initialization-compatible register stubs (chip IDs on AXP2101, ES8311 and ES7210), not behavioral models |
 | BOOT button | GPIO 0, active low | released-high input; script name `boot`; a button on the page |
 
 The display, `--tft-png` (466×466) and `--gram-png` (932×932, the same memory at 2×) show the
@@ -183,10 +184,12 @@ Limits:
   cycle) whenever the report changes: a second contact, a move, one of two lifting. The real
   controller pulses the line for each report it makes, so a held, still contact that it would
   keep reporting gives an edge-driven firmware one report here.
-- The controller's mode commands are accepted and ignored. The check code's lower half, the project
-  ID, the firmware version and its checksum are synthetic; the boot loader at 0x1A is absent.
-- The QMI8658 at 0x6B, the microSD socket, the tear signal, brightness, sleep and the display rail
-  are not modelled. Battery, PWR key, clock and audio are behind the stubs above.
+- Mode commands other than `0xD11E` (probe) and `0xD105` / `0xD109` (sleep / wake) are accepted
+  and ignored. The check code's lower half, the project ID (`0x6854`), the firmware version and
+  its checksum are synthetic; the boot loader at 0x1A is absent.
+- The microSD socket, the tear signal, brightness, sleep and the display rail are not modelled.
+  Battery, PWR key, clock and audio are behind the stubs above.
+- The `-G` variant's LC76G GNSS module (I2C 0x50/0x54, reset on EXIO7) is not modelled.
 - Nothing here was compared with a board. The directed tests are `esp32s3 --test waveshare_amoled175`.
 
 `examples/waveshare-amoled175/` runs two unmodified Waveshare sketches on it.
@@ -245,7 +248,7 @@ Wiring from esp-mosaico-bsp (`esp_mosaico.h`, revision `841f6245`); details in `
 | Device | Bus | Model |
 | --- | --- | --- |
 | CO5300 480×480 AMOLED | GP-SPI2 in QSPI mode (CLK 42, CS 50, D0-D3 36/51/35/9), RST 44, supply GPIO 60 low, TE 43 | `Co5300`; TE: 60 Hz with a 1 ms pulse |
-| CST9220 touch | I2C0 (SDA 56, SCL 3) at 0x5A, INT 6 | touch reports, INT low while touched |
+| CST9220 touch | I2C0 (SDA 56, SCL 3) at 0x5A, INT 6 | `Cst92xx` (`0x9220`): touch reports, INT low while touched |
 | BMI270 IMU | I2C0 at 0x69 | `--imu-motion` drives it |
 | two BMM150 | I2C0 at 0x11, 0x12 | the Bosch register map, trims and compensation; an Earth-like field (20, 0, -40) µT at rest, turned with the board by `--imu-motion 1` (the sensor's axes taken as the screen's) |
 | BQ27220 fuel gauge | I2C0 at 0x55 | synthetic battery |
@@ -419,6 +422,9 @@ Models, and where they answer:
 
 | Model | Bus | Notes |
 | --- | --- | --- |
+| `tmp102` | I2C 0x48–0x4B | temperature, thresholds and configuration |
+| `max30205` | I2C 0x40–0x5F | temperature, thresholds and configuration |
+| `adxl345` | I2C 0x53 or 0x1d | accelerometer; follows `--imu-motion` |
 | `ina226` | I2C 0x40 to 0x4f | current and power monitor |
 | `amg8833` | I2C 0x68 or 0x69 | 8 × 8 thermal array |
 | `max30100` | I2C 0x57 | pulse oximeter and heart-rate sensor |
@@ -437,6 +443,7 @@ Models, and where they answer:
 | `aht20` | I2C 0x38 | temperature and humidity, CRC-checked frame |
 | `aht21` | I2C 0x38 | the AHT20's protocol and frame |
 | `tcs34725` | I2C 0x29 | RGBC counts, integration time and gain |
+| `vl6180x` | I2C 0x29 by default; any configured address, and the guest can move it through I2C_SLAVE__DEVICE_ADDRESS (0x212) | single-shot proximity and ambient light |
 | `max30102` | I2C 0x57 | red/IR optical FIFO, sample rate and LED amplitude; SparkFun's default three-LED setup assumes a MAX30105, so select two LEDs for MAX30102 |
 | `htu21d`, `sht21`, `si7021` | I2C 0x40 | temperature and humidity, CRC-checked frame |
 | `lsm6ds3` | I2C 0x6A or 0x6B | IMU with a die temperature; follows `--imu-motion` |

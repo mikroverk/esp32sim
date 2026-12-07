@@ -43,11 +43,13 @@ fn get_contacts(devices: &mut Devices) -> Vec<(u8, u16, u16)> {
     if report[6] != 0xab { return Vec::new(); }
     let count = usize::from(report[5] & 0x7f);
     if count == 0 || count > 2 { return Vec::new(); }
-    (0..count).map(|i| {
+    let mut points = Vec::with_capacity(count);
+    for i in 0..count {
         let data = &report[i * 5 + if i == 0 { 0 } else { 2 }..];
-        assert_eq!(data[0] & 0x0f, 6, "event of point {i}");
-        (data[0] >> 4, u16::from(data[1]) << 4 | u16::from(data[3] >> 4), u16::from(data[2]) << 4 | u16::from(data[3] & 15))
-    }).collect()
+        if data[0] & 0x0f != 6 { return Vec::new(); }
+        points.push((data[0] >> 4, u16::from(data[1]) << 4 | u16::from(data[3] >> 4), u16::from(data[2]) << 4 | u16::from(data[3] & 15)));
+    }
+    points
 }
 
 fn get_point(devices: &mut Devices) -> Vec<(u16, u16)> {
@@ -57,6 +59,16 @@ fn get_point(devices: &mut Devices) -> Vec<(u16, u16)> {
 fn edges(board: &mut WaveshareAmoled175, cycle: u64) -> Vec<(u64, bool)> {
     board.advance_to(cycle);
     board.take_edges().into_iter().map(|edge| { assert_eq!(edge.pin, TP_INT); (edge.cycle, edge.level) }).collect()
+}
+
+fn read8(devices: &mut Devices, address: u8, reg: u8, count: usize) -> Vec<u8> {
+    let dev = device(devices, address);
+    assert!(dev.start(false));
+    assert!(dev.write(reg));
+    assert!(dev.start(true));
+    let bytes = (0..count).map(|_| dev.read()).collect();
+    dev.stop();
+    bytes
 }
 
 fn command(board: &mut dyn BoardModel, command: u8, data: &[u8]) {
@@ -71,7 +83,7 @@ fn factory_devices_display_size_and_inputs() {
         let mut board = make_board(name).unwrap();
         assert_eq!(board.name(), "waveshare-amoled175");
         assert_eq!(board.i2c_devices().iter().map(|(bus, addr, _)| (*bus, *addr)).collect::<Vec<_>>(),
-            [(0, 0x18), (0, 0x20), (0, 0x34), (0, 0x51), (0, 0x5a)]);
+            [(0, 0x18), (0, 0x20), (0, 0x34), (0, 0x40), (0, 0x51), (0, 0x5a), (0, 0x6b)]);
         assert_eq!(board.named_pin("boot"), Some(0));
         assert_eq!(board.named_pin("missing"), None);
         assert_eq!(board.input_levels(), [(0, true), (TP_INT, true)]);
@@ -141,9 +153,43 @@ fn one_contact_is_reported_half_a_turn_from_the_panel_and_released() {
         assert_eq!(get_point(&mut devices), [raw], "panel {panel:?}");
         assert_eq!(get_point(&mut devices), [raw], "still down");
         board.touch(panel.0, panel.1, false);
-        assert_eq!(get_point(&mut devices), [], "released");
+        assert_eq!(get_point(&mut devices), [], "event-0 release record decodes as 0 points");
+        assert_eq!(read16(&mut devices, 0xd000, 7), [0, 0, 0, 0, 0, 0, 0xab], "followed by count 0");
     }
     assert_eq!(board.report(), "[amoled175] size=466x466 frames=0 pixels=0 touch_contact_reports=10");
+}
+
+#[test]
+fn codecs_and_qmi8658_answer_probes_and_follow_imu_motion() {
+    let mut board = WaveshareAmoled175::new();
+    let mut devices = board.i2c_devices();
+    assert_eq!(read8(&mut devices, 0x18, 0xfd, 2), [0x83, 0x11], "ES8311 chip ID");
+    assert_eq!(read8(&mut devices, 0x40, 0x3d, 2), [0x72, 0x10], "ES7210 chip ID");
+    let write = |devices: &mut Devices, reg: u8, val: u8| {
+        let imu = device(devices, 0x6b);
+        assert!(imu.start(false)); assert!(imu.write(reg)); assert!(imu.write(val)); imu.stop();
+    };
+    assert_eq!(read8(&mut devices, 0x6b, 0x4d, 1), [0x00]);
+    write(&mut devices, 0x60, 0xb0);
+    assert_eq!(read8(&mut devices, 0x6b, 0x4d, 1), [0x80], "SensorLib reset result");
+    assert_eq!(read8(&mut devices, 0x6b, 0x00, 1), [0x05], "QMI8658 WHO_AM_I");
+    write(&mut devices, 0x09, 0x80);
+    write(&mut devices, 0x0a, 0x10);
+    assert_eq!(read8(&mut devices, 0x6b, 0x2d, 1), [0x80], "copy USID completed");
+    write(&mut devices, 0x0a, 0x00);
+    assert_eq!(read8(&mut devices, 0x6b, 0x2d, 1), [0x00], "command acknowledged");
+    assert_eq!(read8(&mut devices, 0x6b, 0x2e, 1), [0x00], "still by default");
+    write(&mut devices, 0x03, 0x23);
+    write(&mut devices, 0x04, 0x43);
+    assert!(board.set_imu_motion(1));
+    assert_eq!(board.imu_motion(), 1);
+    board.advance_to(0);
+    assert_eq!(read8(&mut devices, 0x6b, 0x2e, 1), [0x03]);
+    let at_rest = read8(&mut devices, 0x6b, 0x35, 12);
+    assert_eq!(i16::from_le_bytes([at_rest[0], at_rest[1]]), 4096);
+    board.advance_to((6.5 * esp32s3::periph::CPU_HZ as f64) as u64);
+    let tilted = read8(&mut devices, 0x6b, 0x35, 12);
+    assert_ne!(tilted[..2], at_rest[..2], "board clock advances scripted motion");
 }
 
 #[test]
@@ -210,7 +256,8 @@ fn two_contacts_are_reported_and_the_survivor_keeps_its_number() {
     board.touch_contact(0, 1, 333, 233, false);
     assert_eq!(get_contacts(&mut devices), [(0, 332, 232)]);
     board.touch_contact(0, 0, 133, 233, false);
-    assert_eq!(read16(&mut devices, 0xd000, 15), [0, 0, 0, 0, 0, 0, 0xab, 0, 0, 0, 0, 0, 0, 0, 0], "no contact in the last packet");
+    assert_eq!(read16(&mut devices, 0xd000, 15), [0x00, 0x14, 0x0e, 0xc8, 0, 1, 0xab, 0, 0, 0, 0, 0, 0, 0, 0], "one-shot event-0 release record for contact 0");
+    assert_eq!(read16(&mut devices, 0xd000, 15), [0, 0, 0, 0, 0, 0, 0xab, 0, 0, 0, 0, 0, 0, 0, 0], "no contact after release");
     // Contact 0 lifts first: contact 1 moves to the first record and is still contact 1.
     board.touch_contact(0, 0, 100, 100, true);
     board.touch_contact(0, 1, 300, 300, true);
@@ -219,7 +266,8 @@ fn two_contacts_are_reported_and_the_survivor_keeps_its_number() {
     assert_eq!(get_contacts(&mut devices), [(1, 165, 165)]);
     assert_eq!(get_contacts(&mut devices), [(1, 165, 165)], "still down");
     board.touch_contact(0, 1, 300, 300, false);
-    assert_eq!(read16(&mut devices, 0xd000, 15), [0, 0, 0, 0, 0, 0, 0xab, 0, 0, 0, 0, 0, 0, 0, 0], "no contact in the last packet");
+    assert_eq!(read16(&mut devices, 0xd000, 15), [0x10, 0x0a, 0x0a, 0x55, 0, 1, 0xab, 0, 0, 0, 0, 0, 0, 0, 0], "one-shot event-0 release record for contact 1");
+    assert_eq!(read16(&mut devices, 0xd000, 15), [0, 0, 0, 0, 0, 0, 0xab, 0, 0, 0, 0, 0, 0, 0, 0], "no contact after release");
     assert_eq!(get_contacts(&mut devices), []);
     assert_eq!(board.report(), "[amoled175] size=466x466 frames=0 pixels=0 touch_contact_reports=7");
 }

@@ -1,8 +1,9 @@
-//! Waveshare ESP32-S3-Touch-AMOLED-1.75: the CO5300 466x466 panel on QSPI and two CST9217 contacts.
+//! Waveshare ESP32-S3-Touch-AMOLED-1.75: the CO5300 466x466 panel on QSPI, two CST9217 contacts and QMI8658 IMU.
 use esp_soc::board::{BoardEdge, BoardModel, VirtualCycle};
 use esp_soc::devices::co5300::Co5300;
+use esp_soc::devices::cst92xx::{Cst92xx, Cst92xxContacts, CST9217, CST92XX_ADDRESS};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 // Pins from Waveshare's `examples/arduino/libraries/Mylibrary/pin_config.h`
 // (waveshareteam/ESP32-S3-Touch-AMOLED-1.75 at 54816190).
@@ -29,15 +30,18 @@ pub const PIN_AMOLED175_BOOT: u8 = 0;
 ///
 /// Two contacts. TP_INT is low while either is down, and falls again for each report that
 /// differs from the last (a second contact, a move, one of two lifting), where the real controller
-/// pulses the line for every report it makes. The PMIC, RTC, codec and expander are
-/// initialization stubs; the QMI8658, the SD socket and the panel's tear signal are not wired.
+/// pulses the line for every report it makes. The QMI8658 is wired at 0x6B (`--imu-motion`);
+/// the PMIC, RTC, codecs (ES8311 at 0x18, ES7210 at 0x40) and expander are initialization stubs;
+/// the SD socket, the `-G` variant's LC76G GNSS and the panel's tear signal are not wired.
 pub struct WaveshareAmoled175 {
     pub gpio_events: u64,
     pub panel: Co5300,
     /// The contacts by number, in raw sensor coordinates.
-    pub touch_state: Arc<Mutex<[crate::i2c::TouchState; 2]>>,
+    pub touch_state: Cst92xxContacts,
     /// What the host last said of each contact: the sensor point while it is down.
     held: [Option<(u16, u16)>; 2],
+    /// Board clock and handling-script selection seen by the QMI8658.
+    pub imu: Arc<crate::i2c::ImuMotion>,
     /// CST9217 reports the guest read that held a contact.
     pub contact_reports: Arc<AtomicU64>,
     cycle: VirtualCycle,
@@ -59,6 +63,7 @@ impl WaveshareAmoled175 {
             panel: Co5300::new(Self::WIDTH, Self::HEIGHT, Self::X_OFFSET),
             touch_state: Default::default(),
             held: [None; 2],
+            imu: Default::default(),
             contact_reports: Default::default(),
             cycle: 0,
             touch_irq_level: true,
@@ -130,11 +135,13 @@ impl BoardModel for WaveshareAmoled175 {
     fn i2c_devices(&mut self) -> Vec<(u8, u8, Box<dyn crate::i2c::I2cDevice>)> {
         use crate::i2c::*;
         vec![
-            (0, 0x18, Box::new(Reg8Device::new("es8311-codec-initialization-stub", &[]))),
+            (0, 0x18, Box::new(Reg8Device::new("es8311", &[(0xfd, 0x83), (0xfe, 0x11)]))),
             (0, 0x20, Box::new(Tca9554::register_ram_stub())),
             (0, 0x34, Box::new(Reg8Device::new("axp2101-pmic-initialization-stub", &[(0x03, 0x4a)]))),
+            (0, 0x40, Box::new(Reg8Device::new("es7210", &[(0x3d, 0x72), (0x3e, 0x10)]))),
             (0, 0x51, Box::new(Reg8Device::new("pcf85063a-rtc-initialization-stub", &[]))),
-            (0, 0x5a, Box::new(Cst9217::new(self.touch_state.clone(), self.contact_reports.clone(), Self::WIDTH as u16, Self::HEIGHT as u16))),
+            (0, CST92XX_ADDRESS, Box::new(Cst92xx::new(CST9217, Self::WIDTH as u16, Self::HEIGHT as u16, self.touch_state.clone()).with_contact_reports(self.contact_reports.clone()))),
+            (0, 0x6b, Box::new(Qmi8658::new(self.imu.clone()).with_sensorlib_startup())),
         ]
     }
     fn display(&self) -> Option<(u32, u32, Vec<u16>, u64)> {
@@ -143,6 +150,8 @@ impl BoardModel for WaveshareAmoled175 {
     fn gram(&self) -> Option<(Vec<u16>, usize, usize)> { Some((self.panel.frame.clone(), Self::WIDTH, Self::HEIGHT)) }
     fn display_version(&self) -> u64 { self.panel.pixels_written }
     fn display_frames(&self) -> u64 { self.panel.frames }
+    fn set_imu_motion(&mut self, mode: u32) -> bool { self.imu.mode.store(mode, Ordering::Relaxed); true }
+    fn imu_motion(&self) -> u32 { self.imu.mode.load(Ordering::Relaxed) }
     fn input_levels(&self) -> Vec<(u8, bool)> {
         vec![(PIN_AMOLED175_BOOT, true), (PIN_AMOLED175_TOUCH_INT, self.touch_irq_level)]
     }
@@ -158,6 +167,7 @@ impl BoardModel for WaveshareAmoled175 {
             self.pending_touch_irq = self.pending_touch_final.take().filter(|final_level| *final_level != level).map(|final_level| (deadline.saturating_add(1), final_level));
         }
         self.cycle = cycle;
+        self.imu.cycle.store(cycle, Ordering::Relaxed);
     }
     fn take_edges(&mut self) -> Vec<BoardEdge> { std::mem::take(&mut self.edges) }
     fn named_pin(&self, name: &str) -> Option<u8> {
