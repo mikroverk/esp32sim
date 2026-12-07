@@ -226,6 +226,7 @@ mod tests {
         assert_eq!(&initial[15..19], &[0xe1, 0x10, 0x12, 0]);
         assert_eq!(cmd(&mut d, &[0x40, 1, 0x30, 41])[6], 0xff);
         assert_eq!(cmd(&mut d, &[0x40, 1, 0xa2, 2, 0xff, 0xff, 1, 2])[2], 0);
+        assert_eq!(cmd(&mut d, &[0x40, 1, 0xa2, 2, 0, 0, 0, 0])[2], 0);
         assert_eq!(cmd(&mut d, &[0x40, 1, 0xa2, 3, 0, 0, 1, 2])[2], 0);
         assert_eq!(cmd(&mut d, &[0x40, 1, 0xa2, 4, 1, 2, 3, 4])[2], 0);
         let after = cmd(&mut d, &[0x40, 1, 0x30, 2]);
