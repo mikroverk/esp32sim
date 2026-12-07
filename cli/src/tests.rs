@@ -509,9 +509,11 @@ fn analog_scripts_reach_classic_adc_and_touch_registers() {
 #[test]
 fn imu_motion_reaches_the_s3_and_s31_imu_boards() {
     let args = |board: &str| -> Vec<String> { ["esp32sim", "--board", board, "--imu-motion", "1"].map(String::from).to_vec() };
-    let o = parse(&args("waveshare-amoled18-v2"), "esp32s3");
-    assert_eq!(o.imu_motion, Some(1));
-    assert_eq!(setup_s3(&o).bus.board.imu_motion(), 1);
+    for board in ["waveshare-amoled18-v2", "waveshare-amoled175", "amoled175"] {
+        let o = parse(&args(board), "esp32s3");
+        assert_eq!(o.imu_motion, Some(1));
+        assert_eq!(setup_s3(&o).bus.board.imu_motion(), 1, "{board}");
+    }
     let o = parse(&args("mosaico"), "esp32s31");
     assert_eq!(setup_s31(&o).bus.board.imu_motion(), 1);
     // without the flag the IMU stays at rest

@@ -156,10 +156,11 @@ at `54816190`).
 
 | Device | Bus | Model |
 | --- | --- | --- |
-| CO5300 466×466 panel | SPI2 QSPI: SIO0-SIO3 4/5/6/7, SCLK 38, CS 12; reset GPIO 39, active low | `Co5300::new(466, 466, 6)`: CASET 6..471, RASET 0..465, RGB565 frame memory; reset low clears it. The pins are not decoded: every SPI2 transfer goes to the panel |
-| CST9217 touch at 0x5A | I2C0: SCL 14, SDA 15; interrupt GPIO 11, active low; reset GPIO 40, active low | `Cst9217`: the identity words and the report at `0xD000` that SensorLib's `TouchDrvCST92xx` reads; one contact |
+| CO5300 466×466 round panel | SPI2 QSPI: SIO0-SIO3 4/5/6/7, SCLK 38, CS 12; reset GPIO 39, active low | `Co5300::new(466, 466, 6)`: CASET 6..471, RASET 0..465, RGB565 frame memory; reset low clears it. The pins are not decoded: every SPI2 transfer goes to the panel |
+| CST9217 touch at 0x5A | I2C0: SCL 14, SDA 15; interrupt GPIO 11, active low; reset GPIO 40, active low | `Cst92xx` (`0x9217`): identity words and the report at `0xD000` (SensorLib's `TouchDrvCST92xx` and `esp_lcd_touch_cst9220`); one host contact exposed here. On the first report after the last contact lifts, one release record is sent with event 0 (`count = 1`), then `count = 0` |
+| QMI8658 at 0x6B | I2C0 | motion mode 0 (default): the initialization-compatible register stub; mode 1 (`--imu-motion 1`, or the page's motion selector): accelerometer and gyro samples of the shared 30 s tilt, flip and shake script, on guest time |
 | TCA9554 at 0x20 | I2C0 | disconnected register-RAM initialization stub; the PWR key on EXIO4 is not modelled |
-| AXP2101 at 0x34, PCF85063A at 0x51, ES8311 at 0x18 | I2C0 | initialization-compatible register stubs, not behavioral models |
+| AXP2101 at 0x34, PCF85063A at 0x51, ES8311 at 0x18, ES7210 at 0x40 | I2C0 | initialization-compatible register stubs (chip IDs on AXP2101, ES8311 and ES7210), not behavioral models |
 | BOOT button | GPIO 0, active low | released-high input; script name `boot`; a button on the page |
 
 The display, `--tft-png` (466×466) and `--gram-png` (932×932, the same memory at 2×) show the
@@ -173,15 +174,17 @@ click on the page, is reported as raw (465 − x, 465 − y). (SensorLib's mirro
 those sketches see the touch one pixel right and down of where it was made.)
 
 Limits:
-- One contact. The controller reports two; the second, gestures and the cover-screen bit are not
-  modelled.
+- One host contact. The shared `Cst92xx` model holds two contact slots; the second host contact,
+  gestures and the cover-screen bit are not exposed here.
 - TP_INT is low while the contact is down: one falling edge per press. The real controller pulses
   the line for each report, so an edge-driven firmware sees one report per press here and no
   movement of a held contact.
-- The controller's mode commands are accepted and ignored. The check code's lower half, the project
-  ID, the firmware version and its checksum are synthetic; the boot loader at 0x1A is absent.
-- The QMI8658 at 0x6B, the microSD socket, the tear signal, brightness, sleep and the display rail
-  are not modelled. Battery, PWR key, clock and audio are behind the stubs above.
+- Mode commands other than `0xD11E` (probe) and `0xD105` / `0xD109` (sleep / wake) are accepted
+  and ignored. The check code's lower half, the project ID (`0x6854`), the firmware version and
+  its checksum are synthetic; the boot loader at 0x1A is absent.
+- The microSD socket, the tear signal, brightness, sleep and the display rail are not modelled.
+  Battery, PWR key, clock and audio are behind the stubs above.
+- The `-G` variant's LC76G GNSS module (I2C 0x50/0x54, reset on EXIO7) is not modelled.
 - Nothing here was compared with a board. The directed tests are `esp32s3 --test waveshare_amoled175`.
 
 `examples/waveshare-amoled175/` runs two unmodified Waveshare sketches on it.
@@ -240,7 +243,7 @@ Wiring from esp-mosaico-bsp (`esp_mosaico.h`, revision `841f6245`); details in `
 | Device | Bus | Model |
 | --- | --- | --- |
 | CO5300 480×480 AMOLED | GP-SPI2 in QSPI mode (CLK 42, CS 50, D0-D3 36/51/35/9), RST 44, supply GPIO 60 low, TE 43 | `Co5300`; TE: 60 Hz with a 1 ms pulse |
-| CST9220 touch | I2C0 (SDA 56, SCL 3) at 0x5A, INT 6 | touch reports, INT low while touched |
+| CST9220 touch | I2C0 (SDA 56, SCL 3) at 0x5A, INT 6 | `Cst92xx` (`0x9220`): touch reports, INT low while touched |
 | BMI270 IMU | I2C0 at 0x69 | `--imu-motion` drives it |
 | two BMM150 | I2C0 at 0x11, 0x12 | the Bosch register map, trims and compensation; an Earth-like field (20, 0, -40) µT at rest, turned with the board by `--imu-motion 1` (the sensor's axes taken as the screen's) |
 | BQ27220 fuel gauge | I2C0 at 0x55 | synthetic battery |

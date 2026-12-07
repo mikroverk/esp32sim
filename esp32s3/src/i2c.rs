@@ -53,22 +53,9 @@ impl I2cDevice for Tca9554 {
     fn read(&mut self) -> u8 { if self.ptr == 0 { self.input_port() } else { self.regs[self.ptr as usize] } }
 }
 
-/// Touch state shared between a board (UI) and its touch controller.
-#[derive(Default, Debug, Clone, Copy)]
-pub struct TouchState { pub down: bool, pub x: u16, pub y: u16, pub seen: bool, pub release_pending: bool }
-impl TouchState {
-    pub fn update(&mut self, x: u16, y: u16, down: bool) {
-        self.x = x; self.y = y;
-        if down { self.down = true; self.seen = false; self.release_pending = false; }
-        else if self.seen { self.down = false; }
-        else { self.release_pending = true; }
-    }
-    /// Keep even a short tap readable until the guest has observed the press once.
-    fn observe(&mut self) {
-        if self.release_pending && self.seen { self.down = false; self.release_pending = false; }
-        if self.down { self.seen = true; }
-    }
-}
+/// Touch state shared between a board (UI) and its touch controller (now in esp-soc,
+/// shared with `Cst92xx`).
+pub use esp_soc::devices::TouchState;
 
 /// Goodix GT911 capacitive touch controller: 16-bit register addresses; product ID at 0x8140,
 /// config at 0x8047.., status + up to 5 points at 0x814E...
@@ -126,66 +113,6 @@ impl I2cDevice for Cst820 {
         true
     }
     fn read(&mut self) -> u8 { let value = self.reg(self.ptr); self.ptr = self.ptr.wrapping_add(1); self.reads += 1; value }
-}
-
-/// Hynitron CST9217 touch controller of the Waveshare ESP32-S3-Touch-AMOLED-1.75, as far as
-/// SensorLib 0.3.1's `TouchDrvCST92xx` reads it (`getAttribute` and `getPoint`): 16-bit register
-/// addresses, the identity words and one contact in the report at `0xD000`.
-/// - `0xD1FC`: check code, upper half `0xCACA`; `0xD1F8`: X and Y resolution, little-endian;
-/// - `0xD204`: project ID, then the chip type `0x9217`; `0xD208`: firmware version and checksum;
-/// - `0xD000`: `[id << 4 | event, x >> 4, y >> 4, (x & 15) << 4 | (y & 15), 0, count, 0xAB]`,
-///   event 6 for a contact; the report is latched when a read of `0xD000` starts.
-///
-/// The check code's lower half, the project ID, the firmware version and the checksum are
-/// synthetic. The second contact, gestures, the mode commands (`0xD1xx` writes are accepted and
-/// ignored) and the boot loader at address 0x1A are not modelled.
-pub struct Cst9217 { ptr: u16, phase: u8, report: [u8; 7], touch: std::sync::Arc<std::sync::Mutex<TouchState>>, contacts: std::sync::Arc<std::sync::atomic::AtomicU64>, width: u16, height: u16 }
-impl Cst9217 {
-    pub const REPORT: u16 = 0xd000;
-    pub const ACK: u8 = 0xab;
-    pub const CHIP_TYPE: u16 = 0x9217;
-    /// `contacts` counts the reports read that held a contact; `width` and `height` are the
-    /// resolution the controller's firmware reports.
-    pub fn new(touch: std::sync::Arc<std::sync::Mutex<TouchState>>, contacts: std::sync::Arc<std::sync::atomic::AtomicU64>, width: u16, height: u16) -> Self {
-        Cst9217 { ptr: 0, phase: 0, report: [0, 0, 0, 0, 0, 0, Self::ACK], touch, contacts, width, height }
-    }
-    fn latch_report(&mut self) {
-        let mut touch = self.touch.lock().expect("CST9217 touch state mutex poisoned");
-        touch.observe();
-        let t = *touch;
-        self.report = [0, 0, 0, 0, 0, 0, Self::ACK];
-        if t.down {
-            self.contacts.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            self.report[..4].copy_from_slice(&[0x06, (t.x >> 4) as u8, (t.y >> 4) as u8, ((t.x & 15) << 4 | (t.y & 15)) as u8]);
-            self.report[5] = 1;
-        }
-    }
-    fn reg(&self, addr: u16) -> u8 {
-        let [wl, wh] = self.width.to_le_bytes(); let [hl, hh] = self.height.to_le_bytes(); let [cl, ch] = Self::CHIP_TYPE.to_le_bytes();
-        match addr {
-            0xd000..=0xd006 => self.report[usize::from(addr - 0xd000)],
-            0xd1f8 => wl, 0xd1f9 => wh, 0xd1fa => hl, 0xd1fb => hh,
-            0xd1fe | 0xd1ff => 0xca,
-            0xd206 => cl, 0xd207 => ch,
-            0xd208 => 0x01,
-            _ => 0,
-        }
-    }
-}
-impl I2cDevice for Cst9217 {
-    fn start(&mut self, read: bool) -> bool {
-        if !read { self.phase = 0; } else if self.ptr == Self::REPORT { self.latch_report(); }
-        true
-    }
-    fn write(&mut self, byte: u8) -> bool {
-        match self.phase {
-            0 => { self.ptr = u16::from(byte) << 8; self.phase = 1; }
-            1 => { self.ptr |= u16::from(byte); self.phase = 2; }
-            _ => { self.ptr = self.ptr.wrapping_add(1); }
-        }
-        true
-    }
-    fn read(&mut self) -> u8 { let value = self.reg(self.ptr); self.ptr = self.ptr.wrapping_add(1); value }
 }
 
 #[cfg(test)]
@@ -370,62 +297,5 @@ mod qmi8658_tests {
         at(&mut imu, 12.0002, 0x35, 12);
         assert_eq!(at(&mut imu, 12.0003, 0x2e, 1), [0x00]);
         assert_eq!(at(&mut imu, 12.0041, 0x2e, 1), [0x03]);
-    }
-}
-
-#[cfg(test)]
-mod cst9217_tests {
-    use super::*;
-
-    fn cst9217_read(device: &mut Cst9217, addr: u16, count: usize) -> Vec<u8> {
-        assert!(device.start(false));
-        for byte in addr.to_be_bytes() { assert!(device.write(byte)); }
-        assert!(device.start(true));
-        (0..count).map(|_| device.read()).collect()
-    }
-
-    fn cst9217_ack(device: &mut Cst9217) {
-        assert!(device.start(false));
-        for byte in [0xd0, 0x00, Cst9217::ACK] { assert!(device.write(byte)); }
-    }
-
-    #[test]
-    fn cst9217_identity_is_what_sensorlib_accepts() {
-        let mut device = Cst9217::new(Default::default(), Default::default(), 466, 466);
-        // SensorLib 0.3.1 `TouchDrvCST92xx::getAttribute`: command mode, then four reads.
-        assert!(device.start(false)); assert!(device.write(0xd1)); assert!(device.write(0x01));
-        let check = cst9217_read(&mut device, 0xd1fc, 4);
-        assert_eq!(u32::from_le_bytes(check.try_into().unwrap()) & 0xffff_0000, 0xcaca_0000);
-        assert_eq!(cst9217_read(&mut device, 0xd1f8, 4), [0xd2, 0x01, 0xd2, 0x01], "466 x 466");
-        let kind = cst9217_read(&mut device, 0xd204, 4);
-        assert_eq!(u16::from_le_bytes([kind[2], kind[3]]), 0x9217);
-        let version = cst9217_read(&mut device, 0xd208, 8);
-        assert_ne!(version[..4], [0xa5; 4], "0xA5A5A5A5 means no firmware");
-    }
-
-    #[test]
-    fn cst9217_reports_one_contact_and_keeps_a_short_tap_until_it_is_read() {
-        let touch = std::sync::Arc::new(std::sync::Mutex::new(TouchState::default()));
-        let contacts = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
-        let mut device = Cst9217::new(touch.clone(), contacts.clone(), 466, 466);
-        assert_eq!(cst9217_read(&mut device, 0xd000, 15), [0, 0, 0, 0, 0, 0, 0xab, 0, 0, 0, 0, 0, 0, 0, 0]);
-        touch.lock().unwrap().update(0x1a5, 0x0c3, true);
-        touch.lock().unwrap().update(0x1a5, 0x0c3, false);
-        let report = cst9217_read(&mut device, 0xd000, 15);
-        assert_eq!(report[..7], [0x06, 0x1a, 0x0c, 0x53, 0, 1, 0xab]);
-        assert_eq!(report[7..], [0; 8], "no second contact");
-        cst9217_ack(&mut device);
-        assert_eq!(cst9217_read(&mut device, 0xd000, 7), [0, 0, 0, 0, 0, 0, 0xab], "released once the press was read");
-        assert_eq!(contacts.load(std::sync::atomic::Ordering::Relaxed), 1);
-    }
-
-    #[test]
-    fn cst9217_identity_reads_do_not_consume_a_contact() {
-        let touch = std::sync::Arc::new(std::sync::Mutex::new(TouchState::default()));
-        let mut device = Cst9217::new(touch.clone(), Default::default(), 466, 466);
-        touch.lock().unwrap().update(10, 20, true);
-        touch.lock().unwrap().update(10, 20, false);
-        cst9217_read(&mut device, 0xd204, 4);
-        assert_eq!(cst9217_read(&mut device, 0xd000, 7)[5], 1);
     }
 }
