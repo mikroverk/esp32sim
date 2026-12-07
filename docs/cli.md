@@ -64,6 +64,7 @@ default too, with 16 MB of flash ([esp32p4.md](esp32p4.md)).
 | `--i2s-tone PORT:HZ:AMPLITUDE` | continuous RX sine on I2S controller 0 or 1; amplitude 0..1, for example `0:1000:0.5`; repeat for multiple controllers |
 | `--mic-wav [PORT:]FILE` | a host WAV file as the microphone on I2S controller PORT (default 0): 16-bit integer PCM, mono or stereo (mono goes to both slots), any rate from 1 to 192 kHz, resampled to the firmware's RX rate by zero-order hold (no filter); other formats are refused. Played once from the first frame the receiver takes, then silence; repeat for several controllers |
 | `--script F` | host actions at emulated times (below) |
+| `--script-uart-crlf` | append `\r\n` instead of the default `\n` to the payload of every `uart0` and `uart1` command in `--script F`; `serial` commands are unchanged |
 | `--exit-on TEXT` | end the run as soon as UART0 or the USB-Serial/JTAG console prints TEXT (also when it arrives in two pieces), with exit status 0. A run given `--exit-on` that ends any other way exits with status 1 (124 at `--timeout`). TEXT is taken as written, without the escapes `--inject` reads. The text is matched from the start of the run, and on UART0 also while `--uart-tcp` carries it |
 | `--timeout DURATION` | end the run after this much wall-clock time — `500ms`, `5s`, `6.5s`, `2m`, `1h`, a bare number is seconds — with exit status 124 (as coreutils `timeout`). The run stops as at `--max-seconds`, report included; `--max-seconds` counts emulated time instead |
 | `--inject DATA`, `--inject-on TEXT` (both repeatable) | DATA into UART0's receive FIFO, with `\n`, `\r`, `\t`, `\\` and `\xNN` (00 to 7f) for control characters. The first `--inject-on` pairs with the first `--inject`, and so on, and holds it back until UART0 has printed TEXT; an `--inject` left without a trigger goes in at the start. They are action-script steps (`waituart0` without a timeout, then `uart0`), so the triggered pairs form one chain: each trigger is looked for after the previous payload went in, as the prompts of a dialogue come in turn. `--inject-on` is not available with `--script`, whose actions its waits would hold back: put `waituart0` and `uart0` lines in the script instead; a plain `--inject` goes in at the start alongside the script. TEXT is taken as written |
@@ -197,7 +198,7 @@ One action per line, `<seconds> <cmd> [args]`; buttons/encoder are active low.
 2.5  gpio 17 0
 3.0  knob cw 3             # 3 detents clockwise (ccw for the other way)
 4.0  serial {"action":"set_note","value":"5"}
-4.2  uart0 root              # a line into UART0's receive FIFO (also `uart1`): a login on a Linux console
+4.2  uart0 root              # a line into UART0's receive FIFO (also `uart1`): LF-terminated by default, CRLF with --script-uart-crlf
 4.5  touch 450 30 1        # touch panel press at (450,30); `touch x y 0` releases
 5.5  stop
 ```
