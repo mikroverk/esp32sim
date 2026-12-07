@@ -33,6 +33,7 @@ fn help(chip: &str, code: i32) -> ! {
     eprintln!("                        Each bus takes only its real wiring, the trailing field being the model:");
     eprintln!("                        I2C     BUS:ADDR:MODEL   tmp102, max30205, adxl345, ina226, amg8833, ms5611, ms5837, max30100, bmp180, bmp280, bmp388, bmp390, bma400, bmi160, bmi270, bmm150, qmc5883l, qmc5883p, lis2mdl, lsm303dlhc-accel, lsm303dlhc-mag, ft5x06, aht10, aht20, aht21, lsm6ds3, mpu6500, mpu6886, mpu9250, lis3dh, lis2dw12, sh1106, tcs34725, htu21d, sht21, si7021, max30102, vl6180x");
     eprintln!("                        mpu9250 includes an AK8963 at 0x0c, enabled by INT_PIN_CFG.BYPASS_EN");
+    eprintln!("                                                 pcf8574, pcf8574a, mcp23008, mcp23017");
     eprintln!("                                                 (e.g. 0:0x76:bmp280, 0:0x38:aht20, 0:0x3c:sh1106)");
     eprintln!("                        WS2812  PIN:LEDS:ws2812  an addressable strip on an RMT data pin");
     eprintln!("                        SPI     SCLK:MOSI:CS:DC:st7735|ili9341|ili9486|ili9488  a bit-banged DCS panel");

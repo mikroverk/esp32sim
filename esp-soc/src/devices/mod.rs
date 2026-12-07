@@ -19,6 +19,7 @@ pub mod co5300;
 pub mod dcs_panel;
 pub mod ft5x06;
 pub mod icm20948;
+pub mod gpio_expander;
 pub mod imu_motion;
 pub mod ina219;
 pub mod lis2mdl;

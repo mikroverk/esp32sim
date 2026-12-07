@@ -223,7 +223,7 @@ impl DeviceSpec {
             u8::try_from(v).map_err(|_| format!("--device: {what} {v} outside 0..255"))
         };
         match kind.as_str() {
-            "tmp102" | "max30205" | "adxl345" | "ina226" | "amg8833" | "ms5611" | "ms5837" | "max30100" | "bmp180" | "bmp280" | "bmp388" | "bmp390" | "bmi160" | "bma400" | "bmi270" | "bmm150" | "qmc5883l" | "qmc5883p" | "lis2mdl" | "lsm303dlhc-accel" | "lsm303dlhc-mag" | "ft5x06" | "aht10" | "aht20" | "aht21" | "lsm6ds3" | "mpu6500" | "mpu6886" | "mpu9250" | "lis3dh" | "lis2dw12" | "sh1106" | "tcs34725" | "htu21d" | "sht21" | "si7021" | "max30102" | "vl6180x" => {
+            "pcf8574" | "pcf8574a" | "mcp23008" | "mcp23017" | "tmp102" | "max30205" | "adxl345" | "ina226" | "amg8833" | "ms5611" | "ms5837" | "max30100" | "bmp180" | "bmp280" | "bmp388" | "bmp390" | "bmi160" | "bma400" | "bmi270" | "bmm150" | "qmc5883l" | "qmc5883p" | "lis2mdl" | "lsm303dlhc-accel" | "lsm303dlhc-mag" | "ft5x06" | "aht10" | "aht20" | "aht21" | "lsm6ds3" | "mpu6500" | "mpu6886" | "mpu9250" | "lis3dh" | "lis2dw12" | "sh1106" | "tcs34725" | "htu21d" | "sht21" | "si7021" | "max30102" | "vl6180x" => {
                 if fields.len() != 2 {
                     return Err(format!("--device: I2C needs BUS:ADDR:{kind}, got {s:?}"));
                 }
@@ -575,6 +575,16 @@ impl BoardModel for ConfigurableBoard {
         let mut devices: Vec<_> = self.specs.iter().filter_map(|s| match s {
             DeviceSpec::I2c { bus, addr, model } => {
                 let dev: Box<dyn I2cDevice> = match model.as_str() {
+                    "pcf8574" | "pcf8574a" | "mcp23008" | "mcp23017" => {
+                        use devices::gpio_expander::{GpioExpander, GpioExpanderKind};
+                        let kind = match model.as_str() {
+                            "pcf8574" => GpioExpanderKind::Pcf8574,
+                            "pcf8574a" => GpioExpanderKind::Pcf8574a,
+                            "mcp23008" => GpioExpanderKind::Mcp23008,
+                            _ => GpioExpanderKind::Mcp23017,
+                        };
+                        Box::new(GpioExpander::new(kind))
+                    }
                     "adxl345" => Box::new(devices::adxl345::Adxl345::new(self.motion.clone(), self.clock_hz)),
                     "max30102" => Box::new(devices::max30102::Max30102::new(self.motion.clone(), self.clock_hz)),
                     "tcs34725" => Box::new(devices::Tcs34725::new()),

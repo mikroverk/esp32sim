@@ -398,6 +398,8 @@ Models, and where they answer:
 | `tcs34725` | I2C 0x29 | RGBC counts, integration time and gain |
 | `vl6180x` | I2C 0x29 by default; any configured address, and the guest can move it through I2C_SLAVE__DEVICE_ADDRESS (0x212) | single-shot proximity and ambient light |
 | `max30102` | I2C 0x57 | red/IR optical FIFO, sample rate and LED amplitude; SparkFun's default three-LED setup assumes a MAX30105, so select two LEDs for MAX30102 |
+| `pcf8574`, `pcf8574a` | I2C 0x20–0x27, 0x38–0x3f respectively | quasi-bidirectional GPIO, defaults high |
+| `mcp23008`, `mcp23017` | I2C 0x20–0x27 | 8/16 GPIO, BANK and SEQOP register modes; interrupt outputs not modelled |
 | `htu21d`, `sht21`, `si7021` | I2C 0x40 | temperature and humidity, CRC-checked frame |
 | `lsm6ds3` | I2C 0x6A or 0x6B | IMU with a die temperature; follows `--imu-motion` |
 | `mpu6500`, `mpu6886`, `mpu9250` | I2C 0x68 or 0x69 | Accelerometer, gyro and die temperature; follows `--imu-motion`. MPU-6886 resets asleep with PWR_MGMT_1 = 0x41 and CONFIG = 0x80 (DS-000193 rev 1.1 §7). MPU-9250 also attaches an AK8963 at 0x0c, reachable with INT_PIN_CFG.BYPASS_EN; its auxiliary master and FIFO are not modelled. Bypass-based compass access works with SparkFun, hideakitai and asukiaaa; bolderflight and InvenSense DMP use the unmodelled auxiliary master. FIFO-based calibration in the SparkFun and hideakitai MPU-9250 libraries fails: the count stays zero, causing integer division by zero or NaN biases. |
