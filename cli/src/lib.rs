@@ -126,7 +126,12 @@ mod interrupt {
         // clean save and exit; the next one kills the process, as it would without this module.
         unsafe { signal(signum, 0) };
     }
-    pub fn install() { unsafe { signal(SIGINT, note as *const () as usize); signal(SIGTERM, note as *const () as usize); } }
+    // `SIG_IGN` is 1 in the same libcs. A signal the run was started with ignored (`nohup`, a
+    // background job of a non-interactive shell) stays ignored: it would not have stopped the run.
+    const SIG_IGN: usize = 1;
+    pub fn install() {
+        for signum in [SIGINT, SIGTERM] { unsafe { if signal(signum, note as *const () as usize) == SIG_IGN { signal(signum, SIG_IGN); } } }
+    }
     pub fn pending() -> bool { PENDING.load(Ordering::SeqCst) }
 }
 
@@ -468,7 +473,9 @@ fn run_cooja(o: &mut Opts) {
     eprintln!("[cooja] {} steps, {} early yields, {} tx, {} rx ({} dropped), {} log lines; {:.3} s simulated in {:.1} s wall ({} cycles, {:.1} Mcycle/s)",
               summary.steps, summary.yields, summary.tx, summary.rx, summary.rx_dropped, summary.logs, summary.sim_ns as f64 / 1e9, dt, m.bus.cycles(), m.bus.cycles() as f64 / dt / 1e6);
     report(&mut m, o, Some(match summary.stopped { Some(_) => Stop::Halted, None => Stop::MaxInsns }), dt);
-    save_flash(&m, o);
+    let saved = save_flash(&m, o);
+    drop(m);
+    if !saved { std::process::exit(1); }
 }
 
 fn set_camera_image(board: &mut esp_soc::Board, path: Option<&str>) {
@@ -546,7 +553,7 @@ fn run_cosim_on<R: esp32p4::Revision>(o: &Opts, spec: &cosim::CoprocSpec) {
     let interrupted = signal_poll && interrupt::pending();
     if interrupted { eprintln!("[emu] signal: stopping to write the flash image"); }
     report(&mut cs.p4, o, (!interrupted).then_some(stop), dt);
-    save_flash(&cs.p4, o);
+    let saved = save_flash(&cs.p4, o);
     let c = cs.c6.borrow();
     let st = &c.m.bus.periph.optional.sdio.stats;
     eprintln!("[c6] stop: {} — {} insns; ran {:.3}s of {:.3}s ({} cycles); {} exceptions, {} interrupts; {} power-ups by EN, {} chip resets",
@@ -561,6 +568,7 @@ fn run_cosim_on<R: esp32p4::Revision>(o: &Opts, spec: &cosim::CoprocSpec) {
     eprintln!("[cosim] {} slices, {} EN changes, {} P4 resets{late}{}", cs.summary.slices, cs.summary.en_changes, cs.summary.p4_resets, cs.summary.stopped.as_ref().map(|s| format!("; stopped: {s}")).unwrap_or_default());
     drop(c);
     drop(cs);
+    if !saved { std::process::exit(1); }
     if interrupted { std::process::exit(130); }
 }
 
@@ -979,7 +987,7 @@ fn run<S: Soc>(mut m: Machine<S>, o: &Opts) {
     let interrupted = signal_poll && interrupt::pending();
     if interrupted { eprintln!("[emu] signal: stopping to write the flash image"); }
     report(&mut m, o, (!interrupted).then_some(stop), dt);
-    save_flash(&m, o);
+    let saved = save_flash(&m, o);
     let pending = m.bus.ble_pending_commands();
     if pending != 0 { eprintln!("[ble] {pending} command(s) still pending at end of run"); }
     if let Some(model) = approximate { eprintln!("[emu] approximate timing totals: {:?}", model.stats()); }
@@ -991,6 +999,7 @@ fn run<S: Soc>(mut m: Machine<S>, o: &Opts) {
     // The machine goes first: what it writes on drop (--regtrace's buffer) is not lost to `exit`.
     let ended = m.host.ended;
     drop(m);
+    if !saved { std::process::exit(1); }
     if interrupted { std::process::exit(130); }
     match ended {
         Some(esp_soc::HostEnd::Timeout) => std::process::exit(124),
@@ -1008,17 +1017,21 @@ const SIGNAL_POLL_INSNS: u64 = 1 << 24;
 /// Write the flash where the command line asked: `--flash-file` (the persistent image, also what the
 /// next run reads) and `--flash-out` (a one-shot dump that changes nothing about the run). Both are
 /// the whole array, exactly the configured flash size.
-fn save_flash<S: Soc>(m: &Machine<S>, o: &Opts) {
-    if o.flash_file.is_none() && o.flash_out.is_none() { return; }
-    let Some(image) = m.flash_image() else { eprintln!("[emu] flash: the model cannot report a complete image"); return };
+/// Write `--flash-file` and `--flash-out`; false if a write failed. Both are tried either way, and the
+/// caller exits 1 only after dropping the machine, so what it writes on drop (`--regtrace`) is kept.
+fn save_flash<S: Soc>(m: &Machine<S>, o: &Opts) -> bool {
+    if o.flash_file.is_none() && o.flash_out.is_none() { return true; }
+    let Some(image) = m.flash_image() else { eprintln!("[emu] flash: the model cannot report a complete image"); return true };
     let size = image.len();
+    let mut saved = true;
     for (path, flag) in [(o.flash_file.as_deref(), "--flash-file"), (o.flash_out.as_deref(), "--flash-out")] {
         let Some(path) = path else { continue };
         match esp_soc::flash::write(std::path::Path::new(path), &image) {
             Ok(()) => eprintln!("[emu] flash: wrote {} bytes to {} ({})", size, path, flag),
-            Err(e) => { eprintln!("{}: {}", flag, e); std::process::exit(1); }
+            Err(e) => { eprintln!("{}: {}", flag, e); saved = false; }
         }
     }
+    saved
 }
 
 /// `--usb-host`: the host's commands, each running the machine for as long as it takes, under the
@@ -1141,6 +1154,8 @@ fn prepare<S: Soc>(m: &mut Machine<S>, o: &Opts) -> String {
         let existing = std::fs::metadata(path).map(|meta| meta.len()).unwrap_or(0);
         if existing > 0 {
             let image = esp_soc::flash::read(path, flash_size).unwrap_or_else(|e| usage_error(&format!("--flash-file: {e}")));
+            // the check --flash-image gets: a dump for another silicon revision is refused, not booted
+            refuse(&path.display().to_string(), esp_soc::load::check_flash_image::<S>(&image));
             m.write_flash(0, &image).unwrap_or_else(|e| usage_error(&format!("--flash-file: {e}")));
             let padding = if existing == flash_size as u64 { String::new() } else { format!(", padded to {flash_size} with 0xff") };
             eprintln!("[emu] flash: {} bytes from {} (--flash-file{padding}){}", existing, path.display(),

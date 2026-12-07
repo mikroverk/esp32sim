@@ -6,7 +6,12 @@
 //! unwritten flash cell reads as; padding with zeros would make the missing part look like data.
 //!
 //! Writing goes through a temporary file beside the target and a rename, so a run that is killed
-//! while writing leaves the previous image intact instead of a half-written one.
+//! while writing leaves the previous image intact instead of a half-written one (and its temporary
+//! file, `.<name>.<pid>.tmp`, which is never read back). A target that is a symlink is followed: the
+//! file it points to gets the image and the link stays.
+//!
+//! Native hosts only: the temporary file is named after `std::process::id()`, which panics on
+//! `wasm32-unknown-unknown`. The web build keeps its flash in memory and never calls [`write`].
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -40,6 +45,8 @@ pub fn read(path: &Path, size: usize) -> Result<Vec<u8>, String> {
 /// over the target. `path`'s directory must exist; the temporary file is removed on failure. A target
 /// that exists keeps its permissions: the image holds NVS, and NVS holds the guest's WiFi password.
 pub fn write(path: &Path, image: &[u8]) -> Result<(), String> {
+    let resolved = resolve(path);
+    let path = resolved.as_path();
     let file_name = path.file_name().ok_or_else(|| format!("{}: not a file name", path.display()))?;
     let dir = match path.parent() { Some(d) if !d.as_os_str().is_empty() => d, _ => Path::new(".") };
     let tmp = temporary(dir, &file_name.to_string_lossy());
@@ -56,6 +63,8 @@ pub fn write(path: &Path, image: &[u8]) -> Result<(), String> {
 /// Whether [`write`] can put an image at `path`: its directory exists and takes a new file. Checked
 /// before a run, so a typo in the path does not cost the whole run.
 pub fn check_writable(path: &Path) -> Result<(), String> {
+    let resolved = resolve(path);
+    let path = resolved.as_path();
     let file_name = path.file_name().ok_or_else(|| format!("{}: not a file name", path.display()))?;
     if path.is_dir() { return Err(format!("{}: is a directory", path.display())); }
     let dir = match path.parent() { Some(d) if !d.as_os_str().is_empty() => d, _ => Path::new(".") };
@@ -63,6 +72,15 @@ pub fn check_writable(path: &Path) -> Result<(), String> {
     std::fs::File::create(&tmp).map_err(|e| format!("{}: {e}", tmp.display()))?;
     let _ = std::fs::remove_file(&tmp);
     Ok(())
+}
+
+/// The file a symlink points to, so the rename replaces that file and not the link. A path that does
+/// not resolve (no file yet, a dangling link) is used as it is.
+fn resolve(path: &Path) -> PathBuf {
+    if std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink()) {
+        if let Ok(target) = std::fs::canonicalize(path) { return target; }
+    }
+    path.to_path_buf()
 }
 
 fn temporary(dir: &Path, name: &str) -> PathBuf {
@@ -182,6 +200,21 @@ mod tests {
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
         write(&path, &[0x22; 4]).unwrap();
         assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn writing_through_a_symlink_updates_the_file_it_points_to() {
+        let dir = scratch("symlink");
+        std::fs::create_dir_all(dir.join("real")).unwrap();
+        let (real, link) = (dir.join("real/flash.bin"), dir.join("flash.bin"));
+        write(&real, &[0x11; 4]).unwrap();
+        std::os::unix::fs::symlink("real/flash.bin", &link).unwrap();
+        check_writable(&link).unwrap();
+        write(&link, &[0x22; 4]).unwrap();
+        assert!(std::fs::symlink_metadata(&link).unwrap().file_type().is_symlink(), "the link stays a link");
+        assert_eq!(std::fs::read(&real).unwrap(), [0x22; 4]);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

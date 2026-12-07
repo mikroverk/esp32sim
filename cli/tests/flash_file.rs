@@ -131,6 +131,41 @@ fn a_handled_signal_still_writes_the_flash_file() {
     assert_eq!(read(&flash).len(), FLASH_BYTES, "the image was written before the process left");
 }
 
+/// A signal the run was started with ignored stays ignored (`trap '' TERM`, as `nohup` does for HUP):
+/// it would not have stopped the run without a flash file either. The other one still saves.
+#[cfg(unix)]
+#[test]
+fn a_signal_the_run_inherits_as_ignored_stays_ignored() {
+    use std::process::{Command, Stdio};
+    let app = app_image();
+    let flash = tmp("ignored.bin");
+    let mut cmd = vec!["-c", "trap '' TERM; exec \"$0\" \"$@\"", BIN];
+    cmd.extend(args(&app, &["--flash-file", flash.to_str().unwrap(), "--max-seconds", "600"]));
+    let mut child = Command::new("sh").args(&cmd).current_dir(root()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn().unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(1200));
+    assert!(Command::new("kill").args(["-TERM", &child.id().to_string()]).status().unwrap().success());
+    std::thread::sleep(std::time::Duration::from_millis(800));
+    let still_running = child.try_wait().unwrap().is_none();
+    assert!(Command::new("kill").args(["-INT", &child.id().to_string()]).status().unwrap().success());
+    let out = child.wait_with_output().unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr).to_string();
+    assert!(still_running, "SIGTERM was inherited as ignored, but it ended the run: {stderr}");
+    assert_eq!(out.status.code(), Some(130), "SIGINT is still handled: {stderr}");
+    assert_eq!(read(&flash).len(), FLASH_BYTES);
+}
+
+/// A flash file in a directory that does not exist fails before the run, not after its budget.
+#[test]
+fn a_flash_file_that_cannot_be_written_is_refused_before_the_run() {
+    let app = app_image();
+    for flag in ["--flash-file", "--flash-out"] {
+        let target = tmp("no-such-dir").join("flash.bin");
+        let r = run(&args(&app, &[flag, target.to_str().unwrap(), "--max-seconds", "600"]));
+        assert_eq!(r.status, 2, "{flag}: {}", r.stderr);
+        assert!(r.stderr.contains(&format!("{flag}: ")) && !r.stderr.contains("stop:"), "{flag}: refused before the run: {}", r.stderr);
+    }
+}
+
 /// A flash file that already holds an image is the state of the previous run: it wins over
 /// `--flash-image`, which only seeds a file that does not exist yet.
 #[test]
