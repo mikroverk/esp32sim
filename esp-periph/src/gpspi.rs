@@ -55,7 +55,8 @@ impl GpSpi {
     /// IDF v5.5.5 and v4.4.8; R/WTC/SS on the S3 and C6), and the C3 has no SPI_DMA_INT_SET_REG.
     /// Its `spi_ll_set_int_stat` raises TRANS_DONE with `hw->dma_int_raw.trans_done = 1`
     /// (hal/esp32c3/include/hal/spi_ll.h:1170-1173 in v5.5.5, :1056-1059 in v4.4.8), the kick the
-    /// queued-transfer ISR needs (see 0x44 below).
+    /// queued-transfer ISR needs (see 0x44 below). Bits 21-31 are reserved and read 0
+    /// (SPI_APP1_INT_RAW, bit 20, is the highest: spi_reg.h:899-900 in v5.5.5 and v4.4.8).
     pub fn with_writable_int_raw(self) -> Self { GpSpi { int_raw_writable: true, ..self } }
     pub fn irq(&self) -> bool { self.int_raw & self.int_ena != 0 }
     pub fn read(&self, off: u32) -> u32 {
@@ -72,7 +73,7 @@ impl GpSpi {
         match off {
             0x00 => { self.regs.write(0, v & !((1 << 23) | (1 << 24))); if v & (1 << 24) != 0 && self.pending.is_none() { self.transfer(); } }
             0x34 => self.int_ena = v, 0x38 => self.int_raw &= !v,
-            0x3c if self.int_raw_writable => self.int_raw = v,
+            0x3c if self.int_raw_writable => self.int_raw = v & 0x1f_ffff, // bits 0-20 only
             // SPI_DMA_INT_SET_REG (0x44, bit 12 SPI_TRANS_DONE_INT_SET: "the software set bit for
             // SPI_TRANS_DONE_INT"; components/soc/esp32s3/register/soc/spi_reg.h, IDF v5.5.2) raises
             // raw status. The IDF driver depends on it: spi_hal_init forces TRANS_DONE through
@@ -328,6 +329,8 @@ mod tests {
             spi.write(0x3c, spi.read(0x3c) | (1 << 12));
             assert_eq!(spi.irq(), writable);
             assert_eq!(spi.read(0x3c), if writable { 1 << 12 } else { 0 });
+            spi.write(0x3c, u32::MAX);
+            assert_eq!(spi.read(0x3c), if writable { 0x1f_ffff } else { 0 }, "reserved bits read 0");
         }
     }
 }

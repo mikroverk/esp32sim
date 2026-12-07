@@ -129,3 +129,16 @@ fn miso_by_dma_fills_the_in_chain_of_trigger_0() {
     assert_eq!(bus.read32(SPI2 + 0x98).unwrap(), 0x1234_5678, "W0 untouched");
     assert_eq!(bus.read32(SPI2 + 0x3c).unwrap() & (1 << 12), 1 << 12, "TRANS_DONE");
 }
+
+/// `spi_ll_set_int_stat` on the C3 writes `hw->dma_int_raw.trans_done = 1` (a read-modify-write of
+/// INT_RAW 0x3c, R/W/WTC/SS there; no INT_SET), which the queued-transfer ISR needs to start.
+#[test]
+fn the_drivers_int_raw_write_raises_trans_done() {
+    let mut bus = SocBus::new(4 << 20, [0; 6]);
+    bus.write32(SPI2 + 0x34, 1 << 12).unwrap();          // INT_ENA: TRANS_DONE
+    assert_eq!(bus.read32(SPI2 + 0x3c).unwrap() & (1 << 12), 0);
+    let raw = bus.read32(SPI2 + 0x3c).unwrap();
+    bus.write32(SPI2 + 0x3c, raw | (1 << 12)).unwrap();
+    assert_eq!(bus.read32(SPI2 + 0x3c).unwrap() & (1 << 12), 1 << 12, "INT_RAW");
+    assert_eq!(bus.read32(SPI2 + 0x40).unwrap() & (1 << 12), 1 << 12, "INT_ST");
+}
