@@ -195,6 +195,10 @@ pub trait SocBus: Bus {
     fn read_flash(&self, offset: usize, len: usize) -> Option<&[u8]>;
     /// The flash array's size in bytes (the `--flash-mb` capacity).
     fn flash_len(&self) -> usize;
+    /// Bytes the emulator itself wrote over the guest's flash, as the guest had them: (offset,
+    /// original). `--ble` puts its VHCI trampoline over the controller init in a flash-mapped app;
+    /// a saved image ([`crate::flash::guest_image`]) puts the guest's bytes back.
+    fn flash_patch(&self) -> Option<(usize, &[u8])> { None }
     /// Map and copy the app image at flash `app_off` as the bootloader would; returns the entry point.
     fn boot_app(&mut self, app_off: usize) -> Result<u32, String>;
     /// Where each core was when a chip reset took effect, just before `reboot` (a chip that records

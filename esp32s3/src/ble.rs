@@ -403,8 +403,10 @@ mod tests {
         let mut original: Vec<u8> = (0..INIT as usize + CODE.len()).map(|i| i as u8).collect();
         original[..3].copy_from_slice(&[0x36, 0x41, 0]);
         bus.load_bytes(init, &original).unwrap();
+        let guest = bus.flash.to_vec();
         install(&mut bus).unwrap();
         assert_ne!(&bus.flash[..original.len()], &original);
+        assert_eq!(esp_soc::flash::guest_image(&bus).unwrap(), guest, "a saved image holds the guest's bytes, not the trampoline");
         bus.ble.status = 2;
         bus.ble.callbacks = [SEND_CB, RECV_CB];
         bus.ble.task_created = true;

@@ -14,6 +14,17 @@ use std::path::{Path, PathBuf};
 /// What a flash cell reads as that has never been written.
 pub const ERASED: u8 = 0xff;
 
+/// The whole flash as the guest left it, for a file the next run boots from: what its erases and
+/// programs left in the array, with the bytes the emulator patched in (`SocBus::flash_patch`, the
+/// `--ble` trampoline) put back. `None` when the model cannot report its whole array.
+pub fn guest_image<B: crate::SocBus + ?Sized>(bus: &B) -> Option<Vec<u8>> {
+    let mut image = bus.read_flash(0, bus.flash_len())?.to_vec();
+    if let Some((off, original)) = bus.flash_patch() {
+        image.get_mut(off..off + original.len())?.copy_from_slice(original);
+    }
+    Some(image)
+}
+
 /// Read a flash image for a `size`-byte flash, padded with [`ERASED`] to exactly `size` bytes.
 pub fn read(path: &Path, size: usize) -> Result<Vec<u8>, String> {
     let data = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;

@@ -1003,11 +1003,11 @@ const SIGNAL_POLL_INSNS: u64 = 1 << 24;
 /// the whole array, exactly the configured flash size.
 fn save_flash<S: Soc>(m: &Machine<S>, o: &Opts) {
     if o.flash_file.is_none() && o.flash_out.is_none() { return; }
-    let size = m.flash_len();
-    let Some(image) = m.read_flash(0, size) else { eprintln!("[emu] flash: the model cannot report a complete image"); return };
+    let Some(image) = m.flash_image() else { eprintln!("[emu] flash: the model cannot report a complete image"); return };
+    let size = image.len();
     for (path, flag) in [(o.flash_file.as_deref(), "--flash-file"), (o.flash_out.as_deref(), "--flash-out")] {
         let Some(path) = path else { continue };
-        match esp_soc::flash::write(std::path::Path::new(path), image) {
+        match esp_soc::flash::write(std::path::Path::new(path), &image) {
             Ok(()) => eprintln!("[emu] flash: wrote {} bytes to {} ({})", size, path, flag),
             Err(e) => { eprintln!("{}: {}", flag, e); std::process::exit(1); }
         }
