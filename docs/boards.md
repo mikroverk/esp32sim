@@ -395,6 +395,7 @@ Models, and where they answer:
 | `aht10` | I2C 0x38 or 0x39 | temperature and humidity; E1 initialises, six-byte frame without a CRC; 0x39 is a breakout's ADR pin pulled high (the manual gives only 0x38) |
 | `aht20` | I2C 0x38 | temperature and humidity, CRC-checked frame |
 | `aht21` | I2C 0x38 | the AHT20's protocol and frame |
+| `cardkb2` | I2C 0x5F | keyboard FIFO; host input wiring is not yet exposed by the CLI |
 | `tcs34725` | I2C 0x29 | RGBC counts, integration time and gain |
 | `vl6180x` | I2C 0x29 by default; any configured address, and the guest can move it through I2C_SLAVE__DEVICE_ADDRESS (0x212) | single-shot proximity and ambient light |
 | `max30102` | I2C 0x57 | red/IR optical FIFO, sample rate and LED amplitude; SparkFun's default three-LED setup assumes a MAX30105, so select two LEDs for MAX30102 |
