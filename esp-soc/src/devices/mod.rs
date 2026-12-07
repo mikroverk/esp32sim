@@ -17,6 +17,7 @@ pub mod bmp280;
 pub mod bmp3;
 pub mod co5300;
 pub mod dcs_panel;
+pub mod drv2605l;
 pub mod ft5x06;
 pub mod icm20948;
 pub mod imu_motion;
