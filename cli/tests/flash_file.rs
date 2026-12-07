@@ -108,7 +108,8 @@ fn flash_out_dumps_the_final_flash_without_loading_it() {
 }
 
 /// A run that owns a flash file survives a signal long enough to write it: the last `--max-seconds`
-/// wins, so this run would otherwise continue for five seconds.
+/// wins, so this run would otherwise continue for ten emulated minutes. The budget has to outlast
+/// the signal by far: with the RV32 JIT the spin image runs 5 emulated seconds in under one second.
 #[cfg(unix)]
 #[test]
 fn a_handled_signal_still_writes_the_flash_file() {
@@ -116,7 +117,7 @@ fn a_handled_signal_still_writes_the_flash_file() {
     let app = app_image();
     let flash = tmp("flash.bin");
     let child = Command::new(BIN)
-        .args(args(&app, &["--flash-file", flash.to_str().unwrap(), "--max-seconds", "5"]))
+        .args(args(&app, &["--flash-file", flash.to_str().unwrap(), "--max-seconds", "600"]))
         .current_dir(root()).stdout(Stdio::null()).stderr(Stdio::piped())
         .spawn().unwrap();
     std::thread::sleep(std::time::Duration::from_millis(1200));
