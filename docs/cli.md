@@ -70,9 +70,16 @@ exit: the next run starts from the same image again. `--flash-file F` makes the 
   signal exactly as before. A `--web` run uses the same loop: closing the page does not end it, and
   Ctrl-C ends it with a save. `--coproc` saves the P4's flash the same way. Under
   `--cooja` the file is written when the run ends, but no handler is installed, so a signal kills a Cooja
-  run without a save.
+  run without a save. A `--board socket:` or `tcp:` run whose peer fails ends at once with exit status 1
+  and no save; the file keeps the previous image. During a `--usb-host` script the signal is noticed only
+  when the script ends.
 - It is written atomically — a `.<name>.<pid>.tmp` file in the same directory, flushed and renamed over
-  the target — so a killed run leaves the previous image, never half of one.
+  the target — so a killed run leaves the previous image, never half of one. A file that exists keeps its
+  permissions (`chmod 600` stays 600: NVS holds WiFi passwords). The directory is checked before the run
+  starts, so a path that cannot be written fails at once (exit status 2) rather than after the run.
+- Nothing locks the file: two runs on one file each write their own image at exit, and the last one wins.
+- What the guest wrote is saved, not what the emulator patched: `--ble` writes its controller trampoline
+  over the app's code in flash, and the saved image has the guest's own bytes there.
 - The file is exactly the configured flash size (`--flash-mb`). A longer file is refused (exit status 2);
   a shorter one is padded with `0xff`, what an unwritten cell reads as.
 - With `--flash-image` as well, the file wins as soon as it holds an image, because it is the state of the
