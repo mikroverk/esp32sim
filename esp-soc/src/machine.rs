@@ -1254,7 +1254,7 @@ impl<S: Soc> Machine<S> {
 
     // ------------------------------------------------------------------ scripts
     /// Parse a script: one action per line, `<seconds> <cmd> [args]`.
-    ///   press <pin> [ms]   release <pin>   gpio <pin> <0|1>   serial <text...>   knob <cw|ccw> [detents]   touch <x> <y> <0|1>   poke <addr> <value>   stop
+    ///   press <pin> [ms]   release <pin>   gpio <pin> <0|1>   serial <text...>   knob <cw|ccw> [detents]   touch <x> <y> <0|1> [id]   poke <addr> <value>   stop
     /// Pins are numbers or the board's names (`btn1`, `sw`, ...); buttons/encoder are active-low with pull-ups (release = 1).
     pub fn load_script(&mut self, text: &str) -> Result<(), String> {
         let hz = S::CPU_HZ as f64;
@@ -1276,8 +1276,8 @@ impl<S: Soc> Machine<S> {
                 "gpio" => { let mut p = rest.split_whitespace(); let pn = pin(p.next().unwrap_or(""))?; let l = p.next().unwrap_or("1") == "1"; ev.push((c, ScriptAction::Gpio(pn, l))); }
                 "poke" => { let mut p = rest.split_whitespace(); let a = u32::from_str_radix(p.next().unwrap_or("0").trim_start_matches("0x"), 16).map_err(|e| e.to_string())?; let v = u32::from_str_radix(p.next().unwrap_or("0").trim_start_matches("0x"), 16).map_err(|e| e.to_string())?; ev.push((c, ScriptAction::Poke(a, v))); }
                 "touch" => { let mut p = rest.split_whitespace(); let x: u16 = p.next().and_then(|v| v.parse().ok()).unwrap_or(0); let y: u16 = p.next().and_then(|v| v.parse().ok()).unwrap_or(0); let d = p.next().unwrap_or("1") == "1";
-                    // an optional contact number: `touch x y 1 1` is a second finger
-                    let id: u8 = match p.next() { Some(v) => v.parse().map_err(|_| format!("line {}: touch contact '{}' is not a number", ln + 1, v))?, None => 0 };
+                    // an optional contact number: `touch x y 1 1` is a second finger; a `#` starts an end-of-line comment
+                    let id: u8 = match p.next().filter(|v| !v.starts_with('#')) { Some(v) => v.parse().map_err(|_| format!("line {}: touch contact '{}' is not a number", ln + 1, v))?, None => 0 };
                     ev.push((c, if id == 0 { ScriptAction::Touch(x, y, d) } else { ScriptAction::TouchContact(id, x, y, d) })); }
                 "touchpad" => {
                     let mut p = rest.split_whitespace(); let pn = pin(p.next().unwrap_or(""))?;

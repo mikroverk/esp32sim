@@ -359,7 +359,8 @@ impl<S: Soc> Machine<S> {
                 }
                 "touch" => { let x: u16 = field("x").and_then(|v| v.parse().ok()).unwrap_or(0); let y: u16 = field("y").and_then(|v| v.parse().ok()).unwrap_or(0);
                              let down = field("down").unwrap_or_default() == "1";
-                             let id: u8 = field("id").and_then(|v| v.parse().ok()).unwrap_or(0); self.bus.touch_contact_input(id, x, y, down); }
+                             let id: u8 = match message.get("id") { Some(v) => match v.scalar_text().and_then(|s| s.parse().ok()) { Some(id) => id, None => continue }, None => 0 };
+                             self.bus.touch_contact_input(id, x, y, down); }
                 "gpio_trace" => self.web_gpio_trace(&w, &field("cmd").unwrap_or_default(), field("cap"), field("pins")),
                 _ => {}
             }

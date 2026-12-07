@@ -176,9 +176,14 @@ those sketches see the touch one pixel right and down of where it was made.)
 Limits:
 - Two contacts: a script's `touch x y 1 1` is the second (the fourth field is the contact, 0 when
   absent), and on the page a second finger, or Alt held on a mouse press, which adds the contact
-  opposite the pointer through the panel centre. A report holds the contacts that are down, the
-  lower number first, each with its own number: when contact 0 lifts, contact 1 is alone in the
-  first record and is still contact 1. That order was not compared with a board. Gestures and the
+  opposite the pointer through the panel centre. While any contact is down, a report holds only
+  the contacts that are down, the lower number first, each with its own number: when contact 0
+  lifts, contact 1 is alone in the first record and is still contact 1. When the last contact
+  lifts, one release record with event 0 (`count = 1`) is sent, then `count = 0`. That partial-lift
+  and release layout was not compared with a board: Hynitron's reference driver (`cst92xx_report`
+  in `hyn_cst92xx.c`) turns every record into down (event 6) or up, which suggests real hardware
+  may keep a lifted contact's record with an up event (causing SensorLib's `getPoint` to return 0
+  points for that report instead of reporting the surviving contact alone). Gestures and the
   cover-screen bit are not modelled.
 - TP_INT is low while a contact is down. It falls once per press, and again (high for one CPU
   cycle) whenever the report changes: a second contact, a move, one of two lifting. The real

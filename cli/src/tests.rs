@@ -491,6 +491,50 @@ fn analog_scripts_validate_inputs_and_keep_panel_touch_separate() {
 }
 
 #[test]
+fn touch_scripts_allow_trailing_comments_and_validate_contact_ids() {
+    use esp_soc::ScriptAction;
+    let mut m = setup_s3(&parse(&["esp32sim".into(), "--board".into(), "waveshare-lcd4b".into()], "esp32s3"));
+    // Verbatim `test/swipe.txt` from `web/index.html`.
+    let swipe = "\
+# test/swipe.txt — one action per line, at emulated seconds
+3.0  touch 450 240 1      # press near the right edge
+3.1  touch 300 240 1      # drag left …
+3.2  touch 100 240 1
+3.3  touch 100 240 0      # release: the panel swipes to its next page
+8.0  stop
+";
+    m.load_script(swipe).unwrap();
+    assert!(matches!(
+        m.script.events[..],
+        [
+            (720_000_000, ScriptAction::Touch(450, 240, true)),
+            (744_000_000, ScriptAction::Touch(300, 240, true)),
+            (768_000_000, ScriptAction::Touch(100, 240, true)),
+            (792_000_000, ScriptAction::Touch(100, 240, false)),
+            (1_920_000_000, ScriptAction::Stop),
+        ]
+    ));
+    m.load_script("\
+0.1 touch 10 20 1 0 # primary finger
+0.2 touch 30 40 1 1 # second finger
+0.3 touch 30 40 0 1 #release
+0.4 touch 50 60 1 #no-space comment
+").unwrap();
+    assert!(matches!(
+        m.script.events[..],
+        [
+            (_, ScriptAction::Touch(10, 20, true)),
+            (_, ScriptAction::TouchContact(1, 30, 40, true)),
+            (_, ScriptAction::TouchContact(1, 30, 40, false)),
+            (_, ScriptAction::Touch(50, 60, true)),
+        ]
+    ));
+    for bad in ["0 touch 10 20 1 second", "0 touch 10 20 1 256", "0 touch 10 20 1 -1", "0 touch 10 20 1 1#comment"] {
+        assert!(m.load_script(bad).is_err(), "accepted {bad}");
+    }
+}
+
+#[test]
 fn analog_scripts_reach_classic_adc_and_touch_registers() {
     let mut m = esp32::machine([0; 6], 4 << 20);
     m.bus.write32(0x3ff4_8800, 1 << 28).unwrap(); // ADC1 data inversion

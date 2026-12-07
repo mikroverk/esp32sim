@@ -506,6 +506,9 @@ fn browser_touch_with_a_contact_id_reaches_the_second_cst9217_contact() {
     let web = esp_soc::web::WebServer::queued();
     web.push_incoming(r#"{"t":"touch","x":"183","y":"233","down":"1"}"#.to_string());
     web.push_incoming(r#"{"t":"touch","x":"283","y":"233","down":"1","id":"1"}"#.to_string());
+    web.push_incoming(r#"{"t":"touch","x":"10","y":"20","down":"1","id":"300"}"#.to_string());
+    web.push_incoming(r#"{"t":"touch","x":"10","y":"20","down":"0","id":"bad"}"#.to_string());
+    web.push_incoming(r#"{"t":"touch","x":"10","y":"20","down":"0","id":null}"#.to_string());
     m.web = Some(web);
     park(&mut m, 0, IRAM, &SPIN);
     m.max_cycles = 64;
