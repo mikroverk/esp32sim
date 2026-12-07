@@ -138,8 +138,10 @@ GET  /              200, 2870 B
 | after run 2 (the guest writes its boot state) | `7b34fe54073136b40e4cbcefacb98e6cb4035e8f11e19f645ab7f2a309063465` | 2 917 B |
 
 `bench-two` sits at `0x9e40` and `bench-password` at `0x9980`, both inside the NVS partition; the old
-name is still at `0x9940` as NVS's previous entry until the page is rewritten. Build: `nvs-flash`
-`ff4baa0` merged with `hostfwd` `05aec5d` (local `nvs-hostfwd-local`, not for pushing).
+name is still at `0x9940` as NVS's previous entry until the page is rewritten. Build: the `nvs-flash`
+branch of that day merged locally with the `--hostfwd` branch of #278 (merged into main as `e3fddcbd`);
+that local merge was never published, so its two short hashes, `ff4baa0` and `05aec5d`, are not in this
+repository.
 
 ### Run A — the guest saves its settings through its own UI
 
@@ -265,6 +267,26 @@ branch before that merge.
 
 Goldens were not regenerated: nothing on a run without `--flash-file` changes, including the report line
 (`report` takes an `Option<Stop>` so an interrupted run can say so).
+
+### Finishing the change (#470, after #263)
+
+Added on top of #263, merged with main `91ecb579`:
+
+- `SocBus::flash_patch` (classic ESP32, S3, C3, C6) reports the guest's own bytes under the `--ble`
+  trampoline, and `esp_soc::flash::guest_image` puts them back, so the saved image is the guest's flash.
+  Each chip's `reboot_restores_controller_flash_even_after_mmu_mapping_changes` (on the C6
+  `reboot_restores_physical_flash_and_keeps_hook_configuration`) checks it, and fails with the overlay off.
+- `flash.rs`: a replaced file keeps its permissions; `check_writable` refuses a target before the run;
+  a symlinked target is followed. Ten unit tests now (the seven above, permissions, the early refusal,
+  the symlink).
+- `cli/src/lib.rs`: a signal inherited as ignored stays ignored; a file that holds an image gets
+  `check_flash_image`, as `--flash-image` does; a failed write still tries the other file and exits 1
+  after the machine is dropped; `--coproc` exits 130 on a signal. `cli/tests/flash_file.rs` has 10 tests
+  (the signal test's budget is now 600 s, because the RV32 JIT ran the 5 s budget out before the signal).
+
+The full gate (Rust 1.100.0, both Clippy runs, `--include-ignored --skip external_`, the privacy check)
+is listed in #470 with its counts. The measurements above are unchanged: they were taken on the code
+before these additions, and none of them changes what a run without `--ble` writes.
 
 ## Limits
 
