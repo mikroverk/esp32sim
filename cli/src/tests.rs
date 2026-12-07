@@ -261,6 +261,13 @@ fn custom_board_wires_aht20_and_lsm6ds3_on_their_buses() {
 }
 
 #[test]
+fn custom_board_wires_cardkb2() {
+    let args = ["esp32sim", "--board", "custom", "--device", "0:0x5f:cardkb2"].map(String::from);
+    let machine = setup_s3(&parse(&args, "esp32s3"));
+    assert!(machine.bus.periph.i2c[0].has_device(0x5f));
+}
+
+#[test]
 fn custom_board_wires_sht2x_variants() {
     for model in ["htu21d", "sht21", "si7021"] {
         let device = format!("0:0x40:{model}");
