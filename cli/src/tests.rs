@@ -30,6 +30,14 @@ fn custom_board_wires_devices_from_flags() {
 }
 
 #[test]
+fn custom_board_wires_pcf8523() {
+    let args = ["esp32sim", "--board", "custom", "--device", "0:0x68:pcf8523"].map(String::from);
+    let machine = setup_s3(&parse(&args, "esp32s3"));
+    assert!(machine.bus.periph.i2c[0].has_device(0x68));
+    assert!(!machine.bus.periph.i2c[1].has_device(0x68));
+}
+
+#[test]
 fn custom_board_wires_vl6180x() {
     let args = ["esp32sim", "--board", "custom", "--device", "0:0x30:vl6180x"].map(String::from);
     let machine = setup_s3(&parse(&args, "esp32s3"));

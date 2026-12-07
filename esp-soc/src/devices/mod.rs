@@ -32,6 +32,7 @@ pub mod max30102;
 pub mod max30100;
 pub mod mono_lcd;
 pub mod pointer_thermometer;
+pub mod pcf8523;
 pub mod sht2x;
 pub mod spi_bitbang;
 pub mod st3215;
