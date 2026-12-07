@@ -32,8 +32,8 @@ default too, with 16 MB of flash ([esp32p4.md](esp32p4.md)).
 | `--sd-timing` | (P4 only: the S3 refuses it, its SDMMC clock tree is not decoded) commands and data take their time on the SD bus at the slot's card clock and width: CMD_DONE, DATA_OVER and the auto-stop come when the bits are through (default: at once); with `--coproc` the SDIO link's too. See [esp32p4.md](esp32p4.md), "The host" |
 | `--usb-host F` | (P4, S3, S31) a USB host on the USB-OTG port (high speed on the P4 and S31, full speed on the S3), running the commands in F (below) from power-up; the run then goes on to `--max-seconds`. On the S3 the host sees the device only once the firmware gives the internal PHY to USB-OTG (TinyUSB does). See [esp32p4.md](esp32p4.md), "USB", and [peripherals.md](peripherals.md) |
 | `--coproc c6:KEY=VALUE,...` | (P4) an ESP32-C6 co-processor on SDIO slot 1, run in lock-step with the P4 (below); `--wifi` and `--net` then go to the C6's radio |
-| `--board atech14\|waveshare-cam\|waveshare-lcd4b\|waveshare-amoled18-v2\|stopwatch\|none` | board model (default atech14); on the C6: `waveshare-c6-lcd147`, `xiao-esp32c6` or `none`; on the P4: `waveshare-p4-lcd35` (rev ≥ 3) or `none`; on the S31: `mosaico` (alias `esp-mosaico`) or `none`; on the classic ESP32: `ttgo-tdisplay` (alias `tdisplay`), `cyd` (alias `esp32-2432s028`), `ulanzi-tc001` (alias `tc001`), `ai-thinker-cam` (alias `esp32cam`), `waveshare-ros-driver` (aliases `ros-driver`, `ugv-rover`; `waveshare-ros-driver,sim=HOST:PORT` links it to a physics simulation and implies `--realtime`, [esp32.md](esp32.md#linking-a-physics-simulation)), `esp32dev-loopback` or `none`/`esp32dev`; on the S3: `custom` with `--device`; and `socket:PATH` or `tcp:HOST:PORT`, a board in another process ([socket-board.md](socket-board.md)) |
-| `--board custom`, `--device SPEC` (repeatable) | (S3) a bare board with nothing but the parts you wire on it, each on its real bus. SPEC is `BUS:ADDR:MODEL` for I2C (bus 0 or 1, address 0x08 to 0x77 in decimal or `0x` hex), `PIN:LEDS:ws2812`, `SCLK:MOSI:CS:DC:st7735` or `ili9341`, `SCLK:MOSI:CS:RS:nt7534`, `HOST:WIDTH:HEIGHT:XOFF:co5300`. Models: `tmp102`, `max30205`, `max30100`, `ms5611`, `ms5837`, `amg8833`, `ina226`, `bmp180`, `bmp280`, `bmp388`, `bmp390`, `bmi160`, `bma400`, `bmi270`, `bmm150`, `qmc5883l`, `qmc5883p`, `lis2mdl`, `lsm303dlhc-accel`, `lsm303dlhc-mag`, `ft5x06`, `aht10`, `aht20`, `aht21`, `lsm6ds3`, `mpu6500`, `mpu6886`, `mpu9250`, `lis3dh`, `lis2dw12`, `sh1106`, `tcs34725`, `htu21d`, `sht21`, `si7021`, `max30102`. MPU-9250 includes a bypass-gated AK8963 at I2C 0x0c (INT_PIN_CFG bit 1); the auxiliary master is not modelled. One device per (bus, address) and one panel per kind, both refused otherwise. The ST7735, ILI9341 and NT7534 take software SPI or a GP-SPI host routed onto the same SCLK, MOSI and CS pins. See [boards.md](boards.md), "`custom`" |
+| `--board atech14\|waveshare-cam\|waveshare-lcd4b\|waveshare-amoled18-v2\|stopwatch\|none` | board model (default atech14); on the C6: `waveshare-c6-lcd147`, `xiao-esp32c6` or `none`; on the P4: `waveshare-p4-lcd35` (rev ≥ 3) or `none`; on the S31: `mosaico` (alias `esp-mosaico`) or `none`; on the classic ESP32: `ttgo-tdisplay` (alias `tdisplay`), `cyd` (alias `esp32-2432s028`), `ulanzi-tc001` (alias `tc001`), `ai-thinker-cam` (alias `esp32cam`), `waveshare-ros-driver` (aliases `ros-driver`, `ugv-rover`; `waveshare-ros-driver,sim=HOST:PORT` links it to a physics simulation and implies `--realtime`, [esp32.md](esp32.md#linking-a-physics-simulation)), `esp32dev-loopback` or `none`/`esp32dev`; on the S3: `custom` with `--device`; and on the classic ESP32, the S3 and the C6: `socket:PATH` or `tcp:HOST:PORT`, a board in another process ([socket-board.md](socket-board.md)) |
+| `--board custom`, `--device SPEC` (repeatable) | (S3) a bare board with nothing but the parts you wire on it, each on its real bus. SPEC is `BUS:ADDR:MODEL` for I2C (bus 0 or 1, address 0x08 to 0x77 in decimal or `0x` hex), `PIN:LEDS:ws2812`, `SCLK:MOSI:CS:DC:st7735`, `ili9341`, `ili9486` or `ili9488`, `SCLK:MOSI:CS:RS:nt7534`, `HOST:WIDTH:HEIGHT:XOFF:co5300`. Models: `tmp102`, `max30205`, `max30100`, `ms5611`, `ms5837`, `amg8833`, `ina226`, `bmp180`, `bmp280`, `bmp388`, `bmp390`, `bmi160`, `bma400`, `bmi270`, `bmm150`, `qmc5883l`, `qmc5883p`, `lis2mdl`, `lsm303dlhc-accel`, `lsm303dlhc-mag`, `ft5x06`, `aht10`, `aht20`, `aht21`, `lsm6ds3`, `mpu6500`, `mpu6886`, `mpu9250`, `lis3dh`, `lis2dw12`, `sh1106`, `tcs34725`, `htu21d`, `sht21`, `si7021`, `max30102`. MPU-9250 includes a bypass-gated AK8963 at I2C 0x0c (INT_PIN_CFG bit 1); the auxiliary master is not modelled. One device per (bus, address) and one panel per kind, both refused otherwise. The ST7735, ILI9341, ILI9486, ILI9488 and NT7534 take software SPI or a GP-SPI host routed onto the same SCLK, MOSI and CS pins. See [boards.md](boards.md), "`custom`" |
 | `--strap HEX`, `--reset-cause HEX`, `--efuse-regs F`, `--regs-init F` | reproduce a real chip's boot state (used by the differential tests) |
 | `--no-reboot` | stop at the first chip reset instead of rebooting from ROM |
 | `--flash-at OFFSET=FILE` (repeatable) | write a file into flash at a hex offset — a data partition's contents (the panel's `demo` partition takes `energydata.json`) |
@@ -43,7 +43,7 @@ default too, with 16 MB of flash ([esp32p4.md](esp32p4.md)).
 | `--ble-observe` | passive full-mode PDU log: half-microsecond timestamp, channel, type, AdvA, decoded AD and raw PDU |
 | `--ble` | opt-in virtual BLE controller on S3/C3/C6; requires the matching application `--elf` |
 | `--ble-nearby SPEC` (repeatable) | a Bluetooth LE device around the station, heard but not connectable: the guest's scans report it (ADV_SCAN_IND, plus SCAN_RSP for an active scan) next to the virtual peer — `name=Thermo,rssi=-60` (`name` 1 to 26 bytes, a Complete Local Name after the Flags; `adv` / `rsp` the advertising data / scan response as hex, at most 31 bytes each, `adv` instead of `name`; `addr` aa:bb:cc:dd:ee:ff, default a random static address derived from the data, a random one not with the reserved top bits 10; `type` random (default) or public; `rssi` -127 to 20 dBm or 127 for not available, default -60; a `name` cannot hold `,`, use `adv` for one that does); reported as scannable and not connectable (ADV_SCAN_IND); up to 32, each on an address of its own, needs `--ble` |
-| `--wifi SPEC` (repeatable) | attach a virtual access point the WiFi blob hears, plus a virtual network (DHCP/ARP/ICMP/DNS/SNTP; station 10.0.2.15, gateway 10.0.2.2) — for example `ssid=demo,chan=6,psk=demo-password,bssid=02:00:00:00:00:01`. `password` and `pass` alias `psk`; unknown keys and invalid values are rejected. Open and WPA2-PSK networks both join end to end, on S3, C3, C6 and the classic ESP32 (docs/wifi-plan.md, docs/esp32c3.md, docs/wifi-c6-plan.md). `--hostfwd` publishes a guest TCP or UDP port on the host. Given several times, each spec is one more joinable access point (up to 8): every one beacons and answers probes, so a scan lists them all, and the station joins one at a time (associating with another leaves the first), e.g. `--wifi ssid=guest --wifi ssid=home,psk=home-pass`. Without `bssid` the first keeps 02:53:49:4d:00:01 and later ones derive a locally administered BSSID from their SSID; two access points may share neither SSID nor BSSID. All of them sit in front of the same virtual network, and the network's clock is the first spec's `epoch` (or `--net`'s); `epoch=` in a later spec is an error |
+| `--wifi SPEC` (repeatable) | attach a virtual access point the WiFi blob hears, plus a virtual network (DHCP/ARP/ICMP/DNS/SNTP; station 10.0.2.15, gateway 10.0.2.2) — for example `ssid=demo,chan=6,psk=demo-password,bssid=02:00:00:00:00:01`. `password` and `pass` alias `psk`; unknown keys and invalid values are rejected. Open and WPA2-PSK networks both join end to end, on S3, C3, C6 and the classic ESP32 (docs/wifi-plan.md, docs/esp32c3.md, docs/wifi-c6-plan.md). `--hostfwd` publishes a guest TCP or UDP port on the host. Given several times, each spec is one more joinable access point (up to 8): every one beacons and answers probes, so a scan lists them all, and the station joins one at a time (associating with another leaves the first), e.g. `--wifi ssid=guest --wifi ssid=home,psk=home-pass`. Without `bssid` the first keeps 02:53:49:4d:00:01 and later ones derive a locally administered BSSID from their SSID; two access points may share neither SSID nor BSSID. All of them sit in front of the same virtual network, and the network's clock is the first spec's `epoch` (or `--net`'s); `epoch=` in a later spec is an error. A station with another passphrase is turned away as hostapd turns it away: message 2 of the handshake does not verify, so the access point sends message 1 again every second. An ESP-IDF station gives up when the fourth message 1 arrives, about 3 s after association: it deauthenticates itself and reports reason 15, `WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT` (a later attempt may report 205, `CONNECTION_FAIL`). A station that keeps waiting is deauthenticated by the access point with reason 15 (4-way handshake timeout) about 4 s after association (`--debug wifi-frames` shows "MISMATCH: dropped" for each message 2) |
 | `--wifi-sta SPEC` | a virtual station that joins the guest's own access point (the guest in `WIFI_MODE_AP`, or `WIFI_MODE_APSTA` beside `--wifi`): `ssid=NAME[,psk=PASSPHRASE][,mac=xx:xx:xx:xx:xx:xx]` (`password` and `pass` alias `psk`, 8 to 63 characters; `mac` default 02:53:54:41:00:01). It follows the guest's beacons for that SSID, authenticates (open system), associates, takes the supplicant's side of the WPA2 four-way handshake when given a passphrase, then takes a lease from the guest's DHCP server and answers ARP for it. Joined, it sends a null data frame whenever it has sent the access point nothing for 8 s (or half the BSS Max Idle Period the access point gives, if that is shorter; a protected data frame if it requires protected keep-alives), so the guest does not disassociate it as inactive, and it renews its lease at T1 (unicast to the server), rebinds at T2 (broadcast) and starts again with DISCOVER at the lease's end. With the Ethernet relay on (`set_ethernet_relay`), a host program is that host instead, sending and taking the station's MAC; switched on while the station holds a lease, the station gives it up and does not renew it. The end-of-run line `[emu] wifi-sta:` gives its state, joins, lease and frame counts, and the keep-alives and lease renewals (rebinds among them) when there are any; the keep-alives are among the frames to the access point, so `87 frames to the access point, …, 81 keep-alives` is 87 frames, 81 of them keep-alives; `--debug wifi-frames` logs each step. It leaves a network it cannot join alone and says why in that line: WEP and WPA, WPA3-SAE only, and protected management frames required. It takes the access point's group cipher (CCMP or TKIP) and needs CCMP pairwise. It listens again after a refusal, a deauthentication or disassociation (to it or to every station), 3 s without a beacon, or a beacon whose timestamp is lower than the last one's, and stops after three refusals in a row with the same authentication or association status, until the guest reboots. A wrong passphrase is not a refusal: message 3 of the handshake never comes, the station gives up after 1 s and tries again a second later, so every 2 s or so for the whole run, with "wrong passphrase?" in the end-of-run line. `--wifi-sta` can be given once; alone, it is refused with `--net`, which configures `--wifi`'s network; and it is refused with a `mac` that is the BSSID of a `--wifi` access point. With the Ethernet relay on, frames the host program relayed that the station could not carry, because it left the access point after taking them, are counted in the end-of-run line. On the classic ESP32, S3, C3, C6 and S31 (each with `examples/wifi-softap`: joined, WPA2, a lease from the guest; not the P4, which has no WiFi of its own), open and WPA2-PSK networks. Beside `--wifi` (AP+STA) both are on the air: the guest's station joins `--wifi`'s access points and the network behind them (`--net` configures it) while the virtual station joins the guest's access point, and `--hostfwd` goes through the virtual station (docs/wifi-plan.md; `examples/wifi-apsta`). `--pcap` captures the Ethernet frames the station and the guest's access point exchange (docs/wifi-plan.md) |
 | `--wifi-nearby SPEC` (repeatable) | a network around the station, heard but not joinable: a scan lists it with its channel, signal and security, joining it fails as out of reach — `ssid=Home,chan=1,rssi=-60,secure=1` (`chan` 1 through 14, default 1; `rssi` in dBm, default -60; `secure` 0 or 1, default 1; `bssid` optional, derived from the SSID otherwise); up to 32, each on a BSSID of its own, needs `--wifi`; one with an access point's SSID or BSSID is left out with a log line |
 | `--net nat\|none[,epoch=S]` | what the virtual network does with traffic it is not itself answering: `nat` (default; `user` is an alias) forwards TCP and UDP to the host's own network through ordinary sockets, `none` refuses it. `epoch=S` sets the network's clock at power-on (seconds since 1970, at most 4294967295): its SNTP answers are that plus emulated time, so a run that asks for the time is reproducible; without it the host's clock at the first answer fixes it. `epoch=` in the `--wifi` spec does the same |
@@ -339,7 +339,9 @@ use seconds like the other script actions. For example:
 ```
 
 Use handles reported by discovery. `ble subscribe CCC_HANDLE` writes notification
-enable to a discovered client configuration descriptor. Commands are validated when
+enable to a discovered client configuration descriptor. `ble write-cmd HANDLE HEX` sends an ATT
+Write Command, which has no response, so the next command does not wait for one (`[ble] write command
+handle=…`). Commands are validated when
 CLI arguments are parsed, before loading the ROM, and require `--ble`. `connect` waits for guest advertising;
 ATT commands wait for the connection and run in order, with one request outstanding.
 At exit, the CLI reports the number of queued or in-flight commands still pending.
@@ -356,6 +358,72 @@ and its storage stay allocated until reboot. C6 initializes the guest NPL suppor
 and a heap-backed mbuf pool; it uses no controller BSS reservation. Cost-model execution
 does not support function substitutions; reported cycle time is not radio timing.
 
+#### Raw ATT for an external client
+
+`ble att PDU` sends one ATT PDU (1 to 517 bytes, hex) unchanged to a guest
+peripheral. The first one starts a raw ATT session on the link: from then on
+everything the guest sends on the ATT channel goes to the external client as it
+was sent, including errors such as Insufficient Authentication and requests of
+the guest's own (an MTU exchange, which the client answers). The client runs the
+GATT procedures. The session owns the link's ATT until the link ends: scripted
+`discover`, `read`, `write` and `subscribe` are refused while it runs or while
+an `att` waits in the queue, and an `att` queued behind scripted commands waits
+for them. The peer keeps one request of the client's outstanding (Core 5.4 Vol 3
+Part F 3.3.2): commands queue behind it and the next request waits for the
+guest's response. Commands also wait while the guest has 32 ACL packets it has
+not read: the next PDU goes out as the guest reads, so Write Commands or
+notifications sent faster than the guest reads do not pile up. At most 128
+commands wait; the next is refused with `BLE command queue is full`. Answers to
+the guest go out at once, whatever the client has outstanding or the guest has
+not read, as do the controller's HCI events, and unchanged once checked against
+what the guest has outstanding: a response or Error Response to the guest's
+request, or `att 1e` (Handle Value Confirmation, the opcode alone) to its
+indication. Raw mode does not confirm
+indications for the client, so the guest sends its next indication only after
+the client confirms. PDUs above the 251-byte ACL data length reach the guest as
+HCI fragments. The peer's security manager still answers Pairing Not Supported.
+The raw seam adds no keys, no encryption and no authentication bypass: what a
+guest requires of its client it still requires, over ATT.
+
+A link ends by `ble disconnect` (Remote User Terminated Connection), by the
+guest, by the guest's HCI reset, or by a guest reboot or controller deinit. Each
+end is a `[ble] disconnected` line, and it ends the raw session: the requests
+outstanding in both directions and the session's queued PDUs go, while a queued
+`connect` and scripted commands wait for the next link. A new link starts in the
+ordinary scripted mode with MTU 23.
+
+The guest's side arrives in order as `ble::peer::AttEvent`: a PDU, the end of
+the link, or a count of events lost. A host claims them before its first `att`
+(`Session::claim_att`, `Soc::ble_att_claim`) and takes them with
+`Session::take_att` or `Session::deliver_att` (`Soc::ble_att_deliver`), which
+leaves an event the host cannot take yet first in line. Claimed events wait for
+the host in a queue of 128 places, loss counts included; the events of a link
+that has ended stay in order, its end last, across a guest reboot too. While the
+host falls behind, the controller withholds the guest's ACL buffer credits
+(Number Of Completed Packets), so its host stack congests as on a busy link and
+its next notification fails for lack of buffers rather than being lost here. A
+guest that sends only on its credits loses nothing unless its host leaves link
+after link unread; one that ignores them loses PDUs once the queue is full,
+counted in a `Dropped` event, and the end of a link is always reported. A
+scripted link's credits are never withheld. The rustdoc of `AttRx` in
+`esp-soc/src/ble/peer.rs` gives the exact counts. Without a host, as in a CLI
+script, the events are `[ble] att-rx HEX` lines in order with the other lines
+(`att-rx disconnected` for the end) and never congest the guest.
+
+With `--web`, a page sends `{"t":"ble","command":"att 0a0300"}` (any `ble`
+script command) and gets `{"t":"ble-command","ok":true,"error":""}`. Its first
+valid `att` makes it the host before the command runs, so the guest's answer
+cannot reach the `[ble]` lines first; an `att` refused as malformed makes it
+nothing. It receives the guest's ATT as
+`{"t":"ble-att","pdu":"0b68656c6c6f"}`,
+`{"t":"ble-att","event":"disconnected"}` or
+`{"t":"ble-att","event":"dropped","count":N}`. An event leaves the peer only
+when every connected page has room for it in its queue (256 frames, shared with
+the display and audio frames, which are dropped as before when it is full): a
+slow page congests the guest as a busy link does, and while no page is
+connected the events wait for the next one. The web server listens on the
+loopback interface only.
+
 `--ble full` selects the experimental C3 link-controller register model and excludes
 `--ble` HCI substitution. It runs the original guest controller without ELF hooks.
 It implements initialization, clock capture, timer IRQs and legacy advertising on
@@ -369,7 +437,9 @@ Use script commands `ble connect`, `ble read-uuid SERVICE CHARACTERISTIC`,
 `ble central-stop`, and `ble disconnect`. The last sends LL_TERMINATE_IND;
 `central-stop` silences the central so the guest supervision timer can expire.
 A `read-uuid` sent between `central-stop` and that timeout is queued on the
-silent link and lost; send it after the next `connect`.
+silent link and lost; send it after the next `connect`. The other `ble` commands (`discover`, `read`,
+`write`, `write-cmd`, `subscribe`, `att`) are HCI `--ble`'s: with `--ble full` a script that has one
+is refused when the arguments are parsed (`command requires HCI --ble`).
 For example, pass this file with `--ble full --script connection.txt`:
 
 ```text

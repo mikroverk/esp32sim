@@ -1,0 +1,26 @@
+# esp32-delay: --profile-blocks, 5 guest seconds, native CLI (upstream main bb830068 + this branch's sketch images)
+[emu] stop: Halted — core0 11554496 + core1 6018716 insns; emulated 5.000s (1200000000 cycles); 42815 exceptions, 10012 interrupts
+[profile-blocks] top 20 functions of 17706048 instructions (9045 blocks seen)
+   10.65%       1885394  vTaskSwitchContext
+    8.77%       1553240  4007a000
+    7.40%       1310083  xPortEnterCriticalTimeout
+    5.24%        928239  __bswapsi2
+    5.13%        907914  vPortExitCritical
+    4.43%        784496  40079000
+    3.59%        635080  _xtos_set_intlevel
+    3.51%        620695  _xt_context_save
+    2.98%        527246  esp_vApplicationIdleHook
+    2.89%        511590  _xt_lowint1
+    2.83%        500550  xthal_set_intclear
+    2.74%        485198  esp_vApplicationTickHook
+    2.49%        440765  esp_cpu_compare_and_set
+    2.42%        427915  40080000
+    2.15%        379897  xPortInIsrContext
+    1.98%        350280  esp_cpu_set_watchpoint
+    1.87%        330330  _frxt_int_enter
+    1.70%        300296  _frxt_int_exit
+    1.70%        300240  _frxt_dispatch
+    1.53%        270324  _xt_context_restore
+
+delay: tick 1 at 1003 ms
+delay: tick 2 at 2003 ms

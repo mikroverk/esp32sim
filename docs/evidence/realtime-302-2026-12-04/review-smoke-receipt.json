@@ -1,0 +1,863 @@
+{
+  "schema": "run-realtime-v2",
+  "mode": "default",
+  "rounds": 1,
+  "order": [
+    [
+      "hello-esp32",
+      "busy-poll-esp32",
+      "delay-esp32",
+      "hello-s3",
+      "busy-poll-s3",
+      "delay-s3"
+    ]
+  ],
+  "gate": {
+    "maxLoad": null,
+    "maxWaitSeconds": 900,
+    "loadIntervalSeconds": 5
+  },
+  "browser": "Chrome/158.0.8127.108",
+  "v8": "15.8.62.84",
+  "build": {
+    "harnessCommit": "856d7ae0eadb4847da2416b40ead44b117ddd7b3",
+    "treeDirty": false,
+    "treeStatus": [],
+    "sourcePatchSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "wasmOrigin": "built",
+    "wasmCommit": "856d7ae0eadb4847da2416b40ead44b117ddd7b3",
+    "suppliedWasm": null,
+    "artifactBuildCommit": null,
+    "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)\nbinary: rustc\ncommit-hash: 20ddd01716a87c0fcf06ae4752d85a4abc15bcdf\ncommit-date: 2026-11-25\nhost: aarch64-apple-darwin\nrelease: 1.100.1\nLLVM version: 23.1.5",
+    "rustflags": "-Cllvm-args=-inline-threshold=2000",
+    "releaseProfile": {
+      "source": "Cargo.toml plus harness tools/wasm-rustflags.sh; ambient overrides removed",
+      "policySha256": "4efde895b6681de70c855e65afc23c0727eecf845e342c8ae2a0492f7264826c",
+      "workspaceSettings": {
+        "opt-level": 3,
+        "debug": 1,
+        "lto": "fat",
+        "codegen-units": 1
+      },
+      "environmentOverrides": {
+        "CARGO_PROFILE_RELEASE_DEBUG": "0",
+        "CARGO_PROFILE_RELEASE_STRIP": "debuginfo"
+      }
+    },
+    "wasmSha256": "aff11c5d75a088ec2d8804fe5fd26284acbf62bbce89f82399433f19e79f8ded",
+    "timingArtifact": {
+      "dwarfAbsent": true,
+      "nameRetained": true,
+      "bytes": 4985073,
+      "diagnosticExports": []
+    }
+  },
+  "harnessSha256": {
+    "run-realtime.py": "cd5e684460c48b92c5c2d0feeb110c080841744b3c6425f34adc5bb83f81c93a",
+    "run-pairs.py": "d0dd2c22f3c4f04a0f5975248c3bdbf65c3f9347fbfc1cb2e35ebef76990232d",
+    "compare-runs.py": "e4e7c2944b1061141b71d905af1483180e428a19f65b875acc339326a897969a",
+    "serve.py": "b7f3ec6dca66bdb802fa0db1d4f9f9889210a55210bd12ac3655a185a585fcd7",
+    "capture-battery.mjs": "3a6eb7f654af08075d808296bf1b4eea7da5607518687594f7115dbe608a286d",
+    "battery.html": "d911a9b465fb8a424bef7b669ecbce6dc6268c6b73560417389c04237053c27f",
+    "battery.mjs": "8a31ed9a8c675549e9ae6ed2f1199f7eac076a0f0532d797f4dd885da81c5cda",
+    "battery-worker.mjs": "4856f3531a83b8f81bd5118e07060a183c2b904b900f4b8b2b51e187230a3b81",
+    "workloads.json": "6f9ff9789def55154f3d925a2ccb6d60f6249d73360547ab1c2e2b74f489848d"
+  },
+  "host": {
+    "platform": "macOS-26.7.3-arm64-arm-64bit-Mach-O",
+    "machine": "arm64",
+    "cpu": "Apple M3 Pro",
+    "logicalCpus": 11
+  },
+  "reference": "guestSeconds = modeled cycles / cpuHz (the emulator timing model); realtimeRatio = guestSeconds / wallSeconds",
+  "workloads": {
+    "hello-esp32": {
+      "runs": 1,
+      "board": "esp32dev",
+      "flashMb": 4,
+      "psramMb": 0,
+      "cpuHz": 240000000,
+      "guestSeconds": 8.000004,
+      "instructions": 6541650,
+      "pinnedInstructions": 6541650,
+      "instructionDelta": 0,
+      "consoleSha256": "f8ba71b485a6e674cc8a0af0f1753bfec9daa72404027884cd9c1c497364bb7f",
+      "pinnedConsoleSha256": "f8ba71b485a6e674cc8a0af0f1753bfec9daa72404027884cd9c1c497364bb7f",
+      "jitInstructions": 1005768,
+      "modeledInstructionsPerGuestSecond": 817705.8411470794,
+      "instructionsPerWallSecondAtMedian": 21456122.801071294,
+      "wallSeconds": {
+        "median": 0.30488499999046326,
+        "min": 0.30488499999046326,
+        "max": 0.30488499999046326,
+        "stdev": 0.0
+      },
+      "realtimeRatio": {
+        "median": 26.239414862161926,
+        "min": 26.239414862161926,
+        "max": 26.239414862161926,
+        "stdev": 0.0
+      },
+      "loadDuringMedian": {
+        "median": 8.0,
+        "min": 8.0,
+        "max": 8.0,
+        "stdev": 0.0
+      },
+      "inputs": {
+        "rom": {
+          "path": "web/wasm/fw/esp32_rev300_rom.elf",
+          "sha256": "920b70635440517866aab2230964a570d2cf2b676658d93c52fbac108c1cca31",
+          "pinnedBy": "tools/fetch-rom-elfs.sh",
+          "matchesPin": true
+        },
+        "bootloader": {
+          "path": "web/wasm/fw/public/classic-hello-bootloader.bin",
+          "sha256": "faa4ac0961a9ec6c02d865c874c82bfe0a01225491b89d54fe4b7393f712be2a",
+          "pinnedBy": "committed at HEAD",
+          "matchesPin": true
+        },
+        "ptable": {
+          "path": "web/wasm/fw/public/classic-hello-ptable.bin",
+          "sha256": "7f00b6c042a89b15b0cac534f82ed988caf29278ff5700b0c511eb1b5bb7c820",
+          "pinnedBy": "committed at HEAD",
+          "matchesPin": true
+        },
+        "app": {
+          "path": "web/wasm/fw/public/classic-hello_world.bin",
+          "sha256": "fa4307fe9545e6599155ac38ad61205946b3f56e92890ad10a69c1592e120cdd",
+          "pinnedBy": "committed at HEAD",
+          "matchesPin": true
+        }
+      }
+    },
+    "busy-poll-esp32": {
+      "runs": 1,
+      "board": "esp32dev",
+      "flashMb": 4,
+      "psramMb": 0,
+      "cpuHz": 240000000,
+      "guestSeconds": 20.000000020833333,
+      "instructions": 4823762982,
+      "pinnedInstructions": 4823762982,
+      "instructionDelta": 0,
+      "consoleSha256": "af1f2716896a1d299606d297247110271e15688ea10c7b5d38e596cc15ed35cf",
+      "pinnedConsoleSha256": "af1f2716896a1d299606d297247110271e15688ea10c7b5d38e596cc15ed35cf",
+      "jitInstructions": 1726167589,
+      "modeledInstructionsPerGuestSecond": 241188148.84876233,
+      "instructionsPerWallSecondAtMedian": 98641980.05304328,
+      "wallSeconds": {
+        "median": 48.90172499990463,
+        "min": 48.90172499990463,
+        "max": 48.90172499990463,
+        "stdev": 0.0
+      },
+      "realtimeRatio": {
+        "median": 0.4089835281040155,
+        "min": 0.4089835281040155,
+        "max": 0.4089835281040155,
+        "stdev": 0.0
+      },
+      "loadDuringMedian": {
+        "median": 6.715,
+        "min": 6.715,
+        "max": 6.715,
+        "stdev": 0.0
+      },
+      "inputs": {
+        "rom": {
+          "path": "web/wasm/fw/esp32_rev300_rom.elf",
+          "sha256": "920b70635440517866aab2230964a570d2cf2b676658d93c52fbac108c1cca31",
+          "pinnedBy": "tools/fetch-rom-elfs.sh",
+          "matchesPin": true
+        },
+        "bootloader": {
+          "path": "examples/arduino-busy-poll/.pio/build/esp32-busy-poll/bootloader.bin",
+          "sha256": "64f662d003e8f7548abdc368068655a41170758bf0b7bee1687976d027b9c093",
+          "pinnedBy": "examples/arduino-busy-poll/SHA256SUMS",
+          "matchesPin": true
+        },
+        "ptable": {
+          "path": "examples/arduino-busy-poll/.pio/build/esp32-busy-poll/partitions.bin",
+          "sha256": "148b959cbff1c38aa8e1d5c0ba9d612c54997b945e56a63f41223eef650653a1",
+          "pinnedBy": "examples/arduino-busy-poll/SHA256SUMS",
+          "matchesPin": true
+        },
+        "app": {
+          "path": "examples/arduino-busy-poll/.pio/build/esp32-busy-poll/firmware.bin",
+          "sha256": "2e4e7462190281259ccd1adfa75e7f57dc8863dabc014f5c874191f204b802fc",
+          "pinnedBy": "examples/arduino-busy-poll/SHA256SUMS",
+          "matchesPin": true
+        }
+      }
+    },
+    "delay-esp32": {
+      "runs": 1,
+      "board": "esp32dev",
+      "flashMb": 4,
+      "psramMb": 0,
+      "cpuHz": 240000000,
+      "guestSeconds": 20.000000020833333,
+      "instructions": 55664891,
+      "pinnedInstructions": 55664891,
+      "instructionDelta": 0,
+      "consoleSha256": "72721082d318526f2540d2539d12a9555e6db1633b2847e059be6bbf30038043",
+      "pinnedConsoleSha256": "72721082d318526f2540d2539d12a9555e6db1633b2847e059be6bbf30038043",
+      "jitInstructions": 12812145,
+      "modeledInstructionsPerGuestSecond": 2783244.547100787,
+      "instructionsPerWallSecondAtMedian": 36801773.81532357,
+      "wallSeconds": {
+        "median": 1.5125599999427795,
+        "min": 1.5125599999427795,
+        "max": 1.5125599999427795,
+        "stdev": 0.0
+      },
+      "realtimeRatio": {
+        "median": 13.222615976615764,
+        "min": 13.222615976615764,
+        "max": 13.222615976615764,
+        "stdev": 0.0
+      },
+      "loadDuringMedian": {
+        "median": 5.825,
+        "min": 5.825,
+        "max": 5.825,
+        "stdev": 0.0
+      },
+      "inputs": {
+        "rom": {
+          "path": "web/wasm/fw/esp32_rev300_rom.elf",
+          "sha256": "920b70635440517866aab2230964a570d2cf2b676658d93c52fbac108c1cca31",
+          "pinnedBy": "tools/fetch-rom-elfs.sh",
+          "matchesPin": true
+        },
+        "bootloader": {
+          "path": "examples/arduino-busy-poll/.pio/build/esp32-delay/bootloader.bin",
+          "sha256": "64f662d003e8f7548abdc368068655a41170758bf0b7bee1687976d027b9c093",
+          "pinnedBy": "examples/arduino-busy-poll/SHA256SUMS",
+          "matchesPin": true
+        },
+        "ptable": {
+          "path": "examples/arduino-busy-poll/.pio/build/esp32-delay/partitions.bin",
+          "sha256": "148b959cbff1c38aa8e1d5c0ba9d612c54997b945e56a63f41223eef650653a1",
+          "pinnedBy": "examples/arduino-busy-poll/SHA256SUMS",
+          "matchesPin": true
+        },
+        "app": {
+          "path": "examples/arduino-busy-poll/.pio/build/esp32-delay/firmware.bin",
+          "sha256": "1b5bd3beebc7bcc89d4b896e667bddf6b163041883cf7bd7186244c8becd28a1",
+          "pinnedBy": "examples/arduino-busy-poll/SHA256SUMS",
+          "matchesPin": true
+        }
+      }
+    },
+    "hello-s3": {
+      "runs": 1,
+      "board": "none",
+      "flashMb": 8,
+      "psramMb": 2,
+      "cpuHz": 240000000,
+      "guestSeconds": 8,
+      "instructions": 5674938,
+      "pinnedInstructions": 5674938,
+      "instructionDelta": 0,
+      "consoleSha256": "ec36d903293379d77300114df8089f2eb26b5c278b7055a4a1372b4e9733b7d9",
+      "pinnedConsoleSha256": "ec36d903293379d77300114df8089f2eb26b5c278b7055a4a1372b4e9733b7d9",
+      "jitInstructions": 3540414,
+      "modeledInstructionsPerGuestSecond": 709367.25,
+      "instructionsPerWallSecondAtMedian": 17706238.585899383,
+      "wallSeconds": {
+        "median": 0.32050500011444094,
+        "min": 0.32050500011444094,
+        "max": 0.32050500011444094,
+        "stdev": 0.0
+      },
+      "realtimeRatio": {
+        "median": 24.960609029948003,
+        "min": 24.960609029948003,
+        "max": 24.960609029948003,
+        "stdev": 0.0
+      },
+      "loadDuringMedian": {
+        "median": 5.715,
+        "min": 5.715,
+        "max": 5.715,
+        "stdev": 0.0
+      },
+      "inputs": {
+        "rom": {
+          "path": "web/wasm/fw/esp32s3_rev0_rom.elf",
+          "sha256": "c0ce0f338d1de1bdc6efbef1591779a2a42c1ab7d759d3c6ae8ae63a7dd34cfd",
+          "pinnedBy": "tools/fetch-rom-elfs.sh",
+          "matchesPin": true
+        },
+        "bootloader": {
+          "path": "web/wasm/fw/public/hello-bootloader.bin",
+          "sha256": "7efecb4df4463ece11ab286068a505ecd174f66fd4aacc53d887fcb9c18f0579",
+          "pinnedBy": "committed at HEAD",
+          "matchesPin": true
+        },
+        "ptable": {
+          "path": "web/wasm/fw/public/hello-ptable.bin",
+          "sha256": "7f00b6c042a89b15b0cac534f82ed988caf29278ff5700b0c511eb1b5bb7c820",
+          "pinnedBy": "committed at HEAD",
+          "matchesPin": true
+        },
+        "app": {
+          "path": "web/wasm/fw/public/hello_world.bin",
+          "sha256": "d9142e72453e8b71f6903f4dd869a4ee09c34d94cfafcb4f4309f8d2bf9040c9",
+          "pinnedBy": "committed at HEAD",
+          "matchesPin": true
+        }
+      }
+    },
+    "busy-poll-s3": {
+      "runs": 1,
+      "board": "none",
+      "flashMb": 8,
+      "psramMb": 0,
+      "cpuHz": 240000000,
+      "guestSeconds": 20,
+      "instructions": 4833647442,
+      "pinnedInstructions": 4833647442,
+      "instructionDelta": 0,
+      "consoleSha256": "60b04087493b4bc8dee201fad6a3863dd387f1e8a4a98ac33c775737913fe2df",
+      "pinnedConsoleSha256": "60b04087493b4bc8dee201fad6a3863dd387f1e8a4a98ac33c775737913fe2df",
+      "jitInstructions": 4743995329,
+      "modeledInstructionsPerGuestSecond": 241682372.1,
+      "instructionsPerWallSecondAtMedian": 154169832.401625,
+      "wallSeconds": {
+        "median": 31.352745000123978,
+        "min": 31.352745000123978,
+        "max": 31.352745000123978,
+        "stdev": 0.0
+      },
+      "realtimeRatio": {
+        "median": 0.6379026780564482,
+        "min": 0.6379026780564482,
+        "max": 0.6379026780564482,
+        "stdev": 0.0
+      },
+      "loadDuringMedian": {
+        "median": 5.62,
+        "min": 5.62,
+        "max": 5.62,
+        "stdev": 0.0
+      },
+      "inputs": {
+        "rom": {
+          "path": "web/wasm/fw/esp32s3_rev0_rom.elf",
+          "sha256": "c0ce0f338d1de1bdc6efbef1591779a2a42c1ab7d759d3c6ae8ae63a7dd34cfd",
+          "pinnedBy": "tools/fetch-rom-elfs.sh",
+          "matchesPin": true
+        },
+        "bootloader": {
+          "path": "examples/arduino-busy-poll/.pio/build/s3-busy-poll/bootloader.bin",
+          "sha256": "b5314a6372d8645c760bbe72fa7e4a8b15e8e002193b5433dc9f217dee12f9ab",
+          "pinnedBy": "examples/arduino-busy-poll/SHA256SUMS",
+          "matchesPin": true
+        },
+        "ptable": {
+          "path": "examples/arduino-busy-poll/.pio/build/s3-busy-poll/partitions.bin",
+          "sha256": "1d9cca96de0fe07ad7fc0648b9878ddecd9ce565e38b589ad20fea698ed4c80c",
+          "pinnedBy": "examples/arduino-busy-poll/SHA256SUMS",
+          "matchesPin": true
+        },
+        "app": {
+          "path": "examples/arduino-busy-poll/.pio/build/s3-busy-poll/firmware.bin",
+          "sha256": "44265c43779fad72c36795f34ec575648939a9bff76be2fcaa971036c804b865",
+          "pinnedBy": "examples/arduino-busy-poll/SHA256SUMS",
+          "matchesPin": true
+        }
+      }
+    },
+    "delay-s3": {
+      "runs": 1,
+      "board": "none",
+      "flashMb": 8,
+      "psramMb": 0,
+      "cpuHz": 240000000,
+      "guestSeconds": 20,
+      "instructions": 58114511,
+      "pinnedInstructions": 58114511,
+      "instructionDelta": 0,
+      "consoleSha256": "dc2458edaa450c44cfc6ed0f29558d46599c887f633b32be805a96ea4627c6de",
+      "pinnedConsoleSha256": "dc2458edaa450c44cfc6ed0f29558d46599c887f633b32be805a96ea4627c6de",
+      "jitInstructions": 49167385,
+      "modeledInstructionsPerGuestSecond": 2905725.55,
+      "instructionsPerWallSecondAtMedian": 50442902.214746095,
+      "wallSeconds": {
+        "median": 1.152085000038147,
+        "min": 1.152085000038147,
+        "max": 1.152085000038147,
+        "stdev": 0.0
+      },
+      "realtimeRatio": {
+        "median": 17.359830220285634,
+        "min": 17.359830220285634,
+        "max": 17.359830220285634,
+        "stdev": 0.0
+      },
+      "loadDuringMedian": {
+        "median": 6.01,
+        "min": 6.01,
+        "max": 6.01,
+        "stdev": 0.0
+      },
+      "inputs": {
+        "rom": {
+          "path": "web/wasm/fw/esp32s3_rev0_rom.elf",
+          "sha256": "c0ce0f338d1de1bdc6efbef1591779a2a42c1ab7d759d3c6ae8ae63a7dd34cfd",
+          "pinnedBy": "tools/fetch-rom-elfs.sh",
+          "matchesPin": true
+        },
+        "bootloader": {
+          "path": "examples/arduino-busy-poll/.pio/build/s3-delay/bootloader.bin",
+          "sha256": "b5314a6372d8645c760bbe72fa7e4a8b15e8e002193b5433dc9f217dee12f9ab",
+          "pinnedBy": "examples/arduino-busy-poll/SHA256SUMS",
+          "matchesPin": true
+        },
+        "ptable": {
+          "path": "examples/arduino-busy-poll/.pio/build/s3-delay/partitions.bin",
+          "sha256": "1d9cca96de0fe07ad7fc0648b9878ddecd9ce565e38b589ad20fea698ed4c80c",
+          "pinnedBy": "examples/arduino-busy-poll/SHA256SUMS",
+          "matchesPin": true
+        },
+        "app": {
+          "path": "examples/arduino-busy-poll/.pio/build/s3-delay/firmware.bin",
+          "sha256": "521d7bf449123c4ee91ec0467ea925dd23362df78a5ab89d0be9798f92b772d3",
+          "pinnedBy": "examples/arduino-busy-poll/SHA256SUMS",
+          "matchesPin": true
+        }
+      }
+    }
+  },
+  "runs": [
+    {
+      "round": 1,
+      "position": 1,
+      "workload": "hello-esp32",
+      "loadWaitSeconds": 0.0,
+      "consoleSha256": "f8ba71b485a6e674cc8a0af0f1753bfec9daa72404027884cd9c1c497364bb7f",
+      "browser": "Chrome/158.0.8127.108",
+      "v8": "15.8.62.84",
+      "provenance": {
+        "sha256": {
+          "asset/app": "fa4307fe9545e6599155ac38ad61205946b3f56e92890ad10a69c1592e120cdd",
+          "asset/bootloader": "faa4ac0961a9ec6c02d865c874c82bfe0a01225491b89d54fe4b7393f712be2a",
+          "asset/ptable": "7f00b6c042a89b15b0cac534f82ed988caf29278ff5700b0c511eb1b5bb7c820",
+          "asset/rom": "920b70635440517866aab2230964a570d2cf2b676658d93c52fbac108c1cca31",
+          "asset/wasm": "aff11c5d75a088ec2d8804fe5fd26284acbf62bbce89f82399433f19e79f8ded",
+          "harness/battery-failure.test.mjs": "5181f9bd895d397fcbfaa09c9330339247e1fe1fd382eb8379f4636dbcab5e3c",
+          "harness/battery-worker.mjs": "4856f3531a83b8f81bd5118e07060a183c2b904b900f4b8b2b51e187230a3b81",
+          "harness/battery-workload.test.mjs": "e62e1ff03b7f364bd8f17ba51b1c13004accde155837bb7d78e05b6eef885c14",
+          "harness/battery.html": "d911a9b465fb8a424bef7b669ecbce6dc6268c6b73560417389c04237053c27f",
+          "harness/battery.mjs": "8a31ed9a8c675549e9ae6ed2f1199f7eac076a0f0532d797f4dd885da81c5cda",
+          "harness/capture-battery.mjs": "3a6eb7f654af08075d808296bf1b4eea7da5607518687594f7115dbe608a286d",
+          "harness/capture-cpu.mjs": "2a224056be6502fb5b7df1f1f63b29e75ba6946e1aa08768030de40f71ffd9cc",
+          "harness/capture-page-response.mjs": "4e4d38ef935ab2fd565d5f3665889b014321f6f2c8cb82b70d12e5db530420c1",
+          "harness/capture-response.mjs": "74a502f612e24170ba7c3fa329eed79bd3b78b01aab679f7fe67920643f3e4d6",
+          "harness/check-page-input.mjs": "1188b390807ad3096e14a9da2fe4139887b4f256b809640cf752b39edba608eb",
+          "harness/experiments.test.mjs": "1e30cb0fe89a2c41f4fbbe100d58046d602d07f70debb0bb5b8be03a6c87fb9c",
+          "harness/response.html": "2ded61ce3ed5449f249f1db204305ca16d0447cfef628dbe1dbe13e33c3d2051",
+          "harness/response.mjs": "edd358a836f123863a64f802c7a5d2723afbc27c45e732a444db25b2820dc7c4",
+          "harness/verdict-schema.json": "911a3e54e5d9e82212eea0cb7f13888c659bda90231838c5471921523e35c810",
+          "harness/verdict.mjs": "27214d78fe7a6f3d6f2fd2fde925c58df4cbdd339e5289205c4bc169772ec12c",
+          "harness/verdict.test.mjs": "fc77e45e65a7d5072723613833fb35d592b56f7590d80079201d4a2cfba006f4",
+          "harness/workloads.json": "6f9ff9789def55154f3d925a2ccb6d60f6249d73360547ab1c2e2b74f489848d",
+          "web/wasm/experiments.mjs": "4270ca7e858b1612db07e8e084134c82329fa1e6ea38658b5b1eab21b99e955e",
+          "web/wasm/jit.mjs": "a759ae4a3d1ca6ddd91259ede39e34ebda45ff7ccb9c4ceeff0d1423f44ac294",
+          "web/wasm/pacing.mjs": "be891e5cd99e47791f4fdafb9d1cabb0f42ed09b8f1758d890884f41dc83d6cf",
+          "web/wasm/worker.js": "9e3dd1ed23ccaff9d7d0b3aa4cefa8588f3eb0803035a182e28a11634573bd0d"
+        }
+      },
+      "wallSeconds": 0.30488499999046326,
+      "guestSeconds": 8.000004,
+      "realtimeRatio": 26.239414862161926,
+      "instructions": 6541650,
+      "passed": true,
+      "jitFailed": 0,
+      "jitBytes": 822288,
+      "jitInstructions": 1005768,
+      "board": "esp32dev",
+      "flashMb": 4,
+      "psramMb": 0,
+      "cpuHz": 240000000,
+      "wasmSha256": "aff11c5d75a088ec2d8804fe5fd26284acbf62bbce89f82399433f19e79f8ded",
+      "loadBefore": [
+        8.35107421875,
+        13.20556640625,
+        11.333984375
+      ],
+      "loadAfter": [
+        7.681640625,
+        12.90234375,
+        11.24755859375
+      ],
+      "loadDuring": {
+        "samples": 3,
+        "median": 8.0,
+        "min": 7.68,
+        "max": 8.35,
+        "stdev": 0.3351119216023208
+      },
+      "pinnedInstructions": 6541650,
+      "instructionDelta": 0
+    },
+    {
+      "round": 1,
+      "position": 2,
+      "workload": "busy-poll-esp32",
+      "loadWaitSeconds": 0.0,
+      "consoleSha256": "af1f2716896a1d299606d297247110271e15688ea10c7b5d38e596cc15ed35cf",
+      "browser": "Chrome/158.0.8127.108",
+      "v8": "15.8.62.84",
+      "provenance": {
+        "sha256": {
+          "asset/app": "2e4e7462190281259ccd1adfa75e7f57dc8863dabc014f5c874191f204b802fc",
+          "asset/bootloader": "64f662d003e8f7548abdc368068655a41170758bf0b7bee1687976d027b9c093",
+          "asset/ptable": "148b959cbff1c38aa8e1d5c0ba9d612c54997b945e56a63f41223eef650653a1",
+          "asset/rom": "920b70635440517866aab2230964a570d2cf2b676658d93c52fbac108c1cca31",
+          "asset/wasm": "aff11c5d75a088ec2d8804fe5fd26284acbf62bbce89f82399433f19e79f8ded",
+          "harness/battery-failure.test.mjs": "5181f9bd895d397fcbfaa09c9330339247e1fe1fd382eb8379f4636dbcab5e3c",
+          "harness/battery-worker.mjs": "4856f3531a83b8f81bd5118e07060a183c2b904b900f4b8b2b51e187230a3b81",
+          "harness/battery-workload.test.mjs": "e62e1ff03b7f364bd8f17ba51b1c13004accde155837bb7d78e05b6eef885c14",
+          "harness/battery.html": "d911a9b465fb8a424bef7b669ecbce6dc6268c6b73560417389c04237053c27f",
+          "harness/battery.mjs": "8a31ed9a8c675549e9ae6ed2f1199f7eac076a0f0532d797f4dd885da81c5cda",
+          "harness/capture-battery.mjs": "3a6eb7f654af08075d808296bf1b4eea7da5607518687594f7115dbe608a286d",
+          "harness/capture-cpu.mjs": "2a224056be6502fb5b7df1f1f63b29e75ba6946e1aa08768030de40f71ffd9cc",
+          "harness/capture-page-response.mjs": "4e4d38ef935ab2fd565d5f3665889b014321f6f2c8cb82b70d12e5db530420c1",
+          "harness/capture-response.mjs": "74a502f612e24170ba7c3fa329eed79bd3b78b01aab679f7fe67920643f3e4d6",
+          "harness/check-page-input.mjs": "1188b390807ad3096e14a9da2fe4139887b4f256b809640cf752b39edba608eb",
+          "harness/experiments.test.mjs": "1e30cb0fe89a2c41f4fbbe100d58046d602d07f70debb0bb5b8be03a6c87fb9c",
+          "harness/response.html": "2ded61ce3ed5449f249f1db204305ca16d0447cfef628dbe1dbe13e33c3d2051",
+          "harness/response.mjs": "edd358a836f123863a64f802c7a5d2723afbc27c45e732a444db25b2820dc7c4",
+          "harness/verdict-schema.json": "911a3e54e5d9e82212eea0cb7f13888c659bda90231838c5471921523e35c810",
+          "harness/verdict.mjs": "27214d78fe7a6f3d6f2fd2fde925c58df4cbdd339e5289205c4bc169772ec12c",
+          "harness/verdict.test.mjs": "fc77e45e65a7d5072723613833fb35d592b56f7590d80079201d4a2cfba006f4",
+          "harness/workloads.json": "6f9ff9789def55154f3d925a2ccb6d60f6249d73360547ab1c2e2b74f489848d",
+          "web/wasm/experiments.mjs": "4270ca7e858b1612db07e8e084134c82329fa1e6ea38658b5b1eab21b99e955e",
+          "web/wasm/jit.mjs": "a759ae4a3d1ca6ddd91259ede39e34ebda45ff7ccb9c4ceeff0d1423f44ac294",
+          "web/wasm/pacing.mjs": "be891e5cd99e47791f4fdafb9d1cabb0f42ed09b8f1758d890884f41dc83d6cf",
+          "web/wasm/worker.js": "9e3dd1ed23ccaff9d7d0b3aa4cefa8588f3eb0803035a182e28a11634573bd0d"
+        }
+      },
+      "wallSeconds": 48.90172499990463,
+      "guestSeconds": 20.000000020833333,
+      "realtimeRatio": 0.4089835281040155,
+      "instructions": 4823762982,
+      "passed": true,
+      "jitFailed": 0,
+      "jitBytes": 1325617,
+      "jitInstructions": 1726167589,
+      "board": "esp32dev",
+      "flashMb": 4,
+      "psramMb": 0,
+      "cpuHz": 240000000,
+      "wasmSha256": "aff11c5d75a088ec2d8804fe5fd26284acbf62bbce89f82399433f19e79f8ded",
+      "loadBefore": [
+        7.681640625,
+        12.90234375,
+        11.24755859375
+      ],
+      "loadAfter": [
+        5.77685546875,
+        11.6005859375,
+        10.8603515625
+      ],
+      "loadDuring": {
+        "samples": 12,
+        "median": 6.715,
+        "min": 5.78,
+        "max": 7.68,
+        "stdev": 0.6422168047026051
+      },
+      "pinnedInstructions": 4823762982,
+      "instructionDelta": 0
+    },
+    {
+      "round": 1,
+      "position": 3,
+      "workload": "delay-esp32",
+      "loadWaitSeconds": 0.0,
+      "consoleSha256": "72721082d318526f2540d2539d12a9555e6db1633b2847e059be6bbf30038043",
+      "browser": "Chrome/158.0.8127.108",
+      "v8": "15.8.62.84",
+      "provenance": {
+        "sha256": {
+          "asset/app": "1b5bd3beebc7bcc89d4b896e667bddf6b163041883cf7bd7186244c8becd28a1",
+          "asset/bootloader": "64f662d003e8f7548abdc368068655a41170758bf0b7bee1687976d027b9c093",
+          "asset/ptable": "148b959cbff1c38aa8e1d5c0ba9d612c54997b945e56a63f41223eef650653a1",
+          "asset/rom": "920b70635440517866aab2230964a570d2cf2b676658d93c52fbac108c1cca31",
+          "asset/wasm": "aff11c5d75a088ec2d8804fe5fd26284acbf62bbce89f82399433f19e79f8ded",
+          "harness/battery-failure.test.mjs": "5181f9bd895d397fcbfaa09c9330339247e1fe1fd382eb8379f4636dbcab5e3c",
+          "harness/battery-worker.mjs": "4856f3531a83b8f81bd5118e07060a183c2b904b900f4b8b2b51e187230a3b81",
+          "harness/battery-workload.test.mjs": "e62e1ff03b7f364bd8f17ba51b1c13004accde155837bb7d78e05b6eef885c14",
+          "harness/battery.html": "d911a9b465fb8a424bef7b669ecbce6dc6268c6b73560417389c04237053c27f",
+          "harness/battery.mjs": "8a31ed9a8c675549e9ae6ed2f1199f7eac076a0f0532d797f4dd885da81c5cda",
+          "harness/capture-battery.mjs": "3a6eb7f654af08075d808296bf1b4eea7da5607518687594f7115dbe608a286d",
+          "harness/capture-cpu.mjs": "2a224056be6502fb5b7df1f1f63b29e75ba6946e1aa08768030de40f71ffd9cc",
+          "harness/capture-page-response.mjs": "4e4d38ef935ab2fd565d5f3665889b014321f6f2c8cb82b70d12e5db530420c1",
+          "harness/capture-response.mjs": "74a502f612e24170ba7c3fa329eed79bd3b78b01aab679f7fe67920643f3e4d6",
+          "harness/check-page-input.mjs": "1188b390807ad3096e14a9da2fe4139887b4f256b809640cf752b39edba608eb",
+          "harness/experiments.test.mjs": "1e30cb0fe89a2c41f4fbbe100d58046d602d07f70debb0bb5b8be03a6c87fb9c",
+          "harness/response.html": "2ded61ce3ed5449f249f1db204305ca16d0447cfef628dbe1dbe13e33c3d2051",
+          "harness/response.mjs": "edd358a836f123863a64f802c7a5d2723afbc27c45e732a444db25b2820dc7c4",
+          "harness/verdict-schema.json": "911a3e54e5d9e82212eea0cb7f13888c659bda90231838c5471921523e35c810",
+          "harness/verdict.mjs": "27214d78fe7a6f3d6f2fd2fde925c58df4cbdd339e5289205c4bc169772ec12c",
+          "harness/verdict.test.mjs": "fc77e45e65a7d5072723613833fb35d592b56f7590d80079201d4a2cfba006f4",
+          "harness/workloads.json": "6f9ff9789def55154f3d925a2ccb6d60f6249d73360547ab1c2e2b74f489848d",
+          "web/wasm/experiments.mjs": "4270ca7e858b1612db07e8e084134c82329fa1e6ea38658b5b1eab21b99e955e",
+          "web/wasm/jit.mjs": "a759ae4a3d1ca6ddd91259ede39e34ebda45ff7ccb9c4ceeff0d1423f44ac294",
+          "web/wasm/pacing.mjs": "be891e5cd99e47791f4fdafb9d1cabb0f42ed09b8f1758d890884f41dc83d6cf",
+          "web/wasm/worker.js": "9e3dd1ed23ccaff9d7d0b3aa4cefa8588f3eb0803035a182e28a11634573bd0d"
+        }
+      },
+      "wallSeconds": 1.5125599999427795,
+      "guestSeconds": 20.000000020833333,
+      "realtimeRatio": 13.222615976615764,
+      "instructions": 55664891,
+      "passed": true,
+      "jitFailed": 0,
+      "jitBytes": 1228833,
+      "jitInstructions": 12812145,
+      "board": "esp32dev",
+      "flashMb": 4,
+      "psramMb": 0,
+      "cpuHz": 240000000,
+      "wasmSha256": "aff11c5d75a088ec2d8804fe5fd26284acbf62bbce89f82399433f19e79f8ded",
+      "loadBefore": [
+        5.77685546875,
+        11.6005859375,
+        10.8603515625
+      ],
+      "loadAfter": [
+        5.87451171875,
+        11.52392578125,
+        10.83740234375
+      ],
+      "loadDuring": {
+        "samples": 2,
+        "median": 5.825,
+        "min": 5.78,
+        "max": 5.87,
+        "stdev": 0.06363961030678918
+      },
+      "pinnedInstructions": 55664891,
+      "instructionDelta": 0
+    },
+    {
+      "round": 1,
+      "position": 4,
+      "workload": "hello-s3",
+      "loadWaitSeconds": 0.0,
+      "consoleSha256": "ec36d903293379d77300114df8089f2eb26b5c278b7055a4a1372b4e9733b7d9",
+      "browser": "Chrome/158.0.8127.108",
+      "v8": "15.8.62.84",
+      "provenance": {
+        "sha256": {
+          "asset/app": "d9142e72453e8b71f6903f4dd869a4ee09c34d94cfafcb4f4309f8d2bf9040c9",
+          "asset/bootloader": "7efecb4df4463ece11ab286068a505ecd174f66fd4aacc53d887fcb9c18f0579",
+          "asset/ptable": "7f00b6c042a89b15b0cac534f82ed988caf29278ff5700b0c511eb1b5bb7c820",
+          "asset/rom": "c0ce0f338d1de1bdc6efbef1591779a2a42c1ab7d759d3c6ae8ae63a7dd34cfd",
+          "asset/wasm": "aff11c5d75a088ec2d8804fe5fd26284acbf62bbce89f82399433f19e79f8ded",
+          "harness/battery-failure.test.mjs": "5181f9bd895d397fcbfaa09c9330339247e1fe1fd382eb8379f4636dbcab5e3c",
+          "harness/battery-worker.mjs": "4856f3531a83b8f81bd5118e07060a183c2b904b900f4b8b2b51e187230a3b81",
+          "harness/battery-workload.test.mjs": "e62e1ff03b7f364bd8f17ba51b1c13004accde155837bb7d78e05b6eef885c14",
+          "harness/battery.html": "d911a9b465fb8a424bef7b669ecbce6dc6268c6b73560417389c04237053c27f",
+          "harness/battery.mjs": "8a31ed9a8c675549e9ae6ed2f1199f7eac076a0f0532d797f4dd885da81c5cda",
+          "harness/capture-battery.mjs": "3a6eb7f654af08075d808296bf1b4eea7da5607518687594f7115dbe608a286d",
+          "harness/capture-cpu.mjs": "2a224056be6502fb5b7df1f1f63b29e75ba6946e1aa08768030de40f71ffd9cc",
+          "harness/capture-page-response.mjs": "4e4d38ef935ab2fd565d5f3665889b014321f6f2c8cb82b70d12e5db530420c1",
+          "harness/capture-response.mjs": "74a502f612e24170ba7c3fa329eed79bd3b78b01aab679f7fe67920643f3e4d6",
+          "harness/check-page-input.mjs": "1188b390807ad3096e14a9da2fe4139887b4f256b809640cf752b39edba608eb",
+          "harness/experiments.test.mjs": "1e30cb0fe89a2c41f4fbbe100d58046d602d07f70debb0bb5b8be03a6c87fb9c",
+          "harness/response.html": "2ded61ce3ed5449f249f1db204305ca16d0447cfef628dbe1dbe13e33c3d2051",
+          "harness/response.mjs": "edd358a836f123863a64f802c7a5d2723afbc27c45e732a444db25b2820dc7c4",
+          "harness/verdict-schema.json": "911a3e54e5d9e82212eea0cb7f13888c659bda90231838c5471921523e35c810",
+          "harness/verdict.mjs": "27214d78fe7a6f3d6f2fd2fde925c58df4cbdd339e5289205c4bc169772ec12c",
+          "harness/verdict.test.mjs": "fc77e45e65a7d5072723613833fb35d592b56f7590d80079201d4a2cfba006f4",
+          "harness/workloads.json": "6f9ff9789def55154f3d925a2ccb6d60f6249d73360547ab1c2e2b74f489848d",
+          "web/wasm/experiments.mjs": "4270ca7e858b1612db07e8e084134c82329fa1e6ea38658b5b1eab21b99e955e",
+          "web/wasm/jit.mjs": "a759ae4a3d1ca6ddd91259ede39e34ebda45ff7ccb9c4ceeff0d1423f44ac294",
+          "web/wasm/pacing.mjs": "be891e5cd99e47791f4fdafb9d1cabb0f42ed09b8f1758d890884f41dc83d6cf",
+          "web/wasm/worker.js": "9e3dd1ed23ccaff9d7d0b3aa4cefa8588f3eb0803035a182e28a11634573bd0d"
+        }
+      },
+      "wallSeconds": 0.32050500011444094,
+      "guestSeconds": 8,
+      "realtimeRatio": 24.960609029948003,
+      "instructions": 5674938,
+      "passed": true,
+      "jitFailed": 0,
+      "jitBytes": 5047568,
+      "jitInstructions": 3540414,
+      "board": "none",
+      "flashMb": 8,
+      "psramMb": 2,
+      "cpuHz": 240000000,
+      "wasmSha256": "aff11c5d75a088ec2d8804fe5fd26284acbf62bbce89f82399433f19e79f8ded",
+      "loadBefore": [
+        5.87451171875,
+        11.52392578125,
+        10.83740234375
+      ],
+      "loadAfter": [
+        5.56396484375,
+        11.36572265625,
+        10.78515625
+      ],
+      "loadDuring": {
+        "samples": 2,
+        "median": 5.715,
+        "min": 5.56,
+        "max": 5.87,
+        "stdev": 0.2192031021678301
+      },
+      "pinnedInstructions": 5674938,
+      "instructionDelta": 0
+    },
+    {
+      "round": 1,
+      "position": 5,
+      "workload": "busy-poll-s3",
+      "loadWaitSeconds": 0.0,
+      "consoleSha256": "60b04087493b4bc8dee201fad6a3863dd387f1e8a4a98ac33c775737913fe2df",
+      "browser": "Chrome/158.0.8127.108",
+      "v8": "15.8.62.84",
+      "provenance": {
+        "sha256": {
+          "asset/app": "44265c43779fad72c36795f34ec575648939a9bff76be2fcaa971036c804b865",
+          "asset/bootloader": "b5314a6372d8645c760bbe72fa7e4a8b15e8e002193b5433dc9f217dee12f9ab",
+          "asset/ptable": "1d9cca96de0fe07ad7fc0648b9878ddecd9ce565e38b589ad20fea698ed4c80c",
+          "asset/rom": "c0ce0f338d1de1bdc6efbef1591779a2a42c1ab7d759d3c6ae8ae63a7dd34cfd",
+          "asset/wasm": "aff11c5d75a088ec2d8804fe5fd26284acbf62bbce89f82399433f19e79f8ded",
+          "harness/battery-failure.test.mjs": "5181f9bd895d397fcbfaa09c9330339247e1fe1fd382eb8379f4636dbcab5e3c",
+          "harness/battery-worker.mjs": "4856f3531a83b8f81bd5118e07060a183c2b904b900f4b8b2b51e187230a3b81",
+          "harness/battery-workload.test.mjs": "e62e1ff03b7f364bd8f17ba51b1c13004accde155837bb7d78e05b6eef885c14",
+          "harness/battery.html": "d911a9b465fb8a424bef7b669ecbce6dc6268c6b73560417389c04237053c27f",
+          "harness/battery.mjs": "8a31ed9a8c675549e9ae6ed2f1199f7eac076a0f0532d797f4dd885da81c5cda",
+          "harness/capture-battery.mjs": "3a6eb7f654af08075d808296bf1b4eea7da5607518687594f7115dbe608a286d",
+          "harness/capture-cpu.mjs": "2a224056be6502fb5b7df1f1f63b29e75ba6946e1aa08768030de40f71ffd9cc",
+          "harness/capture-page-response.mjs": "4e4d38ef935ab2fd565d5f3665889b014321f6f2c8cb82b70d12e5db530420c1",
+          "harness/capture-response.mjs": "74a502f612e24170ba7c3fa329eed79bd3b78b01aab679f7fe67920643f3e4d6",
+          "harness/check-page-input.mjs": "1188b390807ad3096e14a9da2fe4139887b4f256b809640cf752b39edba608eb",
+          "harness/experiments.test.mjs": "1e30cb0fe89a2c41f4fbbe100d58046d602d07f70debb0bb5b8be03a6c87fb9c",
+          "harness/response.html": "2ded61ce3ed5449f249f1db204305ca16d0447cfef628dbe1dbe13e33c3d2051",
+          "harness/response.mjs": "edd358a836f123863a64f802c7a5d2723afbc27c45e732a444db25b2820dc7c4",
+          "harness/verdict-schema.json": "911a3e54e5d9e82212eea0cb7f13888c659bda90231838c5471921523e35c810",
+          "harness/verdict.mjs": "27214d78fe7a6f3d6f2fd2fde925c58df4cbdd339e5289205c4bc169772ec12c",
+          "harness/verdict.test.mjs": "fc77e45e65a7d5072723613833fb35d592b56f7590d80079201d4a2cfba006f4",
+          "harness/workloads.json": "6f9ff9789def55154f3d925a2ccb6d60f6249d73360547ab1c2e2b74f489848d",
+          "web/wasm/experiments.mjs": "4270ca7e858b1612db07e8e084134c82329fa1e6ea38658b5b1eab21b99e955e",
+          "web/wasm/jit.mjs": "a759ae4a3d1ca6ddd91259ede39e34ebda45ff7ccb9c4ceeff0d1423f44ac294",
+          "web/wasm/pacing.mjs": "be891e5cd99e47791f4fdafb9d1cabb0f42ed09b8f1758d890884f41dc83d6cf",
+          "web/wasm/worker.js": "9e3dd1ed23ccaff9d7d0b3aa4cefa8588f3eb0803035a182e28a11634573bd0d"
+        }
+      },
+      "wallSeconds": 31.352745000123978,
+      "guestSeconds": 20,
+      "realtimeRatio": 0.6379026780564482,
+      "instructions": 4833647442,
+      "passed": true,
+      "jitFailed": 0,
+      "jitBytes": 7981567,
+      "jitInstructions": 4743995329,
+      "board": "none",
+      "flashMb": 8,
+      "psramMb": 0,
+      "cpuHz": 240000000,
+      "wasmSha256": "aff11c5d75a088ec2d8804fe5fd26284acbf62bbce89f82399433f19e79f8ded",
+      "loadBefore": [
+        5.56396484375,
+        11.36572265625,
+        10.78515625
+      ],
+      "loadAfter": [
+        5.59423828125,
+        10.7490234375,
+        10.583984375
+      ],
+      "loadDuring": {
+        "samples": 8,
+        "median": 5.62,
+        "min": 5.43,
+        "max": 6.4,
+        "stdev": 0.3357294829386985
+      },
+      "pinnedInstructions": 4833647442,
+      "instructionDelta": 0
+    },
+    {
+      "round": 1,
+      "position": 6,
+      "workload": "delay-s3",
+      "loadWaitSeconds": 0.0,
+      "consoleSha256": "dc2458edaa450c44cfc6ed0f29558d46599c887f633b32be805a96ea4627c6de",
+      "browser": "Chrome/158.0.8127.108",
+      "v8": "15.8.62.84",
+      "provenance": {
+        "sha256": {
+          "asset/app": "521d7bf449123c4ee91ec0467ea925dd23362df78a5ab89d0be9798f92b772d3",
+          "asset/bootloader": "b5314a6372d8645c760bbe72fa7e4a8b15e8e002193b5433dc9f217dee12f9ab",
+          "asset/ptable": "1d9cca96de0fe07ad7fc0648b9878ddecd9ce565e38b589ad20fea698ed4c80c",
+          "asset/rom": "c0ce0f338d1de1bdc6efbef1591779a2a42c1ab7d759d3c6ae8ae63a7dd34cfd",
+          "asset/wasm": "aff11c5d75a088ec2d8804fe5fd26284acbf62bbce89f82399433f19e79f8ded",
+          "harness/battery-failure.test.mjs": "5181f9bd895d397fcbfaa09c9330339247e1fe1fd382eb8379f4636dbcab5e3c",
+          "harness/battery-worker.mjs": "4856f3531a83b8f81bd5118e07060a183c2b904b900f4b8b2b51e187230a3b81",
+          "harness/battery-workload.test.mjs": "e62e1ff03b7f364bd8f17ba51b1c13004accde155837bb7d78e05b6eef885c14",
+          "harness/battery.html": "d911a9b465fb8a424bef7b669ecbce6dc6268c6b73560417389c04237053c27f",
+          "harness/battery.mjs": "8a31ed9a8c675549e9ae6ed2f1199f7eac076a0f0532d797f4dd885da81c5cda",
+          "harness/capture-battery.mjs": "3a6eb7f654af08075d808296bf1b4eea7da5607518687594f7115dbe608a286d",
+          "harness/capture-cpu.mjs": "2a224056be6502fb5b7df1f1f63b29e75ba6946e1aa08768030de40f71ffd9cc",
+          "harness/capture-page-response.mjs": "4e4d38ef935ab2fd565d5f3665889b014321f6f2c8cb82b70d12e5db530420c1",
+          "harness/capture-response.mjs": "74a502f612e24170ba7c3fa329eed79bd3b78b01aab679f7fe67920643f3e4d6",
+          "harness/check-page-input.mjs": "1188b390807ad3096e14a9da2fe4139887b4f256b809640cf752b39edba608eb",
+          "harness/experiments.test.mjs": "1e30cb0fe89a2c41f4fbbe100d58046d602d07f70debb0bb5b8be03a6c87fb9c",
+          "harness/response.html": "2ded61ce3ed5449f249f1db204305ca16d0447cfef628dbe1dbe13e33c3d2051",
+          "harness/response.mjs": "edd358a836f123863a64f802c7a5d2723afbc27c45e732a444db25b2820dc7c4",
+          "harness/verdict-schema.json": "911a3e54e5d9e82212eea0cb7f13888c659bda90231838c5471921523e35c810",
+          "harness/verdict.mjs": "27214d78fe7a6f3d6f2fd2fde925c58df4cbdd339e5289205c4bc169772ec12c",
+          "harness/verdict.test.mjs": "fc77e45e65a7d5072723613833fb35d592b56f7590d80079201d4a2cfba006f4",
+          "harness/workloads.json": "6f9ff9789def55154f3d925a2ccb6d60f6249d73360547ab1c2e2b74f489848d",
+          "web/wasm/experiments.mjs": "4270ca7e858b1612db07e8e084134c82329fa1e6ea38658b5b1eab21b99e955e",
+          "web/wasm/jit.mjs": "a759ae4a3d1ca6ddd91259ede39e34ebda45ff7ccb9c4ceeff0d1423f44ac294",
+          "web/wasm/pacing.mjs": "be891e5cd99e47791f4fdafb9d1cabb0f42ed09b8f1758d890884f41dc83d6cf",
+          "web/wasm/worker.js": "9e3dd1ed23ccaff9d7d0b3aa4cefa8588f3eb0803035a182e28a11634573bd0d"
+        }
+      },
+      "wallSeconds": 1.152085000038147,
+      "guestSeconds": 20,
+      "realtimeRatio": 17.359830220285634,
+      "instructions": 58114511,
+      "passed": true,
+      "jitFailed": 0,
+      "jitBytes": 8083360,
+      "jitInstructions": 49167385,
+      "board": "none",
+      "flashMb": 8,
+      "psramMb": 0,
+      "cpuHz": 240000000,
+      "wasmSha256": "aff11c5d75a088ec2d8804fe5fd26284acbf62bbce89f82399433f19e79f8ded",
+      "loadBefore": [
+        5.59423828125,
+        10.7490234375,
+        10.583984375
+      ],
+      "loadAfter": [
+        5.59423828125,
+        10.7490234375,
+        10.583984375
+      ],
+      "loadDuring": {
+        "samples": 2,
+        "median": 6.01,
+        "min": 5.59,
+        "max": 6.43,
+        "stdev": 0.5939696961966998
+      },
+      "pinnedInstructions": 58114511,
+      "instructionDelta": 0
+    }
+  ]
+}

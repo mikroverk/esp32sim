@@ -1,0 +1,58 @@
+[ble] t=0.412551s advertising service=ff02 name="esp32sim candle" data=020106030302ff1009657370333273696d2063616e646c65
+candle: advertising
+[script] t=1.000s Ble("connect")
+[ble] t=1.000000s connected handle=0x0001 guest=peripheral
+candle: connect status=0
+[ble] t=1.062551s unsupported HCI opcode=0x2022
+[script] t=1.300s Ble("discover")
+[ble] t=1.302588s service start=0x0001 end=0x0005 uuid=1800
+[ble] t=1.302588s service start=0x0006 end=0x000d uuid=1801
+[ble] t=1.302588s service start=0x000e end=0x0017 uuid=ff02
+[ble] t=1.332552s service start=0x0018 end=0xffff uuid=180f
+[ble] t=1.362552s characteristic declaration=0x0002 handle=0x0003 properties=0x02 uuid=2a00
+[ble] t=1.362552s characteristic declaration=0x0004 handle=0x0005 properties=0x02 uuid=2a01
+[ble] t=1.362552s characteristic declaration=0x0007 handle=0x0008 properties=0x20 uuid=2a05
+[ble] t=1.392552s characteristic declaration=0x000a handle=0x000b properties=0x02 uuid=2b3a
+[ble] t=1.392552s characteristic declaration=0x000c handle=0x000d properties=0x0a uuid=2b29
+[ble] t=1.392552s characteristic declaration=0x000f handle=0x0010 properties=0x0a uuid=ffff
+[ble] t=1.422552s characteristic declaration=0x0011 handle=0x0012 properties=0x0e uuid=fffc
+[ble] t=1.422552s characteristic declaration=0x0013 handle=0x0014 properties=0x0a uuid=fffb
+[ble] t=1.422552s characteristic declaration=0x0015 handle=0x0016 properties=0x12 uuid=2a37
+[ble] t=1.452552s characteristic declaration=0x0019 handle=0x001a properties=0x12 uuid=2a19
+[ble] t=1.512552s attribute handle=0x0001 uuid=2800
+[ble] t=1.512552s attribute handle=0x0002 uuid=2803
+[ble] t=1.512552s attribute handle=0x0003 uuid=2a00
+[ble] t=1.512552s attribute handle=0x0004 uuid=2803
+[ble] t=1.512552s attribute handle=0x0005 uuid=2a01
+[ble] t=1.542552s attribute handle=0x0006 uuid=2800
+[ble] t=1.542552s attribute handle=0x0007 uuid=2803
+[ble] t=1.542552s attribute handle=0x0008 uuid=2a05
+[ble] t=1.542552s attribute handle=0x0009 uuid=2902
+[ble] t=1.542552s attribute handle=0x000a uuid=2803
+[ble] t=1.572552s attribute handle=0x000b uuid=2b3a
+[ble] t=1.572552s attribute handle=0x000c uuid=2803
+[ble] t=1.572552s attribute handle=0x000d uuid=2b29
+[ble] t=1.572552s attribute handle=0x000e uuid=2800
+[ble] t=1.572552s attribute handle=0x000f uuid=2803
+[ble] t=1.602552s attribute handle=0x0010 uuid=ffff
+[ble] t=1.602552s attribute handle=0x0011 uuid=2803
+[ble] t=1.602552s attribute handle=0x0012 uuid=fffc
+[ble] t=1.602552s attribute handle=0x0013 uuid=2803
+[ble] t=1.602552s attribute handle=0x0014 uuid=fffb
+[ble] t=1.632552s attribute handle=0x0015 uuid=2803
+[ble] t=1.632552s attribute handle=0x0016 uuid=2a37
+[ble] t=1.632552s attribute handle=0x0017 uuid=2902
+[ble] t=1.632552s attribute handle=0x0018 uuid=2800
+[ble] t=1.632552s attribute handle=0x0019 uuid=2803
+[ble] t=1.662552s attribute handle=0x001a uuid=2a19
+[ble] t=1.662552s attribute handle=0x001b uuid=2902
+[ble] t=1.692552s discovery complete
+[script] t=1.800s Ble("disconnect")
+[ble] t=1.800000s disconnected
+candle: disconnected reason=0x213
+[ble] t=1.842551s advertising service=ff02 name="esp32sim candle" data=020106030302ff1009657370333273696d2063616e646c65
+candle: advertising
+[script] t=2.300s Ble("read 0x12")
+[script] t=2.600s Ble("connect")
+[script] t=3.200s Ble("read 0x12")
+[ble] 3 command(s) still pending at end of run

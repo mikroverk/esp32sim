@@ -184,6 +184,15 @@ impl MachineKind {
     pub fn s3_mut(&mut self) -> Option<&mut esp32s3::Machine> {
         match self { Self::S3(m) => Some(m), _ => None }
     }
+
+    /// Instructions retired by compiled blocks on the Xtensa chips; `None` where no core counts them.
+    pub fn xtensa_jit_instructions(&self) -> Option<u64> {
+        match self {
+            Self::S3(m) => Some(m.cores.iter().map(|c| c.blocks.jit_instructions).sum()),
+            Self::Esp32(m) => Some(m.cores.iter().map(|c| c.blocks.jit_instructions).sum()),
+            _ => None,
+        }
+    }
 }
 
 impl std::ops::Deref for MachineKind {
