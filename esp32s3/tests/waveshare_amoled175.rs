@@ -155,12 +155,22 @@ fn codecs_and_qmi8658_answer_probes_and_follow_imu_motion() {
     let mut devices = board.i2c_devices();
     assert_eq!(read8(&mut devices, 0x18, 0xfd, 2), [0x83, 0x11], "ES8311 chip ID");
     assert_eq!(read8(&mut devices, 0x40, 0x3d, 2), [0x72, 0x10], "ES7210 chip ID");
-    assert_eq!(read8(&mut devices, 0x6b, 0x00, 1), [0x05], "QMI8658 WHO_AM_I");
-    assert_eq!(read8(&mut devices, 0x6b, 0x2e, 1), [0x00], "still by default");
-    for (reg, val) in [(0x03u8, 0x23u8), (0x04, 0x43)] {
-        let imu = device(&mut devices, 0x6b);
+    let write = |devices: &mut Devices, reg: u8, val: u8| {
+        let imu = device(devices, 0x6b);
         assert!(imu.start(false)); assert!(imu.write(reg)); assert!(imu.write(val)); imu.stop();
-    }
+    };
+    assert_eq!(read8(&mut devices, 0x6b, 0x4d, 1), [0x00]);
+    write(&mut devices, 0x60, 0xb0);
+    assert_eq!(read8(&mut devices, 0x6b, 0x4d, 1), [0x80], "SensorLib reset result");
+    assert_eq!(read8(&mut devices, 0x6b, 0x00, 1), [0x05], "QMI8658 WHO_AM_I");
+    write(&mut devices, 0x09, 0x80);
+    write(&mut devices, 0x0a, 0x10);
+    assert_eq!(read8(&mut devices, 0x6b, 0x2d, 1), [0x80], "copy USID completed");
+    write(&mut devices, 0x0a, 0x00);
+    assert_eq!(read8(&mut devices, 0x6b, 0x2d, 1), [0x00], "command acknowledged");
+    assert_eq!(read8(&mut devices, 0x6b, 0x2e, 1), [0x00], "still by default");
+    write(&mut devices, 0x03, 0x23);
+    write(&mut devices, 0x04, 0x43);
     assert!(board.set_imu_motion(1));
     assert_eq!(board.imu_motion(), 1);
     board.advance_to(0);

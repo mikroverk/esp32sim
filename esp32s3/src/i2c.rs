@@ -182,12 +182,32 @@ pub use esp_soc::devices::imu_motion::ImuMotion;
 /// The script produces one sample every 4 ms (250 Hz, the rate fluidbox configures; other ODR
 /// settings are not modeled): timestamp and data come from the same sample, and STATUS0 reports
 /// new data until a read of the sensor outputs consumes that sample.
-pub struct Qmi8658 { regs: [u8; 256], ptr: u8, first: bool, consumed: Option<u32>, motion: std::sync::Arc<ImuMotion> }
+pub struct Qmi8658 { regs: [u8; 256], ptr: u8, first: bool, consumed: Option<u32>, motion: std::sync::Arc<ImuMotion>, sensorlib_startup: bool }
 impl Qmi8658 {
     pub fn new(motion: std::sync::Arc<ImuMotion>) -> Self {
         let mut regs = [0; 256];
         regs[0x00] = 0x05;
-        Qmi8658 { regs, ptr: 0, first: true, consumed: None, motion }
+        Qmi8658 { regs, ptr: 0, first: true, consumed: None, motion, sensorlib_startup: false }
+    }
+    /// Enable the startup commands used by the AMOLED 1.75's SensorLib driver.
+    pub fn with_sensorlib_startup(mut self) -> Self { self.sensorlib_startup = true; self }
+
+    fn write_register(&mut self, value: u8) {
+        self.regs[self.ptr as usize] = value;
+        if !self.sensorlib_startup { return; }
+        // Waveshare's bundled SensorLib 0.3.1 (54816190): QMI8658Constants.h
+        // and SensorQMI8658.hpp, reset() and writeCommand(CTRL_CMD_COPY_USID).
+        match (self.ptr, value) {
+            (0x60, 0xb0) => {
+                self.regs = [0; 256];
+                self.regs[0x00] = 0x05;
+                self.regs[0x4d] = 0x80; // Reset completes immediately in this model.
+                self.consumed = None;
+            }
+            (0x0a, 0x10) if self.regs[0x09] & 0x80 != 0 => self.regs[0x2d] |= 0x80,
+            (0x0a, 0x00) => self.regs[0x2d] &= !0x80,
+            _ => {}
+        }
     }
     /// Latch one sample into STATUS0 and the timestamp/temperature/accel/gyro registers.
     fn latch(&mut self, cycle: u64) {
@@ -217,7 +237,7 @@ impl I2cDevice for Qmi8658 {
         if !read { self.first = true; } else if self.motion.mode.load(Relaxed) != 0 { self.latch(self.motion.cycle.load(Relaxed)); }
         true
     }
-    fn write(&mut self, b: u8) -> bool { if self.first { self.ptr = b; self.first = false; } else { self.regs[self.ptr as usize] = b; self.ptr = self.ptr.wrapping_add(1); } true }
+    fn write(&mut self, b: u8) -> bool { if self.first { self.ptr = b; self.first = false; } else { self.write_register(b); self.ptr = self.ptr.wrapping_add(1); } true }
     fn read(&mut self) -> u8 { let v = self.regs[self.ptr as usize]; self.ptr = self.ptr.wrapping_add(1); v }
 }
 

@@ -125,7 +125,7 @@ impl BoardModel for WaveshareAmoled175 {
             (0, 0x40, Box::new(Reg8Device::new("es7210", &[(0x3d, 0x72), (0x3e, 0x10)]))),
             (0, 0x51, Box::new(Reg8Device::new("pcf85063a-rtc-initialization-stub", &[]))),
             (0, CST92XX_ADDRESS, Box::new(Cst92xx::new(CST9217, Self::WIDTH as u16, Self::HEIGHT as u16, self.touch_state.clone()).with_contact_reports(self.contact_reports.clone()))),
-            (0, 0x6b, Box::new(Qmi8658::new(self.imu.clone()))),
+            (0, 0x6b, Box::new(Qmi8658::new(self.imu.clone()).with_sensorlib_startup())),
         ]
     }
     fn display(&self) -> Option<(u32, u32, Vec<u16>, u64)> {
