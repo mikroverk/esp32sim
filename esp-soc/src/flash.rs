@@ -37,12 +37,14 @@ pub fn read(path: &Path, size: usize) -> Result<Vec<u8>, String> {
 }
 
 /// Write `image` to `path` atomically: a temporary file in the same directory, flushed, then renamed
-/// over the target. `path`'s directory must exist; the temporary file is removed on failure.
+/// over the target. `path`'s directory must exist; the temporary file is removed on failure. A target
+/// that exists keeps its permissions: the image holds NVS, and NVS holds the guest's WiFi password.
 pub fn write(path: &Path, image: &[u8]) -> Result<(), String> {
     let file_name = path.file_name().ok_or_else(|| format!("{}: not a file name", path.display()))?;
     let dir = match path.parent() { Some(d) if !d.as_os_str().is_empty() => d, _ => Path::new(".") };
     let tmp = temporary(dir, &file_name.to_string_lossy());
-    let result = write_file(&tmp, image).and_then(|()| std::fs::rename(&tmp, path).map_err(|e| format!("{}: {e}", path.display())));
+    let keep = std::fs::metadata(path).ok().map(|m| m.permissions());
+    let result = write_file(&tmp, image, keep).and_then(|()| std::fs::rename(&tmp, path).map_err(|e| format!("{}: {e}", path.display())));
     if result.is_err() {
         let _ = std::fs::remove_file(&tmp);
         return result;
@@ -55,8 +57,10 @@ fn temporary(dir: &Path, name: &str) -> PathBuf {
     dir.join(format!(".{}.{}.tmp", name, std::process::id()))
 }
 
-fn write_file(path: &Path, image: &[u8]) -> Result<(), String> {
+fn write_file(path: &Path, image: &[u8], permissions: Option<std::fs::Permissions>) -> Result<(), String> {
     let mut file = std::fs::File::create(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    // Before the data, so the image is never readable by more than the target was.
+    if let Some(p) = permissions { file.set_permissions(p).map_err(|e| format!("{}: {e}", path.display()))?; }
     file.write_all(image).map_err(|e| format!("{}: {e}", path.display()))?;
     file.sync_all().map_err(|e| format!("{}: {e}", path.display()))
 }
@@ -140,6 +144,20 @@ mod tests {
         assert_eq!(std::fs::read(&path).unwrap(), [0x22; 4]);
         let left: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name()).collect();
         assert_eq!(left, [path.file_name().unwrap().to_owned()]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn writing_keeps_the_permissions_of_the_file_it_replaces() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = scratch("mode");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("flash.bin");
+        write(&path, &[0x11; 4]).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        write(&path, &[0x22; 4]).unwrap();
+        assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
