@@ -198,6 +198,10 @@ pub enum DeviceSpec {
     St7735 { sclk: u8, mosi: u8, cs: u8, dc: u8 },
     /// A 240×320 ILI9341 panel on SPI (the common 2.4" module).
     Ili9341 { sclk: u8, mosi: u8, cs: u8, dc: u8 },
+    /// A 320×480 ILI9486 panel on SPI.
+    Ili9486 { sclk: u8, mosi: u8, cs: u8, dc: u8 },
+    /// A 320×480 ILI9488 panel on SPI.
+    Ili9488 { sclk: u8, mosi: u8, cs: u8, dc: u8 },
     /// A 128×64 monochrome NT7534 LCD on SPI; RS high selects command or data.
     Nt7534 { sclk: u8, mosi: u8, cs: u8, rs: u8 },
     Co5300 { host: u8, width: usize, height: usize, x_offset: u16 },
@@ -248,12 +252,14 @@ impl DeviceSpec {
                 }
                 Ok(DeviceSpec::Ws2812 { pin: byte(n[0], "pin")?, leds: n[1] as usize })
             }
-            "st7735" | "dcs-panel" | "lcd" | "ili9341" | "nt7534" | "st7565" => {
+            "st7735" | "dcs-panel" | "lcd" | "ili9341" | "ili9486" | "ili9488" | "nt7534" | "st7565" => {
                 let n = numbers(4)?;
                 let (sclk, mosi, cs, fourth) =
                     (byte(n[0], "sclk")?, byte(n[1], "mosi")?, byte(n[2], "cs")?, byte(n[3], "dc/rs")?);
                 Ok(match kind.as_str() {
                     "ili9341" => DeviceSpec::Ili9341 { sclk, mosi, cs, dc: fourth },
+                    "ili9486" => DeviceSpec::Ili9486 { sclk, mosi, cs, dc: fourth },
+                    "ili9488" => DeviceSpec::Ili9488 { sclk, mosi, cs, dc: fourth },
                     "nt7534" | "st7565" => DeviceSpec::Nt7534 { sclk, mosi, cs, rs: fourth },
                     _ => DeviceSpec::St7735 { sclk, mosi, cs, dc: fourth },
                 })
@@ -266,7 +272,7 @@ impl DeviceSpec {
                 let x_offset = u16::try_from(n[3]).map_err(|_| format!("--device: x offset {} too large", n[3]))?;
                 Ok(DeviceSpec::Co5300 { host: byte(n[0], "host")?, width: n[1] as usize, height: n[2] as usize, x_offset })
             }
-            _ => Err(format!("--device: unknown model {kind:?} (adxl345, ina226, amg8833, ms5611, ms5837, max30100, bmp180, bmp280, bmp388, bmp390, bma400, bmi160, bmi270, bmm150, qmc5883l, qmc5883p, lis2mdl, lsm303dlhc-accel, lsm303dlhc-mag, ft5x06, aht10, aht20, aht21, lsm6ds3, mpu6500, mpu6886, mpu9250, lis3dh, lis2dw12, sh1106, tcs34725, htu21d, sht21, si7021, max30102, ws2812, st7735, ili9341, nt7534, co5300)")),
+            _ => Err(format!("--device: unknown model {kind:?} (adxl345, ina226, amg8833, ms5611, ms5837, max30100, bmp180, bmp280, bmp388, bmp390, bma400, bmi160, bmi270, bmm150, qmc5883l, qmc5883p, lis2mdl, lsm303dlhc-accel, lsm303dlhc-mag, ft5x06, aht10, aht20, aht21, lsm6ds3, mpu6500, mpu6886, mpu9250, lis3dh, lis2dw12, sh1106, tcs34725, htu21d, sht21, si7021, max30102, ws2812, st7735, ili9341, ili9486, ili9488, nt7534, co5300)")),
         }
     }
 }
@@ -279,7 +285,7 @@ pub fn validate_specs(specs: &[DeviceSpec]) -> Result<(), String> {
     let mut panels: Vec<&'static str> = Vec::new();
     for spec in specs {
         let panel = match spec {
-            DeviceSpec::St7735 { .. } | DeviceSpec::Ili9341 { .. } => Some("a DCS panel (st7735/ili9341)"),
+            DeviceSpec::St7735 { .. } | DeviceSpec::Ili9341 { .. } | DeviceSpec::Ili9486 { .. } | DeviceSpec::Ili9488 { .. } => Some("a DCS panel (st7735/ili9341/ili9486/ili9488)"),
             DeviceSpec::Nt7534 { .. } => Some("an nt7534 panel"),
             DeviceSpec::Co5300 { .. } => Some("a co5300 panel"),
             DeviceSpec::Ws2812 { .. } => None,
@@ -402,6 +408,18 @@ impl ConfigurableBoard {
                     // The 2.4" module's RAM is 240×320; the DCS pixel path is identical.
                     board.tft = Some(crate::devices::DcsPanel::new(240, 320));
                     board.tft_label = "ILI9341 240×320 (SPI)";
+                    board.bitbang = Some(crate::devices::SpiBitBang::new(sclk, mosi, cs));
+                    board.dc_pin = Some(dc);
+                }
+                DeviceSpec::Ili9486 { sclk, mosi, cs, dc } => {
+                    board.tft = Some(crate::devices::DcsPanel::ili9486());
+                    board.tft_label = "ILI9486 320×480 (SPI)";
+                    board.bitbang = Some(crate::devices::SpiBitBang::new(sclk, mosi, cs));
+                    board.dc_pin = Some(dc);
+                }
+                DeviceSpec::Ili9488 { sclk, mosi, cs, dc } => {
+                    board.tft = Some(crate::devices::DcsPanel::ili9488());
+                    board.tft_label = "ILI9488 320×480 (SPI)";
                     board.bitbang = Some(crate::devices::SpiBitBang::new(sclk, mosi, cs));
                     board.dc_pin = Some(dc);
                 }
@@ -1019,6 +1037,10 @@ mod configurable_tests {
             DeviceSpec::parse("2:1:41:40:ili9341").unwrap(),
         ];
         assert!(validate_specs(&dup_dcs).is_err(), "st7735 and ili9341 share one DCS slot");
+        for (a, b) in [("ili9486", "ili9488"), ("ili9341", "ili9486"), ("ili9341", "ili9488"), ("ili9486", "ili9486"), ("ili9488", "ili9488")] {
+            let specs = [a, b].map(|model| DeviceSpec::parse(&format!("2:1:41:40:{model}")).unwrap());
+            assert!(validate_specs(&specs).is_err(), "{a} and {b} share one DCS slot");
+        }
 
         let dup_oled = vec![
             DeviceSpec::parse("0:0x3c:sh1106").unwrap(),

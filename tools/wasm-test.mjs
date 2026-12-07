@@ -178,14 +178,14 @@ async function runManifest(name) {
   if (w.esp32sim_boot(emu, 0) !== 0) throw new Error(`boot failed: ${logs.join(' | ')}`);
 
   const hz = w.esp32sim_cpu_hz(emu);
-  let board = null, text = '', frames = 0, netFrames = 0;
+  let board = null, chip = null, text = '', frames = 0, netFrames = 0;
   const drain = () => {
     const n = w.esp32sim_out_take(emu);
     for (let i = 0; i < n; i++) {
       const kind = w.esp32sim_out_kind(emu, i), p = w.esp32sim_out_ptr(emu, i), len = w.esp32sim_out_len(emu, i);
       if (kind !== 1) { if (mem()[p] === 5) netFrames++; else frames++; continue; }
       const msg = JSON.parse(dec.decode(mem().subarray(p, p + len)));
-      if (msg.t === 'board') board = msg.name;
+      if (msg.t === 'board') { board = msg.name; chip = msg.chip; }
       if (msg.t === 'serial') text += msg.data;
     }
   };
@@ -205,6 +205,10 @@ async function runManifest(name) {
   if (m.min_frames !== undefined && frames < m.min_frames) problems.push(`${frames} binary frames, wanted ${m.min_frames}: the firmware never drew its panel`);
   if (m.min_net_frames !== undefined && netFrames < m.min_net_frames) problems.push(`${netFrames} station frames for the Network panel, wanted ${m.min_net_frames}`);
   const insns = w.esp32sim_insns(emu);
+  // The Xtensa chips count what their compiled blocks retire (the classic once reported 0 here).
+  const jitInsns = w.esp32sim_block_jit_insns(emu);
+  if (!process.env.ESP32SIM_NO_WASM_JIT && ['esp32', 'esp32s3'].includes(chip) && blockJit.stats.compiled > 0 && !(jitInsns > 0))
+    problems.push(`${chip}: ${blockJit.stats.compiled} blocks compiled, but esp32sim_block_jit_insns reports ${jitInsns}`);
   if (w.esp32sim_profile_report && (process.env.CENSUS_OUT || process.env.CENSUS_STDOUT)) {
     const at = logs.length;
     w.esp32sim_profile_report(emu);

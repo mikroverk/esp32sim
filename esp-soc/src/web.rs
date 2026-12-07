@@ -4,18 +4,42 @@
 use std::collections::VecDeque;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
+/// Frames one client's writer can have waiting.
+const CLIENT_QUEUE: usize = 256;
+
+/// Takes one of a client's `CLIENT_QUEUE` places, or none when they are all taken. Every frame
+/// put in its queue holds one until the writer takes it out, so a frame that holds a place
+/// always fits.
+fn reserve(queued: &AtomicUsize) -> bool {
+    if queued.fetch_add(1, Ordering::SeqCst) < CLIENT_QUEUE { return true; }
+    release(queued);
+    false
+}
+/// Gives a place back; never below zero, as a writer that has gone frees them all at once.
+fn release(queued: &AtomicUsize) {
+    let mut n = queued.load(Ordering::SeqCst);
+    while n > 0 {
+        match queued.compare_exchange_weak(n, n - 1, Ordering::SeqCst, Ordering::SeqCst) { Ok(_) => return, Err(now) => n = now }
+    }
+}
+
 /// One connected browser: frames are queued and written by a dedicated thread so a slow or
-/// frozen tab can never block the emulator. When the queue is full, new frames are dropped.
-pub struct Client { tx: std::sync::mpsc::SyncSender<Vec<u8>>, pub peer: Option<std::net::SocketAddr> }
+/// frozen tab can never block the emulator. When the queue is full, new frames are dropped,
+/// except by `send_text_all`, which sends nothing and says so.
+pub struct Client { tx: std::sync::mpsc::SyncSender<Vec<u8>>, queued: Arc<AtomicUsize>, pub peer: Option<std::net::SocketAddr> }
 impl Client {
     fn send(&self, f: Vec<u8>) -> bool {
-        match self.tx.try_send(f) {
-            Ok(()) => true,
-            Err(std::sync::mpsc::TrySendError::Full(_)) => true,          // drop this frame, keep the client
-            Err(std::sync::mpsc::TrySendError::Disconnected(_)) => false, // writer thread gone: client closed
-        }
+        if !reserve(&self.queued) { return true; } // drop this frame, keep the client
+        self.put(f)
+    }
+    /// A frame with its place reserved; false when the writer thread is gone (the client closed).
+    fn put(&self, f: Vec<u8>) -> bool {
+        let sent = self.tx.try_send(f);
+        if sent.is_err() { release(&self.queued); }
+        !matches!(sent, Err(std::sync::mpsc::TrySendError::Disconnected(_)))
     }
 }
 
@@ -96,6 +120,25 @@ impl WebServer {
     }
     pub fn send_text(&self, s: &str) { self.emit(1, s.as_bytes()); }
     pub fn send_binary(&self, d: &[u8]) { self.emit(2, d); }
+    /// A text message for every client or for none, for messages that must not be lost (raw
+    /// ATT events): false, with nothing sent, when no client is connected or one has no place
+    /// left, and the caller keeps the message for later. Queue mode always takes it.
+    pub fn send_text_all(&self, s: &str) -> bool {
+        let mut sh = self.shared.lock().unwrap();
+        if sh.queue {
+            sh.outbox.push_back((1, s.as_bytes().to_vec()));
+            return true;
+        }
+        let reserved = sh.clients.iter().take_while(|c| reserve(&c.queued)).count();
+        if reserved == 0 || reserved < sh.clients.len() {
+            for c in &sh.clients[..reserved] { release(&c.queued); }
+            return false;
+        }
+        let f = frame(1, s.as_bytes());
+        sh.clients.retain(|c| c.put(f.clone()));
+        // A client whose writer had already gone is dropped; one still here has it.
+        !sh.clients.is_empty()
+    }
     fn emit(&self, kind: u8, d: &[u8]) {
         let mut sh = self.shared.lock().unwrap();
         if sh.queue {
@@ -201,17 +244,26 @@ fn handle_client(mut stream: TcpStream, shared: Arc<Mutex<Shared>>) {
     let accept = b64(&sha1(format!("{}258EAFA5-E914-47DA-95CA-C5AB0DC85B11", key).as_bytes()));
     if write!(stream, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n\r\n").is_err() { return; }
     let _ = stream.set_nodelay(true);
-    let (tx, rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(256);
+    let (tx, rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(CLIENT_QUEUE);
+    let queued = Arc::new(AtomicUsize::new(0));
     let hello = {
         let mut sh = shared.lock().unwrap();
         let hello = sh.hello.clone();
-        sh.clients.push(Client { tx: tx.clone(), peer: stream.peer_addr().ok() });
+        sh.clients.push(Client { tx: tx.clone(), queued: queued.clone(), peer: stream.peer_addr().ok() });
         hello
     };
     // Register and snapshot atomically, then write without the emulator's mutex.
     // Live frames can queue immediately but always follow the complete snapshot.
+    let taken = queued.clone();
     std::thread::spawn(move || {
-        for f in hello.into_iter().chain(rx) { if out.write_all(&f).is_err() { break; } }
+        if hello.iter().all(|f| out.write_all(f).is_ok()) {
+            for f in rx {
+                release(&taken);
+                if out.write_all(&f).is_err() { break; }
+            }
+        }
+        // Gone: every place is free, so nothing waits for this writer (a send then fails).
+        taken.store(0, Ordering::SeqCst);
     });
     // read loop
     // A TCP read may have included the first frame after the HTTP head.
@@ -228,7 +280,11 @@ fn handle_client(mut stream: TcpStream, shared: Arc<Mutex<Shared>>) {
         if masked { for (i, b) in data.iter_mut().enumerate() { *b ^= mask[i & 3]; } }
         match op {
             8 => break,
-            9 => { if tx.send(frame(10, &data)).is_err() { break; } }
+            9 => {
+                // A pong holds a place as every frame does, and waits for one as a blocking send would.
+                while !reserve(&queued) { std::thread::sleep(std::time::Duration::from_millis(1)); }
+                if tx.send(frame(10, &data)).is_err() { break; }
+            }
             1 => { shared.lock().unwrap().incoming.push_back(String::from_utf8_lossy(&data).to_string()); }
             2 => { let mut sh = shared.lock().unwrap(); if sh.incoming_bin.len() < 4 { sh.incoming_bin.push_back(data); } }
             _ => {}

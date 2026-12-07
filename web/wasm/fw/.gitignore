@@ -7,6 +7,7 @@
 # holds pocket-tank's bootloader, partition table and app (MIT, with its LICENSE), whose model is fetched,
 # and the WiFi station built for the classic ESP32, S3, C3 and C6 (the WiFi goldens' input, with its NOTICE).
 # The C3 BLE advertiser/server inputs c3-ble-* and c3-ble-NOTICE.txt are also public (examples/c3-ble-advertiser and examples/c3-ble-server).
+# The S3 BLE candle s3-ble-candle* (examples/s3-ble-candle: our code, the Web Bluetooth demo's peripheral) is public with s3-ble-candle-NOTICE.txt.
 # The T-Display demo's filesystem image public/tdisplay-vfs.bin (examples/ttgo-tdisplay: our app, MIT
 # st7789py and fonts, tdisplay-NOTICE.txt) is public; the MicroPython image it boots is fetched
 # (tools/fetch-micropython.sh).
@@ -28,6 +29,7 @@
 !p4-lcd35-synth.json
 !s31-mosaico.json
 !c6-xiao.json
+!s3-ble-candle.json
 # The WiFi station's page demo: the committed C6 build above, two access points, networks around them
 !c6-wifi.json
 !c6-energy-scan.json

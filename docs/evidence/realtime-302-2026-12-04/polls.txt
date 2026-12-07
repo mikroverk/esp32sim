@@ -1,0 +1,16 @@
+# Poll rate: examples/arduino-busy-poll built with PLATFORMIO_BUILD_FLAGS=-DWORKLOAD_COUNT_POLLS
+# (diagnostic only: the counter is a side effect, so the benchmark images leave it out).
+# Native CLI, upstream main bb830068, --max-seconds 5, same flags as native-summary.json.
+esp32-busy-poll
+busy-poll: tick 1 at 1003 ms, 1869542 polls
+busy-poll: tick 2 at 2003 ms, 1870348 polls
+busy-poll: tick 3 at 3003 ms, 1870221 polls
+busy-poll: tick 4 at 4003 ms, 1870173 polls
+[emu] stop: Halted — core0 12098772 + core1 1188497302 insns; emulated 5.000s (1200000000 cycles); 50092 exceptions, 10007 interrupts
+s3-busy-poll
+busy-poll: tick 1 at 1012 ms, 1960080 polls
+busy-poll: tick 2 at 2012 ms, 1961958 polls
+busy-poll: tick 3 at 3012 ms, 1961958 polls
+busy-poll: tick 4 at 4012 ms, 1961958 polls
+[emu] stop: Halted — core0 11270654 + core1 1197796599 insns; emulated 5.000s (1200000000 cycles); 53021 exceptions, 10074 interrupts
+# core1 instructions per guest second / polls per second: classic 237.7 M / 1.870 M = 127; S3 239.6 M / 1.962 M = 122.

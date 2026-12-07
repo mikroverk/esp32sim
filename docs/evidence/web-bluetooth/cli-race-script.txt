@@ -1,0 +1,6 @@
+1.0 ble connect
+1.3 ble discover
+1.8 ble disconnect
+2.3 ble read 0x12
+2.6 ble connect
+3.2 ble read 0x12
