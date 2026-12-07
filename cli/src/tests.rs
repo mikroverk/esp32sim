@@ -30,6 +30,15 @@ fn custom_board_wires_devices_from_flags() {
 }
 
 #[test]
+fn custom_board_wires_vl6180x() {
+    let args = ["esp32sim", "--board", "custom", "--device", "0:0x30:vl6180x"].map(String::from);
+    let machine = setup_s3(&parse(&args, "esp32s3"));
+    assert!(machine.bus.periph.i2c[0].has_device(0x30));
+    assert!(!machine.bus.periph.i2c[0].has_device(0x29));
+    assert!(!machine.bus.periph.i2c[1].has_device(0x30));
+}
+
+#[test]
 fn custom_board_wires_lis2mdl() {
     let args = ["esp32sim", "--board", "custom", "--device", "0:0x1e:lis2mdl"].map(String::from);
     let machine = setup_s3(&parse(&args, "esp32s3"));
@@ -42,6 +51,15 @@ fn custom_board_wires_tcs34725() {
     let machine = setup_s3(&parse(&args, "esp32s3"));
     assert!(machine.bus.periph.i2c[0].has_device(0x29));
     assert!(!machine.bus.periph.i2c[1].has_device(0x29));
+}
+
+#[test]
+fn custom_board_wires_adxl345() {
+    let args = ["esp32sim", "--board", "custom", "--device", "0:0x53:adxl345", "--device", "1:0x1d:adxl345"].map(String::from);
+    let machine = setup_s3(&parse(&args, "esp32s3"));
+    assert!(machine.bus.periph.i2c[0].has_device(0x53));
+    assert!(machine.bus.periph.i2c[1].has_device(0x1d));
+    assert!(!machine.bus.periph.i2c[1].has_device(0x53));
 }
 
 #[test]
@@ -201,6 +219,15 @@ fn custom_board_wires_spi_and_gpio_without_i2c_addresses() {
     assert!(!machine.bus.periph.i2c[0].has_device(0x76), "SPI/GPIO specs must not land on I2C");
     assert!(machine.bus.board.leds().is_some(), "the WS2812 strip is attached");
     assert!(machine.bus.board.display().is_some(), "a panel is attached");
+}
+
+#[test]
+fn custom_board_wires_thermometers() {
+    let args = ["esp32sim", "--board", "custom", "--device", "0:0x48:tmp102", "--device", "1:0x48:max30205"].map(String::from);
+    let options = parse(&args, "esp32s3");
+    let machine = setup_s3(&options);
+    assert!(machine.bus.periph.i2c[0].has_device(0x48));
+    assert!(machine.bus.periph.i2c[1].has_device(0x48));
 }
 
 #[test]

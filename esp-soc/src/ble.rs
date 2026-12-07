@@ -2,6 +2,8 @@
 mod opcodes;
 pub mod log;
 pub mod peer;
+#[cfg(test)]
+pub mod fixture;
 pub mod vhci;
 use opcodes::*;
 use std::collections::VecDeque;
@@ -34,6 +36,14 @@ pub type Link = std::rc::Rc<std::cell::RefCell<LinkQueues>>;
 pub struct LinkQueues {
     pub to_peer: VecDeque<LinkEvent>,
     pub to_controller: VecDeque<LinkAction>,
+    /// The peer cannot take more data: the controller withholds the guest's ACL buffer credits
+    /// (Number Of Completed Packets) until it clears, so the guest's host stack congests as it
+    /// would on a busy link instead of the peer dropping what it sent.
+    pub peer_busy: bool,
+    /// ACL data packets the controller holds for the guest's host that it has not read yet. The
+    /// peer's commands send no PDU past `peer::ACL_TO_GUEST_MAX` of them; a replacement controller
+    /// keeps the count too.
+    pub guest_unread: usize,
 }
 pub enum LinkEvent {
     Advertising(Vec<u8>, Vec<u8>),
@@ -56,6 +66,8 @@ pub enum LinkError {
 }
 pub enum LinkAction {
     Connect,
+    /// The peer ends the link with this HCI reason (0x13, Remote User Terminated Connection).
+    Disconnect(u8),
     Advertisement(Vec<u8>, bool),
     Data(u16, Vec<u8>),
     /// A device around the station (`peer::Nearby`) in the guest's scan: an LE Advertising Report,
@@ -64,6 +76,8 @@ pub enum LinkAction {
 }
 
 const HANDLE: u16 = 1;
+/// The ACL data length and buffer count of LE Read Buffer Size.
+const ACL_DATA_MAX: usize = 0xfb;
 const ADDRESS: [u8; 6] = [1, 0, 0, 0x49, 0x53, 2];
 const PEER: [u8; 6] = [2, 0, 0, 0x49, 0x53, 2];
 /// What an ESP32-S3's controller answers to LE Read Resolving List Size.
@@ -82,6 +96,8 @@ pub struct Controller {
     connected: bool,
     active_scan: bool,
     fragments: Vec<u8>,
+    /// ACL packets the guest sent whose buffer credit waits for the peer (`LinkQueues::peer_busy`).
+    withheld: u16,
     random: u64,
     local_name: [u8; 248],
     default_link_policy: u16,
@@ -102,13 +118,21 @@ impl Controller {
             connected: false,
             active_scan: false,
             fragments: Vec::new(),
+            withheld: 0,
             random: 0x3253_5045_424c_4531,
             local_name: [0; 248],
             default_link_policy: 0,
             resolving: Vec::new(),
         }
     }
-    pub fn pop_packet(&mut self) -> Option<Vec<u8>> { self.packets.pop_front() }
+    pub fn pop_packet(&mut self) -> Option<Vec<u8>> {
+        let packet = self.packets.pop_front()?;
+        if packet[0] == 2 {
+            let mut link = self.link.borrow_mut();
+            link.guest_unread = link.guest_unread.saturating_sub(1);
+        }
+        Some(packet)
+    }
     fn emit(&mut self, event: LinkEvent) { self.link.borrow_mut().to_peer.push_back(event); }
     fn event(&mut self, event: u8, data: &[u8]) {
         let mut p = vec![4, event, data.len() as u8];
@@ -122,13 +146,29 @@ impl Controller {
     }
     fn status(&mut self, op: u16, status: u8) { self.event(0x0f, &[status, 1, op as u8, (op >> 8) as u8]); }
     fn l2cap(&mut self, cid: u16, pdu: &[u8]) {
-        let len = pdu.len() as u16;
-        let mut p = vec![2, HANDLE as u8, 0x20];
-        p.extend_from_slice(&(len + 4).to_le_bytes());
-        p.extend_from_slice(&len.to_le_bytes());
-        p.extend_from_slice(&cid.to_le_bytes());
-        p.extend_from_slice(pdu);
-        self.packets.push_back(p);
+        let mut data = Vec::with_capacity(pdu.len() + 4);
+        data.extend_from_slice(&(pdu.len() as u16).to_le_bytes());
+        data.extend_from_slice(&cid.to_le_bytes());
+        data.extend_from_slice(pdu);
+        // HCI ACL fragmentation (Core 5.4 Vol 4 Part E 5.4.2): the first fragment PB=2, the rest
+        // PB=1, each within the ACL data length LE Read Buffer Size reports.
+        for (i, part) in data.chunks(ACL_DATA_MAX).enumerate() {
+            let mut p = vec![2, HANDLE as u8, if i == 0 { 0x20 } else { 0x10 }];
+            p.extend_from_slice(&(part.len() as u16).to_le_bytes());
+            p.extend_from_slice(part);
+            self.packets.push_back(p);
+            self.link.borrow_mut().guest_unread += 1;
+        }
+    }
+    fn completed(&mut self, count: u16) { self.event(0x13, &[1, HANDLE as u8, 0, count as u8, (count >> 8) as u8]); }
+    fn disconnected(&mut self, reason: u8) {
+        self.event(5, &[0, HANDLE as u8, 0, reason]);
+        self.connected = false;
+        self.fragments.clear();
+        // After Disconnection Complete the host counts the link's unacknowledged packets as flushed
+        // (Vol 4 Part E 4.3); a later credit for them would overcount its buffers.
+        self.withheld = 0;
+        self.emit(LinkEvent::Disconnected);
     }
     fn connect(&mut self, guest_central: bool) {
         self.connected = true;
@@ -223,10 +263,12 @@ impl Controller {
                 self.connected = false;
                 self.emit(LinkEvent::Reset);
                 self.fragments.clear();
+                self.withheld = 0;
                 self.adv.clear();
                 self.scan_response.clear();
                 self.active_scan = false;
                 self.packets.clear();
+                self.link.borrow_mut().guest_unread = 0;
                 self.resolving.clear();
                 self.complete(op, &[0]);
             }
@@ -291,7 +333,7 @@ impl Controller {
                 v.extend_from_slice(&ADDRESS);
                 self.complete(op, &v);
             }
-            LE_READ_BUFFER_SIZE => self.complete(op, &[0, 0xfb, 0, 8]),
+            LE_READ_BUFFER_SIZE => self.complete(op, &[0, ACL_DATA_MAX as u8, 0, 8]),
             // LE feature bit 6, LL Privacy (Bluetooth Core 5.4 Vol 6 Part B 4.6): a host stack
             // sizes its resolving list only when the controller reports it, and IDF's Bluedroid
             // adds its default entry either way (#296).
@@ -352,10 +394,7 @@ impl Controller {
                     return;
                 }
                 self.status(op, 0);
-                self.event(5, &[0, HANDLE as u8, 0, p[2]]);
-                self.connected = false;
-                self.fragments.clear();
-                self.emit(LinkEvent::Disconnected);
+                self.disconnected(p[2]);
             }
             LE_READ_CHANNEL_MAP => self.complete(op, &[0, p[0], p[1], 0xff, 0xff, 0xff, 0xff, 0x1f]),
             LE_READ_REMOTE_FEATURES => {
@@ -481,7 +520,7 @@ impl Controller {
             return;
         }
         self.fragments.extend_from_slice(&packet[5..]);
-        self.event(0x13, &[1, HANDLE as u8, 0, 1, 0]);
+        if self.link.borrow().peer_busy { self.withheld = self.withheld.saturating_add(1); } else { self.completed(1); }
         if self.fragments.len() < 4 { return; }
         let len = word(&self.fragments) as usize;
         if len > 517 || self.fragments.len() > len + 4 {
@@ -508,6 +547,7 @@ impl HciController for Controller {
             let Some(action) = action else { break };
             match action {
                 LinkAction::Connect if self.advertising && !self.connected => self.connect(false),
+                LinkAction::Disconnect(reason) if self.connected => self.disconnected(reason),
                 LinkAction::Advertisement(data, active) => {
                     let mut e = vec![2, 1, 0, 0];
                     e.extend_from_slice(&PEER);
@@ -539,6 +579,13 @@ impl HciController for Controller {
                 _ => {}
             }
         }
+        if self.withheld > 0 && !self.link.borrow().peer_busy {
+            let count = std::mem::take(&mut self.withheld);
+            self.completed(count);
+        }
     }
-    fn next_deadline(&self) -> Option<u64> { (!self.link.borrow().to_controller.is_empty()).then_some(self.cycles) }
+    fn next_deadline(&self) -> Option<u64> {
+        let link = self.link.borrow();
+        (!link.to_controller.is_empty() || (self.withheld > 0 && !link.peer_busy)).then_some(self.cycles)
+    }
 }

@@ -116,8 +116,10 @@ impl Ble {
         *self = next;
         Ok(())
     }
-    pub fn reset(&mut self) {
+    /// A guest reset at `cycles`: a link it ends is reported then (`Session::reset`).
+    pub fn reset(&mut self, cycles: u64) {
         self.session.reset();
+        self.log(cycles);
         self.status = 0;
         self.heap = 0;
         self.callback = 0;
@@ -388,6 +390,8 @@ pub fn intercept(cpu: &mut Cpu, bus: &mut SocBus) -> bool {
                 bus.ble.status = 0;
                 bus.ble.callback = 0;
                 bus.ble.session.reset();
+                let cycles = bus.cycles;
+                bus.ble.log(cycles);
             }
         }
         Hook::Status => result = bus.ble.status,

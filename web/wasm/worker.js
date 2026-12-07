@@ -18,9 +18,21 @@ function withBytes(bytes, f) { const p = put(bytes); try { return f(p, bytes.len
 const blockJit = createJitHost(() => wasm);
 let experiments = [], setupError = null, smoothDisplay = false, imuMotion = 0;
 let frameAck = false, framesInFlight = 0, pendingFrame = null;
+// The virtual BLE controller (`ble-virtual`): its [ble] lines go to the page as { ble }. `bleLink` is
+// the peer's link as those lines told it (`connected …` up, `disconnected` down).
+let bleVirtual = false, bleLink = false;
 const imports = { env: { ...blockJit.imports, host_log: (p, n) => postMessage({ log: dec.decode(mem().subarray(p, p + n)) }) } };
 
+function drainBle() {
+  for (let len; (len = wasm.esp32sim_ble_virtual_take(emu));) {
+    const p = wasm.esp32sim_ble_ptr(emu), line = dec.decode(mem().subarray(p, p + len));
+    const event = line.replace(/^t=\S+\s+/, '');
+    if (event.startsWith('connected ')) bleLink = true; else if (event === 'disconnected') bleLink = false;
+    postMessage({ ble: line });
+  }
+}
 function drain() {
+  if (bleVirtual) drainBle();
   const n = wasm.esp32sim_out_take(emu);
   for (let i = 0; i < n; i++) {
     const kind = wasm.esp32sim_out_kind(emu, i), p = wasm.esp32sim_out_ptr(emu, i), len = wasm.esp32sim_out_len(emu, i);
@@ -121,7 +133,7 @@ onmessage = async (ev) => {
       if (pendingFrame && framesInFlight < 2) { const message = pendingFrame; pendingFrame = null; framesInFlight++; postMessage(message, [message.bin]); }
       return;
     }
-    if (m.op === 'init') { frameAck = m.frameAck === true; traceEnabled = !!m.touchTrace; const r = await WebAssembly.instantiate(m.wasm, imports); wasm = r.instance.exports;  postMessage({ ready: true }); }
+    if (m.op === 'init') { bleVirtual = bleLink = false; frameAck = m.frameAck === true; traceEnabled = !!m.touchTrace; const r = await WebAssembly.instantiate(m.wasm, imports); wasm = r.instance.exports;  postMessage({ ready: true }); }
     else if (m.op === 'create') {
       running = false;
       // Keep credits for already posted frames until their ACKs arrive, but never send
@@ -136,6 +148,7 @@ onmessage = async (ev) => {
       experiments = m.experiments === undefined ? [] : m.experiments;
       smoothDisplay = m.smoothDisplay === true;
       imuMotion = m.imuMotion | 0;
+      bleVirtual = bleLink = false;
       if (emu !== 0 && wasm.esp32sim_cpu_hz) CPU_HZ = wasm.esp32sim_cpu_hz(emu);
       postMessage({ created: emu !== 0 });
     }
@@ -145,6 +158,25 @@ onmessage = async (ev) => {
       if (withBytes(enc.encode(m.spec), (p, n) => wasm.esp32sim_wifi(emu, p, n)) !== 0) setupError ||= 'invalid WiFi configuration (see console)';
       // the Network panel: the station's frames as type-5 messages (a module without the export has none)
       else if (m.netmon && wasm.esp32sim_netmon) wasm.esp32sim_netmon(emu);
+    }
+    // The virtual BLE controller and its peer (docs/wasm.md): enabled from the application ELF before
+    // boot; `ble` gives the peer one command and answers { bleDone: id, ok }, the reason on `log`.
+    else if (m.op === 'ble-virtual') {
+      if (!emu) setupError ||= 'no emulator for the virtual BLE controller';
+      else if (withBytes(new Uint8Array(m.elf), (p, n) => wasm.esp32sim_ble_virtual(emu, p, n)) !== 0) setupError ||= 'cannot enable the virtual BLE controller (see console)';
+      else bleVirtual = true;
+    }
+    else if (m.op === 'ble') {
+      // Only a running guest answers. Without a link only `connect` (and `disconnect`, which the peer
+      // refuses then) goes in: the peer would queue anything else for the next link, ahead of that
+      // link's `connect`, which would then never run. What the command produced at once (a write
+      // command's line, a refusal's reason) goes out before the answer.
+      const command = String(m.command).trim();
+      let ok = false;
+      if (!emu || !bleVirtual || !running) postMessage({ log: `[worker] ble: "${command}" refused: the emulator is not running` });
+      else if (!bleLink && command !== 'connect' && command !== 'disconnect') postMessage({ log: `[worker] ble: "${command}" refused: no link` });
+      else { ok = withBytes(enc.encode(command), (p, n) => wasm.esp32sim_ble_virtual_command(emu, p, n)) === 0; drainBle(); }
+      postMessage({ bleDone: m.id, ok });
     }
     else if (m.op === 'wifi-nearby') { if (withBytes(enc.encode(m.spec), (p, n) => wasm.esp32sim_wifi_nearby(emu, p, n)) !== 0) setupError ||= 'invalid networks around the station (see console)'; }
     else if (m.op === 'start') {
@@ -160,6 +192,7 @@ onmessage = async (ev) => {
     else if (m.op === 'net-create') {
       setupError = null;
       running = false;
+      bleVirtual = bleLink = false;
       pendingFrame = null;
       if (net) { wasm.esp32sim_net_delete(net); net = 0; }
       if (emu) { wasm.esp32sim_delete(emu); emu = 0; }
