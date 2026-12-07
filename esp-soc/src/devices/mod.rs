@@ -2,6 +2,7 @@
 //! what the SoC model already decoded (GPIO levels, SPI bytes, RMT bit streams). A board owns
 //! them and adds what is module-specific — pin numbers, the visible window of a glass, where
 //! each LED of a chain sits physically.
+pub mod adxl345;
 pub mod aht20;
 pub mod ak8963;
 pub mod bmi160;
@@ -30,6 +31,7 @@ pub mod st_accel;
 pub mod max30102;
 pub mod max30100;
 pub mod mono_lcd;
+pub mod pointer_thermometer;
 pub mod sht2x;
 pub mod spi_bitbang;
 pub mod st3215;
@@ -42,6 +44,7 @@ pub use aht20::{Aht20, AhtVariant, AHT20_ADDRESS};
 pub use bmi270::{Bmi270, BMI270_ADDRESS};
 pub use lsm6ds3::{Lsm6ds3, LSM6DS3_ADDRESS};
 pub use measured::Measured;
+pub use pointer_thermometer::PointerThermometer;
 pub use mono_lcd::{MonoPanel, Nt7534, Sh1106, SH1106_ADDRESS};
 pub use bmm150::{Bmm150, Bmm150Trim};
 pub use bmp180::{Bmp180, BMP180_ADDRESS};

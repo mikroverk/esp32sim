@@ -223,7 +223,7 @@ impl DeviceSpec {
             u8::try_from(v).map_err(|_| format!("--device: {what} {v} outside 0..255"))
         };
         match kind.as_str() {
-            "ina226" | "amg8833" | "ms5611" | "ms5837" | "max30100" | "bmp180" | "bmp280" | "bmp388" | "bmp390" | "bmi160" | "bma400" | "bmi270" | "bmm150" | "qmc5883l" | "qmc5883p" | "lis2mdl" | "lsm303dlhc-accel" | "lsm303dlhc-mag" | "ft5x06" | "aht10" | "aht20" | "aht21" | "lsm6ds3" | "mpu6500" | "mpu6886" | "mpu9250" | "lis3dh" | "lis2dw12" | "sh1106" | "tcs34725" | "htu21d" | "sht21" | "si7021" | "max30102" | "vl6180x" => {
+            "tmp102" | "max30205" | "adxl345" | "ina226" | "amg8833" | "ms5611" | "ms5837" | "max30100" | "bmp180" | "bmp280" | "bmp388" | "bmp390" | "bmi160" | "bma400" | "bmi270" | "bmm150" | "qmc5883l" | "qmc5883p" | "lis2mdl" | "lsm303dlhc-accel" | "lsm303dlhc-mag" | "ft5x06" | "aht10" | "aht20" | "aht21" | "lsm6ds3" | "mpu6500" | "mpu6886" | "mpu9250" | "lis3dh" | "lis2dw12" | "sh1106" | "tcs34725" | "htu21d" | "sht21" | "si7021" | "max30102" | "vl6180x" => {
                 if fields.len() != 2 {
                     return Err(format!("--device: I2C needs BUS:ADDR:{kind}, got {s:?}"));
                 }
@@ -272,7 +272,7 @@ impl DeviceSpec {
                 let x_offset = u16::try_from(n[3]).map_err(|_| format!("--device: x offset {} too large", n[3]))?;
                 Ok(DeviceSpec::Co5300 { host: byte(n[0], "host")?, width: n[1] as usize, height: n[2] as usize, x_offset })
             }
-            _ => Err(format!("--device: unknown model {kind:?} (ina226, amg8833, ms5611, ms5837, max30100, bmp180, bmp280, bmp388, bmp390, bma400, bmi160, bmi270, bmm150, qmc5883l, qmc5883p, lis2mdl, lsm303dlhc-accel, lsm303dlhc-mag, ft5x06, aht10, aht20, aht21, lsm6ds3, mpu6500, mpu6886, mpu9250, lis3dh, lis2dw12, sh1106, tcs34725, htu21d, sht21, si7021, max30102, vl6180x, ws2812, st7735, ili9341, ili9486, ili9488, nt7534, co5300)")),
+            _ => Err(format!("--device: unknown model {kind:?} (tmp102, max30205, adxl345, ina226, amg8833, ms5611, ms5837, max30100, bmp180, bmp280, bmp388, bmp390, bma400, bmi160, bmi270, bmm150, qmc5883l, qmc5883p, lis2mdl, lsm303dlhc-accel, lsm303dlhc-mag, ft5x06, aht10, aht20, aht21, lsm6ds3, mpu6500, mpu6886, mpu9250, lis3dh, lis2dw12, sh1106, tcs34725, htu21d, sht21, si7021, max30102, vl6180x, ws2812, st7735, ili9341, ili9486, ili9488, nt7534, co5300)")),
         }
     }
 }
@@ -376,7 +376,7 @@ impl ConfigurableBoard {
     /// guest clock running on a board with no panels, since that is what `--imu-motion` rides on.
     pub fn has_motion_sensor(&self) -> bool {
         self.specs.iter().any(|s| matches!(s, DeviceSpec::I2c { model, .. }
-            if model == "bmi160" || model == "bma400" || model == "ina226" || model == "amg8833" || model == "max30102" || model == "bmi270" || model == "bmm150" || model == "lsm303dlhc-accel" || model == "lsm303dlhc-mag" || model == "lis2mdl" || model == "qmc5883l" || model == "qmc5883p" || model == "lsm6ds3" || model == "mpu6500" || model == "mpu6886" || model == "mpu9250" || model == "lis3dh" || model == "lis2dw12" || model == "aht10" || model == "aht20" || model == "aht21" || model == "max30100"))
+            if model == "adxl345" || model == "bmi160" || model == "bma400" || model == "ina226" || model == "amg8833" || model == "max30102" || model == "bmi270" || model == "bmm150" || model == "lsm303dlhc-accel" || model == "lsm303dlhc-mag" || model == "lis2mdl" || model == "qmc5883l" || model == "qmc5883p" || model == "lsm6ds3" || model == "mpu6500" || model == "mpu6886" || model == "mpu9250" || model == "lis3dh" || model == "lis2dw12" || model == "aht10" || model == "aht20" || model == "aht21" || model == "max30100"))
     }
 
     /// Keep the bit-banged panels' decoded transactions for `--buslog`. Off by default: a guest
@@ -575,6 +575,7 @@ impl BoardModel for ConfigurableBoard {
         let mut devices: Vec<_> = self.specs.iter().filter_map(|s| match s {
             DeviceSpec::I2c { bus, addr, model } => {
                 let dev: Box<dyn I2cDevice> = match model.as_str() {
+                    "adxl345" => Box::new(devices::adxl345::Adxl345::new(self.motion.clone(), self.clock_hz)),
                     "max30102" => Box::new(devices::max30102::Max30102::new(self.motion.clone(), self.clock_hz)),
                     "tcs34725" => Box::new(devices::Tcs34725::new()),
                     "vl6180x" => Box::new(devices::vl6180x::Vl6180x::with_address(*addr)),
@@ -584,6 +585,8 @@ impl BoardModel for ConfigurableBoard {
                     "max30100" => Box::new(devices::max30100::Max30100::new(self.motion.clone(), self.clock_hz)),
                     "bmp180" => Box::new(devices::Bmp180::new()),
                     "bmp280" => Box::new(devices::Bmp280::new()),
+                    "tmp102" => Box::new(devices::PointerThermometer::tmp102()),
+                    "max30205" => Box::new(devices::PointerThermometer::max30205()),
                     "bma400" => Box::new(devices::bma400::Bma400::new(self.motion.clone(), self.clock_hz)),
                     "bmp388" => Box::new(devices::Bmp3::new(devices::Bmp3Variant::Bmp388)),
                     "bmp390" => Box::new(devices::Bmp3::new(devices::Bmp3Variant::Bmp390)),
@@ -1104,6 +1107,18 @@ mod configurable_tests {
         assert!(loud.contains("(40 bytes)"), "the suffix must say what was left out:\n{loud}");
         let line = loud.lines().find(|l| l.contains("#1")).expect("transaction line");
         assert!(line.len() < 40 * 3, "the hex must be truncated, not printed whole: {line}");
+    }
+
+    #[test]
+    fn adxl345_bare_board_clock() {
+        let specs = vec![DeviceSpec::parse("0:0x53:adxl345").unwrap()];
+        let mut board = ConfigurableBoard::new(specs, 1_000_000);
+        assert!(board.uses_gpio_edges());
+        let mut sensor = board.i2c_devices().pop().unwrap().2;
+        sensor.start(false); sensor.write(0x2d); sensor.write(8);
+        board.advance_to(10_000);
+        sensor.start(false); sensor.write(0x30); sensor.start(true);
+        assert_eq!(sensor.read() & 0x80, 0x80);
     }
 
     /// The board has to store the guest clock: without it `--imu-motion 1` never left its first
