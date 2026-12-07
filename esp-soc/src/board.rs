@@ -223,7 +223,7 @@ impl DeviceSpec {
             u8::try_from(v).map_err(|_| format!("--device: {what} {v} outside 0..255"))
         };
         match kind.as_str() {
-            "tmp102" | "max30205" | "adxl345" | "ina226" | "amg8833" | "ms5611" | "ms5837" | "max30100" | "bmp180" | "bmp280" | "bmp388" | "bmp390" | "bmi160" | "bma400" | "bmi270" | "bmm150" | "qmc5883l" | "qmc5883p" | "lis2mdl" | "lsm303dlhc-accel" | "lsm303dlhc-mag" | "ft5x06" | "aht10" | "aht20" | "aht21" | "lsm6ds3" | "mpu6500" | "mpu6886" | "mpu9250" | "lis3dh" | "lis2dw12" | "sh1106" | "tcs34725" | "htu21d" | "sht21" | "si7021" | "max30102" | "vl6180x" => {
+            "tmp102" | "max30205" | "adxl345" | "ina226" | "amg8833" | "ms5611" | "ms5837" | "max30100" | "bmp180" | "bmp280" | "bmp388" | "bmp390" | "bmi160" | "bma400" | "bmi270" | "bmm150" | "qmc5883l" | "qmc5883p" | "lis2mdl" | "lsm303dlhc-accel" | "lsm303dlhc-mag" | "ft5x06" | "aht10" | "aht20" | "aht21" | "lsm6ds3" | "mpu6500" | "mpu6886" | "mpu9250" | "lis3dh" | "lis2dw12" | "sh1106" | "tcs34725" | "htu21d" | "sht21" | "si7021" | "max30102" | "vl6180x" | "serlcd" => {
                 if fields.len() != 2 {
                     return Err(format!("--device: I2C needs BUS:ADDR:{kind}, got {s:?}"));
                 }
@@ -272,7 +272,7 @@ impl DeviceSpec {
                 let x_offset = u16::try_from(n[3]).map_err(|_| format!("--device: x offset {} too large", n[3]))?;
                 Ok(DeviceSpec::Co5300 { host: byte(n[0], "host")?, width: n[1] as usize, height: n[2] as usize, x_offset })
             }
-            _ => Err(format!("--device: unknown model {kind:?} (tmp102, max30205, adxl345, ina226, amg8833, ms5611, ms5837, max30100, bmp180, bmp280, bmp388, bmp390, bma400, bmi160, bmi270, bmm150, qmc5883l, qmc5883p, lis2mdl, lsm303dlhc-accel, lsm303dlhc-mag, ft5x06, aht10, aht20, aht21, lsm6ds3, mpu6500, mpu6886, mpu9250, lis3dh, lis2dw12, sh1106, tcs34725, htu21d, sht21, si7021, max30102, vl6180x, ws2812, st7735, ili9341, ili9486, ili9488, nt7534, co5300)")),
+            _ => Err(format!("--device: unknown model {kind:?} (tmp102, max30205, adxl345, ina226, amg8833, ms5611, ms5837, max30100, bmp180, bmp280, bmp388, bmp390, bma400, bmi160, bmi270, bmm150, qmc5883l, qmc5883p, lis2mdl, lsm303dlhc-accel, lsm303dlhc-mag, ft5x06, aht10, aht20, aht21, lsm6ds3, mpu6500, mpu6886, mpu9250, lis3dh, lis2dw12, sh1106, tcs34725, htu21d, sht21, si7021, max30102, vl6180x, serlcd, ws2812, st7735, ili9341, ili9486, ili9488, nt7534, co5300)")),
         }
     }
 }
@@ -327,6 +327,7 @@ pub struct ConfigurableBoard {
     panel_host: Option<u8>,
     /// A 128×64 monochrome LCD on I2C; the RAM is shared so `display()` can publish it.
     sh1106: Option<MonoRam>,
+    serlcd: Vec<(u8, u8, crate::devices::serlcd::SerLcdShared)>,
     /// The same monochrome panel behind SPI (NT7534): its RAM, driver, bus and RS pin.
     nt7534: Option<MonoRam>,
     nt7534_driver: Option<crate::devices::Nt7534>,
@@ -393,7 +394,7 @@ impl ConfigurableBoard {
         let mut board = ConfigurableBoard {
             specs, motion: std::sync::Arc::new(crate::devices::imu_motion::ImuMotion::default()),
             tft: None, tft_label: "ST7735 (SPI)", bitbang: None, dc_pin: None, panel: None, panel_host: None,
-            sh1106: None, nt7534: None, nt7534_driver: None, nt7534_spi: None, nt7534_rs: None,
+            sh1106: None, serlcd: Vec::new(), nt7534: None, nt7534_driver: None, nt7534_spi: None, nt7534_rs: None,
             strips: Vec::new(), gpio_events: 0, spi_tx_log: Vec::new(), clock_hz, buslog: false,
         };
         for spec in board.specs.clone() {
@@ -438,7 +439,8 @@ impl ConfigurableBoard {
                 DeviceSpec::Ws2812 { pin, leds } => {
                     board.strips.push((pin, crate::devices::Ws2812Chain::new(leds)));
                 }
-                DeviceSpec::I2c { model, .. } => {
+                DeviceSpec::I2c { bus, addr, model } => {
+                    if model == "serlcd" { board.serlcd.push((bus, addr, Default::default())); }
                     if model == "sh1106" {
                         board.sh1106 = Some(mono_ram(crate::devices::MonoPanel::new()));
                     }
@@ -448,6 +450,10 @@ impl ConfigurableBoard {
         board
     }
     pub fn specs(&self) -> &[DeviceSpec] { &self.specs }
+    /// Shared display state, selected by its initial bus and address.
+    pub fn serlcd(&self, bus: u8, address: u8) -> Option<crate::devices::serlcd::SerLcdShared> {
+        self.serlcd.iter().find(|(b, a, _)| *b == bus && *a == address).map(|(_, _, state)| state.clone())
+    }
 
     /// The panels wired on, in the order the page lays them out: slot 0 is whatever `display()`
     /// publishes, so a board with one panel keeps the layout it always had.
@@ -575,6 +581,7 @@ impl BoardModel for ConfigurableBoard {
         let mut devices: Vec<_> = self.specs.iter().filter_map(|s| match s {
             DeviceSpec::I2c { bus, addr, model } => {
                 let dev: Box<dyn I2cDevice> = match model.as_str() {
+                    "serlcd" => Box::new(devices::serlcd::SerLcd::new(self.serlcd(*bus, *addr).unwrap_or_default(), *addr)),
                     "adxl345" => Box::new(devices::adxl345::Adxl345::new(self.motion.clone(), self.clock_hz)),
                     "max30102" => Box::new(devices::max30102::Max30102::new(self.motion.clone(), self.clock_hz)),
                     "tcs34725" => Box::new(devices::Tcs34725::new()),
