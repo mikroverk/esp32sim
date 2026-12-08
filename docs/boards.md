@@ -190,9 +190,10 @@ Limits:
   controller pulses the line for each report it makes, so a held, still contact that it would
   keep reporting gives an edge-driven firmware one report here.
 - The lift of the last contact is a report of its own: TP_INT goes high for a cycle and low again
-  for 1 ms. A tap that lifts before the firmware read its press is kept, so the press and then the
-  release are both still to be read: the 1 ms pulse then repeats until the release has been read,
-  also when no firmware ever reads the controller.
+  for 1 ms. A contact that lifts before the firmware read its press is kept, so its press and then
+  its lift are both still to be read: 1 ms after the lift's report TP_INT falls again (high for a
+  cycle), and every 1 ms after that until the lift has been read, also when no firmware ever reads
+  the controller.
 - Mode commands other than `0xD11E` (probe) and `0xD105` / `0xD109` (sleep / wake) are accepted
   and ignored. The check code's lower half, the project ID (`0x6854`), the firmware version and
   its checksum are synthetic; the boot loader at 0x1A is absent.

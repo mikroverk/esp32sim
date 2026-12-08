@@ -423,6 +423,35 @@ fn tp_int_falls_again_for_each_changed_report_and_pulses_for_the_last_lift() {
     assert_eq!((board.next_deadline(), get_contacts(&mut devices)), (None, Vec::new()));
 }
 
+/// One finger is held and a second taps for 5 ms, between two reads. Its press is kept, so the
+/// next read still shows both and the one after it the first alone. A driver that reads once per
+/// falling edge needs an edge for each: TP_INT falls again 1 ms after the lift's report, and
+/// every 1 ms until the lift has been read.
+#[test]
+fn a_5_ms_tap_of_a_second_finger_is_reported_again_until_its_lift_is_read() {
+    let pulse = esp32s3::periph::CPU_HZ / 1000;
+    let mut board = WaveshareAmoled175::new();
+    let mut devices = board.i2c_devices();
+    board.touch_contact(10, 0, 183, 233, true);
+    assert_eq!(edges(&mut board, 20), [(11, false)]);
+    assert_eq!(get_contacts(&mut devices), [(0, 282, 232)]);
+    board.touch_contact(1000, 1, 283, 233, true);
+    assert_eq!(edges(&mut board, 1010), [(1001, true), (1002, false)]);
+    let lift = 1000 + 5 * pulse;
+    edges(&mut board, lift);
+    board.touch_contact(lift, 1, 283, 233, false);
+    assert_eq!(edges(&mut board, lift + 10), [(lift + 1, true), (lift + 2, false)], "one of two lifts");
+    // Not read yet: the report is made again 1 ms later. The read then shows the tap's press.
+    assert_eq!(edges(&mut board, lift + 3 + pulse), [(lift + 2 + pulse, true), (lift + 3 + pulse, false)]);
+    assert_eq!(get_contacts(&mut devices), [(0, 282, 232), (1, 182, 232)]);
+    // The lift is still to be read: once more, and the read shows the held finger alone.
+    assert_eq!(edges(&mut board, lift + 4 + 2 * pulse), [(lift + 3 + 2 * pulse, true), (lift + 4 + 2 * pulse, false)]);
+    assert_eq!(get_contacts(&mut devices), [(0, 282, 232)]);
+    // Nothing is left to report: TP_INT stays low under the held finger.
+    assert_eq!(edges(&mut board, lift + 10 * pulse), []);
+    assert_eq!((board.next_deadline(), board.input_levels()), (None, vec![(0, true), (TP_INT, false)]));
+}
+
 #[test]
 fn a_second_contact_interrupts_again_on_gpio11() {
     let mut bus = esp32s3::bus::SocBus::new(1024, 1024, [0; 6]);

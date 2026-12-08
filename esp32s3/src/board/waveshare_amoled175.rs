@@ -33,10 +33,10 @@ const RELEASE_PULSE_CYCLES: VirtualCycle = crate::periph::CPU_HZ / 1000;
 /// Two contacts. TP_INT is low while either is down, and falls again for each report that
 /// differs from the last (a second contact, a move, one of two lifting), where the real controller
 /// pulses the line for every report it makes. The lift of the last contact is a report of its
-/// own: the line goes high for a cycle and low again for 1 ms. A tap that lifts before its press
-/// was read has the press and then the release to report, so that pulse repeats until the
-/// release has been read and a driver that reads once per falling edge gets both. The QMI8658 is
-/// wired at 0x6B (`--imu-motion`);
+/// own: the line goes high for a cycle and low again for 1 ms. A contact that lifts before its
+/// press was read has the press and then the lift to report, so 1 ms after the lift's report the
+/// line falls again, and every 1 ms until the lift has been read: a driver that reads once per
+/// falling edge gets both. The QMI8658 is wired at 0x6B (`--imu-motion`);
 /// the PMIC, RTC, codecs (ES8311 at 0x18, ES7210 at 0x40) and expander are initialization stubs;
 /// the SD socket, the `-G` variant's LC76G GNSS and the panel's tear signal are not wired.
 pub struct WaveshareAmoled175 {
@@ -114,18 +114,19 @@ impl WaveshareAmoled175 {
         // The same point again and a lift with no contact are no report.
         if now == held { return; }
         self.held[usize::from(id)] = now;
-        {
+        let unread = {
             let mut state = self.touch_state.lock().expect("AMOLED 1.75 touch state mutex poisoned");
             let contact = &mut state[usize::from(id)];
             // A move is not a new press: if the contact lifts before the move is read, it is gone,
             // where a press not yet read stays for one report.
             if held.is_some() && down { contact.x = point.0; contact.y = point.1; } else { contact.update(point.0, point.1, down); }
-        }
+            state.iter().any(TouchState::lift_unread)
+        };
         let touched = self.held.iter().any(Option::is_some);
-        // Every report that differs is a falling edge. A contact holds the line low after it, and
-        // the last lift's report holds it for 1 ms.
+        // Every report that differs is a falling edge. A contact holds the line low after it; the
+        // last lift's report holds it for 1 ms, and a lift not yet read is looked at again then.
         let low_at = self.queue_report(cycle);
-        self.lift_report_end = (!touched).then_some(low_at + RELEASE_PULSE_CYCLES);
+        self.lift_report_end = (unread || !touched).then_some(low_at + RELEASE_PULSE_CYCLES);
     }
 }
 
@@ -187,11 +188,13 @@ impl BoardModel for WaveshareAmoled175 {
                 self.edges.push(BoardEdge { cycle: deadline, pin: PIN_AMOLED175_TOUCH_INT, level });
                 self.pending_touch_irq = self.pending_touch_final.take().filter(|final_level| *final_level != level).map(|final_level| (deadline.saturating_add(1), final_level));
             } else if let Some(end) = self.lift_report_end.filter(|end| *end <= cycle && self.pending_touch_irq.is_none()) {
-                // The release pulse is over and TP_INT goes high. If the tap ended before its press
-                // was read, the press and then the release are still to be read: the line falls
-                // again a cycle later for another 1 ms, until the release is out.
+                // 1 ms after a lift's report. With nothing held, the release pulse is over and
+                // TP_INT goes high. If a contact lifted before its press was read, the press and
+                // then the lift are still to be read: the line goes high and falls again a cycle
+                // later, for another 1 ms, until that lift is out.
                 let unread = self.touch_state.lock().expect("AMOLED 1.75 touch state mutex poisoned").iter().any(TouchState::lift_unread);
-                if !self.touch_irq_level {
+                let touched = self.held.iter().any(Option::is_some);
+                if (unread || !touched) && !self.touch_irq_level {
                     self.touch_irq_level = true;
                     self.edges.push(BoardEdge { cycle: end, pin: PIN_AMOLED175_TOUCH_INT, level: true });
                 }
