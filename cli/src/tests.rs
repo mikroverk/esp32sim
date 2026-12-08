@@ -509,18 +509,20 @@ fn timeout_durations_and_inject_escapes_parse_as_documented() {
 fn script_uart_line_endings_follow_the_cli_flag() {
     use esp_soc::ScriptAction::{Serial, Uart};
 
-    let plain = parse(&["esp32sim".into()], "c3");
-    assert!(!plain.script_uart_crlf);
-    let crlf = parse(&["esp32sim".into(), "--script-uart-crlf".into()], "c3");
-    assert!(crlf.script_uart_crlf);
-
-    for crlf in [plain.script_uart_crlf, crlf.script_uart_crlf] {
+    let path = std::env::temp_dir().join(format!("esp32sim-script-uart-{}.txt", std::process::id()));
+    std::fs::write(&path, "0 uart0 login\n0 uart1 ping\n0 serial unchanged").unwrap();
+    for (extra, expected0, expected1) in [
+        (vec![], "login\n", "ping\n"),
+        (vec!["--script-uart-crlf"], "login\r\n", "ping\r\n"),
+    ] {
+        let mut args = vec!["esp32sim".into(), "--script".into(), path.to_string_lossy().into_owned()];
+        args.extend(extra.into_iter().map(String::from));
+        let o = parse(&args, "c3");
         let mut m = esp32c3::machine([0; 6], 4 << 20);
-        let script = "0 uart0 login\n0 uart1 ping\n0 serial unchanged";
-        if crlf { m.load_script_with_uart_eol(script, script_uart_eol(crlf)).unwrap(); } else { m.load_script(script).unwrap(); }
-        let eol = script_uart_eol(crlf);
-        assert!(matches!(&m.script.events[..], [(0, Uart(0, a)), (0, Uart(1, b)), (0, Serial(s))] if a == &format!("login{eol}") && b == &format!("ping{eol}") && s == "unchanged\n"), "{:?}", m.script.events);
+        load_action_script(&mut m, &o).unwrap();
+        assert!(matches!(&m.script.events[..], [(0, Uart(0, a)), (0, Uart(1, b)), (0, Serial(s))] if a == expected0 && b == expected1 && s == "unchanged\n"), "{:?}", m.script.events);
     }
+    std::fs::remove_file(path).unwrap();
 }
 
 #[test]

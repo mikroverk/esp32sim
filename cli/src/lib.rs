@@ -329,6 +329,7 @@ pub fn parse(args: &[String], default_chip: &str) -> Opts {
         }
         i += 1;
     }
+    if o.script_uart_crlf && o.script.is_none() { usage_error("--script-uart-crlf requires --script"); }
     if !o.hostfwd.is_empty() && o.wifi.is_empty() && o.wifi_sta.is_none() { usage_error("--hostfwd requires --wifi or --wifi-sta"); }
     if o.pcap.is_some() && o.wifi.is_empty() && o.wifi_sta.is_none() { usage_error("--pcap requires --wifi or --wifi-sta"); }
     if let Some(spec) = &o.wifi_sta {
@@ -1032,6 +1033,12 @@ fn attach_net_tap<S: Soc>(m: &mut Machine<S>, o: &Opts) {
     m.net_tap = Some(tap);
 }
 
+fn load_action_script<S: Soc>(m: &mut Machine<S>, o: &Opts) -> Result<(), String> {
+    let Some(path) = &o.script else { return Ok(()) };
+    let text = std::fs::read_to_string(path).map_err(|e| format!("script: {e}"))?;
+    m.load_script_with_uart_eol(&text, script_uart_eol(o.script_uart_crlf)).map_err(|e| format!("script: {e}"))
+}
+
 fn prepare<S: Soc>(m: &mut Machine<S>, o: &Opts) -> String {
     let rom_boot = S::ROM_BOOT_DEFAULT;
     let boot = o.boot.clone().unwrap_or_else(|| if rom_boot { "rom".into() } else { "app".into() });
@@ -1080,11 +1087,7 @@ fn prepare<S: Soc>(m: &mut Machine<S>, o: &Opts) -> String {
         }
         m.bus.ble_nearby(list).unwrap_or_else(|e| usage_error(&format!("--ble-nearby: {e}")));
     }
-    if let Some(p) = &o.script {
-        let uart_eol = script_uart_eol(o.script_uart_crlf);
-        m.load_script_with_uart_eol(&std::fs::read_to_string(p).unwrap_or_else(|e| usage_error(&format!("script: {e}"))), uart_eol)
-            .unwrap_or_else(|e| usage_error(&format!("script: {e}")));
-    }
+    load_action_script(m, o).unwrap_or_else(|e| usage_error(&e));
     if let Some(s) = &o.serial { m.bus.serial_input(s.as_bytes()); }
     if !o.injects.is_empty() { m.add_injections(&inject_plan(o)); }
     m.host.exit_on = o.exit_on.clone().map(String::into_bytes);
