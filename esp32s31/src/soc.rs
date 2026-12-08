@@ -684,7 +684,11 @@ impl esp_soc::SocBus for SocBus {
     }
 
     fn read_flash(&self, offset: usize, len: usize) -> Option<&[u8]> {
-        self.flash.get(offset..).and_then(|tail| tail.get(..len))
+        // While the chip runs, SPI1 programs and erases the cache's NOR array; `self.flash`
+        // catches up only at `reboot`.
+        let nor = self.inner.cache.flash_bytes();
+        let nor = if nor.is_empty() { &self.flash[..] } else { nor };
+        nor.get(offset..).and_then(|tail| tail.get(..len))
     }
 
     fn flash_len(&self) -> usize { self.flash.len() }
@@ -1146,6 +1150,22 @@ mod tests {
         }
         assert_eq!(BoardInputs::hello_w25q16().flash_id, [0xef, 0x40, 0x15]);
         for bytes in [0, 3 << 20, 32 << 20, 512 << 10] { assert!(BoardInputs::devkit_sized(bytes).is_none(), "{bytes}"); }
+    }
+
+    /// A sector the guest erases through SPI1 (WREN, then SE: CMD bits 30 and 24) is in
+    /// `read_flash` while the chip runs, before any reset copies the NOR array back.
+    #[test]
+    fn read_flash_sees_a_guest_erase_before_the_next_reset() {
+        let mut bus = SocBus::new(1 << 20, [0; 6]);
+        bus.set_board_inputs(BoardInputs::devkit_sized(1 << 20).unwrap()).unwrap();
+        bus.write_flash(0, &[0xa5; 0x3000]).unwrap();
+        let spi1 = crate::mspi::BASE + 0x1000;
+        bus.write32(spi1 + 4, 0x1000).unwrap();              // ADDR
+        bus.write32(spi1, 1 << 30).unwrap();                 // WREN
+        bus.write32(spi1, 1 << 24).unwrap();                 // SE
+        assert!(bus.read_flash(0x1000, 0x1000).unwrap().iter().all(|&b| b == 0xff), "the erased sector");
+        assert!(bus.read_flash(0, 0x1000).unwrap().iter().all(|&b| b == 0xa5), "the sector before it");
+        assert_eq!(bus.read_flash(0x2000, 1), Some(&[0xa5][..]));
     }
 
     /// EX265: a store to plain memory no longer ends the dispatch when the interrupt refresh it
