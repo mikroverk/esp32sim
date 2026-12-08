@@ -126,8 +126,7 @@ impl Extmem {
 /// refuses to start an app whose `min_chip_rev` is above what it finds — so getting these wrong
 /// stops the boot with "chip revision check failed".
 /// Values verified against real silicon (a C3 module, MAC 3c:84:27:b6:a7:1c, 2026-08-29):
-/// wafer v0.4, package 0, block revision v1.3. The bootloader prints both and refuses to start
-/// an app whose `min_chip_rev` is above the wafer version.
+/// wafer v0.4, package 0, block revision v1.3. The bootloader prints both.
 pub fn efuse_c3(mac: [u8; 6], rev_major: u32, rev_minor: u32, blk_minor: u32) -> Efuse {
     let mut e = Efuse::new(mac);
     e.write(0x48, (mac[0] as u32) << 8 | mac[1] as u32);       // BLK1 word 1: MAC high, nothing else
