@@ -685,7 +685,7 @@ impl esp_soc::SocBus for SocBus {
 
     fn read_flash(&self, offset: usize, len: usize) -> Option<&[u8]> {
         // While the chip runs, SPI1 programs and erases the cache's NOR array; `self.flash`
-        // catches up only at `reboot`.
+        // catches up only at `reboot`. Before the first `write_flash` or reset the cache has no array yet.
         let nor = self.inner.cache.flash_bytes();
         let nor = if nor.is_empty() { &self.flash[..] } else { nor };
         nor.get(offset..).and_then(|tail| tail.get(..len))
@@ -905,6 +905,7 @@ impl esp_soc::SocBus for SocBus {
 
     fn set_flash_size(&mut self, bytes: usize) {
         self.flash = vec![0xff; bytes];
+        let _ = self.inner.cache.take_flash();   // a NOR array of the old size would outlive the resize
     }
 
     fn set_strap(&mut self, v: u32) {
@@ -1152,8 +1153,9 @@ mod tests {
         for bytes in [0, 3 << 20, 32 << 20, 512 << 10] { assert!(BoardInputs::devkit_sized(bytes).is_none(), "{bytes}"); }
     }
 
-    /// A sector the guest erases through SPI1 (WREN, then SE: CMD bits 30 and 24) is in
-    /// `read_flash` while the chip runs, before any reset copies the NOR array back.
+    /// A sector the guest erases through SPI1 (WREN, then SE: SPI_MEM_FLASH_WREN and SPI_MEM_FLASH_SE,
+    /// CMD bits 30 and 24; the address in SPI_MEM_ADDR_REG at +4: spi_mem_c_reg.h, ESP-IDF v6.1, as
+    /// mspi.rs) is in `read_flash` while the chip runs, before any reset copies the NOR array back.
     #[test]
     fn read_flash_sees_a_guest_erase_before_the_next_reset() {
         let mut bus = SocBus::new(1 << 20, [0; 6]);
@@ -1166,6 +1168,16 @@ mod tests {
         assert!(bus.read_flash(0x1000, 0x1000).unwrap().iter().all(|&b| b == 0xff), "the erased sector");
         assert!(bus.read_flash(0, 0x1000).unwrap().iter().all(|&b| b == 0xa5), "the sector before it");
         assert_eq!(bus.read_flash(0x2000, 1), Some(&[0xa5][..]));
+    }
+
+    /// A resize after an image was written leaves no NOR array of the old size behind, so
+    /// `read_flash` and `flash_len` agree.
+    #[test]
+    fn set_flash_size_after_write_flash_reads_the_new_size() {
+        let mut bus = SocBus::new(1 << 20, [0; 6]);
+        bus.write_flash(0, &[0xa5; 16]).unwrap();
+        bus.set_flash_size(2 << 20);
+        assert_eq!(bus.read_flash(0, bus.flash_len()).map(|f| (f.len(), f[0])), Some((2 << 20, 0xff)));
     }
 
     /// EX265: a store to plain memory no longer ends the dispatch when the interrupt refresh it
