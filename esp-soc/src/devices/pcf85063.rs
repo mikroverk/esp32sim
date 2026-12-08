@@ -322,6 +322,9 @@ mod tests {
         // Written fields take effect together at the end of the access, the others keep their value.
         write(&mut d, 7, &[0x29, 4, 0x02, 0x24]);
         assert_eq!(read(&mut d, 4, 7), [0x32, 0x45, 0, 0x29, 4, 0x02, 0x24]);
+        // February has no 31st, but by the end of the access it is March.
+        write(&mut d, 7, &[0x31, 0, 0x03]);
+        assert_eq!(read(&mut d, 4, 7), [0x32, 0x45, 0, 0x31, 0, 0x03, 0x24]);
         // A repeated START ends a write access as a STOP does.
         assert!(d.start(false));
         for b in [5, 0x07] { assert!(d.write(b)); }
