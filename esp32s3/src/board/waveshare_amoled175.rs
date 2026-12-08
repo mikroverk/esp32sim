@@ -222,8 +222,10 @@ impl BoardModel for WaveshareAmoled175 {
         }
     }
     fn report(&self) -> String {
-        format!("[amoled175] size={}x{} frames={} pixels={} touch_contact_reports={}", Self::WIDTH, Self::HEIGHT,
-            self.panel.frames, self.panel.pixels_written, self.contact_reports.load(Ordering::Relaxed))
+        // The panel's display state is a second line, so that the first stays what it was.
+        format!("[amoled175] size={}x{} frames={} pixels={} touch_contact_reports={}\n[amoled175] display_on={} sleeping={} brightness={}", Self::WIDTH, Self::HEIGHT,
+            self.panel.frames, self.panel.pixels_written, self.contact_reports.load(Ordering::Relaxed),
+            self.panel.display_on(), self.panel.sleeping(), self.panel.brightness())
     }
 }
 
