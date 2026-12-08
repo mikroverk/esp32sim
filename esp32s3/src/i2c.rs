@@ -23,12 +23,18 @@ pub struct St7701State { pub words: u64, pub last_cmd: u8, pub sleep_out: bool, 
 /// TCA9554 / PCA9554 8-bit IO expander (regs: 0 input, 1 output, 2 polarity, 3 config). On the
 /// Waveshare Touch-LCD-4B the panel's init SPI hangs off EXIO0 (CS), EXIO1 (MOSI), EXIO2 (CLK); the
 /// device decodes that bit-banged stream into `St7701State`.
-pub struct Tca9554 { pub regs: [u8; 4], ptr: u8, first: bool, panel: Option<std::sync::Arc<std::sync::Mutex<St7701State>>>, shift: u16, nbits: u8 }
+pub struct Tca9554 { pub regs: [u8; 4], ptr: u8, first: bool, panel: Option<std::sync::Arc<std::sync::Mutex<St7701State>>>, shift: u16, nbits: u8, pins: Option<Box<dyn Fn() -> u8>> }
 impl Tca9554 {
-    pub fn new(panel: std::sync::Arc<std::sync::Mutex<St7701State>>) -> Self { Tca9554 { regs: [0xff, 0xff, 0x00, 0xff], ptr: 0, first: true, panel: Some(panel), shift: 0, nbits: 0 } }
+    pub fn new(panel: std::sync::Arc<std::sync::Mutex<St7701State>>) -> Self { Tca9554 { regs: [0xff, 0xff, 0x00, 0xff], ptr: 0, first: true, panel: Some(panel), shift: 0, nbits: 0, pins: None } }
     /// Disconnected register-RAM initialization stub. External output effects are not modeled.
-    pub fn register_ram_stub() -> Self { Tca9554 { regs: [0xff, 0xff, 0x00, 0xff], ptr: 0, first: true, panel: None, shift: 0, nbits: 0 } }
-    fn input_port(&self) -> u8 { ((self.regs[1] & !self.regs[3]) | self.regs[3]) ^ self.regs[2] }
+    pub fn register_ram_stub() -> Self { Tca9554 { regs: [0xff, 0xff, 0x00, 0xff], ptr: 0, first: true, panel: None, shift: 0, nbits: 0, pins: None } }
+    /// What the board drives onto the pins (bit n = pin n), asked at each read of the input port
+    /// and seen on the pins configured as inputs. Without it those pins read high.
+    pub fn with_pin_levels(mut self, pins: impl Fn() -> u8 + 'static) -> Self { self.pins = Some(Box::new(pins)); self }
+    fn input_port(&self) -> u8 {
+        let pins = self.pins.as_ref().map_or(0xff, |pins| pins());
+        ((self.regs[1] & !self.regs[3]) | (pins & self.regs[3])) ^ self.regs[2]
+    }
     fn output(&mut self, old: u8, new: u8) {
         let Some(panel) = self.panel.as_ref() else { return };
         let cs = new & 1 != 0; let mosi = (new >> 1) & 1; let clk_rise = new & 4 != 0 && old & 4 == 0;
@@ -169,6 +175,24 @@ mod tests {
         assert!(device.write(0));
         assert!(device.start(true));
         assert_eq!(device.read(), 0xf5);
+    }
+
+    #[test]
+    fn tca9554_input_pins_read_the_board_and_output_pins_their_latch() {
+        use std::sync::atomic::{AtomicU8, Ordering};
+        let levels = std::sync::Arc::new(AtomicU8::new(0x5a));
+        let mut device = Tca9554::register_ram_stub().with_pin_levels({ let levels = levels.clone(); move || levels.load(Ordering::Relaxed) });
+        let input = |device: &mut Tca9554| { device.start(false); device.write(0); device.start(true); device.read() };
+        let write = |device: &mut Tca9554, reg: u8, value: u8| { device.start(false); device.write(reg); device.write(value); };
+        assert_eq!(input(&mut device), 0x5a, "every pin is an input after reset");
+        // Pins 0..3 become outputs that hold 0b0011: they read their latch, the rest the board.
+        write(&mut device, 3, 0xf0); write(&mut device, 1, 0xf3);
+        assert_eq!(input(&mut device), 0x53);
+        levels.store(0xa5, Ordering::Relaxed);
+        assert_eq!(input(&mut device), 0xa3);
+        // The polarity register inverts what is read, and a write to the input port changes nothing.
+        write(&mut device, 2, 0x80); write(&mut device, 0, 0);
+        assert_eq!(input(&mut device), 0x23);
     }
 }
 

@@ -99,6 +99,10 @@ impl BoardModel for WaveshareAmoled18V2 {
         vec![
             (0, 0x15, Box::new(Cst820::new(self.touch_state.clone()))),
             (0, 0x20, Box::new(Tca9554::register_ram_stub())),
+            // Left on the register stub and not `esp_soc::devices::Axp2101` (the AMOLED 1.75 has it):
+            // the firmware run on this board (fluidbox, pocket-tank) was pinned against the stub,
+            // where every register but the chip ID reads 0 until written, and would read a battery,
+            // reset values and interrupt status instead.
             (0, 0x34, Box::new(Reg8Device::new("axp2101-pmic-initialization-stub", &[(0x03, 0x4a)]))),
             // Still the register stub, not `esp_soc::devices::Pcf85063` as on the AMOLED 1.75:
             // pocket-tank reads seven zeros from 04h at start (docs/evidence/i2c-addressing-timing/

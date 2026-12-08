@@ -34,8 +34,8 @@ target/release/esp32sim --chip s3 --board waveshare-amoled175 --boot rom --flash
   --max-seconds 3 --no-dump --tft-png hello.png --gram-png hello-gram.png
 ```
 
-The console prints `Arduino_GFX Hello World example` and no `gfx->begin() failed!`. The report
-line is `[amoled175] size=466x466 frames=135 pixels=217289 touch_contact_reports=0`. At 3 s the
+The console prints `Arduino_GFX Hello World example` and no `gfx->begin() failed!`. The report's
+first line is `[amoled175] size=466x466 frames=135 pixels=217289 touch_contact_reports=0`. At 3 s the
 sketch has drawn a red `Hello World!` at (10, 10) on black, and has not yet started the random
 text of its loop (5 s). `hello.png` is 466×466 and `hello-gram.png` 932×932 (the same memory at 2×):
 
