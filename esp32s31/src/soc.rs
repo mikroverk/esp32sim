@@ -382,7 +382,8 @@ impl SocBus {
     }
 
     /// MISO bytes of a DMA-receiving GP-SPI transfer into its AXI-GDMA IN channel (SPI2 trigger 1,
-    /// SPI3 trigger 2), ended with SUC_EOF as the SPI's RX EOF does.
+    /// SPI3 trigger 2), ended with SUC_EOF on the descriptor holding the last byte, as the SPI's
+    /// RX EOF does.
     fn spi_dma_rx(&mut self, host: u8, data: &[u8]) {
         let trigger = u32::from(host - 1);
         let Some(ch) = self.inner.axi_dma.gdma.in_channel_for(trigger) else {
@@ -392,7 +393,7 @@ impl SocBus {
         };
         let mut channel = self.inner.axi_dma.gdma.inp[ch];
         let mut irq_changed = false;
-        let _ = channel.receive(self, data, Some(data.len() as u32), true, |a| a >> 24 == 0x20, &mut irq_changed);
+        let _ = channel.receive(self, data, Some(data.len() as u32), false, |a| a >> 24 == 0x20, &mut irq_changed);
         self.inner.axi_dma.gdma.inp[ch] = channel;
         self.irq_dirty = true;
     }
@@ -1361,6 +1362,36 @@ mod tests {
         bus.write32(GPIO_BASE + 0x14, 1 << (60 - 32)).unwrap();
         send(&mut bus, 0x32, 0x2c, &[0x12, 0x34]);
         assert_eq!(bus.board.display().unwrap().3, 0, "an unpowered panel lost its RAM");
+    }
+
+    /// MISO by DMA fills the AXI-GDMA IN chain of SPI2's trigger 1; only the descriptor holding the
+    /// last byte comes back with SUC_EOF.
+    #[test]
+    fn gpspi2_rx_dma_ends_the_in_chain_at_its_last_byte() {
+        use emu_core::Bus;
+        struct Miso;
+        impl esp_soc::BoardModel for Miso {
+            fn name(&self) -> &'static str { "miso" }
+            fn spi_transfer(&mut self, _: u8, _: &[u8], n: usize) -> Vec<u8> { (0..n).map(|i| 0x50 + i as u8).collect() }
+        }
+        let mut bus = SocBus::new(1 << 20, [0; 6]);
+        bus.board = Box::new(Miso);
+        let (desc, buf) = (bus::SRAM_BASE + 0x1000, bus::SRAM_BASE + 0x1100);
+        for i in 0..2 {
+            bus.write32(desc + 12 * i, 4 | 1 << 31).unwrap();
+            bus.write32(desc + 12 * i + 4, buf + 4 * i).unwrap();
+            bus.write32(desc + 12 * i + 8, if i == 0 { desc + 12 } else { 0 }).unwrap();
+        }
+        let ch = &mut bus.inner.axi_dma.gdma.inp[0];
+        (ch.peri_sel, ch.desc, ch.running) = (1, desc, true);
+        let spi = bus::GPSPI2;
+        bus.write32(spi + 0x30, 1 << 27).unwrap();                         // DMA_RX_ENA
+        bus.write32(spi + 0x10, 1 << 28).unwrap();                         // MISO only
+        bus.write32(spi + 0x1c, 6 * 8 - 1).unwrap();
+        bus.write32(spi, 1 << 24).unwrap();
+        assert_eq!((bus.read32(buf).unwrap(), bus.read32(buf + 4).unwrap() & 0xffff), (0x5352_5150, 0x5554));
+        assert_eq!(bus.read32(desc).unwrap(), 4 | 4 << 12, "full, owner CPU, no EOF");
+        assert_eq!(bus.read32(desc + 12).unwrap(), 4 | 2 << 12 | 1 << 30, "length 2, SUC_EOF");
     }
 
     /// esp-hal 1.2.3 `OneShotTimer::schedule` on TIMG `group`'s timer `t`, through the bus: stop
