@@ -69,5 +69,6 @@ Touch points: 1
 
 `Supported touch points: 2` is SensorLib's constant for the chip; the model reports one contact.
 The report line ends `touch_contact_reports=2`. Add `--vcd touch.vcd` to see `gpio11` fall at 2 s
-and 3 s and rise at 2.3 s and 3.3 s. With `--web 8766` in place of `--max-seconds`, click the panel
+and 3 s. At each lift, at 2.3 s and 3.3 s, it rises, falls again a cycle later for the release
+report and rises 1 ms after that. The sketch reads that report and prints nothing for it. With `--web 8766` in place of `--max-seconds`, click the panel
 at `http://127.0.0.1:8766/run.html`.

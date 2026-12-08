@@ -179,6 +179,10 @@ Limits:
 - TP_INT is low while the contact is down: one falling edge per press. The real controller pulses
   the line for each report, so an edge-driven firmware sees one report per press here and no
   movement of a held contact.
+- The lift is a report of its own: TP_INT goes high for a cycle and low again for 1 ms. A tap
+  that lifts before the firmware read its press is kept, so the press and then the release are
+  both still to be read: the 1 ms pulse then repeats until the release has been read, also when
+  no firmware ever reads the controller.
 - Mode commands other than `0xD11E` (probe) and `0xD105` / `0xD109` (sleep / wake) are accepted
   and ignored. The check code's lower half, the project ID (`0x6854`), the firmware version and
   its checksum are synthetic; the boot loader at 0x1A is absent.
@@ -243,7 +247,7 @@ Wiring from esp-mosaico-bsp (`esp_mosaico.h`, revision `841f6245`); details in `
 | Device | Bus | Model |
 | --- | --- | --- |
 | CO5300 480×480 AMOLED | GP-SPI2 in QSPI mode (CLK 42, CS 50, D0-D3 36/51/35/9), RST 44, supply GPIO 60 low, TE 43 | `Co5300`; TE: 60 Hz with a 1 ms pulse |
-| CST9220 touch | I2C0 (SDA 56, SCL 3) at 0x5A, INT 6 | `Cst92xx` (`0x9220`): touch reports, INT low while touched |
+| CST9220 touch | I2C0 (SDA 56, SCL 3) at 0x5A, INT 6 | `Cst92xx` (`0x9220`): touch reports, INT low while touched and for 1 ms after the lift (the release report). A tap that lifts before its press was read is kept: the pulse repeats until the release has been read |
 | BMI270 IMU | I2C0 at 0x69 | `--imu-motion` drives it |
 | two BMM150 | I2C0 at 0x11, 0x12 | the Bosch register map, trims and compensation; an Earth-like field (20, 0, -40) µT at rest, turned with the board by `--imu-motion 1` (the sensor's axes taken as the screen's) |
 | BQ27220 fuel gauge | I2C0 at 0x55 | synthetic battery |

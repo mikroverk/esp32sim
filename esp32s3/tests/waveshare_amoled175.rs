@@ -9,6 +9,8 @@ use esp_soc::soc::SocBus as _;
 use esp32s3::board::{make_board, BoardEdge, BoardModel, WaveshareAmoled175};
 
 type Devices = Vec<(u8, u8, Box<dyn I2cDevice>)>;
+/// A report an interrupt-driven reader read: (millisecond, event, raw x, raw y, count).
+type Report = (u64, u8, u16, u16, u8);
 
 const TOUCH: u8 = 0x5a;
 const TP_INT: u8 = 11;
@@ -204,12 +206,23 @@ fn touch_reset_low_drops_the_contact_and_releases_the_interrupt_line() {
     board.advance_to(2);
     assert_eq!(board.take_edges(), [BoardEdge { cycle: 2, pin: TP_INT, level: true }]);
     assert_eq!(board.input_levels(), [(0, true), (TP_INT, true)]);
+    // A reset in the release pulse of an unread tap ends the pulses with it.
+    board.touch(10, 20, true);
+    board.touch(10, 20, false);
+    board.advance_to(4);
+    assert_eq!(board.take_edges(), [BoardEdge { cycle: 3, pin: TP_INT, level: false }]);
+    board.gpio_changes(&[(40, false)]);
+    board.advance_to(5);
+    assert_eq!(board.take_edges(), [BoardEdge { cycle: 5, pin: TP_INT, level: true }]);
+    assert_eq!((board.next_deadline(), get_point(&mut devices)), (None, Vec::new()));
 }
 
 #[test]
-fn a_press_drives_a_falling_edge_interrupt_on_gpio11() {
+fn a_press_and_its_release_each_drive_a_falling_edge_interrupt_on_gpio11() {
     let mut bus = esp32s3::bus::SocBus::new(1024, 1024, [0; 6]);
-    bus.board = Box::new(WaveshareAmoled175::new());
+    let board = WaveshareAmoled175::new();
+    let contacts = board.touch_state.clone();
+    bus.board = Box::new(board);
     bus.attach_board_devices();
     bus.gpio_events = Some(Vec::new());
     bus.write32(0x6000_40a0, (2 << 7) | (1 << 13)).unwrap(); // GPIO_PIN11: falling edge, PRO CPU interrupt
@@ -223,10 +236,73 @@ fn a_press_drives_a_falling_edge_interrupt_on_gpio11() {
     assert_eq!(bus.read32(0x6000_4044).unwrap(), 1 << 11);
     assert_eq!(bus.periph.cpu_lines(0), 1 << 9);
     bus.write32(0x6000_404c, 1 << 11).unwrap();
+    contacts.lock().unwrap()[0].observe(); // the driver reads the press, as `Cst92xx` does at a report
     bus.touch_input(120, 340, false);
     bus.tick(1000);
-    assert_ne!(bus.read32(0x6000_403c).unwrap() & (1 << 11), 0);
-    assert_eq!(bus.read32(0x6000_4044).unwrap(), 0, "the release is a rising edge: no second interrupt");
+    assert_eq!(bus.read32(0x6000_403c).unwrap() & (1 << 11), 0, "low again for the release report");
+    assert_eq!(bus.read32(0x6000_4044).unwrap(), 1 << 11, "the release report is a falling edge of its own");
+    bus.write32(0x6000_404c, 1 << 11).unwrap();
+    for _ in 0..241 { bus.tick(1000); }
+    assert_ne!(bus.read32(0x6000_403c).unwrap() & (1 << 11), 0, "high 1 ms later");
+    assert_eq!(bus.read32(0x6000_4044).unwrap(), 0, "the press was read before the lift: one pulse");
     let events = bus.gpio_events.as_deref().unwrap();
-    assert_eq!(events.iter().map(|&(_, pin, level)| (pin, level)).collect::<Vec<_>>(), [(TP_INT, false), (TP_INT, true)]);
+    assert_eq!(events.iter().map(|&(_, pin, level)| (pin, level)).collect::<Vec<_>>(), [(TP_INT, false), (TP_INT, true), (TP_INT, false), (TP_INT, true)]);
+    assert_eq!(events[3].0 - events[2].0, esp32s3::periph::CPU_HZ / 1000, "the release report holds TP_INT low for 1 ms");
+}
+
+/// A driver that reads the controller once per falling edge of TP_INT, as Waveshare's ESP-IDF BSP
+/// sets the touch up (`.int_gpio_num = BSP_LCD_TOUCH_INT`), here 30 ms late at most. A 5 ms tap is
+/// over before its press is read: the release must still reach the driver, and so must the next
+/// press. Returns each report read and the edges of the run.
+fn int_driven_reads(board: &mut WaveshareAmoled175, touches: &[(u64, u16, u16, bool)], until_ms: u64) -> (Vec<Report>, Vec<BoardEdge>) {
+    let ms_cycles = esp32s3::periph::CPU_HZ / 1000;
+    let mut devices = board.i2c_devices();
+    let (mut fell, mut reports, mut edges) = (false, Vec::new(), Vec::new());
+    for ms in 0..=until_ms {
+        board.advance_to(ms * ms_cycles);
+        for &(_, x, y, down) in touches.iter().filter(|(at, ..)| *at == ms) { board.touch(x, y, down); }
+        let new = board.take_edges();
+        fell |= new.iter().any(|edge| edge.pin == TP_INT && !edge.level);
+        edges.extend(new);
+        if ms % 30 == 0 && fell {
+            fell = false;
+            let r = read16(&mut devices, 0xd000, 15);
+            write16(&mut devices, 0xd000, &[0xab]);
+            reports.push((ms, r[0] & 15, u16::from(r[1]) << 4 | u16::from(r[3] >> 4), u16::from(r[2]) << 4 | u16::from(r[3] & 15), r[5]));
+        }
+    }
+    (reports, edges)
+}
+
+#[test]
+fn an_int_driven_reader_gets_a_5_ms_tap_its_release_and_the_next_press() {
+    let mut board = WaveshareAmoled175::new();
+    let touches = [(100, 120, 340, true), (105, 120, 340, false), (800, 400, 60, true), (1100, 400, 60, false)];
+    let (reports, edges) = int_driven_reads(&mut board, &touches, 1200);
+    assert_eq!(reports, [
+        (120, 6, 345, 125, 1),  // the tap's press, read 15 ms after the finger lifted
+        (150, 0, 345, 125, 1),  // its release, because TP_INT fell again after that read
+        (810, 6, 65, 405, 1),   // the next press is a press, not a move of a finger still down
+        (1110, 0, 65, 405, 1),
+    ]);
+    // TP_INT fell at the lift and again a cycle after each 1 ms pulse, 44 times, until the release
+    // was read at 150 ms. Then it stopped.
+    let falls = |from: u64, to: u64| edges.iter().filter(|edge| !edge.level && (from..to).contains(&(edge.cycle / (esp32s3::periph::CPU_HZ / 1000)))).count();
+    assert_eq!((falls(100, 105), falls(105, 151), falls(151, 800), falls(800, 1100), falls(1100, 1201)), (1, 45, 0, 1, 1));
+    assert_eq!(board.next_deadline(), None);
+    assert_eq!(board.input_levels(), [(0, true), (TP_INT, true)]);
+}
+
+#[test]
+fn a_tap_read_before_it_lifts_gets_one_release_pulse() {
+    let mut board = WaveshareAmoled175::new();
+    let (reports, edges) = int_driven_reads(&mut board, &[(100, 120, 340, true), (400, 120, 340, false)], 500);
+    assert_eq!(reports, [(120, 6, 345, 125, 1), (420, 0, 345, 125, 1)]);
+    let c = |ms: u64, plus: u64| ms * (esp32s3::periph::CPU_HZ / 1000) + plus;
+    assert_eq!(edges, [
+        BoardEdge { cycle: c(100, 1), pin: TP_INT, level: false },
+        BoardEdge { cycle: c(400, 1), pin: TP_INT, level: true },
+        BoardEdge { cycle: c(400, 2), pin: TP_INT, level: false },
+        BoardEdge { cycle: c(401, 2), pin: TP_INT, level: true },
+    ]);
 }

@@ -16,6 +16,10 @@
 //! seeing it. On the first report after the last contact lifts, one release record for it is sent
 //! with event 0 (`count = 1`), followed by `count = 0` on later reads (derived from SensorLib,
 //! `esp_lcd_touch_cst9220` and Hynitron's `hyn_cst92xx.c`, not a logic-analyser trace from silicon).
+//!
+//! A tap that lifts before its press was read is kept (`TouchState`): the next read reports the
+//! press and the one after it the release. The interrupt line belongs to the board, which pulses
+//! it again until both are read (`TouchState::lift_unread`).
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use esp_periph::i2c::I2cDevice;
@@ -40,6 +44,10 @@ impl TouchState {
         if self.release_pending && self.seen { self.down = false; self.release_pending = false; }
         if self.down { self.seen = true; }
     }
+    /// A lift the guest has not read out: the tap ended before its press was read, so the press
+    /// and then the release are still to be reported. A board keeps the controller's interrupt
+    /// pulsing while this holds, for a driver that reads once per falling edge.
+    pub fn lift_unread(&self) -> bool { self.down && self.release_pending }
 }
 
 /// Two contact slots in controller coordinates, shared between the board and `Cst92xx`.
