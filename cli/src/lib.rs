@@ -106,6 +106,41 @@ fn unescape(s: &str) -> Result<String, String> {
     Ok(out)
 }
 
+/// `SIGINT`/`SIGTERM` as a flag rather than a kill: a run that owns a persistent flash file
+/// (`--flash-file`) has to write it out before it leaves. The handler sets the flag and puts the
+/// default disposition back, both async-signal-safe, and the run loop polls the flag between chunks.
+/// A run without a flash file installs nothing and is killed exactly as before.
+#[cfg(unix)]
+mod interrupt {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    const SIGINT: i32 = 2;
+    const SIGTERM: i32 = 15;
+    static PENDING: AtomicBool = AtomicBool::new(false);
+    // `SIG_DFL` is 0 in every libc we build against, so the handler is installed and restored as a
+    // plain address and the handler can put the default disposition back by itself.
+    extern "C" { fn signal(signum: i32, handler: usize) -> usize; }
+    extern "C" fn note(signum: i32) {
+        PENDING.store(true, Ordering::SeqCst);
+        // Installing a handler replaced the default disposition, so a second Ctrl-C would be swallowed
+        // by a run that is stuck (a blocked accept, a write that cannot finish). One signal asks for a
+        // clean save and exit; the next one kills the process, as it would without this module.
+        unsafe { signal(signum, 0) };
+    }
+    // `SIG_IGN` is 1 in the same libcs. A signal the run was started with ignored (`nohup`, a
+    // background job of a non-interactive shell) stays ignored: it would not have stopped the run.
+    const SIG_IGN: usize = 1;
+    pub fn install() {
+        for signum in [SIGINT, SIGTERM] { unsafe { if signal(signum, note as *const () as usize) == SIG_IGN { signal(signum, SIG_IGN); } } }
+    }
+    pub fn pending() -> bool { PENDING.load(Ordering::SeqCst) }
+}
+
+#[cfg(not(unix))]
+mod interrupt {
+    pub fn install() {}
+    pub fn pending() -> bool { false }
+}
+
 fn apply_adc_raw<S: Soc>(m: &mut Machine<S>, specs: &[(u8, u16)]) {
     for &(pin, raw) in specs {
         if !m.bus.adc_set_raw(pin, raw) { usage_error(&format!("--adc-raw: GPIO{pin} is not an ADC pad on this chip")); }
@@ -165,9 +200,10 @@ pub struct Opts {
     pub approximate_cache: bool,
     pub chip: String,
     pub rom: Option<PathBuf>, pub bootloader: Option<String>, pub ptable: Option<String>, pub app: Option<String>, pub elfs: Vec<String>,
-    pub flash_image: Option<String>, pub flash_at: Vec<String>, pub boot: Option<String>, pub flash_mb: Option<usize>, pub psram_mb: Option<usize>,
+    pub flash_image: Option<String>, pub flash_at: Vec<String>, pub flash_file: Option<String>, pub flash_out: Option<String>,
     /// `--flash-octal`: an octal SPI flash (ESP32-S3-WROOM-2)
     pub flash_octal: bool,
+    pub boot: Option<String>, pub flash_mb: Option<usize>, pub psram_mb: Option<usize>,
     pub mac: Option<[u8; 6]>, pub strap: Option<u32>, pub reset_cause: Option<u32>, pub efuse_regs: Option<String>, pub regs_init: Option<String>,
     /// `--sd IMAGE` (copy-on-write) or `--sd-rw IMAGE` (write-through): a card in the SD socket,
     /// with `--sd-prg-us` and `--sd-serial`
@@ -221,6 +257,8 @@ pub fn parse(args: &[String], default_chip: &str) -> Opts {
             "--app" => o.app = Some(next()),
             "--elf" => o.elfs.push(next()),
             "--flash-image" => o.flash_image = Some(next()),
+            "--flash-file" => o.flash_file = Some(next()),
+            "--flash-out" => o.flash_out = Some(next()),
             "--flash-at" => o.flash_at.push(next()),
             "--boot" => o.boot = Some(next()),
             "--flash-mb" => o.flash_mb = Some(next().parse().expect("mb")),
@@ -384,6 +422,10 @@ pub fn run_cli(default_chip: &str) {
     if o.cam_stream.is_some() != o.cam_size.is_some() { usage_error("--cam-stream and --cam-size must be supplied together"); }
     validate_timing(&o).unwrap_or_else(|e| usage_error(&e));
     if o.approximate_cache { cache_config().unwrap_or_else(|e| usage_error(&e)); }
+    // A flash target that cannot be written fails here, not after the whole run.
+    for (path, flag) in [(o.flash_file.as_deref(), "--flash-file"), (o.flash_out.as_deref(), "--flash-out")] {
+        if let Some(Err(e)) = path.map(|p| esp_soc::flash::check_writable(std::path::Path::new(p))) { usage_error(&format!("{flag}: {e}")); }
+    }
     if (o.cooja || o.coproc.is_some()) && (o.exit_on.is_some() || o.timeout.is_some() || !o.injects.is_empty() || o.uart_tcp.is_some() || o.uart1_tcp.is_some()) {
         usage_error("--exit-on, --timeout, --inject, --uart-tcp and --uart1-tcp are not available with --cooja or --coproc");
     }
@@ -430,7 +472,10 @@ fn run_cooja(o: &mut Opts) {
     let dt = t0.elapsed().as_secs_f64();
     eprintln!("[cooja] {} steps, {} early yields, {} tx, {} rx ({} dropped), {} log lines; {:.3} s simulated in {:.1} s wall ({} cycles, {:.1} Mcycle/s)",
               summary.steps, summary.yields, summary.tx, summary.rx, summary.rx_dropped, summary.logs, summary.sim_ns as f64 / 1e9, dt, m.bus.cycles(), m.bus.cycles() as f64 / dt / 1e6);
-    report(&mut m, o, match summary.stopped { Some(_) => Stop::Halted, None => Stop::MaxInsns }, dt);
+    report(&mut m, o, Some(match summary.stopped { Some(_) => Stop::Halted, None => Stop::MaxInsns }), dt);
+    let saved = save_flash(&m, o);
+    drop(m);
+    if !saved { std::process::exit(1); }
 }
 
 fn set_camera_image(board: &mut esp_soc::Board, path: Option<&str>) {
@@ -483,10 +528,14 @@ fn run_cosim_on<R: esp32p4::Revision>(o: &Opts, spec: &cosim::CoprocSpec) {
     let prefix = o.console_prefix;
     let mut cs = cosim::CoSim::new(p4, c6, cfg);
     cs.c6.borrow_mut().faults.plan = spec.faults.clone();
+    // as in `run`: a run that saves the P4's flash has to survive a signal long enough to save it
+    let signal_poll = o.flash_file.is_some();
+    if signal_poll { interrupt::install(); }
     let t0 = std::time::Instant::now();
     let stdout = std::io::stdout();
     let mut stop = Stop::Halted;
     while cs.now_ns < end_ns {
+        if signal_poll && interrupt::pending() { break; }
         let step = (cs.now_ns + 1_000_000).min(end_ns);
         let r = cs.run_until(step);
         let mut out = stdout.lock();
@@ -501,7 +550,10 @@ fn run_cosim_on<R: esp32p4::Revision>(o: &Opts, spec: &cosim::CoprocSpec) {
         if let Err(s) = r { stop = s; break; }
     }
     let dt = t0.elapsed().as_secs_f64();
-    report(&mut cs.p4, o, stop, dt);
+    let interrupted = signal_poll && interrupt::pending();
+    if interrupted { eprintln!("[emu] signal: stopping to write the flash image"); }
+    report(&mut cs.p4, o, (!interrupted).then_some(stop), dt);
+    let saved = save_flash(&cs.p4, o);
     let c = cs.c6.borrow();
     let st = &c.m.bus.periph.optional.sdio.stats;
     eprintln!("[c6] stop: {} — {} insns; ran {:.3}s of {:.3}s ({} cycles); {} exceptions, {} interrupts; {} power-ups by EN, {} chip resets",
@@ -514,6 +566,10 @@ fn run_cosim_on<R: esp32p4::Revision>(o: &Opts, spec: &cosim::CoprocSpec) {
     let late = if c.late_commands > 0 { format!(", {} commands late for the C6", c.late_commands) } else { String::new() };
     let late = if c.en_glitches > 0 { format!("{late}, {} EN pulses too short to reset the C6", c.en_glitches) } else { late };
     eprintln!("[cosim] {} slices, {} EN changes, {} P4 resets{late}{}", cs.summary.slices, cs.summary.en_changes, cs.summary.p4_resets, cs.summary.stopped.as_ref().map(|s| format!("; stopped: {s}")).unwrap_or_default());
+    drop(c);
+    drop(cs);
+    if !saved { std::process::exit(1); }
+    if interrupted { std::process::exit(130); }
 }
 
 /// The co-processor: a bare ESP32-C6 with the images of `--coproc`, booted from its ROM.
@@ -918,14 +974,20 @@ fn run<S: Soc>(mut m: Machine<S>, o: &Opts) {
     let t0 = std::time::Instant::now();
     m.host.deadline = o.timeout.map(|d| t0.checked_add(d).unwrap_or_else(|| usage_error("--timeout: too long")));
     m.web_restart = !o.no_reboot;
+    // A run that saves its flash has to survive a signal long enough to save it.
+    let signal_poll = o.flash_file.is_some();
+    if signal_poll { interrupt::install(); }
     let (reboot, app) = (!o.no_reboot && boot == "rom", boot == "app");
     let (insns, ended) = match cmds { Some(cmds) => run_usb_host(&mut m, &cmds, o.max_insns, reboot, app), None => (o.max_insns, None) };
     let stop = match ended {
         Some(stop) => stop,
-        None => run_with_reboots(&mut m, insns, reboot, app),
+        None => run_with_reboots(&mut m, insns, reboot, app, signal_poll),
     };
     let dt = t0.elapsed().as_secs_f64();
-    report(&mut m, o, stop, dt);
+    let interrupted = signal_poll && interrupt::pending();
+    if interrupted { eprintln!("[emu] signal: stopping to write the flash image"); }
+    report(&mut m, o, (!interrupted).then_some(stop), dt);
+    let saved = save_flash(&m, o);
     let pending = m.bus.ble_pending_commands();
     if pending != 0 { eprintln!("[ble] {pending} command(s) still pending at end of run"); }
     if let Some(model) = approximate { eprintln!("[emu] approximate timing totals: {:?}", model.stats()); }
@@ -937,11 +999,39 @@ fn run<S: Soc>(mut m: Machine<S>, o: &Opts) {
     // The machine goes first: what it writes on drop (--regtrace's buffer) is not lost to `exit`.
     let ended = m.host.ended;
     drop(m);
+    if !saved { std::process::exit(1); }
+    if interrupted { std::process::exit(130); }
     match ended {
         Some(esp_soc::HostEnd::Timeout) => std::process::exit(124),
         None if o.exit_on.is_some() => std::process::exit(1),
         _ => {}
     }
+}
+
+/// Instructions between polls for a handled signal. Only a run with a `--flash-file` polls at all:
+/// without one the run is a single `Machine::run` call, exactly as before. 16 M instructions is about
+/// 0.2 s of emulated work at native speed (the JIT tiers, a loaded host and a slower guest widen it),
+/// which is the grain the report quotes as "interrupted by a signal".
+const SIGNAL_POLL_INSNS: u64 = 1 << 24;
+
+/// Write the flash where the command line asked: `--flash-file` (the persistent image, also what the
+/// next run reads) and `--flash-out` (a one-shot dump that changes nothing about the run). Both are
+/// the whole array, exactly the configured flash size.
+/// Write `--flash-file` and `--flash-out`; false if a write failed. Both are tried either way, and the
+/// caller exits 1 only after dropping the machine, so what it writes on drop (`--regtrace`) is kept.
+fn save_flash<S: Soc>(m: &Machine<S>, o: &Opts) -> bool {
+    if o.flash_file.is_none() && o.flash_out.is_none() { return true; }
+    let Some(image) = m.flash_image() else { eprintln!("[emu] flash: the model cannot report a complete image"); return true };
+    let size = image.len();
+    let mut saved = true;
+    for (path, flag) in [(o.flash_file.as_deref(), "--flash-file"), (o.flash_out.as_deref(), "--flash-out")] {
+        let Some(path) = path else { continue };
+        match esp_soc::flash::write(std::path::Path::new(path), &image) {
+            Ok(()) => eprintln!("[emu] flash: wrote {} bytes to {} ({})", size, path, flag),
+            Err(e) => { eprintln!("{}: {}", flag, e); saved = false; }
+        }
+    }
+    saved
 }
 
 /// `--usb-host`: the host's commands, each running the machine for as long as it takes, under the
@@ -988,25 +1078,35 @@ impl<S: Soc> esp_soc::usb_host::UsbPort for CliPort<'_, S> {
 /// the run (`reboot`), and for an app-mode run (`app`) when the reset was the page's Restart — the
 /// chip is reset and the app mapped and entered again, as at startup. A reset the firmware asked
 /// for still ends an app-mode run: there is no ROM to take it through.
-fn run_with_reboots<S: Soc>(m: &mut Machine<S>, mut remaining: u64, reboot: bool, app: bool) -> Stop {
+///
+/// `signal_poll` splits the run into chunks so a handled signal (`--flash-file`) is noticed while the
+/// guest is running; the chunk boundary is not a stop, so a run that is not polled behaves as before.
+fn run_with_reboots<S: Soc>(m: &mut Machine<S>, mut remaining: u64, reboot: bool, app: bool, signal_poll: bool) -> Stop {
     loop {
         let before = m.run_steps();
-        let stop = m.run(remaining);
+        let budget = if signal_poll { remaining.min(SIGNAL_POLL_INSNS) } else { remaining };
+        let stop = m.run(budget);
         remaining = remaining.saturating_sub(m.run_steps().saturating_sub(before));
-        if let Stop::SwReset = stop {
-            let cause = m.bus.reset_cause();
-            eprintln!("[emu] chip reset at t={:.3}s: cause {:#x} ({})", m.seconds(), cause, esp_periph::reset_cause_name(cause));
-            let button = m.take_button_reset();
-            if !reboot && !(button && app) { return stop; }
-            if remaining == 0 { return Stop::MaxInsns; }
-            m.reboot();
-            if !reboot {
-                match m.boot_app(0x10000) {
-                    Ok(entry) => eprintln!("[emu] restart: app entry {:#010x} {}", entry, m.sym(entry)),
-                    Err(e) => { eprintln!("[emu] restart: {}", e); return stop; }
+        if signal_poll && interrupt::pending() { return Stop::MaxInsns }
+        match stop {
+            Stop::SwReset => {
+                let cause = m.bus.reset_cause();
+                eprintln!("[emu] chip reset at t={:.3}s: cause {:#x} ({})", m.seconds(), cause, esp_periph::reset_cause_name(cause));
+                let button = m.take_button_reset();
+                if !reboot && !(button && app) { return stop; }
+                if remaining == 0 { return Stop::MaxInsns; }
+                m.reboot();
+                if !reboot {
+                    match m.boot_app(0x10000) {
+                        Ok(entry) => eprintln!("[emu] restart: app entry {:#010x} {}", entry, m.sym(entry)),
+                        Err(e) => { eprintln!("[emu] restart: {}", e); return stop; }
+                    }
                 }
             }
-        } else { return stop; }
+            // The poll budget ran out, not the run: keep going.
+            Stop::MaxInsns if signal_poll && remaining > 0 => continue,
+            other => return other,
+        }
     }
 }
 
@@ -1043,7 +1143,29 @@ fn prepare<S: Soc>(m: &mut Machine<S>, o: &Opts) -> String {
     }
     // an image the model cannot run (one built for another silicon revision) stops the run before it starts
     let refuse = |path: &str, r: Result<(), String>| if let Err(e) = r { eprintln!("[emu] {path} {e}"); std::process::exit(2) };
-    if let Some(p) = &o.flash_image { let d = std::fs::read(p).expect("flash image"); refuse(p, esp_soc::load::check_flash_image::<S>(&d)); m.write_flash(0, &d).unwrap(); }
+    // The flash. `--flash-file` holds it across runs, so what the guest stores there — NVS, otadata,
+    // a filesystem — is still there when the next run starts. A file that already holds an image wins
+    // over `--flash-image`, which then only seeds a file that does not exist yet; the images below
+    // (`--bootloader`, `--ptable`, `--app`, `--flash-at`) are written on top of either.
+    let flash_size = m.flash_len();
+    let mut flash_loaded = false;
+    if let Some(path) = &o.flash_file {
+        let path = std::path::Path::new(path);
+        let existing = std::fs::metadata(path).map(|meta| meta.len()).unwrap_or(0);
+        if existing > 0 {
+            let image = esp_soc::flash::read(path, flash_size).unwrap_or_else(|e| usage_error(&format!("--flash-file: {e}")));
+            // the check --flash-image gets: a dump for another silicon revision is refused, not booted
+            refuse(&path.display().to_string(), esp_soc::load::check_flash_image::<S>(&image));
+            m.write_flash(0, &image).unwrap_or_else(|e| usage_error(&format!("--flash-file: {e}")));
+            let padding = if existing == flash_size as u64 { String::new() } else { format!(", padded to {flash_size} with 0xff") };
+            eprintln!("[emu] flash: {} bytes from {} (--flash-file{padding}){}", existing, path.display(),
+                      if o.flash_image.is_some() { "; --flash-image ignored" } else { "" });
+            flash_loaded = true;
+        } else if o.flash_image.is_some() {
+            eprintln!("[emu] flash: {} has no image yet: seeded from --flash-image, written there at exit", path.display());
+        }
+    }
+    if let Some(p) = o.flash_image.as_ref().filter(|_| !flash_loaded) { let d = std::fs::read(p).expect("flash image"); refuse(p, esp_soc::load::check_flash_image::<S>(&d)); m.write_flash(0, &d).unwrap(); }
     if let Some(p) = &o.bootloader { let d = std::fs::read(p).expect("bootloader"); refuse(p, S::check_image(&d)); m.write_flash(S::BOOTLOADER_OFFSET, &d).unwrap(); }
     if let Some(p) = &o.ptable { m.write_flash(0x8000, &std::fs::read(p).expect("ptable")).unwrap(); }
     if let Some(p) = &o.app { let d = std::fs::read(p).expect("app"); refuse(p, S::check_image(&d)); m.write_flash(0x10000, &d).unwrap(); }
@@ -1170,12 +1292,14 @@ fn prepare<S: Soc>(m: &mut Machine<S>, o: &Opts) -> String {
 }
 
 /// The end-of-run report on stderr: counts, faults, peeks, observer reports, captures, registers.
-fn report<S: Soc>(m: &mut Machine<S>, o: &Opts, stop: Stop, dt: f64) {
+/// `stop` is `None` when a handled signal ended the run.
+fn report<S: Soc>(m: &mut Machine<S>, o: &Opts, stop: Option<Stop>, dt: f64) {
     let total = m.insns();
     let per: String = if S::CORES == 1 { format!("{}", total) } else { m.cores.iter().enumerate().map(|(i, c)| format!("core{} {}", i, c.insn_count())).collect::<Vec<_>>().join(" + ") };
-    eprintln!("\n[emu] stop: {:?} — {} insns in {:.1}s wall = {:.1} Minsn/s; emulated {:.3}s ({} cycles); {} exceptions, {} interrupts",
-              stop, per, dt, total as f64 / dt / 1e6, m.seconds(), m.bus.cycles(), m.exceptions, m.interrupts);
-    if let Stop::Unimplemented(pc, raw) = stop {
+    let reason = match &stop { Some(stop) => format!("{:?}", stop), None => "interrupted by a signal".to_string() };
+    eprintln!("\n[emu] stop: {} — {} insns in {:.1}s wall = {:.1} Minsn/s; emulated {:.3}s ({} cycles); {} exceptions, {} interrupts",
+              reason, per, dt, total as f64 / dt / 1e6, m.seconds(), m.bus.cycles(), m.exceptions, m.interrupts);
+    if let Some(Stop::Unimplemented(pc, raw)) = stop {
         if let Ok(b) = m.bus.fetch(pc) { eprintln!("[emu] unimplemented at {:08x} {}: {} (raw {:#x})", pc, m.sym(pc), m.cores[0].disasm(pc, b), raw); }
     }
     if let Some((a, w)) = m.bus.last_fault() { eprintln!("[emu] last bus fault: {} {:#010x}", if w { "write" } else { "read" }, a); }
