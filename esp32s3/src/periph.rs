@@ -381,8 +381,10 @@ impl DeviceSet for Peripherals {
 /// IO_MUX_GPIOn_REG after a reset, pin n at index n: FUN_DRV (bits 10-11) and FUN_IE/WPU/WPD
 /// (9/8/7) from the DRV and RST columns of ESP32-S3 TRM v1.8 Table 6.12-1, MCU_SEL 0. GPIO 22-25
 /// have no pad, and GPIO 26 (SPICS1), 47 and 48 read MCU_SEL 1 (the GPIO), as silicon reads them
-/// before the bootloader runs (docs/evidence/io-mux-reset). The ROM then changes the flash and
-/// UART0 pads.
+/// before the bootloader runs (docs/evidence/io-mux-reset). Two pads follow silicon, not the RST
+/// column: U0TXD (GPIO 43, "4": OE, WPU) reads IE and WPU, and MTCK (GPIO 39, "1*": IE, WPU with
+/// EFUSE_DIS_PAD_JTAG 0) reads IE alone. The ROM then changes the flash and UART0 pads (on U0TXD
+/// it only sets WPU).
 const IO_MUX_RESET: [u32; 49] = [
     0xb00, 0xa00, 0xa00, 0xa00, 0x800, 0x800, 0x800, 0x800, 0x800, 0xa00, 0xa00, 0xa00, 0xa00, 0xa00, 0xa00, 0x800,
     0x800, 0xa00, 0xa00, 0xc00, 0xc00, 0x800, 0x800, 0x800, 0x800, 0x800, 0x1b00, 0xb00, 0xb00, 0xb00, 0xb00, 0xb00,

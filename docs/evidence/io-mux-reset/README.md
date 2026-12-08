@@ -44,6 +44,14 @@ silicon:
 | ESP32 | GPIO 27 | input disabled | IE (`0xa00`) |
 | ESP32-S3 | GPIO 26 (SPICS1), 47, 48 | MCU_SEL 0 | MCU_SEL 1 (`0x1b00`, `0x1a00`) |
 | ESP32-C6 | GPIO 27 (VDD_SPI) | MCU_SEL 0 | MCU_SEL 1 (`0x1800`); its functions 0 and 1 are both GPIO27 |
+| ESP32-S3, C3, C6 | U0TXD (GPIO 43, 21, 16) | "4": OE, WPU (no IE) | IE, WPU, drive 2 (`0xb00`) |
+| ESP32-S3, C3, C6 | MTCK (GPIO 39, 6, 6) | "1*": IE, WPU (EFUSE_DIS_PAD_JTAG = 0) | IE (`0xa00`) |
+
+The ROM does write U0TXD, but it only ORs in FUN_WPU: the emulator on main, whose IO_MUX started
+at 0, reads `0x100` there at bootloader entry. The IE and drive bits silicon shows are therefore
+the reset's. On MTCK, the ROM does not write the pad; whether the TRM's JTAG pull-up is applied
+outside FUN_WPU or EFUSE_DIS_PAD_JTAG is set on these boards was not checked (their eFuses were not
+read).
 
 The datasheet's "After Reset" column agrees with the ESP32 TRM on GPIO 13, 14 and 27. Registers
 with no pad on the S3 (GPIO 22-25) read `0x800`; on the ESP32, GPIO 20 (offset `0x78`, bonded on
@@ -80,6 +88,11 @@ against `0xb00`) on all four.
 
 - One C3 and one C6 board; two ESP32 and two S3 boards. Chip revisions: ESP32 v1.0, S3 v0.2;
   the C3 and C6 boards' early logs were not captured (the USB console attaches after them).
+- The ESP32 values were measured on v1.0 silicon only, while the model and the classic goldens
+  are v3.0 (`esp32_rev300_rom.elf`). The three ESP32 pads where the table follows silicon over
+  the TRM (GPIO 13, 14 and 27) are the ones whose reset values ESP32 TRM v4.3 (2020-09) changed
+  ("Changed the reset values for MTCK, MTMS, GPIO27 in Table 6.10-1"). A v3 board's dump would
+  settle whether v3 silicon reads them the same.
 - Registers past the last pad (reserved, and IO_MUX_DATE at `0xfc`) are still unmodelled.
 - The P4 and the S31 keep a zeroed IO_MUX: no board of either was available.
 - The emulated ROM writes were read from the emulator, not from silicon.
