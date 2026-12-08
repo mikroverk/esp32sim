@@ -210,6 +210,25 @@ impl SocBus {
             self.board.spi_transfer(host, &transfer.tx, transfer.rx_len)
         };
         self.periph.gpspi_mut(host).finish_transfer(transfer, &rx);
+        if let Some(data) = self.periph.gpspi_mut(host).dma_rx.take() { self.gpspi_dma_rx(host, &data); }
+    }
+
+    /// MISO of a GP-SPI transfer with DMA_CONF.DMA_RX_ENA (bit 27) into the GDMA IN channel of
+    /// its trigger (SPI2 0, SPI3 1; soc/esp32s3 gdma_channel.h:11-12 in IDF v5.5.5, :19-20 in
+    /// v4.4.8), ended with SUC_EOF: a master's inlink EOF is its transfer's end, whether
+    /// SPI_RX_EOF_EN counts the bytes or waits for TRANS_DONE (register/soc/spi_reg.h:773-787,
+    /// IDF v5.5.5; v4.4.8 include/soc/spi_reg.h:781-795). Without a running IN channel the bytes are dropped.
+    /// A MISO phase longer than the chain (full duplex: IDF sizes the chain by `rxlength` and the
+    /// phase by `length`) fills the chain and raises IN_DSCR_EMPTY (gdma_reg.h:107-110), plus the
+    /// shared scatter's IN_DSCR_ERR, which silicon keeps for malformed descriptors (:115-118).
+    #[cold]
+    #[inline(never)]
+    fn gpspi_dma_rx(&mut self, host: u8, data: &[u8]) {
+        let Some(ch) = self.periph.gdma.in_channel_for(u32::from(host - 2)) else {
+            if self.periph.gpspi(host).log { eprintln!("[spi{host}] {} MISO bytes by DMA, but no GDMA IN channel on trigger {} runs", data.len(), host - 2); }
+            return;
+        };
+        let _ = self.scatter_dma_in(ch, data, Some(data.len() as u32), false);
     }
 
     /// Collect one GP-SPI data phase (`host` 2 or 3) and its GDMA
