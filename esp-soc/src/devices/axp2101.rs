@@ -9,6 +9,10 @@
 //! - REG 00 status 1: VBUS good (bit 5), battery present (bit 3). REG 01 status 2: battery current
 //!   direction (bits 6:5: 0 standby, 1 charge, 2 discharge), system on (bit 4, always 1), charger
 //!   state (bits 2:0: 2 constant current, 4 done, 5 not charging).
+//! - REG 68 bit 0 enables battery detection (reset 1). With it clear the chip "considers that
+//!   battery is always present" (section 6.7.3.5): REG 00 bit 3 reads 1 with or without a battery,
+//!   and one put in or taken out raises no interrupt. Changing the bit raises none either; the
+//!   datasheet does not say. Voltage, percentage and charging stay those of the host's battery.
 //! - REG 03 reads 0x4A: XPowersLib's `XPOWERS_AXP2101_IC_TYPE` and `XPOWERS_AXP2101_CHIP_ID`. The
 //!   datasheet does not list the register.
 //! - REG 10 bit 0, soft power off, latches `power_off_requested`. Bits 1:0 read back 0, as do the
@@ -88,9 +92,9 @@ impl Axp2101State {
     /// Connect a battery of this voltage (millivolts, at most 8191) and charge (percent, at most
     /// 100), or take it out.
     pub fn set_battery(&mut self, battery: Option<(u16, u8)>) {
-        let (was, charge) = (self.battery.is_some(), self.charge());
+        let (was, charge) = (self.battery_present(), self.charge());
         self.battery = battery.map(|(mv, percent)| (mv.min(8191), percent.min(100)));
-        match (was, self.battery.is_some()) {
+        match (was, self.battery_present()) {
             (false, true) => self.event(1, 0x20, 0x10),
             (true, false) => self.event(1, 0x10, 0x20),
             _ => {}
@@ -138,6 +142,10 @@ impl Axp2101State {
     /// The IRQ pin is low: a status bit is set whose enable bit is set.
     pub fn irq_low(&self) -> bool { (0..3).any(|i| self.regs[0x48 + i] & self.regs[0x40 + i] != 0) }
 
+    /// REG 00 bit 3, the result of battery detection: with detection off (REG 68 bit 0) the chip
+    /// takes the battery to be present.
+    fn battery_present(&self) -> bool { self.battery.is_some() || self.regs[0x68] & 1 == 0 }
+
     /// REG 01's battery current direction and charger state.
     fn charge(&self) -> (u8, u8) {
         match self.battery {
@@ -179,7 +187,7 @@ impl Axp2101State {
         // REG 34..3D in the order battery, TS, VBUS, system, die; REG 30 has them as bits 0..4.
         let adc = |reg: u8| { let value = self.adc((reg - 0x34) / 2).to_be_bytes(); value[usize::from(reg & 1)] };
         match reg {
-            0x00 => u8::from(self.usb) << 5 | u8::from(self.battery.is_some()) << 3,
+            0x00 => u8::from(self.usb) << 5 | u8::from(self.battery_present()) << 3,
             0x01 => { let (direction, charger) = self.charge(); direction << 5 | 0x10 | charger }
             0x34..=0x3d => adc(reg),
             0xa4 => self.battery.map_or(0, |(_, percent)| percent),
@@ -280,6 +288,28 @@ mod tests {
         // Inputs are clamped to what the registers hold.
         state.lock().unwrap().set_battery(Some((u16::MAX, 255)));
         assert_eq!((h5l8(&mut d, 0x34), h6l8(&mut d, 0x34), read(&mut d, 0xa4)), (8191, 8191, 100));
+    }
+
+    #[test]
+    fn with_battery_detection_off_the_battery_always_reads_present() {
+        let (state, mut d) = chip();
+        let battery = |battery| state.lock().unwrap().set_battery(battery);
+        battery(None);
+        assert_eq!((vbus_battery(&mut d).1, read(&mut d, 0x49)), (false, 0x10), "detection on: battery out, and its interrupt");
+        write(&mut d, 0x49, 0xff);
+        // disableBattDetection clears REG 68 bit 0: isBatteryConnect is true with no battery.
+        write(&mut d, 0x68, 0x00);
+        assert_eq!((vbus_battery(&mut d).1, read(&mut d, 0x49)), (true, 0), "present, and no interrupt for the switch");
+        // getBattVoltage and getBatteryPercent then read the registers: there is nothing to measure.
+        assert_eq!((h5l8(&mut d, 0x34), read(&mut d, 0xa4), charge(&mut d)), (0, 0, (0, CHARGE_STOP)));
+        battery(Some((3700, 40)));
+        battery(None);
+        assert_eq!((vbus_battery(&mut d).1, read(&mut d, 0x49)), (true, 0), "nothing is detected: no in or out interrupt");
+        // enableBattDetection: the result is the host's battery again.
+        write(&mut d, 0x68, 0x01);
+        assert_eq!((vbus_battery(&mut d).1, read(&mut d, 0x49)), (false, 0));
+        battery(Some((3700, 40)));
+        assert_eq!((vbus_battery(&mut d).1, read(&mut d, 0x49), read(&mut d, 0xa4)), (true, 0x20, 40));
     }
 
     #[test]

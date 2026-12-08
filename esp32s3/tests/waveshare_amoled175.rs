@@ -706,7 +706,14 @@ fn xpowerslib_reads_the_default_battery_and_follows_the_battery_and_usb_inputs()
     assert!(board.power_input(0, PowerInput::Battery(Some((4180, 100)))));
     assert_eq!(xpowers(&mut devices), Power { battery: true, vbus_in: true, charging: false, discharging: false, charger: 4, battery_mv: 4180, vbus_mv: 5000, system_mv: 5000, percent: 100 }, "full: charge done");
     assert!(board.power_input(0, PowerInput::Battery(None)));
-    assert_eq!(xpowers(&mut devices), Power { battery: false, vbus_in: true, charging: false, discharging: false, charger: 5, battery_mv: 0, vbus_mv: 5000, system_mv: 5000, percent: -1 });
+    let no_battery = Power { battery: false, vbus_in: true, charging: false, discharging: false, charger: 5, battery_mv: 0, vbus_mv: 5000, system_mv: 5000, percent: -1 };
+    assert_eq!(xpowers(&mut devices), no_battery);
+    // `disableBattDetection` clears REG 68 bit 0: the chip takes the battery to be present, so
+    // the library reads the voltage and the percentage, of nothing. `enableBattDetection` sets it.
+    pmic_bits(&mut devices, 0x68, 0x01, 0);
+    assert_eq!(xpowers(&mut devices), Power { battery: true, percent: 0, ..no_battery });
+    pmic_bits(&mut devices, 0x68, 0, 0x01);
+    assert_eq!(xpowers(&mut devices), no_battery);
     assert!(board.power_input(0, PowerInput::Battery(Some((3500, 12)))));
     assert!(board.power_input(0, PowerInput::Usb(false)));
     assert_eq!(xpowers(&mut devices), Power { battery_mv: 3500, system_mv: 3500, percent: 12, ..on_battery });
@@ -849,6 +856,10 @@ fn the_power_script_word_reaches_the_chip_on_the_bus_clock() {
     }
     assert_eq!("battery none # out".parse(), Ok(PowerInput::Battery(None)));
     assert_eq!("battery 8191 0".parse(), Ok(PowerInput::Battery(Some((8191, 0)))));
+    // The example's scripts for Waveshare's 05_LVGL_AXP2101_ADC_Data load.
+    for script in [include_str!("../../examples/waveshare-amoled175/power.txt"), include_str!("../../examples/waveshare-amoled175/power-key.txt")] {
+        idle_machine().0.load_script(script).unwrap();
+    }
     // A board without the chip: the line parses, and does nothing when it is due.
     let mut bare = esp32s3::machine([0; 6]);
     bare.bus.board = Box::new(esp32s3::board::NoBoard);

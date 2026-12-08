@@ -250,17 +250,20 @@ Limits:
 - The `-G` variant's LC76G GNSS module (I2C 0x50/0x54, reset on EXIO7) is not modelled.
 - Nothing here was compared with a board. The directed tests are `esp32s3 --test waveshare_amoled175`.
 
-`examples/waveshare-amoled175/` runs four unmodified Waveshare sketches on it.
+`examples/waveshare-amoled175/` runs five unmodified Waveshare sketches on it.
 
 ### Power on the AMOLED 1.75
 
 The AXP2101 is the shared `Axp2101` model (`esp-soc/src/devices/axp2101.rs`), written from X-Powers'
 "AXP2101 Datasheet V1.0" and from what XPowersLib 0.2.6 reads and writes (`XPowersAXP2101.tpp`, as
 bundled in Waveshare's repository). The wiring is Waveshare's
-`ESP32-S3-Touch-AMOLED-1.75-schematic.pdf`: the PWR key pulls the chip's PWRON pin low and, inverted
-by T1, drives `SYS_OUT` on EXIO4; the chip's IRQ pin is EXIO5; neither is on a GPIO, and the
-expander's own INT pin is not connected to the SoC, so firmware polls one of the two chips over
-I2C. Waveshare's AXP2101 examples poll the interrupt status registers.
+`ESP32-S3-Touch-AMOLED-1.75-schematic.pdf` and the `HARDWARE_REFERENCE.md` of its repository: the
+PWR key pulls the chip's PWRON pin low and, inverted by T1, drives `SYS_OUT` on EXIO4, high while
+the key is held; the chip's IRQ pin is EXIO5; neither is on a GPIO, and the expander's own INT pin
+is not connected to the SoC, so firmware polls one of the two chips over I2C. Waveshare's AXP2101
+examples poll the interrupt status registers. Its `05_LVGL_AXP2101_ADC_Data` runs unmodified and
+writes what it reads from the chip on the panel
+([the example](../examples/waveshare-amoled175/README.md#power)).
 
 The battery, USB power and the PWR key are host inputs:
 
@@ -279,6 +282,8 @@ What the chip answers:
 - REG 03 reads `0x4A` (XPowersLib's chip ID; the datasheet does not list the register).
 - REG 00 has VBUS good (bit 5) and battery present (bit 3). REG 01 has the battery current direction
   (bits 6:5), system on (bit 4, always set) and the charger state (bits 2:0).
+- REG 68 bit 0 enables battery detection (set at reset). With it clear the chip "considers that
+  battery is always present" (datasheet 6.7.3.5): REG 00 bit 3 reads 1 with or without a battery.
 - REG 34/35, 38/39 and 3A/3B are the battery, VBUS and system voltage in millivolts, REG 3C/3D the
   die temperature, each 0 until its channel is enabled in REG 30 (reset `0x03`: battery and TS).
   REG A4 is the battery percentage.
@@ -297,6 +302,12 @@ Synthetic values and rules, none of them measured:
 - VBUS reads 5000 mV while USB power is in. The system voltage reads 5000 mV with USB power and the
   battery voltage without it.
 - The die temperature reads 7214, which XPowersLib converts to 25.0 °C.
+- An ADC channel that is not enabled reads 0, its register's reset value. Whether the chip keeps
+  its last conversion there is not in the datasheet. XPowersLib turns a die temperature of 0 into
+  385.7 °C.
+- With battery detection off, a battery put in or taken out raises no interrupt, and switching
+  detection raises none either. The voltage, the percentage and the charger stay those of the
+  host's battery: with none they read 0 and not charging.
 - With USB power, a battery and the charger enabled (REG 18 bit 1) the battery charges at constant
   current below 100 % and is done at 100 %; without USB power it discharges. The voltage and the
   percentage are the host's: nothing charges or drains them over time.
@@ -310,9 +321,9 @@ Limits:
 - No rail switches anything: a firmware that turns off the display rail still has a display.
   Power off by holding the key (OFFLEVEL), the restart of REG 10 bit 1, the watchdog, sleep and
   wake-up are not modelled, and no interrupt status is set at power-up.
-- The fuel gauge, its warning levels, pre-charge and constant voltage, the BATFET and input limit
-  bits, the TS pin (its reading is 0) and the power-on and power-off reasons (REG 20/21 read 0)
-  are not modelled.
+- The fuel gauge (the percentage is the host's whatever REG 18 and REG 30 hold), its warning
+  levels, pre-charge and constant voltage, the BATFET and input limit bits, the TS pin (its
+  reading is 0) and the power-on and power-off reasons (REG 20/21 read 0) are not modelled.
   The interrupts not named above never fire.
 - EXIO3 (`RTC_INT`), EXIO6 (`QMI_INT1`) and EXIO7 read high; outputs on the expander do nothing.
 
