@@ -354,6 +354,7 @@ impl<D: Device> Device for MspiCache<D> {
 pub fn efuse_p4(mac: [u8; 6], wafer: (u32, u32), blk: (u32, u32)) -> Efuse {
     let mut e = Efuse::new(mac);
     e.write(0x48, (mac[0] as u32) << 8 | mac[1] as u32);
+    e.write(0x50, 0);                                      // RD_MAC_SYS_3 holds LDO trims here, not the S3's wafer version
     e.write(0x4c, (wafer.1 & 0xf) | (wafer.0 & 3) << 4 | (blk.1 & 7) << 8 | (blk.0 & 3) << 11 | (wafer.0 >> 2 & 1) << 23);
     e.write(0x6c, 0);
     e
@@ -1044,6 +1045,7 @@ mod tests {
         assert_eq!(e.read(0x4c), 0x310);
         assert_eq!(e.read(0x44), 0xa000_1122);
         assert_eq!(e.read(0x48), 0x30ed);
+        assert_eq!(e.read(0x50), 0, "RD_MAC_SYS_3 holds the LDO trims, which this P4 leaves at 0");
     }
 
     #[test]
