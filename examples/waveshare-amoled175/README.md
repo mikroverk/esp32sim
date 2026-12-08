@@ -1,13 +1,14 @@
 # Waveshare ESP32-S3-Touch-AMOLED-1.75
 
-Runs two of Waveshare's Arduino sketches, unmodified, on `--board waveshare-amoled175`
+Runs three of Waveshare's Arduino sketches, unmodified, on `--board waveshare-amoled175`
 ([boards.md](../../docs/boards.md#waveshare-amoled175--waveshare-esp32-s3-touch-amoled-175)):
-`01_HelloWorld` (Arduino_GFX on the CO5300) and `10_Touch_CST9217` (SensorLib on the CST9217,
-interrupt driven). Nothing of theirs is in this repository.
+`01_HelloWorld` (Arduino_GFX on the CO5300), `10_Touch_CST9217` (SensorLib on the CST9217,
+interrupt driven) and `07_LVGL_SD_Test` (`SD_MMC` on the microSD socket). Nothing of theirs is
+in this repository.
 
 Sources: [waveshareteam/ESP32-S3-Touch-AMOLED-1.75](https://github.com/waveshareteam/ESP32-S3-Touch-AMOLED-1.75)
 (Apache-2.0) at `54816190c194c3a9cf612f85063899c89b18a776`, with the libraries that commit bundles
-(GFX Library for Arduino 1.6.4, SensorLib 0.3.1) and Arduino-ESP32 3.3.10 (ESP-IDF 5.5), as its
+(GFX Library for Arduino 1.6.4, SensorLib 0.3.1, LVGL 8.4.0) and Arduino-ESP32 3.3.10 (ESP-IDF 5.5), as its
 `10_Touch_CST9217/README.md` says. Checked with arduino-cli 1.6.0.
 
 ## Build
@@ -17,7 +18,7 @@ git clone https://github.com/waveshareteam/ESP32-S3-Touch-AMOLED-1.75 ws175
 git -C ws175 checkout 54816190c194c3a9cf612f85063899c89b18a776
 arduino-cli core install esp32:esp32@3.3.10 \
   --additional-urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
-for s in 01_HelloWorld 10_Touch_CST9217; do
+for s in 01_HelloWorld 10_Touch_CST9217 07_LVGL_SD_Test; do
   arduino-cli compile --fqbn "esp32:esp32:esp32s3:FlashSize=16M,PartitionScheme=app3M_fat9M_16MB" \
     --libraries ws175/examples/arduino/libraries --output-dir build/$s ws175/examples/arduino/$s
 done
@@ -72,3 +73,29 @@ The report line ends `touch_contact_reports=2`. Add `--vcd touch.vcd` to see `gp
 and 3 s. At each lift, at 2.3 s and 3.3 s, it rises, falls again a cycle later for the release
 report and rises 1 ms after that. The sketch reads that report and prints nothing for it. With `--web 8766` in place of `--max-seconds`, click the panel
 at `http://127.0.0.1:8766/run.html`.
+
+## microSD
+
+```sh
+B=build/07_LVGL_SD_Test/07_LVGL_SD_Test.ino
+target/release/esp32sim --chip s3 --board waveshare-amoled175 --boot rom --flash-mb 16 --psram-mb 8 \
+  --bootloader $B.bootloader.bin --ptable $B.partitions.bin --app $B.bin \
+  --sd card.img --max-seconds 8 --no-dump --tft-png sd.png
+```
+
+`card.img` must hold a FAT32 volume (`tests/sd_image.rs` lays one out). The sketch puts the SDMMC
+host on CLK 2, CMD 1 and D0 3, mounts the card with one data line, and prints its type, its size
+and its root directory, on the console and on the panel. With a 64 MiB card that holds a directory
+`data` and a 20-byte `hello.txt`:
+
+```
+SD_MMC Card Type: SDHC
+SD_MMC Card Size: 64MB
+Listing directory: /
+  DIR : data
+  FILE: hello.txt  SIZE: 20
+```
+
+The run ends with `[sdmmc] 35 commands (2 unanswered), 2256 bytes read, 0 written`. The empty
+64 MiB card of `sd_image::fat32` gives the first three lines. Without `--sd` the sketch prints
+`Card Mount Failed` and `No SD_MMC card attached`.

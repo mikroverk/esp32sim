@@ -191,7 +191,8 @@ Limits:
   Battery, PWR key, clock and audio are behind the stubs above.
 - The microSD card is `--sd`'s, as on every S3 board: commands and data take no bus time, and
   a card reached over SPI (CS on GPIO 41) is not modelled. Waveshare's `07_LVGL_SD_Test`
-  (`SD_MMC` with one data line on these pins) was not run on it.
+  (`SD_MMC` with one data line on these pins) mounts a card image and lists its root directory
+  ([the example](../examples/waveshare-amoled175/README.md#microsd)).
 - The `-G` variant's LC76G GNSS module (I2C 0x50/0x54, reset on EXIO7) is not modelled.
 - Nothing here was compared with a board. The directed tests are `esp32s3 --test waveshare_amoled175`.
 
