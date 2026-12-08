@@ -163,13 +163,21 @@ fn codecs_and_qmi8658_answer_probes_and_follow_imu_motion() {
     };
     assert_eq!(read8(&mut devices, 0x6b, 0x4d, 1), [0x00]);
     write(&mut devices, 0x60, 0xb0);
-    assert_eq!(read8(&mut devices, 0x6b, 0x4d, 1), [0x80], "SensorLib reset result");
+    assert_eq!(read8(&mut devices, 0x6b, 0x4d, 1), [0x80], "soft reset result");
     assert_eq!(read8(&mut devices, 0x6b, 0x00, 1), [0x05], "QMI8658 WHO_AM_I");
-    write(&mut devices, 0x09, 0x80);
     write(&mut devices, 0x0a, 0x10);
-    assert_eq!(read8(&mut devices, 0x6b, 0x2d, 1), [0x80], "copy USID completed");
+    assert_eq!(read8(&mut devices, 0x6b, 0x2d, 1), [0x00], "CTRL8 bit 7 clear: the handshake is on INT1, not STATUSINT");
     write(&mut devices, 0x0a, 0x00);
-    assert_eq!(read8(&mut devices, 0x6b, 0x2d, 1), [0x00], "command acknowledged");
+    write(&mut devices, 0x09, 0x80);
+    // SensorLib's `writeCommand` waits for STATUSINT bit 7 after every CTRL9 command: COPY_USID
+    // (`begin`), RST_FIFO, REQ_FIFO, WRITE_WOM_SETTING, the host delta offsets, CONFIGURE_TAP,
+    // CONFIGURE_PEDOMETER, CONFIGURE_MOTION, RESET_PEDOMETER, ON_DEMAND_CALIBRATION, APPLY_GYRO_GAINS.
+    for cmd in [0x10, 0x04, 0x05, 0x08, 0x09, 0x0a, 0x0c, 0x0d, 0x0e, 0x0f, 0xa2, 0xaa] {
+        write(&mut devices, 0x0a, cmd);
+        assert_eq!(read8(&mut devices, 0x6b, 0x2d, 1), [0x80], "command {cmd:#04x} done");
+        write(&mut devices, 0x0a, 0x00);
+        assert_eq!(read8(&mut devices, 0x6b, 0x2d, 1), [0x00], "command {cmd:#04x} acknowledged");
+    }
     assert_eq!(read8(&mut devices, 0x6b, 0x2e, 1), [0x00], "still by default");
     write(&mut devices, 0x03, 0x23);
     write(&mut devices, 0x04, 0x43);
