@@ -196,8 +196,9 @@ impl BoardModel for Mosaico {
     fn display_frames(&self) -> u64 { self.panel.frames }
     fn report(&self) -> String {
         let n = self.nand.stats;
-        format!("[emu] mosaico: CO5300 {} RAMWR, {} pixels; power {}, reset {}; {} transactions dropped; gpio events {}; speaker amp {}\n[emu] mosaico: NAND {} page reads, {} programs, {} erases, {} refused\n[emu] mosaico: motor {}, {} starts, {} ms on; PWR_SW {}",
-                self.panel.frames, self.panel.pixels_written, if self.powered { "on" } else { "off" },
+        format!("[emu] mosaico: CO5300 {} RAMWR, {} pixels, display {}, {}, brightness {}; power {}, reset {}; {} transactions dropped; gpio events {}; speaker amp {}\n[emu] mosaico: NAND {} page reads, {} programs, {} erases, {} refused\n[emu] mosaico: motor {}, {} starts, {} ms on; PWR_SW {}",
+                self.panel.frames, self.panel.pixels_written, if self.panel.display_on() { "on" } else { "off" },
+                if self.panel.sleeping() { "asleep" } else { "awake" }, self.panel.brightness(), if self.powered { "on" } else { "off" },
                 if self.in_reset { "held" } else { "released" }, self.dropped, self.gpio_events, if self.amp { "on" } else { "off" }, n.reads, n.programs, n.erases, n.refused,
                 if self.motor { "on" } else { "off" }, self.motor_starts, self.motor_ns() / 1_000_000, if self.shutdown_requested { "asserted (shutdown requested)" } else { "released" })
     }
@@ -219,6 +220,20 @@ mod tests {
         b.gpio_changes(&[(PIN_LCD_RESET, true)]);
         b.spi_transfer(2, &ramwr, 0);
         assert_eq!(b.panel.frame[0], 0x1234);
+    }
+
+    #[test]
+    fn report_shows_the_panel_display_state() {
+        let mut b = Mosaico::new();
+        assert!(b.report().contains("0 pixels, display off, asleep, brightness 0; power off"), "{}", b.report());
+        b.gpio_changes(&[(PIN_LCD_POWER_N, false), (PIN_LCD_RESET, true)]);
+        // esp_lcd sends a command's header and its parameter as two transfers.
+        let wake: [&[u8]; 4] = [&[0x02, 0, 0x11, 0], &[0x02, 0, 0x29, 0], &[0x02, 0, 0x51, 0], &[0xff]];
+        for tx in wake { b.spi_transfer(2, tx, 0); }
+        assert!(b.report().contains("0 pixels, display on, awake, brightness 255; power on, reset released"), "{}", b.report());
+        // Cutting the panel's supply puts it back in its power-on state.
+        b.gpio_changes(&[(PIN_LCD_POWER_N, true)]);
+        assert!(b.report().contains("0 pixels, display off, asleep, brightness 0; power off"), "{}", b.report());
     }
 
     #[test]

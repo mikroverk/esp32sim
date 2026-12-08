@@ -695,6 +695,8 @@ fn mosaico_demo_s31() {
         assert!(demo.contains(want), "missing {want:?}:\n{demo}");
     }
     assert!(r.stderr.contains("[emu] mosaico: CO5300") && r.stderr.contains("power on, reset released; 0 transactions dropped"), "{}", r.stderr);
+    // esp_lcd_co5300 wakes the panel and turns it on; the BSP sets full brightness (0x51 = 0xFF).
+    assert!(r.stderr.contains("pixels, display on, awake, brightness 255; power on"), "{}", r.stderr);
     assert!(r.stderr.contains("[emu] mosaico: motor off, 1 starts, 120 ms on"), "{}", r.stderr);
     expect_text("mosaico-demo-s31.demo.txt", &demo);
     expect_sha("mosaico-demo-s31.png.sha256", &std::fs::read(&png).unwrap());
