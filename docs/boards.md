@@ -407,6 +407,9 @@ Models, and where they answer:
 
 | Model | Bus | Notes |
 | --- | --- | --- |
+| `tmp102` | I2C 0x48–0x4B | temperature, thresholds and configuration |
+| `max30205` | I2C 0x40–0x5F | temperature, thresholds and configuration |
+| `adxl345` | I2C 0x53 or 0x1d | accelerometer; follows `--imu-motion` |
 | `ina226` | I2C 0x40 to 0x4f | current and power monitor |
 | `amg8833` | I2C 0x68 or 0x69 | 8 × 8 thermal array |
 | `max30100` | I2C 0x57 | pulse oximeter and heart-rate sensor |
@@ -424,7 +427,9 @@ Models, and where they answer:
 | `aht10` | I2C 0x38 or 0x39 | temperature and humidity; E1 initialises, six-byte frame without a CRC; 0x39 is a breakout's ADR pin pulled high (the manual gives only 0x38) |
 | `aht20` | I2C 0x38 | temperature and humidity, CRC-checked frame |
 | `aht21` | I2C 0x38 | the AHT20's protocol and frame |
+| `cardkb2` | I2C 0x5F | keyboard FIFO; host input wiring is not yet exposed by the CLI |
 | `tcs34725` | I2C 0x29 | RGBC counts, integration time and gain |
+| `vl6180x` | I2C 0x29 by default; any configured address, and the guest can move it through I2C_SLAVE__DEVICE_ADDRESS (0x212) | single-shot proximity and ambient light |
 | `max30102` | I2C 0x57 | red/IR optical FIFO, sample rate and LED amplitude; SparkFun's default three-LED setup assumes a MAX30105, so select two LEDs for MAX30102 |
 | `htu21d`, `sht21`, `si7021` | I2C 0x40 | temperature and humidity, CRC-checked frame |
 | `lsm6ds3` | I2C 0x6A or 0x6B | IMU with a die temperature; follows `--imu-motion` |
