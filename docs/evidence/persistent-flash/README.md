@@ -317,16 +317,18 @@ esp32sim-s31 --rom esp32s31_rev0_rom.elf --boot rom --board mosaico --console us
 | | `nvs` (0x9000, 24 KiB): bytes other than `0xff` | image SHA-256 (`--flash-out` and `--flash-file` alike) |
 |---|---|---|
 | main `48565dc7` | 0 | `16c26e78002d87fc0996634dbfed184e8a68cfca1a8f84527de6f5fe7c44fdb2` |
-| with the fix (`6a4f110e`; `7532e032` gives the same hash) | 2 152 (`nvs.net80211`, `cal_data`, `cal_mac`, …) | `8e050f6bb25239c6ce25fa4ebff3cc9c3197138dabbed57c41643c1f0af803f5` |
+| with the fix (#471) | 2 152 (`nvs.net80211`, `cal_data`, `cal_mac`, …) | `8e050f6bb25239c6ce25fa4ebff3cc9c3197138dabbed57c41643c1f0af803f5` |
 
 Both runs reach `GOT_IP`, and their consoles are identical apart from the wall time and the output file
 name. The unit test `read_flash_sees_a_guest_erase_before_the_next_reset` erases a sector through SPI1
 (WREN, then SE) and reads it back through `read_flash` without a reset; it fails on `48565dc7`.
 `soc_contracts` did not catch this because it writes through `write_flash`, which updates both arrays.
 
-Not changed here: an S31 `write_flash` made while the guest runs copies `SocBus::flash` over the NOR
-array and drops the guest's writes. The CLI calls `write_flash` only before the run starts, so
-`--flash-file` is not affected; an embedder that writes flash between runs would be.
+An S31 `write_flash` made while the guest runs copied `SocBus::flash` over the NOR array and dropped
+the guest's writes. It now first takes the NOR array back into `SocBus::flash`, as `reboot` does, so the
+write lands on top of them (unit test `write_flash_keeps_a_guest_erase_since_the_last_reset`). The CLI
+calls `write_flash` only before the run starts, so no CLI run changes; an embedder that writes flash
+between runs did.
 
 ## Limits
 
