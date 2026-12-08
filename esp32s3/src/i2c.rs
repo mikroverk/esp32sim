@@ -182,21 +182,30 @@ pub use esp_soc::devices::imu_motion::ImuMotion;
 /// The script produces one sample every 4 ms (250 Hz, the rate fluidbox configures; other ODR
 /// settings are not modeled): timestamp and data come from the same sample, and STATUS0 reports
 /// new data until a read of the sensor outputs consumes that sample.
-pub struct Qmi8658 { regs: [u8; 256], ptr: u8, first: bool, consumed: Option<u32>, motion: std::sync::Arc<ImuMotion>, sensorlib_startup: bool }
+pub struct Qmi8658 { regs: [u8; 256], ptr: u8, first: bool, consumed: Option<u32>, motion: std::sync::Arc<ImuMotion>, reset_and_ctrl9: bool }
 impl Qmi8658 {
     pub fn new(motion: std::sync::Arc<ImuMotion>) -> Self {
         let mut regs = [0; 256];
         regs[0x00] = 0x05;
-        Qmi8658 { regs, ptr: 0, first: true, consumed: None, motion, sensorlib_startup: false }
+        Qmi8658 { regs, ptr: 0, first: true, consumed: None, motion, reset_and_ctrl9: false }
     }
-    /// Enable the startup commands used by the AMOLED 1.75's SensorLib driver.
-    pub fn with_sensorlib_startup(mut self) -> Self { self.sensorlib_startup = true; self }
+    /// Model the soft reset and the CTRL9 command handshake as well. RESET (0x60) = 0xB0 restores
+    /// the registers and RST_RESULT (0x4D) reads 0x80 at once. With CTRL8 (0x09) bit 7 set, which
+    /// selects STATUSINT for the handshake, every CTRL9 (0x0A) command sets STATUSINT (0x2D) bit 7
+    /// (command done) at once, and the acknowledgement 0x00 clears it. No command does anything
+    /// else: the FIFO, tap, pedometer, wake on motion and calibration are not modelled.
+    ///
+    /// The AMOLED 1.75 turns this on: SensorLib's `begin` waits for the reset result and for
+    /// `COPY_USID`, and its `writeCommand` waits a second for the bit after any command. The
+    /// AMOLED 1.8 V2 leaves it off, so that the firmware run on it against the plain register
+    /// stub (fluidbox, pocket-tank) sees the registers it saw before.
+    pub fn with_reset_and_ctrl9(mut self) -> Self { self.reset_and_ctrl9 = true; self }
 
     fn write_register(&mut self, value: u8) {
         self.regs[self.ptr as usize] = value;
-        if !self.sensorlib_startup { return; }
-        // Waveshare's bundled SensorLib 0.3.1 (54816190): QMI8658Constants.h
-        // and SensorQMI8658.hpp, reset() and writeCommand(CTRL_CMD_COPY_USID).
+        if !self.reset_and_ctrl9 { return; }
+        // Waveshare's bundled SensorLib 0.3.1 (54816190): QMI8658Constants.h and
+        // SensorQMI8658.hpp, reset(), initImpl() (CTRL8 = 0x80) and writeCommand().
         match (self.ptr, value) {
             (0x60, 0xb0) => {
                 self.regs = [0; 256];
@@ -204,8 +213,8 @@ impl Qmi8658 {
                 self.regs[0x4d] = 0x80; // Reset completes immediately in this model.
                 self.consumed = None;
             }
-            (0x0a, 0x10) if self.regs[0x09] & 0x80 != 0 => self.regs[0x2d] |= 0x80,
             (0x0a, 0x00) => self.regs[0x2d] &= !0x80,
+            (0x0a, _) if self.regs[0x09] & 0x80 != 0 => self.regs[0x2d] |= 0x80,
             _ => {}
         }
     }
