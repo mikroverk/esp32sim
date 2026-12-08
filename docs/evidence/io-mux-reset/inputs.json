@@ -1,0 +1,43 @@
+{
+  "base": "upstream/main 48565dc7; emulator main runs at 1f5ccf8e (same IO_MUX, eFuse, pin-routing and UART-pin code), this change on 50efed94 and 48565dc7 (identical dumps)",
+  "probe": {
+    "source": "probe/ (this directory)",
+    "esp_idf": "v5.5.5, commit b774170ff46c393eeb5e495ea37936038d3f4f4f",
+    "build": "idf.py -B build-<target>-<console> -DSDKCONFIG=build-<target>-<console>/sdkconfig -DSDKCONFIG_DEFAULTS=<sdkconfig.usb, or an empty file for the UART console> -DIDF_TARGET=<target> build; esptool.py --chip <target> merge_bin -o merged.bin @flash_args",
+    "images": {
+      "esp32, UART console": {"sha256": "eedaefc0800c5965df0e9e43a8f7d2835b6db1b6a92f67aa53d660b0e28b6262", "bytes": 227600},
+      "esp32s3, UART console": {"sha256": "a3759411d39afc5559fb3e5fbf651ff63b5267540b02d2843833461f6088e62f", "bytes": 255984},
+      "esp32s3, USB-Serial-JTAG console": {"sha256": "37a8c0e78cfeacaec0b571e95adf20c060420633359c725752c1c39fbf8cd515", "bytes": 242928},
+      "esp32c3, USB-Serial-JTAG console": {"sha256": "698c8777b2181d2e642fa334eedce268ce8a217f7b58784b72a3339db74727e9", "bytes": 219440},
+      "esp32c6, USB-Serial-JTAG console": {"sha256": "5d31f8bc3a2211b9967016fb17b4627924b62d9a107965f43b946bf6750e8190", "bytes": 214000}
+    },
+    "flashed": "the merged image at 0x0, its trailing 0xff padding removed (rounded up to 16 bytes); the board is reset by the host after the write and its console read for 12 s"
+  },
+  "silicon": {
+    "esp32": "two boards, chip revision v1.0 (the bootloader's log), DIO flash, reset reason 1 (POWERON)",
+    "esp32s3": "two boards: one read on UART0 (chip revision v0.2, DIO flash, reset reason 1), one on USB-Serial-JTAG (reset reason 21, USB_UART_CHIP_RESET)",
+    "esp32c3": "one board on USB-Serial-JTAG, reset reason 21",
+    "esp32c6": "one board on USB-Serial-JTAG, reset reason 21",
+    "redacted": "board names, serial ports, MAC addresses and the rest of the console are not kept; only the probe's `iomux` lines and the reset reason are, in dumps.json"
+  },
+  "rom_elfs": {
+    "esp32_rev300_rom.elf": "920b70635440517866aab2230964a570d2cf2b676658d93c52fbac108c1cca31",
+    "esp32_rev0_rom.elf": "bef39889393de40d7ae8dcf1cfe0bba32435a96a0b6ec35839724a9fddd6049f (only for the ROM write trace of the v1.0 boards, README)",
+    "esp32s3_rev0_rom.elf": "c0ce0f338d1de1bdc6efbef1591779a2a42c1ab7d759d3c6ae8ae63a7dd34cfd",
+    "esp32c3_rev3_rom.elf": "19ac22e08707df926fb0cf4c54795d4067b983fae8635f396ded173a6d78fc3c",
+    "esp32c6_rev0_rom.elf": "788e1d38724aeb8fd974fa10c4a7b089c02627d35342ce84b9e0b12b239f3551"
+  },
+  "emulator_runs": [
+    "esp32sim --chip esp32 --rom esp32_rev300_rom.elf --flash-image <esp32 image> --boot rom --console both --max-seconds 7 --no-dump",
+    "esp32sim --chip s3 --rom esp32s3_rev0_rom.elf --flash-image <s3 image> --boot rom --board none --console both --max-seconds 7 --no-dump",
+    "esp32sim-c3 --rom esp32c3_rev3_rom.elf --flash-image <c3 image> --boot rom --console both --max-seconds 7 --no-dump",
+    "esp32sim-c6 --rom esp32c6_rev0_rom.elf --flash-image <c6 image> --boot rom --console both --max-seconds 7 --no-dump",
+    "the ROM's IO_MUX writes: the same with --debug mmio, the [wr] IO_MUX lines before the first `iomux bl` line"
+  ],
+  "references": {
+    "esp32": "ESP32 TRM v5.9 Table 6.10-1 (IO_MUX Pin Summary, Reset column); ESP32 datasheet v5.3 Table IO_MUX (drive strength default 2)",
+    "esp32s3": "ESP32-S3 TRM v1.8 Table 6.12-1 (IO MUX Pin Functions, DRV and RST columns)",
+    "esp32c3": "ESP32-C3 TRM v1.4 Table 5.12-1 (IO MUX Pin Functions, DRV and Reset columns)",
+    "esp32c6": "ESP32-C6 TRM v1.2 Table 7.12-1 (IO MUX Functions List, DRV and Reset columns); IDF v5.5.5 components/soc/esp32c6/register/soc/io_mux_reg.h:313-329 (PIN_CTRL defaults)"
+  }
+}

@@ -704,8 +704,10 @@ mod tests {
         let mut b = SocBus::new(0, [0; 6]);
         assert_eq!(b.tick(1), 1, "initial presentation");
         b.irq_dirty = false;
+        // GPIO_IN at reset: the input-enabled pads at their pulls (GPIO 2, 4 and 12 pulled down)
+        // and the floating ones high.
         for _ in 0..100 {
-            assert_eq!(b.read32(0x3ff4_403c), Ok(0));
+            assert_eq!(b.read32(0x3ff4_403c), Ok(0x08ff_efeb));
             assert_eq!(b.tick(64), 0, "idle/polling must not present IRQs");
             assert!(!b.irq_dirty);
         }

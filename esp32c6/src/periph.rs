@@ -449,12 +449,24 @@ impl DeviceSet for Peripherals {
     }
 }
 
+/// IO_MUX_GPIOn_REG after a reset, pin n at index n: FUN_DRV (bits 10-11) and FUN_IE/WPU/WPD
+/// (9/8/7) from the DRV and Reset columns of ESP32-C6 TRM v1.2 Table 7.12-1, MCU_SEL 0. GPIO 27
+/// reads MCU_SEL 1 (its functions 0 and 1 are both the GPIO), as silicon reads it before the
+/// bootloader runs (docs/evidence/io-mux-reset). The ROM then changes the flash, SDIO and UART0 pads.
+const IO_MUX_RESET: [u32; 31] = [
+    0x800, 0x800, 0xa00, 0xa00, 0xa00, 0xa00, 0xa00, 0xa00, 0xa00, 0xb00, 0xa00, 0xa00, 0xe00, 0xf00, 0xa00, 0xa00,
+    0xb00, 0xb00, 0xb00, 0xb00, 0xb00, 0xb00, 0xb00, 0xb00, 0xb00, 0xb00, 0xb00, 0x1800, 0xb00, 0xb00, 0xb00,
+];
+/// IO_MUX_PIN_CTRL after a reset: CLK_OUT1 15, CLK_OUT2 15, CLK_OUT3 7 (IDF v5.5.5
+/// components/soc/esp32c6/register/soc/io_mux_reg.h:313-329), as silicon reads it.
+const PIN_CTRL_RESET: u32 = 0x1def;
+
 impl Peripherals {
     pub fn new(mac: [u8; 6]) -> Self {
         Peripherals {
             adc: esp_periph::sar_adc::SarAdc::new(true, CPU_HZ),
             uart: [Uart::new(UartLayout::C6), Uart::new(UartLayout::C6)], usb: UsbSerialJtag::new(CPU_HZ), systimer: Systimer::new(),
-            timg: [TimerGroup::new(), TimerGroup::new()], gpio: { let mut g = Gpio::new(); g.func_out_sel.fill(128); g }, io_mux: RegRam::new(), i2c: esp_periph::i2c::I2c::new(), ledc: Ledc::new(LedcLayout::C6), mcpwm: Mcpwm::new(87, 8), pcnt: esp_periph::Pcnt::new(esp_periph::PcntLayout::C6),
+            timg: [TimerGroup::new(), TimerGroup::new()], gpio: { let mut g = Gpio::new().with_reset_pads(&IO_MUX_RESET); g.func_out_sel.fill(128); g }, io_mux: esp_periph::gpio::io_mux_at_reset(PIN_CTRL_RESET, &IO_MUX_RESET), i2c: esp_periph::i2c::I2c::new(), ledc: Ledc::new(LedcLayout::C6), mcpwm: Mcpwm::new(87, 8), pcnt: esp_periph::Pcnt::new(esp_periph::PcntLayout::C6),
             efuse: efuse_c6(mac, 0, 1, 1, 0, 3),
             spi0: SpiMemC6({ let mut s = SpiMem::new(false); s.has_psram = false; s }),
             spi1: SpiMemC6({ let mut s = SpiMem::new(true); s.has_psram = false; s }),   // no PSRAM on the C6
