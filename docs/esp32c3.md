@@ -198,8 +198,8 @@ These cost real time; they are the reason the boot log looks the way it does.
   `_data_start` and `_data_end`. The ELF carries the RAM copies but not the ROM-side originals, so
   the copy overwrites them with zeroes; `load_rom` back-fills the ROM side first. Symptom without
   it: a store through a null `rom_spiflash_legacy_data` about 350 instructions in.
-- **The efuse wafer version lives in BLK1 bits 114 (minor low), 183 (minor high) and 184 (major)** —
-  a different layout from the S3's. Get it wrong and the bootloader stops with
+- **The efuse wafer version lives in BLK1 bits 114 (minor low), 183 (minor high) and 184 (major)**,
+  the same bits as on the S3. Get it wrong and the bootloader stops with
   `chip revision check failed. Required >= v0.3, found v0.0.` We report v0.4, which is what current
   C3 silicon reads back.
 - **`ets_delay_us` busy-waits on CSR 0x802**, Espressif's user-mode cycle counter, not on a timer.

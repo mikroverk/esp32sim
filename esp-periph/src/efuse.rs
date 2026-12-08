@@ -3,7 +3,8 @@ use crate::regram::RegRam;
 
 // ------------------------------------------------------------------ efuse
 /// The ESP32-S3's efuse block (IDF v5.5.5 components/soc/esp32s3/register/soc/efuse_reg.h:678-818,
-/// 1014-1021). The C3, C6 and P4 start from it and rewrite the words their layouts use differently.
+/// 1014-1021). The C3 keeps these fields in the same bits and rewrites them with its own values;
+/// the C6 and P4 lay BLK1 out differently and rewrite the words they use.
 pub struct Efuse { pub ram: RegRam }
 impl Efuse {
     pub fn new(mac: [u8; 6]) -> Self {
@@ -37,7 +38,7 @@ mod tests {
         let e = Efuse::new([0x30, 0xed, 0xa0, 0x00, 0x11, 0x22]);
         assert_eq!(e.read(0x48), 0x30ed);
         assert_eq!(e.read(0x48) >> 16 & 0x3f, 0, "SPI_PAD_CONFIG_CLK");
-        assert_eq!(e.read(0x50) >> 18 & 7, 2, "WAFER_VERSION_MINOR_LO");
+        assert_eq!(e.read(0x50), 2 << 18, "WAFER_VERSION_MINOR_LO = 2, PKG_VERSION and BLK_VERSION_MINOR 0");
         assert_eq!(e.read(0x58) >> 23 & 7, 0, "WAFER_VERSION_MINOR_HI and MAJOR");
     }
 }
