@@ -117,6 +117,14 @@ use 468, 466 and 6: CASET 6..473, RASET 0..465. The framebuffer stride is 468,
 not the round glass's 466-pixel diameter. RAMWR starts at the window origin;
 RAMWRC and split pixel transfers continue the same row-major RGB565 stream.
 
+A command header is `02|32 00 command 00`: the instruction, then a 24-bit address
+with the command in its middle byte. Parameters and pixels follow in the header's
+transfer (Arduino_GFX) or in later transfers without one (esp_lcd, and the
+2048-byte transfers Arduino_GFX continues a pixel run with). The model is not told
+where a chip-select starts, so that shape is all that separates a header from what
+follows it. A pixel transfer that begins with exactly those four bytes is still read
+as a header: `0x0200` then `0x0100`, two dark greens, is a software reset.
+
 The model retains STE (`0x44`, two-byte big-endian row), TE on (`0x35`) and TE off
 (`0x34`). A board can opt into `with_scan(Co5300Scan { lines, period, pulse_width,
 pin })` and delegate its `advance_to`, `next_deadline`, `take_edges` and
