@@ -1,4 +1,4 @@
-//! Waveshare ESP32-S3-Touch-AMOLED-1.75: the CO5300 466x466 panel on QSPI, CST9217 touch and QMI8658 IMU.
+//! Waveshare ESP32-S3-Touch-AMOLED-1.75: the CO5300 466x466 panel on QSPI, two CST9217 contacts and QMI8658 IMU.
 use esp_soc::board::{BoardEdge, BoardModel, VirtualCycle};
 use esp_soc::devices::co5300::Co5300;
 use esp_soc::devices::cst92xx::{Cst92xx, Cst92xxContacts, TouchState, CST9217, CST92XX_ADDRESS};
@@ -30,17 +30,22 @@ const RELEASE_PULSE_CYCLES: VirtualCycle = crate::periph::CPU_HZ / 1000;
 /// ESP-IDF BSP with `mirror_x = 1, mirror_y = 1`. A touch at panel (x, y) is therefore reported
 /// as raw (465 - x, 465 - y).
 ///
-/// One host contact. TP_INT is low while it is down: one falling edge per press, where the real
-/// controller pulses the line for every report. The lift is a report of its own: the line goes
-/// high for a cycle and low again for 1 ms. A tap that lifts before its press was read has the
-/// press and then the release to report, so that pulse repeats until the release has been read
-/// and a driver that reads once per falling edge gets both. The QMI8658 is wired at 0x6B (`--imu-motion`);
+/// Two contacts. TP_INT is low while either is down, and falls again for each report that
+/// differs from the last (a second contact, a move, one of two lifting), where the real controller
+/// pulses the line for every report it makes. The lift of the last contact is a report of its
+/// own: the line goes high for a cycle and low again for 1 ms. A contact that lifts before its
+/// press was read has the press and then the lift to report, so 1 ms after the lift's report the
+/// line falls again, and every 1 ms until the lift has been read: a driver that reads once per
+/// falling edge gets both. The QMI8658 is wired at 0x6B (`--imu-motion`);
 /// the PMIC, RTC, codecs (ES8311 at 0x18, ES7210 at 0x40) and expander are initialization stubs;
 /// the SD socket, the `-G` variant's LC76G GNSS and the panel's tear signal are not wired.
 pub struct WaveshareAmoled175 {
     pub gpio_events: u64,
     pub panel: Co5300,
+    /// The contacts by number, in raw sensor coordinates.
     pub touch_state: Cst92xxContacts,
+    /// What the host last said of each contact: the sensor point while it is down.
+    held: [Option<(u16, u16)>; 2],
     /// Board clock and handling-script selection seen by the QMI8658.
     pub imu: Arc<crate::i2c::ImuMotion>,
     /// CST9217 reports the guest read that held a contact.
@@ -65,6 +70,7 @@ impl WaveshareAmoled175 {
             gpio_events: 0,
             panel: Co5300::new(Self::WIDTH, Self::HEIGHT, Self::X_OFFSET),
             touch_state: Default::default(),
+            held: [None; 2],
             imu: Default::default(),
             contact_reports: Default::default(),
             cycle: 0,
@@ -101,21 +107,26 @@ impl WaveshareAmoled175 {
         first + VirtualCycle::from(self.pending_touch_final.is_some())
     }
 
-    fn queue_touch(&mut self, cycle: VirtualCycle, x: u16, y: u16, down: bool) {
-        let (sx, sy) = Self::sensor_point(x, y);
-        let mut state = self.touch_state.lock().expect("AMOLED 1.75 touch state mutex poisoned");
-        let contact = &mut state[0];
-        let held = contact.down && !contact.release_pending;
-        // A move of the held contact is not a new edge, and a lift with no contact is no report.
-        if held == down {
-            if down { contact.x = sx; contact.y = sy; }
-            return;
-        }
-        contact.update(sx, sy, down);
-        drop(state);
+    fn queue_touch(&mut self, cycle: VirtualCycle, id: u8, x: u16, y: u16, down: bool) {
+        let Some(held) = self.held.get(usize::from(id)).copied() else { return };
+        let point = Self::sensor_point(x, y);
+        let now = down.then_some(point);
+        // The same point again and a lift with no contact are no report.
+        if now == held { return; }
+        self.held[usize::from(id)] = now;
+        let unread = {
+            let mut state = self.touch_state.lock().expect("AMOLED 1.75 touch state mutex poisoned");
+            let contact = &mut state[usize::from(id)];
+            // A move is not a new press: if the contact lifts before the move is read, it is gone,
+            // where a press not yet read stays for one report.
+            if held.is_some() && down { contact.x = point.0; contact.y = point.1; } else { contact.update(point.0, point.1, down); }
+            state.iter().any(TouchState::lift_unread)
+        };
+        let touched = self.held.iter().any(Option::is_some);
+        // Every report that differs is a falling edge. A contact holds the line low after it; the
+        // last lift's report holds it for 1 ms, and a lift not yet read is looked at again then.
         let low_at = self.queue_report(cycle);
-        // The press holds the line low. The release report holds it for 1 ms.
-        self.lift_report_end = (!down).then_some(low_at + RELEASE_PULSE_CYCLES);
+        self.lift_report_end = (unread || !touched).then_some(low_at + RELEASE_PULSE_CYCLES);
     }
 }
 
@@ -131,6 +142,7 @@ impl BoardModel for WaveshareAmoled175 {
             if pin == PIN_AMOLED175_LCD_RESET { self.panel.reset(); }
             if pin == PIN_AMOLED175_TOUCH_RESET {
                 *self.touch_state.lock().expect("AMOLED 1.75 touch state mutex poisoned") = Default::default();
+                self.held = [None; 2];
                 self.lift_report_end = None;
                 self.queue_irq_level(self.cycle, true);
             }
@@ -164,8 +176,9 @@ impl BoardModel for WaveshareAmoled175 {
     fn input_levels(&self) -> Vec<(u8, bool)> {
         vec![(PIN_AMOLED175_BOOT, true), (PIN_AMOLED175_TOUCH_INT, self.touch_irq_level)]
     }
-    fn touch(&mut self, x: u16, y: u16, down: bool) { self.queue_touch(self.cycle, x, y, down); }
-    fn touch_at(&mut self, cycle: VirtualCycle, x: u16, y: u16, down: bool) { self.queue_touch(cycle, x, y, down); }
+    fn touch(&mut self, x: u16, y: u16, down: bool) { self.queue_touch(self.cycle, 0, x, y, down); }
+    fn touch_at(&mut self, cycle: VirtualCycle, x: u16, y: u16, down: bool) { self.queue_touch(cycle, 0, x, y, down); }
+    fn touch_contact(&mut self, cycle: VirtualCycle, id: u8, x: u16, y: u16, down: bool) { self.queue_touch(cycle, id, x, y, down); }
     fn next_deadline(&self) -> Option<VirtualCycle> { self.pending_touch_irq.map(|(cycle, _)| cycle).or(self.lift_report_end) }
     fn advance_to(&mut self, cycle: VirtualCycle) {
         assert!(cycle >= self.cycle, "board time moved backwards from {} to {}", self.cycle, cycle);
@@ -175,11 +188,13 @@ impl BoardModel for WaveshareAmoled175 {
                 self.edges.push(BoardEdge { cycle: deadline, pin: PIN_AMOLED175_TOUCH_INT, level });
                 self.pending_touch_irq = self.pending_touch_final.take().filter(|final_level| *final_level != level).map(|final_level| (deadline.saturating_add(1), final_level));
             } else if let Some(end) = self.lift_report_end.filter(|end| *end <= cycle && self.pending_touch_irq.is_none()) {
-                // The release pulse is over and TP_INT goes high. If the tap ended before its press
-                // was read, the press and then the release are still to be read: the line falls
-                // again a cycle later for another 1 ms, until the release is out.
+                // 1 ms after a lift's report. With nothing held, the release pulse is over and
+                // TP_INT goes high. If a contact lifted before its press was read, the press and
+                // then the lift are still to be read: the line goes high and falls again a cycle
+                // later, for another 1 ms, until that lift is out.
                 let unread = self.touch_state.lock().expect("AMOLED 1.75 touch state mutex poisoned").iter().any(TouchState::lift_unread);
-                if !self.touch_irq_level {
+                let touched = self.held.iter().any(Option::is_some);
+                if (unread || !touched) && !self.touch_irq_level {
                     self.touch_irq_level = true;
                     self.edges.push(BoardEdge { cycle: end, pin: PIN_AMOLED175_TOUCH_INT, level: true });
                 }
@@ -238,15 +253,17 @@ mod amoled175_tests {
     }
 
     #[test]
-    fn a_lift_with_no_contact_and_a_move_of_a_held_contact_are_no_edges() {
+    fn a_lift_with_no_contact_and_the_same_point_again_are_no_reports() {
         let mut board = WaveshareAmoled175::new();
         board.touch(100, 200, false);
         assert_eq!((board.next_deadline(), board.touch_state.lock().unwrap()[0].release_pending), (None, false));
         board.touch(100, 200, true);
         board.advance_to(1);
-        board.touch(120, 220, true);
-        assert_eq!(board.next_deadline(), None, "one falling edge per press");
+        board.touch(100, 200, true);
+        assert_eq!(board.next_deadline(), None, "the same report");
         assert_eq!(board.take_edges(), [BoardEdge { cycle: 1, pin: PIN_AMOLED175_TOUCH_INT, level: false }]);
+        board.touch(120, 220, true);
+        assert_eq!(board.next_deadline(), Some(2), "a move is a report");
         let contact = board.touch_state.lock().unwrap()[0];
         assert_eq!((contact.x, contact.y), WaveshareAmoled175::sensor_point(120, 220));
     }

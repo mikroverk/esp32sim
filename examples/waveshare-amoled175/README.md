@@ -68,11 +68,56 @@ Touch points: 1
   Point 1: raw_x=65 raw_y=405
 ```
 
-`Supported touch points: 2` is SensorLib's constant for the chip; the model reports one contact.
 The report line ends `touch_contact_reports=2`. Add `--vcd touch.vcd` to see `gpio11` fall at 2 s
 and 3 s. At each lift, at 2.3 s and 3.3 s, it rises, falls again a cycle later for the release
 report and rises 1 ms after that. The sketch reads that report and prints nothing for it. With `--web 8766` in place of `--max-seconds`, click the panel
 at `http://127.0.0.1:8766/run.html`.
+
+## Two contacts
+
+```sh
+target/release/esp32sim --chip s3 --board waveshare-amoled175 --boot rom --flash-mb 16 --psram-mb 8 \
+  --bootloader $B.bootloader.bin --ptable $B.partitions.bin --app $B.bin \
+  --script examples/waveshare-amoled175/pinch.txt --max-seconds 4 --no-dump --vcd pinch.vcd
+```
+
+`pinch.txt` is two gestures; the fourth field of `touch` is the contact. In the first, contacts 0
+and 1 land 100 apart at panel (183, 233) and (283, 233), move out to (133, 233) and (333, 233), and
+contact 1 lifts first. In the second they land at (100, 100) and (300, 300) and contact 0 lifts
+first. With raw = (465 − x, 465 − y) the same sketch prints eight reports:
+
+```
+Touch points: 1
+  Point 1: raw_x=282 raw_y=232
+Touch points: 2
+  Point 1: raw_x=282 raw_y=232
+  Point 2: raw_x=182 raw_y=232
+Touch points: 2
+  Point 1: raw_x=332 raw_y=232
+  Point 2: raw_x=182 raw_y=232
+Touch points: 2
+  Point 1: raw_x=332 raw_y=232
+  Point 2: raw_x=132 raw_y=232
+Touch points: 1
+  Point 1: raw_x=332 raw_y=232
+Touch points: 1
+  Point 1: raw_x=365 raw_y=365
+Touch points: 2
+  Point 1: raw_x=365 raw_y=365
+  Point 2: raw_x=165 raw_y=165
+Touch points: 1
+  Point 1: raw_x=165 raw_y=165
+```
+
+The report line ends `touch_contact_reports=8`. In `pinch.vcd`, `gpio11` goes low ten times: for
+the eight reports (2.0, 2.1, 2.2, 2.3, 2.4, 3.0, 3.1 and 3.2 s) and for the two release reports,
+when the last contact lifts (2.6 and 3.4 s). The first is the trace's first transition of that
+signal, from `x` to low; the other nine are from high to low, and all but the one at 3.0 s come
+one CPU cycle after a rise. A release report holds it low for 1 ms: it is high from 2.601 s and
+from 3.401 s. The sketch prints neither a contact's number nor a report with no contact:
+`cargo test -p esp32s3 --test waveshare_amoled175` reads those from the controller. On
+the page, touch with two fingers, or hold Alt while pressing the mouse for a contact opposite the
+pointer.
 
 ## microSD
 

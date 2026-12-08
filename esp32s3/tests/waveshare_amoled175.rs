@@ -1,5 +1,5 @@
 //! Waveshare ESP32-S3-Touch-AMOLED-1.75 board: panel window, CST9217 over I2C0 as SensorLib 0.3.1
-//! reads it, and TP_INT on GPIO11. GPIO addresses are ESP-IDF v5.5.4
+//! reads it (two contacts), and TP_INT on GPIO11. GPIO addresses are ESP-IDF v5.5.4
 //! `components/soc/esp32s3/register/soc/gpio_reg.h` (GPIO_IN_REG 0x3c, GPIO_STATUS_REG 0x44,
 //! GPIO_STATUS_W1TC_REG 0x4c, GPIO_PIN11_REG 0x74 + 4 * 11) and `interrupt_core0_reg.h`
 //! (INTERRUPT_CORE0_GPIO_INTERRUPT_PRO_MAP_REG 0x40).
@@ -37,8 +37,9 @@ fn write16(devices: &mut Devices, reg: u16, data: &[u8]) {
     dev.stop();
 }
 
-/// `TouchDrvCST92xx::getPoint`: 15 bytes from 0xD000, the acknowledgement, then the decode.
-fn get_point(devices: &mut Devices) -> Vec<(u16, u16)> {
+/// `TouchDrvCST92xx::getPoint`: 15 bytes from 0xD000, the acknowledgement, then the decode. Each
+/// contact is (number, x, y).
+fn get_contacts(devices: &mut Devices) -> Vec<(u8, u16, u16)> {
     let report = read16(devices, 0xd000, 15);
     write16(devices, 0xd000, &[0xab]);
     if report[6] != 0xab { return Vec::new(); }
@@ -48,9 +49,18 @@ fn get_point(devices: &mut Devices) -> Vec<(u16, u16)> {
     for i in 0..count {
         let data = &report[i * 5 + if i == 0 { 0 } else { 2 }..];
         if data[0] & 0x0f != 6 { return Vec::new(); }
-        points.push((u16::from(data[1]) << 4 | u16::from(data[3] >> 4), u16::from(data[2]) << 4 | u16::from(data[3] & 15)));
+        points.push((data[0] >> 4, u16::from(data[1]) << 4 | u16::from(data[3] >> 4), u16::from(data[2]) << 4 | u16::from(data[3] & 15)));
     }
     points
+}
+
+fn get_point(devices: &mut Devices) -> Vec<(u16, u16)> {
+    get_contacts(devices).into_iter().map(|(_, x, y)| (x, y)).collect()
+}
+
+fn edges(board: &mut WaveshareAmoled175, cycle: u64) -> Vec<(u64, bool)> {
+    board.advance_to(cycle);
+    board.take_edges().into_iter().map(|edge| { assert_eq!(edge.pin, TP_INT); (edge.cycle, edge.level) }).collect()
 }
 
 fn read8(devices: &mut Devices, address: u8, reg: u8, count: usize) -> Vec<u8> {
@@ -313,4 +323,178 @@ fn a_tap_read_before_it_lifts_gets_one_release_pulse() {
         BoardEdge { cycle: c(400, 2), pin: TP_INT, level: false },
         BoardEdge { cycle: c(401, 2), pin: TP_INT, level: true },
     ]);
+}
+
+#[test]
+fn two_contacts_are_reported_and_the_survivor_keeps_its_number() {
+    let mut board = WaveshareAmoled175::new();
+    let mut devices = board.i2c_devices();
+    // Contact 1 lifts first.
+    board.touch_contact(0, 0, 183, 233, true);
+    assert_eq!(get_contacts(&mut devices), [(0, 282, 232)]);
+    board.touch_contact(0, 1, 283, 233, true);
+    assert_eq!(get_contacts(&mut devices), [(0, 282, 232), (1, 182, 232)]);
+    board.touch_contact(0, 0, 133, 233, true);
+    board.touch_contact(0, 1, 333, 233, true);
+    assert_eq!(get_contacts(&mut devices), [(0, 332, 232), (1, 132, 232)]);
+    board.touch_contact(0, 1, 333, 233, false);
+    assert_eq!(get_contacts(&mut devices), [(0, 332, 232)]);
+    board.touch_contact(0, 0, 133, 233, false);
+    assert_eq!(read16(&mut devices, 0xd000, 15), [0x00, 0x14, 0x0e, 0xc8, 0, 1, 0xab, 0, 0, 0, 0, 0, 0, 0, 0], "one-shot event-0 release record for contact 0");
+    assert_eq!(read16(&mut devices, 0xd000, 15), [0, 0, 0, 0, 0, 0, 0xab, 0, 0, 0, 0, 0, 0, 0, 0], "no contact after release");
+    // Contact 0 lifts first: contact 1 moves to the first record and is still contact 1.
+    board.touch_contact(0, 0, 100, 100, true);
+    board.touch_contact(0, 1, 300, 300, true);
+    assert_eq!(get_contacts(&mut devices), [(0, 365, 365), (1, 165, 165)]);
+    board.touch_contact(0, 0, 100, 100, false);
+    assert_eq!(get_contacts(&mut devices), [(1, 165, 165)]);
+    assert_eq!(get_contacts(&mut devices), [(1, 165, 165)], "still down");
+    board.touch_contact(0, 1, 300, 300, false);
+    assert_eq!(read16(&mut devices, 0xd000, 15), [0x10, 0x0a, 0x0a, 0x55, 0, 1, 0xab, 0, 0, 0, 0, 0, 0, 0, 0], "one-shot event-0 release record for contact 1");
+    assert_eq!(read16(&mut devices, 0xd000, 15), [0, 0, 0, 0, 0, 0, 0xab, 0, 0, 0, 0, 0, 0, 0, 0], "no contact after release");
+    assert_eq!(get_contacts(&mut devices), []);
+    assert_eq!(board.report(), "[amoled175] size=466x466 frames=0 pixels=0 touch_contact_reports=7");
+}
+
+#[test]
+fn a_second_contact_alone_and_a_short_two_finger_tap_are_read() {
+    let mut board = WaveshareAmoled175::new();
+    let mut devices = board.i2c_devices();
+    board.touch_contact(0, 1, 10, 20, true);
+    assert_eq!(get_contacts(&mut devices), [(1, 455, 445)]);
+    board.touch_contact(0, 1, 10, 20, false);
+    assert_eq!(get_contacts(&mut devices), []);
+    board.touch_contact(0, 0, 10, 20, true);
+    board.touch_contact(0, 1, 30, 40, true);
+    board.touch_contact(0, 0, 10, 20, false);
+    board.touch_contact(0, 1, 30, 40, false);
+    assert_eq!(get_contacts(&mut devices), [(0, 455, 445), (1, 435, 425)], "both lifted before the first read");
+    assert_eq!(get_contacts(&mut devices), []);
+    // A move and a lift at one instant, as a page sends them: no report is owed, and the contact
+    // does not come back with the next one.
+    board.touch_contact(0, 0, 10, 20, true);
+    assert_eq!(get_contacts(&mut devices), [(0, 455, 445)]);
+    board.touch_contact(0, 0, 50, 60, true);
+    board.touch_contact(0, 0, 50, 60, false);
+    board.touch_contact(0, 1, 30, 40, true);
+    assert_eq!(get_contacts(&mut devices), [(1, 435, 425)]);
+    board.touch_contact(0, 1, 30, 40, false);
+    assert_eq!(get_contacts(&mut devices), []);
+    let after_the_release_pulse = esp32s3::periph::CPU_HZ / 1000 + 10;
+    edges(&mut board, after_the_release_pulse);
+    board.touch_contact(after_the_release_pulse, 2, 10, 20, true);
+    assert_eq!(get_contacts(&mut devices), [], "the controller has two contacts");
+    assert_eq!(board.next_deadline(), None);
+}
+
+#[test]
+fn tp_int_falls_again_for_each_changed_report_and_pulses_for_the_last_lift() {
+    let pulse = esp32s3::periph::CPU_HZ / 1000;
+    let mut board = WaveshareAmoled175::new();
+    let mut devices = board.i2c_devices();
+    board.touch_contact(10, 0, 183, 233, true);
+    assert_eq!(edges(&mut board, 20), [(11, false)]);
+    board.touch_contact(30, 1, 283, 233, true);
+    assert_eq!(edges(&mut board, 40), [(31, true), (32, false)], "a second contact");
+    board.touch_contact(50, 0, 133, 233, true);
+    assert_eq!(edges(&mut board, 60), [(51, true), (52, false)], "a move");
+    board.touch_contact(70, 0, 133, 233, true);
+    assert_eq!(edges(&mut board, 80), [], "the same report");
+    assert_eq!(get_contacts(&mut devices), [(0, 332, 232), (1, 182, 232)], "the driver reads both presses");
+    board.touch_contact(90, 1, 283, 233, false);
+    assert_eq!(edges(&mut board, 100), [(91, true), (92, false)], "one of two lifts");
+    board.touch_contact(110, 1, 283, 233, false);
+    assert_eq!(edges(&mut board, 120), [], "it had already lifted");
+    assert_eq!(board.next_deadline(), None, "its press was read: nothing to report again");
+    board.touch_contact(130, 0, 133, 233, false);
+    assert_eq!(edges(&mut board, 140), [(131, true), (132, false)], "the last lift is a report of its own");
+    assert_eq!(board.input_levels(), [(0, true), (TP_INT, false)]);
+    assert_eq!(edges(&mut board, 132 + pulse), [(132 + pulse, true)], "low for 1 ms");
+    assert_eq!((board.next_deadline(), board.input_levels()), (None, vec![(0, true), (TP_INT, true)]));
+    // Two contacts before the first edge is out are one falling edge, and a burst is at most two.
+    let t = 200 + pulse;
+    board.touch_contact(t, 0, 1, 1, true);
+    board.touch_contact(t, 1, 2, 2, true);
+    assert_eq!(edges(&mut board, t + 10), [(t + 1, false)]);
+    for step in 0..100 { board.touch_contact(t + 20, 0, step, 1, true); }
+    assert_eq!(edges(&mut board, t + 30), [(t + 21, true), (t + 22, false)]);
+    board.gpio_changes(&[(40, false)]);
+    assert_eq!(edges(&mut board, t + 40), [(t + 31, true)], "touch reset drops both");
+    assert_eq!((board.next_deadline(), get_contacts(&mut devices)), (None, Vec::new()));
+}
+
+/// One finger is held and a second taps for 5 ms, between two reads. Its press is kept, so the
+/// next read still shows both and the one after it the first alone. A driver that reads once per
+/// falling edge needs an edge for each: TP_INT falls again 1 ms after the lift's report, and
+/// every 1 ms until the lift has been read.
+#[test]
+fn a_5_ms_tap_of_a_second_finger_is_reported_again_until_its_lift_is_read() {
+    let pulse = esp32s3::periph::CPU_HZ / 1000;
+    let mut board = WaveshareAmoled175::new();
+    let mut devices = board.i2c_devices();
+    board.touch_contact(10, 0, 183, 233, true);
+    assert_eq!(edges(&mut board, 20), [(11, false)]);
+    assert_eq!(get_contacts(&mut devices), [(0, 282, 232)]);
+    board.touch_contact(1000, 1, 283, 233, true);
+    assert_eq!(edges(&mut board, 1010), [(1001, true), (1002, false)]);
+    let lift = 1000 + 5 * pulse;
+    edges(&mut board, lift);
+    board.touch_contact(lift, 1, 283, 233, false);
+    assert_eq!(edges(&mut board, lift + 10), [(lift + 1, true), (lift + 2, false)], "one of two lifts");
+    // Not read yet: the report is made again 1 ms later. The read then shows the tap's press.
+    assert_eq!(edges(&mut board, lift + 3 + pulse), [(lift + 2 + pulse, true), (lift + 3 + pulse, false)]);
+    assert_eq!(get_contacts(&mut devices), [(0, 282, 232), (1, 182, 232)]);
+    // The lift is still to be read: once more, and the read shows the held finger alone.
+    assert_eq!(edges(&mut board, lift + 4 + 2 * pulse), [(lift + 3 + 2 * pulse, true), (lift + 4 + 2 * pulse, false)]);
+    assert_eq!(get_contacts(&mut devices), [(0, 282, 232)]);
+    // Nothing is left to report: TP_INT stays low under the held finger.
+    assert_eq!(edges(&mut board, lift + 10 * pulse), []);
+    assert_eq!((board.next_deadline(), board.input_levels()), (None, vec![(0, true), (TP_INT, false)]));
+}
+
+#[test]
+fn a_second_contact_interrupts_again_on_gpio11() {
+    let mut bus = esp32s3::bus::SocBus::new(1024, 1024, [0; 6]);
+    let board = WaveshareAmoled175::new();
+    let contacts = board.touch_state.clone();
+    bus.board = Box::new(board);
+    bus.attach_board_devices();
+    bus.gpio_events = Some(Vec::new());
+    bus.write32(0x6000_40a0, (2 << 7) | (1 << 13)).unwrap(); // GPIO_PIN11: falling edge, PRO CPU interrupt
+    bus.write32(0x600c_2040, 9).unwrap();                    // GPIO source to CPU interrupt 9
+    bus.tick(1000);
+    bus.touch_contact_input(0, 183, 233, true);
+    bus.tick(1000);
+    assert_eq!(bus.read32(0x6000_4044).unwrap(), 1 << 11);
+    bus.write32(0x6000_404c, 1 << 11).unwrap();
+    bus.tick(1000);
+    assert_eq!(bus.read32(0x6000_4044).unwrap(), 0);
+    assert_eq!(bus.periph.cpu_lines(0), 0);
+    bus.touch_contact_input(1, 283, 233, true);
+    bus.tick(1000);
+    assert_eq!(bus.read32(0x6000_403c).unwrap() & (1 << 11), 0, "low again");
+    assert_eq!(bus.read32(0x6000_4044).unwrap(), 1 << 11, "the second contact is a second falling edge");
+    assert_eq!(bus.periph.cpu_lines(0), 1 << 9);
+    bus.write32(0x6000_404c, 1 << 11).unwrap();
+    for contact in contacts.lock().unwrap().iter_mut() { contact.observe(); } // the driver reads both, as `Cst92xx` does at a report
+    bus.touch_contact_input(1, 283, 233, false);
+    bus.touch_contact_input(0, 183, 233, false);
+    bus.tick(1000);
+    assert_eq!(bus.read32(0x6000_403c).unwrap() & (1 << 11), 0, "low for the release report once both have lifted");
+    assert_eq!(bus.read32(0x6000_4044).unwrap(), 1 << 11, "the release report is a falling edge too");
+    for _ in 0..241 { bus.tick(1000); }
+    assert_ne!(bus.read32(0x6000_403c).unwrap() & (1 << 11), 0, "high 1 ms later");
+    let events = bus.gpio_events.as_deref().unwrap();
+    assert_eq!(events.iter().map(|&(_, pin, level)| (pin, level)).collect::<Vec<_>>(),
+        [(TP_INT, false), (TP_INT, true), (TP_INT, false), (TP_INT, true), (TP_INT, false), (TP_INT, true)]);
+}
+
+#[test]
+fn a_single_contact_board_ignores_a_second_contact() {
+    let mut board = make_board("waveshare-amoled18-v2").unwrap();
+    let falls = |board: &mut dyn BoardModel, cycle| { board.advance_to(cycle); board.take_edges().iter().filter(|edge| !edge.level).count() };
+    board.touch_contact(0, 1, 100, 100, true);
+    assert_eq!(falls(&mut *board, 10), 0);
+    board.touch_contact(10, 0, 100, 100, true);
+    assert_eq!(falls(&mut *board, 20), 1, "contact 0 is the ordinary touch");
 }

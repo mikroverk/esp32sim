@@ -165,7 +165,7 @@ at `54816190`).
 | Device | Bus | Model |
 | --- | --- | --- |
 | CO5300 466×466 round panel | SPI2 QSPI: SIO0-SIO3 4/5/6/7, SCLK 38, CS 12; reset GPIO 39, active low | `Co5300::new(466, 466, 6)`: CASET 6..471, RASET 0..465, RGB565 frame memory; reset low clears it. The pins are not decoded: every SPI2 transfer goes to the panel |
-| CST9217 touch at 0x5A | I2C0: SCL 14, SDA 15; interrupt GPIO 11, active low; reset GPIO 40, active low | `Cst92xx` (`0x9217`): identity words and the report at `0xD000` (SensorLib's `TouchDrvCST92xx` and `esp_lcd_touch_cst9220`); one host contact exposed here. On the first report after the last contact lifts, one release record is sent with event 0 (`count = 1`), then `count = 0` |
+| CST9217 touch at 0x5A | I2C0: SCL 14, SDA 15; interrupt GPIO 11, active low; reset GPIO 40, active low | `Cst92xx` (`0x9217`): identity words and the report at `0xD000` (SensorLib's `TouchDrvCST92xx` and `esp_lcd_touch_cst9220`); two contacts, each with its number. On the first report after the last contact lifts, one release record is sent with event 0 (`count = 1`), then `count = 0` |
 | QMI8658 at 0x6B | I2C0 | Soft reset and the CTRL9 command handshake (every command is done at once and does nothing else). Mode 0 (default) provides initialization registers. Mode 1 (`--imu-motion 1` or `imu_motion: 1` in a web manifest) adds accelerometer and gyro samples from the shared 30 s handling script |
 | TCA9554 at 0x20 | I2C0 | disconnected register-RAM initialization stub; the PWR key on EXIO4 is not modelled |
 | AXP2101 at 0x34, PCF85063A at 0x51, ES8311 at 0x18, ES7210 at 0x40 | I2C0 | initialization-compatible register stubs (chip IDs on AXP2101, ES8311 and ES7210), not behavioral models |
@@ -183,15 +183,26 @@ click on the page, is reported as raw (465 − x, 465 − y). (SensorLib's mirro
 those sketches see the touch one pixel right and down of where it was made.)
 
 Limits:
-- One host contact. The shared `Cst92xx` model holds two contact slots; the second host contact,
-  gestures and the cover-screen bit are not exposed here.
-- TP_INT is low while the contact is down: one falling edge per press. The real controller pulses
-  the line for each report, so an edge-driven firmware sees one report per press here and no
-  movement of a held contact.
-- The lift is a report of its own: TP_INT goes high for a cycle and low again for 1 ms. A tap
-  that lifts before the firmware read its press is kept, so the press and then the release are
-  both still to be read: the 1 ms pulse then repeats until the release has been read, also when
-  no firmware ever reads the controller.
+- Two contacts: a script's `touch x y 1 1` is the second (the fourth field is the contact, 0 when
+  absent), and on the page a second finger, or Alt held on a mouse press, which adds the contact
+  opposite the pointer through the panel centre. While any contact is down, a report holds only
+  the contacts that are down, the lower number first, each with its own number: when contact 0
+  lifts, contact 1 is alone in the first record and is still contact 1. When the last contact
+  lifts, one release record with event 0 (`count = 1`) is sent, then `count = 0`. That partial-lift
+  and release layout was not compared with a board: Hynitron's reference driver (`cst92xx_report`
+  in `hyn_cst92xx.c`) turns every record into down (event 6) or up, which suggests real hardware
+  may keep a lifted contact's record with an up event (causing SensorLib's `getPoint` to return 0
+  points for that report instead of reporting the surviving contact alone). Gestures and the
+  cover-screen bit are not modelled.
+- TP_INT is low while a contact is down. It falls once per press, and again (high for one CPU
+  cycle) whenever the report changes: a second contact, a move, one of two lifting. The real
+  controller pulses the line for each report it makes, so a held, still contact that it would
+  keep reporting gives an edge-driven firmware one report here.
+- The lift of the last contact is a report of its own: TP_INT goes high for a cycle and low again
+  for 1 ms. A contact that lifts before the firmware read its press is kept, so its press and then
+  its lift are both still to be read: 1 ms after the lift's report TP_INT falls again (high for a
+  cycle), and every 1 ms after that until the lift has been read, also when no firmware ever reads
+  the controller.
 - Mode commands other than `0xD11E` (probe) and `0xD105` / `0xD109` (sleep / wake) are accepted
   and ignored. The check code's lower half, the project ID (`0x6854`), the firmware version and
   its checksum are synthetic; the boot loader at 0x1A is absent.
