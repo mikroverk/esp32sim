@@ -214,7 +214,9 @@ Limits:
   countdown timer, the minute and half minute interrupts, INT, CLKOUT, the offset correction and
   the external clock test mode are not modelled: their registers keep what is written, and AF
   and TF stay 0. A written time that is not BCD or not a date is refused, where the data sheet
-  leaves the result open. After 2099 the calendar starts over at 2000.
+  leaves the result open. After 2099 the calendar starts over at 2000. Waveshare's
+  `03_LVGL_PCF85063_simpleTime` (SensorLib's `SensorPCF85063`) sets the clock and reads it once a
+  second ([the example](../examples/waveshare-amoled175/README.md#clock)).
 - The tear signal, brightness, sleep and the display rail are not modelled.
   Battery, PWR key and audio are behind the stubs above.
 - The microSD card is `--sd`'s, as on every S3 board: commands and data take no bus time, and
@@ -224,7 +226,7 @@ Limits:
 - The `-G` variant's LC76G GNSS module (I2C 0x50/0x54, reset on EXIO7) is not modelled.
 - Nothing here was compared with a board. The directed tests are `esp32s3 --test waveshare_amoled175`.
 
-`examples/waveshare-amoled175/` runs two unmodified Waveshare sketches on it.
+`examples/waveshare-amoled175/` runs four unmodified Waveshare sketches on it.
 
 ## `stopwatch` — M5Stack StopWatch (ESP32-S3)
 
