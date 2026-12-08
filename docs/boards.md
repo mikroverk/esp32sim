@@ -162,6 +162,7 @@ at `54816190`).
 | TCA9554 at 0x20 | I2C0 | disconnected register-RAM initialization stub; the PWR key on EXIO4 is not modelled |
 | AXP2101 at 0x34, PCF85063A at 0x51, ES8311 at 0x18, ES7210 at 0x40 | I2C0 | initialization-compatible register stubs (chip IDs on AXP2101, ES8311 and ES7210), not behavioral models |
 | BOOT button | GPIO 0, active low | released-high input; script name `boot`; a button on the page |
+| microSD socket | SDMMC with one data line: CLK 2, CMD 1, D0 3 | `--sd` or `--sd-rw`: a card behind the S3's SD/MMC host ([peripherals.md](peripherals.md)). The pins are not checked: the card answers on the slot whose clock the firmware routes to a pin |
 
 The display, `--tft-png` (466×466) and `--gram-png` (932×932, the same memory at 2×) show the
 panel's own RAM orientation, as Arduino_GFX draws it at rotation 0. A firmware that mounts the
@@ -197,8 +198,11 @@ Limits:
 - Mode commands other than `0xD11E` (probe) and `0xD105` / `0xD109` (sleep / wake) are accepted
   and ignored. The check code's lower half, the project ID (`0x6854`), the firmware version and
   its checksum are synthetic; the boot loader at 0x1A is absent.
-- The microSD socket, the tear signal, brightness, sleep and the display rail are not modelled.
+- The tear signal, brightness, sleep and the display rail are not modelled.
   Battery, PWR key, clock and audio are behind the stubs above.
+- The microSD card is `--sd`'s, as on every S3 board: commands and data take no bus time, and
+  a card reached over SPI (CS on GPIO 41) is not modelled. Waveshare's `07_LVGL_SD_Test`
+  (`SD_MMC` with one data line on these pins) was not run on it.
 - The `-G` variant's LC76G GNSS module (I2C 0x50/0x54, reset on EXIO7) is not modelled.
 - Nothing here was compared with a board. The directed tests are `esp32s3 --test waveshare_amoled175`.
 
