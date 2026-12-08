@@ -1,7 +1,10 @@
-//! Waveshare ESP32-S3-Touch-AMOLED-1.75: the CO5300 466x466 panel on QSPI, two CST9217 contacts and QMI8658 IMU.
+
+//! Waveshare ESP32-S3-Touch-AMOLED-1.75: the CO5300 466x466 panel on QSPI, two CST9217 contacts, QMI8658 IMU
+//! and PCF85063A clock.
 use esp_soc::board::{BoardEdge, BoardModel, VirtualCycle};
 use esp_soc::devices::co5300::Co5300;
 use esp_soc::devices::cst92xx::{Cst92xx, Cst92xxContacts, TouchState, CST9217, CST92XX_ADDRESS};
+use esp_soc::devices::pcf85063::{Pcf85063, Pcf85063Shared, Pcf85063State, PCF85063_ADDRESS};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
@@ -36,9 +39,11 @@ const RELEASE_PULSE_CYCLES: VirtualCycle = crate::periph::CPU_HZ / 1000;
 /// own: the line goes high for a cycle and low again for 1 ms. A contact that lifts before its
 /// press was read has the press and then the lift to report, so 1 ms after the lift's report the
 /// line falls again, and every 1 ms until the lift has been read: a driver that reads once per
-/// falling edge gets both. The QMI8658 is wired at 0x6B (`--imu-motion`);
-/// the PMIC, RTC, codecs (ES8311 at 0x18, ES7210 at 0x40) and expander are initialization stubs;
-/// the SD socket, the `-G` variant's LC76G GNSS and the panel's tear signal are not wired.
+/// falling edge gets both. The QMI8658 is wired at 0x6B (`--imu-motion`).
+/// The PCF85063A at 0x51 powers on with the board (2000-01-01, OS set) and counts board time; its
+/// INT and CLKOUT pins are not wired. The PMIC, codecs (ES8311 at 0x18, ES7210 at 0x40) and expander
+/// are initialization stubs; the SD socket, the `-G` variant's LC76G GNSS and the panel's tear
+/// signal are not wired.
 pub struct WaveshareAmoled175 {
     pub gpio_events: u64,
     pub panel: Co5300,
@@ -46,8 +51,11 @@ pub struct WaveshareAmoled175 {
     pub touch_state: Cst92xxContacts,
     /// What the host last said of each contact: the sensor point while it is down.
     held: [Option<(u16, u16)>; 2],
-    /// Board clock and handling-script selection seen by the QMI8658.
+    /// Board clock, which the QMI8658 and the PCF85063A read, and the handling-script selection.
     pub imu: Arc<crate::i2c::ImuMotion>,
+    /// The PCF85063A's registers and time. The chip has no reset line: they outlive a chip reset
+    /// of the ESP32-S3, which attaches fresh I2C devices.
+    pub rtc: Pcf85063Shared,
     /// CST9217 reports the guest read that held a contact.
     pub contact_reports: Arc<AtomicU64>,
     cycle: VirtualCycle,
@@ -66,12 +74,14 @@ impl WaveshareAmoled175 {
     pub const X_OFFSET: u16 = 6;
 
     pub fn new() -> Self {
+        let imu: Arc<crate::i2c::ImuMotion> = Default::default();
         Self {
             gpio_events: 0,
             panel: Co5300::new(Self::WIDTH, Self::HEIGHT, Self::X_OFFSET),
             touch_state: Default::default(),
             held: [None; 2],
-            imu: Default::default(),
+            rtc: Pcf85063State::shared(imu.clone(), crate::periph::CPU_HZ),
+            imu,
             contact_reports: Default::default(),
             cycle: 0,
             touch_irq_level: true,
@@ -160,7 +170,7 @@ impl BoardModel for WaveshareAmoled175 {
             (0, 0x20, Box::new(Tca9554::register_ram_stub())),
             (0, 0x34, Box::new(Reg8Device::new("axp2101-pmic-initialization-stub", &[(0x03, 0x4a)]))),
             (0, 0x40, Box::new(Reg8Device::new("es7210", &[(0x3d, 0x72), (0x3e, 0x10)]))),
-            (0, 0x51, Box::new(Reg8Device::new("pcf85063a-rtc-initialization-stub", &[]))),
+            (0, PCF85063_ADDRESS, Box::new(Pcf85063::new(self.rtc.clone()))),
             (0, CST92XX_ADDRESS, Box::new(Cst92xx::new(CST9217, Self::WIDTH as u16, Self::HEIGHT as u16, self.touch_state.clone()).with_contact_reports(self.contact_reports.clone()))),
             (0, 0x6b, Box::new(Qmi8658::new(self.imu.clone()).with_reset_and_ctrl9())),
         ]
