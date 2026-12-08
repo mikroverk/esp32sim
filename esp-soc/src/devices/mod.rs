@@ -8,6 +8,7 @@ pub mod ak8963;
 pub mod bmi160;
 pub mod bma400;
 pub mod amg8833;
+pub mod axp2101;
 pub mod bmi270;
 pub mod qmc5883;
 pub mod bmm150;
@@ -50,6 +51,7 @@ pub mod vl6180x;
 pub mod ws2812;
 
 pub use aht20::{Aht20, AhtVariant, AHT20_ADDRESS};
+pub use axp2101::{Axp2101, Axp2101Shared, Axp2101State, AXP2101_ADDRESS};
 pub use bmi270::{Bmi270, BMI270_ADDRESS};
 pub use lsm6ds3::{Lsm6ds3, LSM6DS3_ADDRESS};
 pub use measured::Measured;
