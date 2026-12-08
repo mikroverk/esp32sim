@@ -288,6 +288,48 @@ The full gate (Rust 1.100.0, both Clippy runs, `--include-ignored --skip externa
 is listed in #470 with its counts. The measurements above are unchanged: they were taken on the code
 before these additions, and none of them changes what a run without `--ble` writes.
 
+## Follow-up: the S31 saves what it wrote since the last reset
+
+The S31 keeps two flash arrays: `SocBus::flash` and the cache's NOR array, which SPI1 programs and
+erases while the chip runs (`esp32s31/src/bus.rs`, `mspi.write(..., cache.flash_bytes_mut())`).
+`SocBus::flash` catches up only in `reboot()`, and `read_flash` read it, so on the S31 `--flash-out` and
+`--flash-file` saved the flash as it was at the last reset. `read_flash` now reads the NOR array (and
+`SocBus::flash` only before the first `write_flash` or reset gives the cache one). On the other five
+chips SPI1 programs and erases the same array `read_flash` reads (`spi1.execute(&mut self.flash, ..)`);
+the S3 run above saves NVS written within a single run. `set_flash_size` now drops the NOR array as
+well, so a resize after `write_flash` cannot leave `read_flash` and `flash_len` on arrays of different
+sizes; no caller resizes after writing, so no run changes (unit test
+`set_flash_size_after_write_flash_reads_the_new_size`).
+
+Run: `esp32s31/firmware/s31-wifi_station.bin` with the command line of the golden
+`wifi_station_s31_mosaico` plus `--flash-out out.bin` (then `--flash-file`, the file absent before the
+run), 14 emulated s, ROM
+`esp32s31_rev0_rom.elf` (SHA-256 `a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87`,
+from `tools/fetch-rom-elfs.sh`):
+
+```sh
+esp32sim-s31 --rom esp32s31_rev0_rom.elf --boot rom --board mosaico --console usb --no-dump \
+  --bootloader esp32s31/firmware/s31-wifi-bootloader.bin --ptable esp32s31/firmware/s31-wifi-ptable.bin \
+  --app esp32s31/firmware/s31-wifi_station.bin --wifi ssid=esp32sim,psk=esp32sim-pass --net none \
+  --max-seconds 14 --flash-out out.bin
+```
+
+| | `nvs` (0x9000, 24 KiB): bytes other than `0xff` | image SHA-256 (`--flash-out` and `--flash-file` alike) |
+|---|---|---|
+| main `48565dc7` | 0 | `16c26e78002d87fc0996634dbfed184e8a68cfca1a8f84527de6f5fe7c44fdb2` |
+| with the fix (#471) | 2 152 (`nvs.net80211`, `cal_data`, `cal_mac`, …) | `8e050f6bb25239c6ce25fa4ebff3cc9c3197138dabbed57c41643c1f0af803f5` |
+
+Both runs reach `GOT_IP`, and their consoles are identical apart from the wall time and the output file
+name. The unit test `read_flash_sees_a_guest_erase_before_the_next_reset` erases a sector through SPI1
+(WREN, then SE) and reads it back through `read_flash` without a reset; it fails on `48565dc7`.
+`soc_contracts` did not catch this because it writes through `write_flash`, which updates both arrays.
+
+An S31 `write_flash` made while the guest runs copied `SocBus::flash` over the NOR array and dropped
+the guest's writes. It now first takes the NOR array back into `SocBus::flash`, as `reboot` does, so the
+write lands on top of them (unit test `write_flash_keeps_a_guest_erase_since_the_last_reset`). The CLI
+calls `write_flash` only before the run starts, so no CLI run changes; an embedder that writes flash
+between runs did.
+
 ## Limits
 
 - The file is the whole array: 16 MiB for a 16 MB chip, written in full at every exit. A save costs one

@@ -286,6 +286,9 @@ impl SocBus {
     }
 
     pub fn write_flash(&mut self, offset: usize, data: &[u8]) -> Result<(), String> {
+        // Catch up with what SPI1 programmed and erased since the last reset, as `reboot` does.
+        let nor = self.inner.cache.take_flash();
+        if !nor.is_empty() { self.flash = nor; }
         let target = self
             .flash
             .get_mut(offset..)
@@ -684,7 +687,11 @@ impl esp_soc::SocBus for SocBus {
     }
 
     fn read_flash(&self, offset: usize, len: usize) -> Option<&[u8]> {
-        self.flash.get(offset..).and_then(|tail| tail.get(..len))
+        // While the chip runs, SPI1 programs and erases the cache's NOR array; `self.flash`
+        // catches up only at `reboot`. Before the first `write_flash` or reset the cache has no array yet.
+        let nor = self.inner.cache.flash_bytes();
+        let nor = if nor.is_empty() { &self.flash[..] } else { nor };
+        nor.get(offset..).and_then(|tail| tail.get(..len))
     }
 
     fn flash_len(&self) -> usize { self.flash.len() }
@@ -901,6 +908,7 @@ impl esp_soc::SocBus for SocBus {
 
     fn set_flash_size(&mut self, bytes: usize) {
         self.flash = vec![0xff; bytes];
+        let _ = self.inner.cache.take_flash();   // a NOR array of the old size would outlive the resize
     }
 
     fn set_strap(&mut self, v: u32) {
@@ -1146,6 +1154,51 @@ mod tests {
         }
         assert_eq!(BoardInputs::hello_w25q16().flash_id, [0xef, 0x40, 0x15]);
         for bytes in [0, 3 << 20, 32 << 20, 512 << 10] { assert!(BoardInputs::devkit_sized(bytes).is_none(), "{bytes}"); }
+    }
+
+    /// A sector the guest erases through SPI1 (WREN, then SE: SPI1_MEM_C_FLASH_WREN and
+    /// SPI1_MEM_C_FLASH_SE, CMD bits 30 and 24; the address in SPI1_MEM_C_ADDR_REG at +4:
+    /// spi1_mem_c_reg.h, ESP-IDF v6.1, as mspi.rs) is in `read_flash` while the chip runs, before any
+    /// reset copies the NOR array back.
+    #[test]
+    fn read_flash_sees_a_guest_erase_before_the_next_reset() {
+        let mut bus = SocBus::new(1 << 20, [0; 6]);
+        bus.set_board_inputs(BoardInputs::devkit_sized(1 << 20).unwrap()).unwrap();
+        bus.write_flash(0, &[0xa5; 0x3000]).unwrap();
+        let spi1 = crate::mspi::BASE + 0x1000;
+        bus.write32(spi1 + 4, 0x1000).unwrap();              // ADDR
+        bus.write32(spi1, 1 << 30).unwrap();                 // WREN
+        bus.write32(spi1, 1 << 24).unwrap();                 // SE
+        assert!(bus.read_flash(0x1000, 0x1000).unwrap().iter().all(|&b| b == 0xff), "the erased sector");
+        assert!(bus.read_flash(0, 0x1000).unwrap().iter().all(|&b| b == 0xa5), "the sector before it");
+        assert_eq!(bus.read_flash(0x2000, 1), Some(&[0xa5][..]));
+    }
+
+    /// A `write_flash` while the chip runs lands on top of what the guest erased through SPI1
+    /// (SPI1_MEM_C_FLASH_WREN, SPI1_MEM_C_FLASH_SE: spi1_mem_c_reg.h, ESP-IDF v6.1) instead of
+    /// copying the image from the last reset over it.
+    #[test]
+    fn write_flash_keeps_a_guest_erase_since_the_last_reset() {
+        let mut bus = SocBus::new(1 << 20, [0; 6]);
+        bus.set_board_inputs(BoardInputs::devkit_sized(1 << 20).unwrap()).unwrap();
+        bus.write_flash(0, &[0xa5; 0x3000]).unwrap();
+        let spi1 = crate::mspi::BASE + 0x1000;
+        bus.write32(spi1 + 4, 0x1000).unwrap();              // ADDR
+        bus.write32(spi1, 1 << 30).unwrap();                 // WREN
+        bus.write32(spi1, 1 << 24).unwrap();                 // SE
+        bus.write_flash(0x2000, &[0x5a; 4]).unwrap();
+        assert!(bus.read_flash(0x1000, 0x1000).unwrap().iter().all(|&b| b == 0xff), "the erase survives");
+        assert_eq!(bus.read_flash(0x2000, 5), Some(&[0x5a, 0x5a, 0x5a, 0x5a, 0xa5][..]), "the write lands");
+    }
+
+    /// A resize after an image was written leaves no NOR array of the old size behind, so
+    /// `read_flash` and `flash_len` agree.
+    #[test]
+    fn set_flash_size_after_write_flash_reads_the_new_size() {
+        let mut bus = SocBus::new(1 << 20, [0; 6]);
+        bus.write_flash(0, &[0xa5; 16]).unwrap();
+        bus.set_flash_size(2 << 20);
+        assert_eq!(bus.read_flash(0, bus.flash_len()).map(|f| (f.len(), f[0])), Some((2 << 20, 0xff)));
     }
 
     /// EX265: a store to plain memory no longer ends the dispatch when the interrupt refresh it
