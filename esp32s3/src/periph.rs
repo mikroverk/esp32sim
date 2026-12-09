@@ -624,3 +624,27 @@ impl Peripherals {
     /// SYSTEM_CORE_1_CONTROL_0: (clkgate_en, reseting, runstall)
     pub fn core1_control(&self) -> (bool, bool, bool) { let v = self.system.ram.read(0); (v & 2 != 0, v & 4 != 0, v & 1 != 0) }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use esp_periph::ClockRatio;
+
+    /// esp-hal 1.2.3 sets TnCONFIG.USE_XTAL (bit 9) on T0 and T1 of both groups: each timer then counts XTAL_CLK.
+    #[test]
+    fn use_xtal_selects_each_timers_clock() {
+        let mut p = Peripherals::new([0; 6]);
+        let sources = |p: &Peripherals| p.timg.each_ref().map(|g| g.t.map(|t| t.source()));
+        assert_eq!(sources(&p), [[ClockRatio::APB; 2]; 2], "APB_CLK at reset");
+        for (group, base) in [0x6001_f000, 0x6002_0000].into_iter().enumerate() {
+            for (timer, config) in [0x00, 0x24].into_iter().enumerate() {
+                p.write32(base + config, 0x6000_2000 | 1 << 9);
+                let mut want = [[ClockRatio::APB; 2]; 2];
+                want[group][timer] = ClockRatio::XTAL;
+                assert_eq!(sources(&p), want, "USE_XTAL on TIMG{group} T{timer}");
+                p.write32(base + config, 0x6000_2000);
+                assert_eq!(sources(&p), [[ClockRatio::APB; 2]; 2], "cleared on TIMG{group} T{timer}");
+            }
+        }
+    }
+}

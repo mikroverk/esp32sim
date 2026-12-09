@@ -438,6 +438,23 @@ impl Peripherals {
 mod tests {
     use super::*;
 
+    /// The C3's groups have T0 only; esp-hal 1.2.3 sets its TnCONFIG.USE_XTAL (bit 9), and it then counts XTAL_CLK.
+    #[test]
+    fn use_xtal_selects_each_groups_clock() {
+        use esp_periph::ClockRatio;
+        let mut p = Peripherals::new([0; 6]);
+        let sources = |p: &Peripherals| p.timg.each_ref().map(|g| g.t[0].source());
+        assert_eq!(sources(&p), [ClockRatio::APB; 2], "APB_CLK at reset");
+        for (group, base) in [0x6001_f000, 0x6002_0000].into_iter().enumerate() {
+            p.write32(base, 0x6000_2000 | 1 << 9);
+            let mut want = [ClockRatio::APB; 2];
+            want[group] = ClockRatio::XTAL;
+            assert_eq!(sources(&p), want, "USE_XTAL on TIMG{group}");
+            p.write32(base, 0x6000_2000);
+            assert_eq!(sources(&p), [ClockRatio::APB; 2], "cleared on TIMG{group}");
+        }
+    }
+
     #[test]
     fn wifi_and_pin_sources_survive_interrupt_refresh() {
         let mut p = Peripherals::new([0; 6]);

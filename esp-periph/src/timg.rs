@@ -138,7 +138,14 @@ impl Timer {
     /// The clock the counter runs on now.
     pub fn source(&self) -> ClockRatio { self.source }
     fn refresh_source(&mut self) {
-        if self.use_xtal_bit { self.source = if self.config & (1 << 9) != 0 { ClockRatio::XTAL } else { ClockRatio::APB }; }   // TIMG_T0_USE_XTAL
+        if self.use_xtal_bit { self.select(if self.config & (1 << 9) != 0 { ClockRatio::XTAL } else { ClockRatio::APB }); }   // TIMG_T0_USE_XTAL
+    }
+    /// Counts `clock` from now on. The prescaler's progress carries over in source ticks (one is `den` units of
+    /// `prescale_acc`), so a change of clock moves the counter by at most one step.
+    fn select(&mut self, clock: ClockRatio) {
+        if clock == self.source { return; }
+        self.prescale_acc = self.prescale_acc.saturating_mul(u64::from(clock.den)) / u64::from(self.source.den);
+        self.source = clock;
     }
     /// APB ticks to the alarm, saturating: 64-bit counters (classic ESP32) can be further away
     /// than `u64::MAX` APB ticks. For the timers `step` advances.
@@ -178,7 +185,7 @@ impl TimerGroup {
     }
     /// The source clock the chip's clock select names for both timers.
     pub fn set_clock(&mut self, clock: ClockRatio) {
-        for t in &mut self.t { t.source = clock; }
+        for t in &mut self.t { t.select(clock); }
     }
     pub fn tick(&mut self, apb_ticks: u64) {
         for i in 0..2 {
@@ -362,5 +369,56 @@ mod prescaler_tests {
         let mut s3 = TimerGroup::with_use_xtal();
         s3.write(0x0, cfg | (1 << 9)); s3.write(0x10, 10);
         assert_eq!(Device::next_deadline(&s3), Some(40));
+    }
+
+    #[test]
+    fn use_xtal_selects_the_second_timers_clock_too() {
+        use super::TimerGroup;
+        use crate::Device;
+        // T1 (TnCONFIG at 0x24, alarm at 0x34) as esp-hal 1.2.3 arms it: enabled, up, one-shot alarm, divider 2, USE_XTAL.
+        let cfg = (1 << 31) | (1 << 30) | (1 << 10) | (2 << 13);
+        let mut g = TimerGroup::with_use_xtal();
+        g.write(0x24, cfg | (1 << 9)); g.write(0x34, 10); g.write(0x70, 2);
+        assert_eq!(g.t.map(|t| t.source()), [ClockRatio::APB, ClockRatio::XTAL]);
+        assert_eq!(Device::next_deadline(&g), Some(40));
+        let ticks = (1..=100).find(|_| { g.tick(1); g.int_raw & 2 != 0 });
+        assert_eq!((ticks, g.t[1].count), (Some(40), 10));
+    }
+
+    #[test]
+    fn the_groups_deadline_is_its_earlier_alarm() {
+        use super::TimerGroup;
+        use crate::Device;
+        // Enabled, up, one-shot alarm, divider 2: 2 APB ticks a step on APB_CLK.
+        let cfg = (1 << 31) | (1 << 30) | (1 << 10) | (2 << 13);
+        for (t0_alarm, t1_alarm, want) in [(30, 10, 20), (10, 30, 20)] {
+            let mut g = TimerGroup::with_use_xtal();
+            g.write(0x0, cfg); g.write(0x10, t0_alarm);
+            g.write(0x24, cfg); g.write(0x34, t1_alarm);
+            assert_eq!(Device::next_deadline(&g), Some(want), "T0 at {t0_alarm} steps, T1 at {t1_alarm}");
+        }
+    }
+
+    #[test]
+    fn a_clock_change_moves_the_count_by_at_most_one_step() {
+        use super::TimerGroup;
+        // Enabled, up, divider 2, no alarm.
+        let cfg = (1 << 31) | (1 << 30) | (2 << 13);
+        // RC_FAST: 9 APB ticks are 63/32 source ticks, just short of a step. On APB_CLK, the next tick completes it.
+        let mut g = TimerGroup::with_clock(ClockRatio::of_hz(17_500_000));
+        g.write(0x0, cfg); g.tick(9);
+        assert_eq!(g.t[0].count, 0);
+        g.set_clock(ClockRatio::APB); g.tick(1);
+        assert_eq!(g.t[0].count, 1, "one step, not the 32 that RC_FAST's units would make on APB_CLK");
+        // The same through USE_XTAL: 3 APB ticks are 1.5 XTAL ticks; cleared, the bit hands the rest to APB_CLK.
+        let mut s3 = TimerGroup::with_use_xtal();
+        s3.write(0x0, cfg | (1 << 9)); s3.tick(3);
+        assert_eq!(s3.t[0].count, 0);
+        s3.write(0x0, cfg); s3.tick(1);
+        assert_eq!(s3.t[0].count, 1);
+        // Selecting the clock a timer already counts changes nothing.
+        let before = s3.t[0].prescale_acc;
+        s3.write(0x0, cfg); s3.set_clock(ClockRatio::APB);
+        assert_eq!(s3.t[0].prescale_acc, before);
     }
 }
