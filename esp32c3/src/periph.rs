@@ -264,6 +264,19 @@ impl DeviceSet for Peripherals {
     }
 }
 
+/// IO_MUX_GPIOn_REG after a reset, pin n at index n: FUN_DRV (bits 10-11) and FUN_IE/WPU/WPD
+/// (9/8/7) from the DRV and Reset columns of ESP32-C3 TRM v1.4 Table 5.12-1, MCU_SEL 0, as
+/// silicon reads them before the bootloader runs (docs/evidence/io-mux-reset), except two pads
+/// that follow silicon: U0TXD (GPIO 21, Reset "4": OE, WPU) reads IE and WPU, and MTCK (GPIO 6,
+/// "1*": IE, WPU with EFUSE_DIS_PAD_JTAG 0) reads IE alone. The ROM then changes the flash and
+/// UART0 pads (on U0TXD it only sets WPU).
+const IO_MUX_RESET: [u32; 22] = [
+    0x800, 0x800, 0xa00, 0xa00, 0xa00, 0xa00, 0xa00, 0xa00, 0xa00, 0xb00, 0xa00, 0x800, 0xb00, 0xb00, 0xb00, 0xb00,
+    0xb00, 0xb00, 0xc00, 0xc00, 0xb00, 0xb00,
+];
+/// IO_MUX_PIN_CTRL after a reset, as silicon reads it (TRM v1.4 Register 5.20 gives 0x7ff).
+const PIN_CTRL_RESET: u32 = 0x27ff;
+
 impl Peripherals {
     pub fn enable_ble_full(&mut self, observe: bool) {
         if !self.ble_lc.enabled() { self.ble_lc.enable(); }
@@ -275,11 +288,11 @@ impl Peripherals {
     pub fn new(mac: [u8; 6]) -> Self {
         Peripherals {
             ble_lc: Default::default(),
-            i2c: Box::new(I2c::new()), spi2: Box::new(GpSpi::new().diverting_dma_rx().with_writable_int_raw()), rmt: Box::new(RmtCompact::new(CPU_HZ)), io_mux: RegRam::new(),
+            i2c: Box::new(I2c::new()), spi2: Box::new(GpSpi::new().diverting_dma_rx().with_writable_int_raw()), rmt: Box::new(RmtCompact::new(CPU_HZ)), io_mux: esp_periph::gpio::io_mux_at_reset(PIN_CTRL_RESET, &IO_MUX_RESET),
             adc: esp_periph::sar_adc::SarAdc::new(false, CPU_HZ),
             wifi: Box::new(crate::wifi::WifiMac::new(CPU_HZ)), fe_iq: Default::default(), i2c_mst: Default::default(),
             uart: [Uart::new(UartLayout::C3), Uart::new(UartLayout::C3)], usb: UsbSerialJtag::new(CPU_HZ), systimer: Systimer::new(),
-            timg: [TimerGroup::new(), TimerGroup::new()], gpio: { let mut g = Gpio::new(); g.func_out_sel.fill(128); g.input_select = esp_soc::pins::ChipPins::C3.input_select; g }, rtc: RtcCntl::new_c3(), ledc: Ledc::new(LedcLayout::C3),
+            timg: [TimerGroup::new(), TimerGroup::new()], gpio: { let mut g = Gpio::new().with_reset_pads(&IO_MUX_RESET); g.func_out_sel.fill(128); g.input_select = esp_soc::pins::ChipPins::C3.input_select; g }, rtc: RtcCntl::new_c3(), ledc: Ledc::new(LedcLayout::C3),
             efuse: efuse_c3(mac, 0, 4, 3), system: {
                 let mut s = SystemRegs::new(0x28);
                 // IDF v5.5.5 soc/esp32c3/register/soc/system_reg.h:
