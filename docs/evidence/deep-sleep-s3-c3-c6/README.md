@@ -23,6 +23,7 @@ idf.py -B build set-target <esp32s3|esp32c3|esp32c6> && idf.py -B build build
 | ESP32-S3 | `a1318990437af565f36aa0456a066faa06b62c879a348110ee1b6e40ae5fb510` | `e6762abb0997ded9a80139d4c8ee795979e217604c3228644402a0eb413aa2da` |
 | ESP32-C3 | `d51f8054de855b6105220e6d0ab2494d0f3bc79bdeda3d25a1ba80436d98ba72` | `493d7472af1dfbc31c0a8c4755c06b5a3636142000090caacbbf91913b1b2eee` |
 | ESP32-C6 | `4b9756969524b2ea0b50685baefb66d5345131d2d9f8c9ce75ca4498aee908f0` | `c390495321df201afb39af116ffa581c1a9bcadd86ef9f2611547fa6ecebe982` |
+| ESP32-C3, USB variant (below) | `09b5c2dea747be101a7963fa04d3fc0f29a1081cb01dd812976480615d20e2b1` | `64f0ee6845408e0417bb034a5a1e7e6bea481638cc786f036334762abbc69494` |
 | ESP32-C6, USB variant (below) | `45c49c1084477e90adddb659a4ccdcca3bccfde8a5ef65fd23bc12fd0d6a8376` | the C6 one |
 
 `partition-table.bin` is the same for all three:
@@ -64,6 +65,7 @@ With this change, every chip prints three boots:
 | ESP32-S3 | `rom=1 wake=0 rtc_us=1451` | `rom=5 wake=4 rtc_us=2012872` | `rom=5 wake=4 rtc_us=4024300` |
 | ESP32-C3 | `rom=1 wake=0 rtc_us=1804` | `rom=5 wake=4 rtc_us=2017303` | `rom=5 wake=4 rtc_us=4032808` |
 | ESP32-C6 | `rom=1 wake=0 rtc_us=3018` | `rom=5 wake=4 rtc_us=2022389` | `rom=5 wake=4 rtc_us=4041767` |
+| ESP32-C3, USB variant | `rom=1 wake=0 rtc_us=5999710` | `rom=5 wake=4 rtc_us=14013115` | `rom=5 wake=4 rtc_us=22026520` |
 | ESP32-C6, USB variant | `rom=1 wake=0 rtc_us=6000911` | `rom=5 wake=4 rtc_us=14018182` | `rom=5 wake=4 rtc_us=22035453` |
 
 `rom=5` is DEEPSLEEP_RESET, `wake=4` is `ESP_SLEEP_WAKEUP_TIMER`. The ROM prints
@@ -85,10 +87,15 @@ The same images, flashed onto farm boards with `by run --capture`. Board identif
   `boot=2 rom=5 wake=4 rtc_us=444816455580`; `boot=3 rom=5 wake=4 rtc_us=444824709516`;
   `timer_wake: done`. (The RTC timer counts from the board's last power-on.) An earlier run with a
   3 s wait lost boot 2's line to the re-enumeration and caught boot 3 with the counter at 3.
-- **ESP32-C3**: no C3 board was connected to the farm, so the C3 was not run on silicon.
+- **ESP32-C3**, USB-Serial/JTAG console, the USB variant, captured in full:
+  `boot=1 rom=21 wake=0 rtc_us=731421926`; `boot=2 rom=5 wake=4 rtc_us=739689942`;
+  `boot=3 rom=5 wake=4 rtc_us=747954795`; `timer_wake: done`. Silicon also ran IDF's
+  `rtc_deep_sleep_start` and its RTC FAST memory CRC on this path. Whether the ROM then ran the
+  wake stub is not visible in the output, on silicon or in the emulator.
 
-The RTC time between boots is longer on silicon: 2.29 s against 2.01 s on the S3, and 8.25 s against 8.02 s for the C6 USB variant. The extra time
-is the boot itself. At power-on, silicon reaches `app_main` at 116 ms of RTC time and the
+The RTC time between boots is longer on silicon: 2.29 s against 2.01 s on the S3, and for the USB
+variants 8.27 s against 8.01 s on the C3 and 8.25 s against 8.02 s on the C6. The extra time is
+the boot itself. At power-on, silicon reaches `app_main` at 116 ms of RTC time and the
 emulator at 1.5 ms; main boots this fast too, and this change does not affect it.
 
 ## CPU time
