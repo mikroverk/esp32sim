@@ -64,6 +64,8 @@ impl esp_soc::SocBus for SocBus {
     fn ble_command(&mut self, command: &str) -> Result<(), String> { self.ble.command(command, self.cycles, periph::CPU_HZ) }
     fn ble_keep_log(&mut self) { self.ble.lines.keep(); }
     fn ble_log_take(&mut self) -> Option<String> { self.ble.lines.take() }
+    fn ble_att_claim(&mut self) { self.ble.session.claim_att() }
+    fn ble_att_deliver(&mut self, deliver: &mut dyn FnMut(&esp_soc::ble::peer::AttEvent) -> bool) { self.ble.session.deliver_att(deliver) }
     fn ble_nearby(&mut self, list: Vec<esp_soc::ble::peer::Nearby>) -> Result<(), String> { self.ble.set_nearby(list, self.cycles, periph::CPU_HZ) }
     fn set_net_tap(&mut self, tap: esp_soc::netcap::NetTap) -> Result<(), String> {
         self.periph.wifi.link.set_tap(tap);
@@ -121,6 +123,10 @@ impl esp_soc::SocBus for SocBus {
         self.board.touch_at(self.cycles, x, y, down);
         if self.board.next_deadline().is_some() { self.refresh_tick_budget(); }
     }
+    fn touch_contact_input(&mut self, id: u8, x: u16, y: u16, down: bool) {
+        self.board.touch_contact(self.cycles, id, x, y, down);
+        if self.board.next_deadline().is_some() { self.refresh_tick_budget(); }
+    }
     fn misc(&mut self) -> &mut Misc { &mut self.periph.misc }
     fn load_bytes(&mut self, addr: u32, data: &[u8]) -> Result<(), String> { SocBus::load_bytes(self, addr, data) }
     fn write_flash(&mut self, offset: usize, data: &[u8]) -> Result<(), String> {
@@ -130,6 +136,11 @@ impl esp_soc::SocBus for SocBus {
         self.note_written(SRC_FLASH, offset, data.len());
         Ok(())
     }
+    fn read_flash(&self, offset: usize, len: usize) -> Option<&[u8]> {
+        self.flash.get(offset..).and_then(|tail| tail.get(..len))
+    }
+    fn flash_len(&self) -> usize { self.flash.len() }
+    fn flash_patch(&self) -> Option<(usize, &[u8])> { self.ble.original_flash.as_ref().map(|(off, bytes)| (*off, bytes.as_slice())) }
     /// Copy IRAM/DRAM segments, map IROM/DROM through the MMU, as the 2nd-stage bootloader would.
     fn boot_app(&mut self, app_off: usize) -> Result<u32, String> {
         let image = self.flash.get(app_off..).ok_or("app offset beyond flash")?;
@@ -166,7 +177,7 @@ impl esp_soc::SocBus for SocBus {
     /// RTC-domain registers survive, as on silicon. Returns the cause the ROM will report.
     fn reboot(&mut self, mac: [u8; 6]) -> u32 {
         self.ble.restore_flash(&mut self.flash);
-        self.ble.reset();
+        self.ble.reset(self.cycles, periph::CPU_HZ);
         self.flush_ticks();
         self.cancel_spi2_timing();
         let cause = self.periph.rtc.reset_cause;

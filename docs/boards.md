@@ -117,6 +117,14 @@ use 468, 466 and 6: CASET 6..473, RASET 0..465. The framebuffer stride is 468,
 not the round glass's 466-pixel diameter. RAMWR starts at the window origin;
 RAMWRC and split pixel transfers continue the same row-major RGB565 stream.
 
+A command header is `02|32 00 command 00`: the instruction, then a 24-bit address
+with the command in its middle byte. Parameters and pixels follow in the header's
+transfer (Arduino_GFX) or in later transfers without one (esp_lcd, and the
+2048-byte transfers Arduino_GFX continues a pixel run with). The model is not told
+where a chip-select starts, so that shape is all that separates a header from what
+follows it. A pixel transfer that begins with exactly those four bytes is still read
+as a header: `0x0200` then `0x0100`, two dark greens, is a software reset.
+
 The model retains STE (`0x44`, two-byte big-endian row), TE on (`0x35`) and TE off
 (`0x34`). A board can opt into `with_scan(Co5300Scan { lines, period, pulse_width,
 pin })` and delegate its `advance_to`, `next_deadline`, `take_edges` and
@@ -146,6 +154,68 @@ parameters, not a hardware calibration or evidence of tear-free rendering.
 Waveshare does not opt into this scan. Its existing GPIO13 oscillator remains
 unchanged, including its optional measured 16,773 us period / 578 us high variant;
 STE and TE commands do not change that legacy waveform.
+
+## `waveshare-amoled175` — Waveshare ESP32-S3-Touch-AMOLED-1.75
+
+Selected with `--board waveshare-amoled175` (alias `amoled175`). It needs `--flash-mb 16 --psram-mb 8`.
+The wiring is Waveshare's `examples/arduino/libraries/Mylibrary/pin_config.h`
+([waveshareteam/ESP32-S3-Touch-AMOLED-1.75](https://github.com/waveshareteam/ESP32-S3-Touch-AMOLED-1.75)
+at `54816190`).
+
+| Device | Bus | Model |
+| --- | --- | --- |
+| CO5300 466×466 round panel | SPI2 QSPI: SIO0-SIO3 4/5/6/7, SCLK 38, CS 12; reset GPIO 39, active low | `Co5300::new(466, 466, 6)`: CASET 6..471, RASET 0..465, RGB565 frame memory; reset low clears it. The pins are not decoded: every SPI2 transfer goes to the panel |
+| CST9217 touch at 0x5A | I2C0: SCL 14, SDA 15; interrupt GPIO 11, active low; reset GPIO 40, active low | `Cst92xx` (`0x9217`): identity words and the report at `0xD000` (SensorLib's `TouchDrvCST92xx` and `esp_lcd_touch_cst9220`); two contacts, each with its number. On the first report after the last contact lifts, one release record is sent with event 0 (`count = 1`), then `count = 0` |
+| QMI8658 at 0x6B | I2C0 | Soft reset and the CTRL9 command handshake (every command is done at once and does nothing else). Mode 0 (default) provides initialization registers. Mode 1 (`--imu-motion 1` or `imu_motion: 1` in a web manifest) adds accelerometer and gyro samples from the shared 30 s handling script |
+| TCA9554 at 0x20 | I2C0 | disconnected register-RAM initialization stub; the PWR key on EXIO4 is not modelled |
+| AXP2101 at 0x34, PCF85063A at 0x51, ES8311 at 0x18, ES7210 at 0x40 | I2C0 | initialization-compatible register stubs (chip IDs on AXP2101, ES8311 and ES7210), not behavioral models |
+| BOOT button | GPIO 0, active low | released-high input; script name `boot`; a button on the page |
+| microSD socket | SDMMC with one data line: CLK 2, CMD 1, D0 3 | `--sd` or `--sd-rw`: a card behind the S3's SD/MMC host ([peripherals.md](peripherals.md)). The pins are not checked: the card answers on the slot whose clock the firmware routes to a pin |
+
+The display, `--tft-png` (466×466) and `--gram-png` (932×932, the same memory at 2×) show the
+panel's own RAM orientation, as Arduino_GFX draws it at rotation 0. A firmware that mounts the
+panel turned can be viewed with the page's `?rotate=90`.
+
+The touch sensor is half a turn from the panel. Waveshare's LVGL sketches undo that with
+`setMaxCoordinates(466, 466)` and `setMirrorXY(true, true)` (`06_LVGL_Widgets.ino`), and its ESP-IDF
+BSP with `mirror_x = 1, mirror_y = 1`. A touch at panel (x, y), from a script's `touch x y 1` or a
+click on the page, is reported as raw (465 − x, 465 − y). (SensorLib's mirror computes 466 − raw, so
+those sketches see the touch one pixel right and down of where it was made.)
+
+Limits:
+- Two contacts: a script's `touch x y 1 1` is the second (the fourth field is the contact, 0 when
+  absent), and on the page a second finger, or Alt held on a mouse press, which adds the contact
+  opposite the pointer through the panel centre. While any contact is down, a report holds only
+  the contacts that are down, the lower number first, each with its own number: when contact 0
+  lifts, contact 1 is alone in the first record and is still contact 1. When the last contact
+  lifts, one release record with event 0 (`count = 1`) is sent, then `count = 0`. That partial-lift
+  and release layout was not compared with a board: Hynitron's reference driver (`cst92xx_report`
+  in `hyn_cst92xx.c`) turns every record into down (event 6) or up, which suggests real hardware
+  may keep a lifted contact's record with an up event (causing SensorLib's `getPoint` to return 0
+  points for that report instead of reporting the surviving contact alone). Gestures and the
+  cover-screen bit are not modelled.
+- TP_INT is low while a contact is down. It falls once per press, and again (high for one CPU
+  cycle) whenever the report changes: a second contact, a move, one of two lifting. The real
+  controller pulses the line for each report it makes, so a held, still contact that it would
+  keep reporting gives an edge-driven firmware one report here.
+- The lift of the last contact is a report of its own: TP_INT goes high for a cycle and low again
+  for 1 ms. A contact that lifts before the firmware read its press is kept, so its press and then
+  its lift are both still to be read: 1 ms after the lift's report TP_INT falls again (high for a
+  cycle), and every 1 ms after that until the lift has been read, also when no firmware ever reads
+  the controller.
+- Mode commands other than `0xD11E` (probe) and `0xD105` / `0xD109` (sleep / wake) are accepted
+  and ignored. The check code's lower half, the project ID (`0x6854`), the firmware version and
+  its checksum are synthetic; the boot loader at 0x1A is absent.
+- The tear signal, brightness, sleep and the display rail are not modelled.
+  Battery, PWR key, clock and audio are behind the stubs above.
+- The microSD card is `--sd`'s, as on every S3 board: commands and data take no bus time, and
+  a card reached over SPI (CS on GPIO 41) is not modelled. Waveshare's `07_LVGL_SD_Test`
+  (`SD_MMC` with one data line on these pins) mounts a card image and lists its root directory
+  ([the example](../examples/waveshare-amoled175/README.md#microsd)).
+- The `-G` variant's LC76G GNSS module (I2C 0x50/0x54, reset on EXIO7) is not modelled.
+- Nothing here was compared with a board. The directed tests are `esp32s3 --test waveshare_amoled175`.
+
+`examples/waveshare-amoled175/` runs two unmodified Waveshare sketches on it.
 
 ## `stopwatch` — M5Stack StopWatch (ESP32-S3)
 
@@ -201,7 +271,7 @@ Wiring from esp-mosaico-bsp (`esp_mosaico.h`, revision `841f6245`); details in `
 | Device | Bus | Model |
 | --- | --- | --- |
 | CO5300 480×480 AMOLED | GP-SPI2 in QSPI mode (CLK 42, CS 50, D0-D3 36/51/35/9), RST 44, supply GPIO 60 low, TE 43 | `Co5300`; TE: 60 Hz with a 1 ms pulse |
-| CST9220 touch | I2C0 (SDA 56, SCL 3) at 0x5A, INT 6 | touch reports, INT low while touched |
+| CST9220 touch | I2C0 (SDA 56, SCL 3) at 0x5A, INT 6 | `Cst92xx` (`0x9220`): touch reports, INT low while touched and for 1 ms after the lift (the release report). A tap that lifts before its press was read is kept: the pulse repeats until the release has been read |
 | BMI270 IMU | I2C0 at 0x69 | `--imu-motion` drives it |
 | two BMM150 | I2C0 at 0x11, 0x12 | the Bosch register map, trims and compensation; an Earth-like field (20, 0, -40) µT at rest, turned with the board by `--imu-motion 1` (the sensor's axes taken as the screen's) |
 | BQ27220 fuel gauge | I2C0 at 0x55 | synthetic battery |
@@ -375,6 +445,9 @@ Models, and where they answer:
 
 | Model | Bus | Notes |
 | --- | --- | --- |
+| `tmp102` | I2C 0x48–0x4B | temperature, thresholds and configuration |
+| `max30205` | I2C 0x40–0x5F | temperature, thresholds and configuration |
+| `adxl345` | I2C 0x53 or 0x1d | accelerometer; follows `--imu-motion` |
 | `ina226` | I2C 0x40 to 0x4f | current and power monitor |
 | `amg8833` | I2C 0x68 or 0x69 | 8 × 8 thermal array |
 | `max30100` | I2C 0x57 | pulse oximeter and heart-rate sensor |
@@ -392,7 +465,10 @@ Models, and where they answer:
 | `aht10` | I2C 0x38 or 0x39 | temperature and humidity; E1 initialises, six-byte frame without a CRC; 0x39 is a breakout's ADR pin pulled high (the manual gives only 0x38) |
 | `aht20` | I2C 0x38 | temperature and humidity, CRC-checked frame |
 | `aht21` | I2C 0x38 | the AHT20's protocol and frame |
+| `cardkb2` | I2C 0x5F | keyboard FIFO; host input wiring is not yet exposed by the CLI |
 | `tcs34725` | I2C 0x29 | RGBC counts, integration time and gain |
+| `pn532` | I2C 0x24 | NFC reader with a default MIFARE Classic tag, UID DE AD BE EF; the simulator accepts any configured address, although hardware uses 0x24 (UM0701-02 Rev. 02 §6.2.4) |
+| `vl6180x` | I2C 0x29 by default; any configured address, and the guest can move it through I2C_SLAVE__DEVICE_ADDRESS (0x212) | single-shot proximity and ambient light |
 | `max30102` | I2C 0x57 | red/IR optical FIFO, sample rate and LED amplitude; SparkFun's default three-LED setup assumes a MAX30105, so select two LEDs for MAX30102 |
 | `htu21d`, `sht21`, `si7021` | I2C 0x40 | temperature and humidity, CRC-checked frame |
 | `lsm6ds3` | I2C 0x6A or 0x6B | IMU with a die temperature; follows `--imu-motion` |

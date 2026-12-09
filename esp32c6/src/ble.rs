@@ -116,8 +116,10 @@ impl Ble {
         *self = next;
         Ok(())
     }
-    pub fn reset(&mut self) {
+    /// A guest reset at `cycles`: a link it ends is reported then (`Session::reset`).
+    pub fn reset(&mut self, cycles: u64) {
         self.session.reset();
+        self.log(cycles);
         self.status = 0;
         self.heap = 0;
         self.callback = 0;
@@ -388,6 +390,8 @@ pub fn intercept(cpu: &mut Cpu, bus: &mut SocBus) -> bool {
                 bus.ble.status = 0;
                 bus.ble.callback = 0;
                 bus.ble.session.reset();
+                let cycles = bus.cycles;
+                bus.ble.log(cycles);
             }
         }
         Hook::Status => result = bus.ble.status,
@@ -705,8 +709,10 @@ mod tests {
         let original = bus.flash[..256].to_vec();
         let flash_code = |bus: &mut SocBus| { let i = emu_core::Bus::code_page(bus, crate::bus::FLASH_LOW); emu_core::Bus::page_versions(bus)[i as usize] };
         let before = flash_code(&mut bus);
+        let guest = bus.flash.to_vec();
         install(&mut bus).unwrap();
         assert_ne!(&bus.flash[..256], &original);
+        assert_eq!(esp_soc::flash::guest_image(&bus).unwrap(), guest, "a saved image holds the guest's bytes, not the trampoline");
         assert_ne!(flash_code(&mut bus), before, "patched flash code must be decoded again");
         let hooks = bus.ble.hooks.clone();
         bus.mmu[0] = crate::bus::MMU_VALID | 1;
