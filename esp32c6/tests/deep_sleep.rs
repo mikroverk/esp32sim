@@ -13,6 +13,7 @@ const LP_TIMER_TAR0_LOW: u32 = 0x600b_0c00;
 const LP_TIMER_TAR0_HIGH: u32 = 0x600b_0c04;
 const LP_CLKRST_RESET_CAUSE: u32 = 0x600b_0410;
 const LP_AON_STORE0: u32 = 0x600b_1000;
+const LP_AON_STORE9: u32 = 0x600b_1024; // RTC_SLEEP_MODE_REG: bit 0 set for a deep sleep
 const LP_TIMER_WAKEUP_EN: u32 = 1 << 4;
 const LP_SRAM: u32 = 0x5000_0000;
 const LOOP: u32 = 0x4080_0000;
@@ -26,16 +27,19 @@ fn machine() -> esp32c6::Machine {
 }
 
 /// What `pmu_sleep_init`, `lp_timer_hal_set_alarm_target` and `pmu_sleep_start` write, `ticks` LP
-/// slow ticks ahead; `deep` is PD_TOP_PD_EN.
-fn sleep(m: &mut esp32c6::Machine, ticks: u64, deep: bool) -> u64 {
+/// slow ticks ahead: `pd_top` is PD_TOP_PD_EN, `deep` the deep-sleep flag in LP_AON_STORE9.
+fn sleep_with(m: &mut esp32c6::Machine, ticks: u64, pd_top: bool, deep: bool) -> u64 {
     let target = m.bus.periph.lpsys.slow_ticks + ticks;
     m.bus.write32(LP_TIMER_TAR0_LOW, target as u32).unwrap();
     m.bus.write32(LP_TIMER_TAR0_HIGH, (target >> 32) as u32 | 1 << 31).unwrap(); // MAIN_TIMER_TAR_EN0
-    m.bus.write32(HP_SLEEP_DIG_POWER, u32::from(deep) << 31).unwrap();
+    m.bus.write32(HP_SLEEP_DIG_POWER, u32::from(pd_top) << 31).unwrap();
+    m.bus.write32(LP_AON_STORE9, u32::from(deep)).unwrap(); // lp_aon_hal_inform_wakeup_type
     m.bus.write32(SLP_WAKEUP_CNTL2, LP_TIMER_WAKEUP_EN).unwrap();
     m.bus.write32(SLP_WAKEUP_CNTL0, 1 << 31).unwrap(); // SLEEP_REQ
     target
 }
+
+fn sleep(m: &mut esp32c6::Machine, ticks: u64, deep: bool) -> u64 { sleep_with(m, ticks, deep, deep) }
 
 fn run_to_reset(m: &mut esp32c6::Machine, max: u64) -> bool {
     let mut n = 0;
@@ -79,6 +83,16 @@ fn a_light_sleep_is_not_entered() {
     assert!(m.cores[0].retired_count > retired);
 }
 
+/// A light sleep may power the top domain down too (with peripheral retention): only the ROM's
+/// deep-sleep flag in LP_AON_STORE9 makes it a deep sleep.
+#[test]
+fn a_light_sleep_with_the_top_domain_down_is_not_entered() {
+    let mut m = machine();
+    sleep_with(&mut m, 50, true, false);
+    assert!(!m.bus.periph.lpsys.deep_sleep);
+    assert!(!run_to_reset(&mut m, 100_000));
+}
+
 #[test]
 fn the_timer_wakes_nothing_unless_it_is_an_enabled_wake_source() {
     for (ena, tar_en) in [(0, true), (LP_TIMER_WAKEUP_EN, false)] {
@@ -87,6 +101,7 @@ fn the_timer_wakes_nothing_unless_it_is_an_enabled_wake_source() {
         m.bus.write32(LP_TIMER_TAR0_LOW, target as u32).unwrap();
         m.bus.write32(LP_TIMER_TAR0_HIGH, (target >> 32) as u32 | u32::from(tar_en) << 31).unwrap();
         m.bus.write32(HP_SLEEP_DIG_POWER, 1 << 31).unwrap();
+        m.bus.write32(LP_AON_STORE9, 1).unwrap();
         m.bus.write32(SLP_WAKEUP_CNTL2, ena).unwrap();
         m.bus.write32(SLP_WAKEUP_CNTL0, 1 << 31).unwrap();
         assert!(m.bus.periph.lpsys.deep_sleep);

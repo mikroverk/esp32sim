@@ -176,9 +176,10 @@ impl esp_soc::SocBus for SocBus {
         p.usb.rx_dropped = old.usb.rx_dropped;
         // RTC_CNTL is in the RTC domain, which a CPU or system reset (and a deep-sleep wake) leaves
         // alone: the STORE registers, the RTC timer and the wake cause survive, as on the S3.
-        p.rtc.ram = old.rtc.ram; p.rtc.slow_ticks = old.rtc.slow_ticks; p.rtc.time_latch = old.rtc.time_latch;
+        p.rtc.ram = old.rtc.ram; p.rtc.slow_ticks = old.rtc.slow_ticks;
         p.rtc.reset_cause = cause;
         p.rtc.ram.write(0x90, 0);   // watchdog disarmed by the reset; the ROM re-arms it (as on the S3)
+        p.rtc.ram.write(0xa8, 0);   // and locked: WDTWPROTECT reads as the new model's lock state
         // The flash chip is on the board, not in the chip: its JEDEC capacity survives a reset.
         // (Real silicon reported 4 MB on every boot; without this the emulator re-detected the
         // default 8 MB from the second boot onward.)

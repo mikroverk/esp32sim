@@ -296,13 +296,19 @@ impl SocBus {
     /// from (soc/esp32c6/register/soc/pmu_reg.h:2260-2291). A deep sleep powers the top domain down:
     /// `PMU_SLEEP_POWER_CONFIG_DEFAULT` sets PMU_HP_SLEEP_DIG_POWER.PD_TOP_PD_EN (0x68, bit 31) for
     /// PMU_SLEEP_PD_TOP (port/esp32c6/private_include/pmu_param.h:272-283, pmu_reg.h:840-889).
-    /// Without it this is a light sleep, which is not modelled. Entry is synchronous at SLEEP_REQ.
+    /// A light sleep may power the top domain down too (`sleep_modes.c:2788-2791`, with peripheral
+    /// retention), so PD_TOP_PD_EN alone does not tell them apart. What does is the flag
+    /// `lp_aon_hal_inform_wakeup_type(dslp)` sets for the ROM right before (pmu_sleep.c:367): bit 0 of
+    /// RTC_SLEEP_MODE_REG, LP_AON_STORE9 (hal/esp32c6/include/hal/lp_aon_ll.h:78-86,
+    /// esp_rom/esp32c6/include/esp32c6/rom/rtc.h:69; v5.1.5, Arduino-ESP32 3.0, the same: pmu_sleep.c:326,
+    /// SLEEP_MODE_REG in esp_rom/include/esp32c6/rom/rtc.h:67).
+    /// Without both this is a light sleep, which is not modelled. Entry is synchronous at SLEEP_REQ.
     /// `C6::peripheral_event` parks the core (every write here but an INT_ENA one sets `irq_dirty`).
     /// Only the LP timer wakes it (`LpSys::timer_wake`).
     #[cold]
     #[inline(never)]
     fn pmu_sleep_request(&mut self) {
-        if self.periph.read32(0x600b_0068) & (1 << 31) == 0 { return; }
+        if self.periph.read32(0x600b_0068) & (1 << 31) == 0 || self.periph.lpsys.ram.read(crate::periph::LpSys::AON + 0x24) & 1 == 0 { return; }
         let wake_ena = self.periph.read32(0x600b_0128);
         let lp = &mut self.periph.lpsys;
         lp.deep_sleep = true;

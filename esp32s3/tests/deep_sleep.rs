@@ -97,3 +97,10 @@ fn the_timer_wakes_nothing_unless_it_is_an_enabled_wake_source() {
     }
 }
 
+#[test]
+fn an_alarm_already_past_wakes_at_once() {
+    let mut m = machine();
+    sleep(&mut m, 0, true);
+    assert!(m.bus.sw_reset());
+    assert_eq!(m.bus.reset_cause(), 5);
+}

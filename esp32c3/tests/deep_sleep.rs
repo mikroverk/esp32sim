@@ -133,5 +133,6 @@ fn a_reset_keeps_rtc_cntl_and_disarms_its_watchdog() {
     m.reboot();
     assert_eq!(m.bus.read32(STORE0).unwrap(), 0x55aa);
     assert_eq!(m.bus.read32(WDTCONFIG0).unwrap(), 0);
+    assert_eq!(m.bus.read32(RTC + 0xa8).unwrap(), 0, "WDTWPROTECT locked again");
     assert_eq!(m.bus.read32(RESET_STATE).unwrap() & 0xfff, 12 | 12 << 6);
 }

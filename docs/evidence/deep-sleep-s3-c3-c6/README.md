@@ -48,7 +48,9 @@ target/release/esp32sim{,-c3,-c6} --boot rom --bootloader build/bootloader/bootl
   --ptable build/partition_table/partition-table.bin --app build/timer_wake.bin --max-seconds 8
 ```
 
-ROMs: esp-rom-elfs `20241011`. On main `f788546f` each chip prints the first boot and
+ROMs: esp-rom-elfs `20241011` (an ESP-IDF install) for the runs on main and the first runs of the
+branch; every branch run below was repeated with `20260528` (`tools/fetch-rom-elfs.sh`, as CI uses)
+and printed the same lines and values. On main `f788546f` each chip prints the first boot and
 `timer_wake: sleeping 2000 ms`, then never boots again. At `--max-seconds 8` the PC is in the
 sleep request's wait loop:
 
@@ -94,8 +96,9 @@ The same images, flashed onto farm boards with `by run --capture`. Board identif
   wake stub is not visible in the output, on silicon or in the emulator.
 
 The RTC time between boots is longer on silicon: 2.29 s against 2.01 s on the S3, and for the USB
-variants 8.27 s against 8.01 s on the C3 and 8.25 s against 8.02 s on the C6. The extra time is
-the boot itself. At power-on, silicon reaches `app_main` at 116 ms of RTC time and the
+variants 8.27 s against 8.01 s on the C3 and 8.25 s against 8.02 s on the C6. On the S3 the extra
+time is measured to be the boot itself; on the C3 and C6 the first boot's RTC time counts from the
+board's power-on, so the boot time is not measured there, but the difference is of the same size. At power-on, silicon reaches `app_main` at 116 ms of RTC time and the
 emulator at 1.5 ms; main boots this fast too, and this change does not affect it.
 
 ## CPU time
@@ -106,7 +109,8 @@ pocket-tank runs. Each run is 30 emulated seconds with `--no-dump`. The order al
 pairs (main first in odd pairs). Values are `user` seconds from `/usr/bin/time -p`. ROMs are from
 `tools/fetch-rom-elfs.sh` (esp-rom-elfs `20260528`).
 
-Hello demos (`web/wasm/fw/public`, as in CONTRIBUTING.md); instruction counts identical in every run:
+Hello demos (`web/wasm/fw/public`, as in CONTRIBUTING.md), on `c4beea3c`; instruction counts
+identical in every run:
 
 | Demo | main, pairs 1-5 | branch, pairs 1-5 | median main → branch |
 | --- | --- | --- | --- |
@@ -126,31 +130,59 @@ esp32sim --flash-image pocket-tank-flash.bin --boot rom --rom esp32s3_rev0_rom.e
 Every run: 4,595,734,479 + 6,171,560,740 instructions, the same console (SHA-256 prefix
 `dc0b80c430ac`) and 31 `tok/s` lines.
 
-| | pairs 1-7 | median |
-| --- | --- | --- |
-| main | 56.63 56.65 57.98 57.21 57.16 56.52 56.82 | 56.82 |
-| branch | 59.16 56.63 58.90 57.49 59.62 57.65 56.73 | 57.65 |
+Two series of seven pairs on two builds of the same source (the second after review changes that
+touch only the C3 and C6). Load average 2.1 to 3.7 during the first series, 4.9 falling to 3.2
+during the second.
 
-That is +1.5% at the median, with the branch slower in 5 of the 7 pairs. On a shared machine this
-is within the noise, but it does not show the change to be neutral either. On the S3, the per-tick
-change is one `deep_sleep` test in `RtcCntl`'s slow-clock tick; the hello-S3 runs show no
-difference.
+| | series 1, pairs 1-7 | series 2, pairs 1-7 | median of 14 |
+| --- | --- | --- | --- |
+| main | 56.63 56.65 57.98 57.21 57.16 56.52 56.82 | 58.98 59.77 57.12 56.94 58.24 56.87 57.41 | 57.14 |
+| branch | 59.16 56.63 58.90 57.49 59.62 57.65 56.73 | 58.44 58.59 57.11 57.01 63.87 56.90 60.46 | 58.05 |
+
+The medians differ by +1.6%. The median of the 14 paired differences is +0.18 s (+0.3%), and the
+branch is slower in 9 of the 14 pairs; the largest differences are single slow branch runs
+(63.87 s, 60.46 s). On this shared machine that is within the noise, but it does not show the
+change to be neutral either.
+
+What the change adds while the chip is awake: on all three chips a `deep_sleep` test in
+`peripheral_event` (the trait's no-op until now), run at each interrupt refresh and at the end of
+each round with ticks; on the S3 and C3 a `deep_sleep` test in `RtcCntl`'s slow-clock tick and a
+guarded arm for STATE0 in `RtcCntl::write`; on the C6 the same test in `LpSys`'s tick; on the C3
+and C6 a `deep_sleep` test in `irqs`; and one address compare per MMIO write on the C3
+(SYSTEM_RTC_FASTMEM_CONFIG) and the C6 (PMU_SLP_WAKEUP_CNTL0). The S3's MMIO write path is
+unchanged.
 
 ## Tests
 
-`esp32s3/tests/deep_sleep.rs`, `esp32c3/tests/deep_sleep.rs` and `esp32c6/tests/deep_sleep.rs`
-need no ROM. 18 mutations of the model were each caught by at least one of them: no parking of the
-cores, no check of DG_WRAP_PD_EN or PD_TOP_PD_EN (light sleep), no check of the wake enable or of
-the alarm enable, no wake cause, no immediate wake for an alarm already past, and, on the C3, no
-RTC_CNTL kept across the reset and no CRC. Two mutations of an earlier draft that reset the timer
-groups on entry were also caught. That reset was dropped: the timer-group watchdogs are register
-RAM in this model and never reset the chip.
+`esp32s3/tests/deep_sleep.rs` (4 tests), `esp32c3/tests/deep_sleep.rs` (6) and
+`esp32c6/tests/deep_sleep.rs` (5) need no ROM. All three check that the cores stay parked until the
+alarm, the reset cause and the wake cause after the reboot, that RTC (LP) memory and the STORE
+registers are kept, that a light sleep is not entered, and that an alarm already past wakes at
+once. The C3 and C6 also check that nothing wakes without the wake source or the alarm enable (the
+S3 shares that code with the C3 in `RtcCntl`); the C3, the CRC and RTC_CNTL across a software reset,
+with its watchdog disarmed and locked; the C6, that a light sleep with the top domain powered down
+is not entered.
+
+20 mutations of the model were each caught by at least one of them: no parking of the cores, no
+check of DG_WRAP_PD_EN, PD_TOP_PD_EN or the C6's STORE9 flag, no check of the wake enable or of
+the alarm enable, no wake cause, no immediate wake for an alarm already past and, on the C3, no
+RTC_CNTL kept across the reset, no watchdog lock after it and no CRC. Two mutations of an earlier
+draft that reset the timer groups on entry were also caught. That reset was dropped: the
+timer-group watchdogs are register RAM in this model and never reset the chip.
 
 ## Limits
 
 - Only the RTC timer (LP timer on the C6) wakes the chip. GPIO, EXT0/EXT1, touch, UART and ULP
-  wakes are not modelled, and neither is light sleep: a sleep request without DG_WRAP_PD_EN
-  (PD_TOP_PD_EN on the C6) still spins as before.
+  wakes are not modelled, and neither is light sleep: a sleep request without DG_WRAP_PD_EN still
+  spins as before. On the C6 a light sleep may power the top domain down too (with peripheral
+  retention), so a deep sleep there needs both PD_TOP_PD_EN and the deep-sleep flag that
+  `pmu_sleep_start` leaves for the ROM in LP_AON_STORE9 bit 0 (IDF v5.1.5 to v5.5.5).
+- Only the cores are parked. The digital peripherals (systimer, timer groups, LEDC, UART, GDMA,
+  the radio, GPIO outputs a board sees) keep running through the sleep; on silicon the digital
+  domain is off and the pads return to their defaults unless held.
+- On the C3, RTC_CNTL now survives every reset, as on the S3 and on silicon, not only the wake:
+  after `esp_restart()` the STORE registers (boot time, clock calibration, the wake stub address),
+  CLK_CONF and the RTC timer carry on, so the RTC time is continuous across it.
 - RTC memories are always kept. Power-down of RTC FAST/SLOW memory (PWC) is not modelled.
 - Entry is synchronous at SLEEP_EN / SLEEP_REQ, without the analog sequencing delays.
 - The wake can land up to one tick-deferral window late: the RTC timer is compared when device
