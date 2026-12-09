@@ -71,6 +71,7 @@ Text frames:
 | `serial` | `line`, optional `src` (`usb` default, `uart0`, `uart1`) — the line plus a newline into that console's RX |
 | `key` | `src`, `data` — bytes exactly as typed, no newline added: the page's console is a terminal (click it, type; Enter is CR, Backspace DEL, arrows and Ctrl-letters their escape/control codes, paste sends the text). The **Terminal** tab (`web/terminal.js`) is a real VT100 on UART0 — xterm.js (MIT; `tools/fetch-web-vendor.sh` puts it in `web/vendor/xterm`, pinned by hash — not committed), 100×30 — so cursor movement, colours and full-screen programs render; it encodes its own keys into the same `key` message |
 | `gpio` | `pin`, `level` |
+| `keypad` | `key` (case-insensitive physical Cardputer ADV key label, such as `A` or `Fn`), `down` (1 = pressed, 0 = released) |
 | `touch` | `x`, `y`, `down` (1 = touching), optional `id` (contact number, `0` when absent; a present non-`u8` value drops the message; single-contact boards ignore contacts other than `0`); panel coordinates — a rotated panel view (the panel header's selector, `?rotate=`, or a manifest's `display_rotate`) maps its point back first |
 | `gpio_trace` | `cmd`: `start` (optional `cap`, a whole number of edges to hold, 4096 by default, clamped to 1–262144; optional `pins`, GPIO numbers separated by commas or spaces as `"0,11"`, every pin if empty or `all`) starts a fresh trace with a new generation; `stop` ends it and keeps what it holds; `vcd` asks for it as VCD |
 
