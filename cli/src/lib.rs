@@ -913,6 +913,7 @@ fn setup_s31(o: &Opts) -> esp32s31::Machine {
     let net_log = m.bus.debug.has("net");
     if !o.wifi.is_empty() { attach_wifi(&mut m.bus, o, net_log); }
     attach_wifi_station(&mut m.bus, o, net_log);
+    attach_nearby_networks(&mut m.bus.inner.wifi_mac.link, o);
     for (flag, on) in [
         ("--board", o.board != "atech14" && o.board != "none" && o.board != "mosaico"),
         ("--cam-image", o.cam_image.is_some()),
