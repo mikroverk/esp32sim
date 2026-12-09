@@ -48,6 +48,14 @@ impl Soc for S3 {
         c.set_ar(0, 0);
     }
     fn irqs(bus: &SocBus, out: &mut [u32]) { let (l0, l1) = bus.periph.cpu_lines_both(); out[0] = l0; out[1] = l1; }
+    /// In deep sleep (`RtcCntl`, entered at SLEEP_EN) the digital domain is off: both cores stay
+    /// parked, whatever an interrupt line does, until the RTC wake resets them. The machine calls
+    /// this at the end of the round that wrote SLEEP_EN.
+    fn peripheral_event(bus: &SocBus, cores: &mut [Cpu]) {
+        if bus.periph.rtc.deep_sleep {
+            for core in cores { core.waiting = true; core.intenable = 0; core.interrupt = 0; }
+        }
+    }
     /// Core 0 is always running. SYSTEM_CORE_1_CONTROL_0 controls core 1's clock gate, reset,
     /// and run-stall state.
     fn core_state(bus: &SocBus, core: usize) -> CoreState {

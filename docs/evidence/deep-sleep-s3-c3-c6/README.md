@@ -1,0 +1,152 @@
+# Deep sleep with an RTC timer wake on the ESP32-S3, C3 and C6
+
+The ESP-IDF `esp_deep_sleep_start()` after `esp_sleep_enable_timer_wakeup()` never came back on
+these three chips: the guest set its sleep request and spun forever. This receipt records the
+probe, the runs before and after the change, and the same images on silicon. It extends
+[EX233](../../experiments.md#ex233) (the classic chip's deep sleep and its RTC timer wake, #336).
+
+## Probe
+
+`probe/` (complete sources) is a three-boot deep-sleep loop. Each boot increments a counter in
+`RTC_DATA_ATTR` memory and prints it, with the ROM's reset reason, `esp_sleep_get_wakeup_cause()`
+and the RTC time. The first two boots then sleep for 2 s with a timer wake.
+
+Built with ESP-IDF v5.5.5 (`b774170f`), IDF defaults (no `sdkconfig.defaults`), toolchains
+`esp-14.2.0_20260121`:
+
+```sh
+idf.py -B build set-target <esp32s3|esp32c3|esp32c6> && idf.py -B build build
+```
+
+| Chip | `timer_wake.bin` SHA-256 | `bootloader.bin` SHA-256 |
+| --- | --- | --- |
+| ESP32-S3 | `a1318990437af565f36aa0456a066faa06b62c879a348110ee1b6e40ae5fb510` | `e6762abb0997ded9a80139d4c8ee795979e217604c3228644402a0eb413aa2da` |
+| ESP32-C3 | `d51f8054de855b6105220e6d0ab2494d0f3bc79bdeda3d25a1ba80436d98ba72` | `493d7472af1dfbc31c0a8c4755c06b5a3636142000090caacbbf91913b1b2eee` |
+| ESP32-C6 | `4b9756969524b2ea0b50685baefb66d5345131d2d9f8c9ce75ca4498aee908f0` | `c390495321df201afb39af116ffa581c1a9bcadd86ef9f2611547fa6ecebe982` |
+| ESP32-C6, USB variant (below) | `0fdd1aa2ad2d6f146dfe34d49ac40619cb90b38bdda1a473e4095a9be81c8209` | the C6 one |
+
+`partition-table.bin` is the same for all three:
+`7f00b6c042a89b15b0cac534f82ed988caf29278ff5700b0c511eb1b5bb7c820`.
+
+The USB variant waits 3 s at the start of `app_main`, so that a USB-Serial/JTAG console that
+re-enumerates after each reset is back before the line is printed:
+
+```diff
+ #include <stdio.h>
++#include "freertos/FreeRTOS.h"
++#include "freertos/task.h"
+@@
+     boots++;
++    vTaskDelay(pdMS_TO_TICKS(3000)); /* the USB console reconnects after the reset */
+```
+
+## In the emulator
+
+```sh
+target/release/esp32sim{,-c3,-c6} --boot rom --bootloader build/bootloader/bootloader.bin \
+  --ptable build/partition_table/partition-table.bin --app build/timer_wake.bin --max-seconds 8
+```
+
+ROMs: esp-rom-elfs `20241011`. On main `f788546f` each chip prints the first boot and
+`timer_wake: sleeping 2000 ms`, then never boots again. At `--max-seconds 8` the PC is in the
+sleep request's wait loop:
+
+| Chip | Where main stops |
+| --- | --- |
+| ESP32-S3 | `rtc_sleep_start` (`rtc_sleep.c:281`), polling RTC_CNTL_INT_RAW for SLP_WAKEUP/SLP_REJECT |
+| ESP32-C3 | `rtc_deep_sleep_start` (`rtc_sleep.c:302`), polling SYSTEM_RTC_FASTMEM_CONFIG for CRC_FINISH, before SLEEP_EN |
+| ESP32-C6 | `pmu_sleep_start`, in `pmu_ll_hp_is_sleep_reject` (`pmu_ll.h:507`), polling PMU_HP_INT_RAW |
+
+With this change, every chip prints three boots:
+
+| Chip | boot 1 | boot 2 | boot 3 |
+| --- | --- | --- | --- |
+| ESP32-S3 | `rom=1 wake=0 rtc_us=1451` | `rom=5 wake=4 rtc_us=2012872` | `rom=5 wake=4 rtc_us=4024300` |
+| ESP32-C3 | `rom=1 wake=0 rtc_us=1804` | `rom=5 wake=4 rtc_us=2017303` | `rom=5 wake=4 rtc_us=4032808` |
+| ESP32-C6 | `rom=1 wake=0 rtc_us=3018` | `rom=5 wake=4 rtc_us=2022389` | `rom=5 wake=4 rtc_us=4041767` |
+| ESP32-C6, USB variant | `rom=1 wake=0 rtc_us=3001858` | `rom=5 wake=4 rtc_us=8020069` | `rom=5 wake=4 rtc_us=13038281` |
+
+`rom=5` is DEEPSLEEP_RESET, `wake=4` is `ESP_SLEEP_WAKEUP_TIMER`. The ROM prints
+`rst:0x5 (DSLEEP)` on the S3 and C3 and `rst:0x5 (SLEEP_WAKEUP)` on the C6. The boot counter
+in RTC memory (LP SRAM on the C6) survives each wake. The RTC time advances 2.01 to 2.02 s per
+sleep and boot.
+
+## On silicon
+
+The same images, flashed onto farm boards with `by run --capture`. Board identifiers are omitted.
+
+- **ESP32-S3**, UART console (USB-UART bridge), IDF image as in the table:
+  `rst:0x1 (POWERON)`, `boot=1 rom=1 wake=0 rtc_us=116296`; `rst:0x5 (DSLEEP)`,
+  `boot=2 rom=5 wake=4 rtc_us=2404499`; `rst:0x5 (DSLEEP)`, `boot=3 rom=5 wake=4 rtc_us=4692578`;
+  `timer_wake: done`.
+- **ESP32-C6**, USB-Serial/JTAG console. With the plain image, only the first boot is captured
+  (`boot=1 rom=21 wake=0`, the reset after flashing), because the console re-enumerates at each
+  wake. With the USB variant, boot 3 is captured: `boot=3 rom=5 wake=4`, then `timer_wake: done`.
+  Boot 2's line was lost during re-enumeration, but the counter reads 3, so the board woke twice.
+- **ESP32-C3**: no C3 board was connected to the farm, so the C3 was not run on silicon.
+
+The RTC time between boots is longer on silicon: 2.29 s against 2.01 s on the S3. The extra time
+is the boot itself. At power-on, silicon reaches `app_main` at 116 ms of RTC time and the
+emulator at 1.5 ms; main boots this fast too, and this change does not affect it.
+
+## CPU time
+
+Main `f788546f` against this branch, both `cargo build --release --bins` with rustc 1.100.1, on an
+Apple M2 Pro (macOS 27.0.1) that was in use at the same time: load average 2.1 to 3.7 during the
+pocket-tank runs. Each run is 30 emulated seconds with `--no-dump`. The order alternates between
+pairs (main first in odd pairs). Values are `user` seconds from `/usr/bin/time -p`. ROMs are from
+`tools/fetch-rom-elfs.sh` (esp-rom-elfs `20260528`).
+
+Hello demos (`web/wasm/fw/public`, as in CONTRIBUTING.md); instruction counts identical in every run:
+
+| Demo | main, pairs 1-5 | branch, pairs 1-5 | median main → branch |
+| --- | --- | --- | --- |
+| classic | 0.61 0.63 0.61 0.61 0.62 | 0.63 0.64 0.62 0.62 0.62 | 0.61 → 0.62 |
+| S3 | 0.37 0.38 0.38 0.37 0.37 | 0.36 0.38 0.37 0.37 0.36 | 0.37 → 0.37 |
+| C3 | 4.33 4.29 4.29 4.42 4.30 | 4.35 4.42 4.30 4.29 4.45 | 4.30 → 4.35 |
+| C6 | 2.67 2.65 2.65 2.76 2.78 | 2.62 2.56 2.60 2.62 2.59 | 2.67 → 2.60 |
+
+pocket-tank: the committed bootloader, partition table and app, plus `model_q4.bin`
+(`tools/fetch-pocket-tank.sh`) at 0x290000, in one 16 MB image:
+
+```sh
+esp32sim --flash-image pocket-tank-flash.bin --boot rom --rom esp32s3_rev0_rom.elf \
+  --board waveshare-amoled18-v2 --flash-mb 16 --psram-mb 8 --max-seconds 30 --no-dump
+```
+
+Every run: 4,595,734,479 + 6,171,560,740 instructions, the same console (SHA-256 prefix
+`dc0b80c430ac`) and 31 `tok/s` lines.
+
+| | pairs 1-7 | median |
+| --- | --- | --- |
+| main | 56.63 56.65 57.98 57.21 57.16 56.52 56.82 | 56.82 |
+| branch | 59.16 56.63 58.90 57.49 59.62 57.65 56.73 | 57.65 |
+
+That is +1.5% at the median, with the branch slower in 5 of the 7 pairs. On a shared machine this
+is within the noise, but it does not show the change to be neutral either. On the S3, the per-tick
+change is one `deep_sleep` test in `RtcCntl`'s slow-clock tick; the hello-S3 runs show no
+difference.
+
+## Tests
+
+`esp32s3/tests/deep_sleep.rs`, `esp32c3/tests/deep_sleep.rs` and `esp32c6/tests/deep_sleep.rs`
+need no ROM. 18 mutations of the model were each caught by at least one of them: no parking of the
+cores, no check of DG_WRAP_PD_EN or PD_TOP_PD_EN (light sleep), no check of the wake enable or of
+the alarm enable, no wake cause, no immediate wake for an alarm already past, and, on the C3, no
+RTC_CNTL kept across the reset and no CRC. Two mutations of an earlier draft that reset the timer
+groups on entry were also caught. That reset was dropped: the timer-group watchdogs are register
+RAM in this model and never reset the chip.
+
+## Limits
+
+- Only the RTC timer (LP timer on the C6) wakes the chip. GPIO, EXT0/EXT1, touch, UART and ULP
+  wakes are not modelled, and neither is light sleep: a sleep request without DG_WRAP_PD_EN
+  (PD_TOP_PD_EN on the C6) still spins as before.
+- RTC memories are always kept. Power-down of RTC FAST/SLOW memory (PWC) is not modelled.
+- Entry is synchronous at SLEEP_EN / SLEEP_REQ, without the analog sequencing delays.
+- The wake can land up to one tick-deferral window late: the RTC timer is compared when device
+  ticks are flushed, and no deadline is added for it.
+- The C3's RTC FAST memory CRC is CRC-32/ISO-HDLC, as on the classic chip; the hardware's
+  parameters are undocumented.
+- On the C6, the PMU is plain register RAM that a reset re-creates. Only the wake cause
+  (PMU_SLP_WAKEUP_STATUS0) is carried across the wake.
