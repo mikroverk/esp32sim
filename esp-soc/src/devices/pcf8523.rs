@@ -1,4 +1,4 @@
-//! NXP PCF8523 RTC, datasheet Rev. 7 §§8.2–8.7 and 8.11.
+//! NXP PCF8523 RTC, datasheet Rev. 7 §§8.1–8.7, 8.10 and 8.11.
 use std::sync::{Arc, atomic::Ordering::Relaxed};
 use esp_periph::i2c::I2cDevice;
 use super::imu_motion::ImuMotion;
@@ -73,10 +73,10 @@ impl Pcf8523 {
     fn write_register(&mut self, v: u8) {
         self.sync(); let r = usize::from(self.ptr);
         match self.ptr {
-            0 if v == 0x58 => { self.epoch = self.current(); self.weekday = self.weekday_now(); self.anchor = self.now(); self.reset(); }
+            0 if v == 0x58 => { let weekday = self.weekday_now(); self.epoch = self.current(); self.weekday = weekday; self.anchor = self.now(); self.reset(); }
             0 => {
                 if (v ^ self.regs[0]) & 0x20 != 0 {
-                    if v & 0x20 != 0 { self.epoch = self.current(); self.weekday = self.weekday_now(); }
+                    if v & 0x20 != 0 { let weekday = self.weekday_now(); self.epoch = self.current(); self.weekday = weekday; }
                     self.anchor = if v & 0x20 == 0 { self.now().saturating_sub(self.hz / 2) } else { self.now() };
                 }
                 self.regs[0] = v & 0xaf;
@@ -120,6 +120,35 @@ mod tests {
         write(&mut d, 0, &[8]); assert_eq!(read(&mut d, 5, 1), [0x12]);
         write(&mut d, 0, &[0x58]); assert_eq!(read(&mut d, 3, 1), [0x82]);
         assert!(!d.set_epoch(0)); assert!(d.set_epoch(1_704_067_200)); assert_eq!(read(&mut d, 3, 7), [0,0,0,1,1,1,0x24]);
+    }
+    #[test]
+    fn pcf8523_weekday_survives_stop_and_reset() {
+        for control in [0x20, 0x58] {
+            for (hour, elapsed, weekday, day) in [(0x12, 13 * 3600, 4, 0x29), (0, 23 * 3600, 3, 0x28)] {
+                let c = Arc::new(ImuMotion::default()); let mut d = Pcf8523::new(c.clone(), 1);
+                write(&mut d, 3, &[0, 0, hour, 0x28, 3, 2, 0x24]);
+                c.cycle.store(elapsed, Relaxed);
+                assert_eq!(read(&mut d, 6, 2), [day, weekday]);
+                write(&mut d, 0, &[control]);
+                assert_eq!(read(&mut d, 6, 2), [day, weekday]);
+            }
+        }
+    }
+    #[test]
+    fn pcf8523_masks_reset_and_12_hour_pm() {
+        let c = Arc::new(ImuMotion::default()); let mut d = Pcf8523::new(c, 1);
+        assert_eq!(read(&mut d, 10, 4), [0x80; 4]);
+        assert_eq!(read(&mut d, 16, 3), [7, 0, 7]);
+        write(&mut d, 1, &[0xff, 0xff]); assert_eq!(read(&mut d, 1, 2), [7, 0xe3]);
+        write(&mut d, 10, &[0xff; 10]);
+        assert_eq!(read(&mut d, 10, 10), [0xff, 0xbf, 0xbf, 0x87, 0xff, 0xff, 7, 0xff, 0x77, 0xff]);
+        write(&mut d, 0, &[0x50]); assert_eq!(read(&mut d, 0, 1), [0]);
+        write(&mut d, 0, &[8]); write(&mut d, 3, &[0, 0, 0x21, 1, 6, 1, 0]);
+        assert_eq!(read(&mut d, 5, 1), [0x21]);
+        write(&mut d, 0, &[0]); assert_eq!(read(&mut d, 5, 1), [0x13]);
+        write(&mut d, 0, &[0x58]);
+        assert_eq!(read(&mut d, 10, 4), [0xff, 0xbf, 0xbf, 0x87]);
+        assert_eq!(read(&mut d, 16, 3), [7, 0xff, 7]);
     }
     #[test]
     fn pcf8523_pointer_and_invalid_date() {

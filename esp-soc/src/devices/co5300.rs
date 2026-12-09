@@ -146,8 +146,13 @@ impl Co5300 {
 
     pub fn take_edges(&mut self) -> Vec<BoardEdge> { std::mem::take(&mut self.edges) }
 
+    /// One GP-SPI transfer. A header is the instruction and a 24-bit address with the command in
+    /// its middle byte: `02|32 00 command 00`. Parameters and pixels follow in the same transfer
+    /// or in later ones without a header. The model is not told where a chip-select starts, so
+    /// the whole shape is what separates the two, and a pixel transfer whose first four bytes
+    /// have exactly that shape is still read as a header.
     pub fn transaction(&mut self, tx: &[u8]) {
-        let data = if tx.len() >= 4 && matches!(tx[0], 0x02 | 0x32) {
+        let data = if tx.len() >= 4 && matches!(tx[0], 0x02 | 0x32) && tx[1] == 0 && tx[3] == 0 {
             let command = tx[2];
             if command == 0x01 {
                 self.reset();
@@ -531,6 +536,59 @@ mod tests {
         assert_eq!((panel.x0, panel.x1, panel.y0, panel.y1),
                    (X_OFFSET, X_OFFSET + WIDTH as u16 - 1, 0, HEIGHT as u16 - 1));
         assert_eq!((panel.pending, panel.pixel_hi, panel.frames, panel.pixels_written), (None, None, 0, 0));
+    }
+
+    /// A 4-column, 2-row window at the panel's left edge and the first two pixels of a run.
+    fn started_run() -> Co5300 {
+        let mut panel = panel();
+        set_window(&mut panel, X_OFFSET, X_OFFSET + 3, 0, 1);
+        panel.transaction(&[0x32, 0, 0x2c, 0, 0xf8, 0x00, 0x07, 0xe0]);
+        panel
+    }
+
+    #[test]
+    fn a_pixel_transfer_that_starts_with_an_instruction_byte_continues_the_run() {
+        // Arduino_GFX sends a pixel run as one header, then 2048-byte transfers without one. The
+        // first three rows are how such transfers begin in Waveshare's 06_LVGL_Widgets for the
+        // AMOLED 1.75. Their third byte used to be decoded as a command: 0x01 reset the panel,
+        // 0x33 ended the run. The next two differ from a header in one address byte only, and
+        // the last two would have started a new frame and a column window.
+        for head in [[0x02, 0x91, 0x01, 0x28], [0x32, 0x91, 0x01, 0x2e], [0x32, 0xec, 0x33, 0x2d],
+                     [0x02, 0x00, 0x01, 0x28], [0x02, 0x91, 0x01, 0x00],
+                     [0x32, 0x08, 0x2c, 0x10], [0x02, 0x08, 0x2a, 0x10]] {
+            let mut panel = started_run();
+            panel.transaction(&head);
+            let sent = [u16::from_be_bytes([head[0], head[1]]), u16::from_be_bytes([head[2], head[3]])];
+            assert_eq!(panel.frame[..4], [0xf800, 0x07e0, sent[0], sent[1]], "{head:02x?}");
+            assert_eq!((panel.frames, panel.pixels_written), (1, 4), "{head:02x?}");
+            assert_eq!((panel.x, panel.y, panel.pending), (X_OFFSET, 1, Some(0x2c)), "{head:02x?}");
+            // The run goes on into the second row.
+            panel.transaction(&[0x00, 0x1f]);
+            assert_eq!((panel.frame[WIDTH], panel.pixels_written), (0x001f, 5), "{head:02x?}");
+        }
+    }
+
+    #[test]
+    fn pixel_bytes_shaped_exactly_like_a_header_are_still_a_header() {
+        // What is left of the limit: 0x0200 then 0x0100 are two dark greens and a software reset,
+        // 0x3200 then 0x2c00 a new frame. Only where a chip-select starts could tell them apart.
+        let mut panel = started_run();
+        panel.transaction(&[0x32, 0x00, 0x2c, 0x00]);
+        assert_eq!((panel.frames, panel.pixels_written, panel.x, panel.y), (2, 2, X_OFFSET, 0));
+        panel.transaction(&[0x02, 0x00, 0x01, 0x00]);
+        assert!(panel.frame.iter().all(|&pixel| pixel == 0));
+        assert_eq!((panel.frames, panel.pixels_written, panel.pending), (0, 0, None));
+    }
+
+    #[test]
+    fn parameters_that_start_with_an_instruction_byte_stay_parameters() {
+        // Arduino_GFX's parameters ride in the header's transfer, esp_lcd's follow in their own.
+        let mut panel = started_run();
+        panel.transaction(&[0x02, 0, 0x2a, 0, 0x02, 0x91, 0x01, 0x28]);
+        assert_eq!((panel.x0, panel.x1), (0x0291, 0x0128));
+        panel.transaction(&[0x02, 0, 0x2b, 0]);
+        panel.transaction(&[0x32, 0x91, 0x01, 0x2e]);
+        assert_eq!((panel.y0, panel.y1, panel.frames, panel.pixels_written), (0x3291, 0x012e, 1, 2));
     }
 
 }

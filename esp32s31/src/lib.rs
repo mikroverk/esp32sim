@@ -2,7 +2,6 @@
 //! Dual HP harts, SRAM/ROM, UART0/USB console and CLIC; not a product runtime.
 pub mod board;
 pub mod bq27220;
-pub mod cst9220;
 pub mod spi_nand;
 pub mod bus;
 pub mod soc;
