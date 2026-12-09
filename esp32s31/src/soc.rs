@@ -286,6 +286,9 @@ impl SocBus {
     }
 
     pub fn write_flash(&mut self, offset: usize, data: &[u8]) -> Result<(), String> {
+        // Catch up with what SPI1 programmed and erased since the last reset, as `reboot` does.
+        let nor = self.inner.cache.take_flash();
+        if !nor.is_empty() { self.flash = nor; }
         let target = self
             .flash
             .get_mut(offset..)
@@ -382,7 +385,8 @@ impl SocBus {
     }
 
     /// MISO bytes of a DMA-receiving GP-SPI transfer into its AXI-GDMA IN channel (SPI2 trigger 1,
-    /// SPI3 trigger 2), ended with SUC_EOF as the SPI's RX EOF does.
+    /// SPI3 trigger 2), ended with SUC_EOF on the descriptor holding the last byte, as the SPI's
+    /// RX EOF does.
     fn spi_dma_rx(&mut self, host: u8, data: &[u8]) {
         let trigger = u32::from(host - 1);
         let Some(ch) = self.inner.axi_dma.gdma.in_channel_for(trigger) else {
@@ -392,7 +396,7 @@ impl SocBus {
         };
         let mut channel = self.inner.axi_dma.gdma.inp[ch];
         let mut irq_changed = false;
-        let _ = channel.receive(self, data, Some(data.len() as u32), true, |a| a >> 24 == 0x20, &mut irq_changed);
+        let _ = channel.receive(self, data, Some(data.len() as u32), false, |a| a >> 24 == 0x20, &mut irq_changed);
         self.inner.axi_dma.gdma.inp[ch] = channel;
         self.irq_dirty = true;
     }
@@ -682,6 +686,16 @@ impl esp_soc::SocBus for SocBus {
         SocBus::write_flash(self, offset, data)
     }
 
+    fn read_flash(&self, offset: usize, len: usize) -> Option<&[u8]> {
+        // While the chip runs, SPI1 programs and erases the cache's NOR array; `self.flash`
+        // catches up only at `reboot`. Before the first `write_flash` or reset the cache has no array yet.
+        let nor = self.inner.cache.flash_bytes();
+        let nor = if nor.is_empty() { &self.flash[..] } else { nor };
+        nor.get(offset..).and_then(|tail| tail.get(..len))
+    }
+
+    fn flash_len(&self) -> usize { self.flash.len() }
+
     fn boot_app(&mut self, app_off: usize) -> Result<u32, String> {
         // Skip mask ROM: parse the IDF image, program Flash MMU (32 KiB pages, same as
         // the 2nd-stage bootloader), open SPI0 AXI, map flash-resident segments and
@@ -894,6 +908,7 @@ impl esp_soc::SocBus for SocBus {
 
     fn set_flash_size(&mut self, bytes: usize) {
         self.flash = vec![0xff; bytes];
+        let _ = self.inner.cache.take_flash();   // a NOR array of the old size would outlive the resize
     }
 
     fn set_strap(&mut self, v: u32) {
@@ -1141,6 +1156,51 @@ mod tests {
         for bytes in [0, 3 << 20, 32 << 20, 512 << 10] { assert!(BoardInputs::devkit_sized(bytes).is_none(), "{bytes}"); }
     }
 
+    /// A sector the guest erases through SPI1 (WREN, then SE: SPI1_MEM_C_FLASH_WREN and
+    /// SPI1_MEM_C_FLASH_SE, CMD bits 30 and 24; the address in SPI1_MEM_C_ADDR_REG at +4:
+    /// spi1_mem_c_reg.h, ESP-IDF v6.1, as mspi.rs) is in `read_flash` while the chip runs, before any
+    /// reset copies the NOR array back.
+    #[test]
+    fn read_flash_sees_a_guest_erase_before_the_next_reset() {
+        let mut bus = SocBus::new(1 << 20, [0; 6]);
+        bus.set_board_inputs(BoardInputs::devkit_sized(1 << 20).unwrap()).unwrap();
+        bus.write_flash(0, &[0xa5; 0x3000]).unwrap();
+        let spi1 = crate::mspi::BASE + 0x1000;
+        bus.write32(spi1 + 4, 0x1000).unwrap();              // ADDR
+        bus.write32(spi1, 1 << 30).unwrap();                 // WREN
+        bus.write32(spi1, 1 << 24).unwrap();                 // SE
+        assert!(bus.read_flash(0x1000, 0x1000).unwrap().iter().all(|&b| b == 0xff), "the erased sector");
+        assert!(bus.read_flash(0, 0x1000).unwrap().iter().all(|&b| b == 0xa5), "the sector before it");
+        assert_eq!(bus.read_flash(0x2000, 1), Some(&[0xa5][..]));
+    }
+
+    /// A `write_flash` while the chip runs lands on top of what the guest erased through SPI1
+    /// (SPI1_MEM_C_FLASH_WREN, SPI1_MEM_C_FLASH_SE: spi1_mem_c_reg.h, ESP-IDF v6.1) instead of
+    /// copying the image from the last reset over it.
+    #[test]
+    fn write_flash_keeps_a_guest_erase_since_the_last_reset() {
+        let mut bus = SocBus::new(1 << 20, [0; 6]);
+        bus.set_board_inputs(BoardInputs::devkit_sized(1 << 20).unwrap()).unwrap();
+        bus.write_flash(0, &[0xa5; 0x3000]).unwrap();
+        let spi1 = crate::mspi::BASE + 0x1000;
+        bus.write32(spi1 + 4, 0x1000).unwrap();              // ADDR
+        bus.write32(spi1, 1 << 30).unwrap();                 // WREN
+        bus.write32(spi1, 1 << 24).unwrap();                 // SE
+        bus.write_flash(0x2000, &[0x5a; 4]).unwrap();
+        assert!(bus.read_flash(0x1000, 0x1000).unwrap().iter().all(|&b| b == 0xff), "the erase survives");
+        assert_eq!(bus.read_flash(0x2000, 5), Some(&[0x5a, 0x5a, 0x5a, 0x5a, 0xa5][..]), "the write lands");
+    }
+
+    /// A resize after an image was written leaves no NOR array of the old size behind, so
+    /// `read_flash` and `flash_len` agree.
+    #[test]
+    fn set_flash_size_after_write_flash_reads_the_new_size() {
+        let mut bus = SocBus::new(1 << 20, [0; 6]);
+        bus.write_flash(0, &[0xa5; 16]).unwrap();
+        bus.set_flash_size(2 << 20);
+        assert_eq!(bus.read_flash(0, bus.flash_len()).map(|f| (f.len(), f[0])), Some((2 << 20, 0xff)));
+    }
+
     /// EX265: a store to plain memory no longer ends the dispatch when the interrupt refresh it
     /// would have caused cannot change anything; after a device access it refreshes on the spot.
     #[test]
@@ -1361,6 +1421,36 @@ mod tests {
         bus.write32(GPIO_BASE + 0x14, 1 << (60 - 32)).unwrap();
         send(&mut bus, 0x32, 0x2c, &[0x12, 0x34]);
         assert_eq!(bus.board.display().unwrap().3, 0, "an unpowered panel lost its RAM");
+    }
+
+    /// MISO by DMA fills the AXI-GDMA IN chain of SPI2's trigger 1; only the descriptor holding the
+    /// last byte comes back with SUC_EOF.
+    #[test]
+    fn gpspi2_rx_dma_ends_the_in_chain_at_its_last_byte() {
+        use emu_core::Bus;
+        struct Miso;
+        impl esp_soc::BoardModel for Miso {
+            fn name(&self) -> &'static str { "miso" }
+            fn spi_transfer(&mut self, _: u8, _: &[u8], n: usize) -> Vec<u8> { (0..n).map(|i| 0x50 + i as u8).collect() }
+        }
+        let mut bus = SocBus::new(1 << 20, [0; 6]);
+        bus.board = Box::new(Miso);
+        let (desc, buf) = (bus::SRAM_BASE + 0x1000, bus::SRAM_BASE + 0x1100);
+        for i in 0..2 {
+            bus.write32(desc + 12 * i, 4 | 1 << 31).unwrap();
+            bus.write32(desc + 12 * i + 4, buf + 4 * i).unwrap();
+            bus.write32(desc + 12 * i + 8, if i == 0 { desc + 12 } else { 0 }).unwrap();
+        }
+        let ch = &mut bus.inner.axi_dma.gdma.inp[0];
+        (ch.peri_sel, ch.desc, ch.running) = (1, desc, true);
+        let spi = bus::GPSPI2;
+        bus.write32(spi + 0x30, 1 << 27).unwrap();                         // DMA_RX_ENA
+        bus.write32(spi + 0x10, 1 << 28).unwrap();                         // MISO only
+        bus.write32(spi + 0x1c, 6 * 8 - 1).unwrap();
+        bus.write32(spi, 1 << 24).unwrap();
+        assert_eq!((bus.read32(buf).unwrap(), bus.read32(buf + 4).unwrap() & 0xffff), (0x5352_5150, 0x5554));
+        assert_eq!(bus.read32(desc).unwrap(), 4 | 4 << 12, "full, owner CPU, no EOF");
+        assert_eq!(bus.read32(desc + 12).unwrap(), 4 | 2 << 12 | 1 << 30, "length 2, SUC_EOF");
     }
 
     /// esp-hal 1.2.3 `OneShotTimer::schedule` on TIMG `group`'s timer `t`, through the bus: stop

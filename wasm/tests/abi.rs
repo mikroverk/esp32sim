@@ -157,7 +157,7 @@ fn s31_mosaico_speaks_the_web_protocol() {
 /// scripted IMU motion needs a board with an IMU model.
 #[test]
 fn s31_boards_and_imu_motion() {
-    for (board, flash, motion) in [("mosaico", 16, 0), ("esp32s31", 2, 1), ("esp32c3", 4, 1), ("waveshare-amoled18-v2", 16, 0)] {
+    for (board, flash, motion) in [("mosaico", 16, 0), ("esp32s31", 2, 1), ("esp32c3", 4, 1), ("waveshare-amoled18-v2", 16, 0), ("waveshare-amoled175", 16, 0)] {
         let e = Emu::new(board, flash, 0);
         // SAFETY: `e.0` is live and exclusively borrowed by this test.
         assert_eq!(unsafe { esp32sim_set_imu_motion(e.0, 1) }, motion, "{board}");

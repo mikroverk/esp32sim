@@ -127,6 +127,10 @@ impl esp_soc::SocBus for SocBus {
         self.board.touch_at(self.cycles, x, y, down);
         if self.board.next_deadline().is_some() { self.refresh_tick_budget(); }
     }
+    fn touch_contact_input(&mut self, id: u8, x: u16, y: u16, down: bool) {
+        self.board.touch_contact(self.cycles, id, x, y, down);
+        if self.board.next_deadline().is_some() { self.refresh_tick_budget(); }
+    }
     fn misc(&mut self) -> &mut Misc { &mut self.periph.misc }
     fn load_bytes(&mut self, addr: u32, data: &[u8]) -> Result<(), String> { SocBus::load_bytes(self, addr, data) }
     fn write_flash(&mut self, offset: usize, data: &[u8]) -> Result<(), String> {
@@ -136,6 +140,11 @@ impl esp_soc::SocBus for SocBus {
         self.note_written(SRC_FLASH, offset, data.len());
         Ok(())
     }
+    fn read_flash(&self, offset: usize, len: usize) -> Option<&[u8]> {
+        self.flash.get(offset..).and_then(|tail| tail.get(..len))
+    }
+    fn flash_len(&self) -> usize { self.flash.len() }
+    fn flash_patch(&self) -> Option<(usize, &[u8])> { self.ble.original_flash.as_ref().map(|(off, bytes)| (*off, bytes.as_slice())) }
     /// Copy IRAM/DRAM segments, map IROM/DROM through the MMU, as the 2nd-stage bootloader would.
     fn boot_app(&mut self, app_off: usize) -> Result<u32, String> {
         let image = self.flash.get(app_off..).ok_or("app offset beyond flash")?;

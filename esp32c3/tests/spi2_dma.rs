@@ -93,3 +93,52 @@ fn the_owner_bit_is_ignored_unless_checked() {
     assert_eq!(*seen.lock().unwrap(), [0x2c, 0xf8, 0x00, 0x07, 0xe0]);
     assert_eq!(bus.periph.gdma.gdma.out[0].int_raw & (1 << 2), 0, "no OUT_DSCR_ERR");
 }
+
+struct Miso;
+impl BoardModel for Miso {
+    fn name(&self) -> &'static str { "miso" }
+    fn spi_transfer(&mut self, _: u8, _: &[u8], n: usize) -> Vec<u8> { (0..n).map(|i| 0x50 + i as u8).collect() }
+    fn uses_gpio_edges(&self) -> bool { false }
+}
+
+/// MISO with DMA_CONF.DMA_RX_ENA (bit 27) goes to the GDMA IN channel of trigger 0 (IN_PERI_SEL_CH0
+/// 0xa0, IN_LINK_CH0 0x80 with INLINK_START bit 22; components/soc/esp32c3/register/soc/gdma_reg.h,
+/// IDF v5.5.5), as ESP-IDF's master on a DMA bus receives: two 4-byte descriptors take 6 bytes,
+/// the second comes back with length 2 and SUC_EOF, and W0..W15 keep their contents.
+#[test]
+fn miso_by_dma_fills_the_in_chain_of_trigger_0() {
+    let mut bus = SocBus::new(4 << 20, [0; 6]);
+    bus.board = Box::new(Miso);
+    for i in 0..2 {
+        bus.write32(RAM + 12 * i, (1 << 31) | 4).unwrap();
+        bus.write32(RAM + 12 * i + 4, RAM + 0x100 + 4 * i).unwrap();
+        bus.write32(RAM + 12 * i + 8, if i == 0 { RAM + 12 } else { 0 }).unwrap();
+    }
+    bus.write32(0x6003_f0a0, 0).unwrap();                // IN_PERI_SEL_CH0: SPI2
+    bus.write32(0x6003_f080, (1 << 22) | (RAM & 0xfffff)).unwrap();
+    bus.write32(SPI2 + 0x98, 0x1234_5678).unwrap();
+    bus.write32(SPI2 + 0x10, 1 << 28).unwrap();          // USER: USR_MISO only
+    bus.write32(SPI2 + 0x1c, 6 * 8 - 1).unwrap();
+    bus.write32(SPI2 + 0x30, 1 << 27).unwrap();          // DMA_CONF: DMA_RX_ENA
+    bus.write32(SPI2, 1 << 24).unwrap();
+    assert_eq!(bus.read32(RAM + 0x100).unwrap(), 0x5352_5150);
+    assert_eq!(bus.read32(RAM + 0x104).unwrap() & 0xffff, 0x5554);
+    assert_eq!(bus.read32(RAM).unwrap(), (4 << 12) | 4, "full, owner CPU, no EOF");
+    assert_eq!(bus.read32(RAM + 12).unwrap(), (1 << 30) | (2 << 12) | 4, "length 2, SUC_EOF");
+    assert_eq!(bus.periph.gdma.gdma.inp[0].int_raw & 3, 3, "IN_DONE, IN_SUC_EOF");
+    assert_eq!(bus.read32(SPI2 + 0x98).unwrap(), 0x1234_5678, "W0 untouched");
+    assert_eq!(bus.read32(SPI2 + 0x3c).unwrap() & (1 << 12), 1 << 12, "TRANS_DONE");
+}
+
+/// `spi_ll_set_int_stat` on the C3 writes `hw->dma_int_raw.trans_done = 1` (a read-modify-write of
+/// INT_RAW 0x3c, R/W/WTC/SS there; no INT_SET), which the queued-transfer ISR needs to start.
+#[test]
+fn the_drivers_int_raw_write_raises_trans_done() {
+    let mut bus = SocBus::new(4 << 20, [0; 6]);
+    bus.write32(SPI2 + 0x34, 1 << 12).unwrap();          // INT_ENA: TRANS_DONE
+    assert_eq!(bus.read32(SPI2 + 0x3c).unwrap() & (1 << 12), 0);
+    let raw = bus.read32(SPI2 + 0x3c).unwrap();
+    bus.write32(SPI2 + 0x3c, raw | (1 << 12)).unwrap();
+    assert_eq!(bus.read32(SPI2 + 0x3c).unwrap() & (1 << 12), 1 << 12, "INT_RAW");
+    assert_eq!(bus.read32(SPI2 + 0x40).unwrap() & (1 << 12), 1 << 12, "INT_ST");
+}
