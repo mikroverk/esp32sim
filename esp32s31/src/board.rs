@@ -27,7 +27,9 @@ pub const PIN_PA: u8 = 45;
 /// Chip ID registers 0xFD/0xFE read 0x83/0x11 as on the other boards' ES8311.
 pub const ES8311_ADDRESS: u8 = 0x19;
 /// CST9220 INT, active low: low while a finger is down, and for 1 ms after it lifts so the
-/// driver reads the release report.
+/// driver reads the release report. A tap that lifts before the driver read its press has two
+/// reports to give, the press and then the release: the 1 ms pulse repeats until the release has
+/// been read, so a driver that reads once per falling edge gets both.
 pub const PIN_TOUCH_INT: u8 = 6;
 /// The AI button on top (esp-mosaico-bsp `esp_mosaico.h` BSP_BUTTON_AI_GPIO; the factory
 /// firmware's board manager calls it `button_power`: single click sleep/back, long press chat).
@@ -73,8 +75,8 @@ pub struct Mosaico {
     pub gpio_events: u64,
     /// transactions the panel could not take: unpowered or held in reset
     pub dropped: u64,
-    /// the finger the CST9220 reports
-    pub touch: std::sync::Arc<std::sync::Mutex<crate::cst9220::Touch>>,
+    /// the contacts the CST9220 reports
+    pub touch: esp_soc::devices::Cst92xxContacts,
     /// the storage NAND on GP-SPI3 (the BSP's MOSAICO_NAND)
     pub nand: crate::spi_nand::SpiNand,
     /// TE: the level now and the edges not yet delivered (`advance_to` takes emulated nanoseconds)
@@ -142,8 +144,14 @@ impl BoardModel for Mosaico {
         self.te_now = now;
         self.imu.cycle.store(now, std::sync::atomic::Ordering::Relaxed);
         if self.touch_release_at.is_some_and(|t| now >= t) {
-            self.touch_release_at = None; self.touch_int_low = false;
             self.te_edges.push(esp_soc::board::BoardEdge { cycle: now, pin: PIN_TOUCH_INT, level: true });
+            // The lift is a report of its own. If the tap ended before its press was read, the
+            // press and then the release are still to be read: INT falls again for another 1 ms,
+            // or a driver that reads on the falling edge would keep the finger down.
+            if self.touch.lock().expect("Mosaico touch state mutex poisoned")[0].lift_unread() {
+                self.te_edges.push(esp_soc::board::BoardEdge { cycle: now, pin: PIN_TOUCH_INT, level: false });
+                self.touch_release_at = Some(now + TOUCH_RELEASE_NS);
+            } else { self.touch_release_at = None; self.touch_int_low = false; }
         }
         let level = self.powered && !self.in_reset && now % TE_PERIOD_NS < TE_HIGH_NS;
         if level != self.te_level {
@@ -165,7 +173,7 @@ impl BoardModel for Mosaico {
         Some(self.touch_release_at.map_or(te, |t| t.min(te)))
     }
     fn i2c_devices(&mut self) -> Vec<(u8, u8, Box<dyn esp_periph::i2c::I2cDevice>)> {
-        vec![(0, crate::cst9220::ADDRESS, Box::new(crate::cst9220::Cst9220::new(self.touch.clone(), Self::WIDTH as u16, Self::HEIGHT as u16))),
+        vec![(0, esp_soc::devices::CST92XX_ADDRESS, Box::new(esp_soc::devices::Cst92xx::new(esp_soc::devices::CST9220, Self::WIDTH as u16, Self::HEIGHT as u16, self.touch.clone()))),
              (0, crate::bq27220::ADDRESS, Box::new(crate::bq27220::Bq27220::new())),
              (0, ES8311_ADDRESS, Box::new(esp_periph::i2c::Reg8Device::new("es8311", &[(0xfd, 0x83), (0xfe, 0x11)]))),
              (0, BMI270_ADDRESS, Box::new(esp_soc::devices::Bmi270::new(self.imu.clone(), 1_000_000_000))),
@@ -175,7 +183,12 @@ impl BoardModel for Mosaico {
     fn set_imu_motion(&mut self, mode: u32) -> bool { self.imu.mode.store(mode, std::sync::atomic::Ordering::Relaxed); true }
     fn imu_motion(&self) -> u32 { self.imu.mode.load(std::sync::atomic::Ordering::Relaxed) }
     fn touch(&mut self, x: u16, y: u16, down: bool) {
-        *self.touch.lock().unwrap() = crate::cst9220::Touch { down, x, y };
+        {
+            let mut touch = self.touch.lock().expect("Mosaico touch state mutex poisoned");
+            let contact = &mut touch[0];
+            if contact.down && !contact.release_pending && down { contact.x = x; contact.y = y; }
+            else { contact.update(x, y, down); }
+        }
         // A new report: INT falls (again, for a move while down) and, on release, rises 1 ms later.
         if self.touch_int_low { self.te_edges.push(esp_soc::board::BoardEdge { cycle: self.te_now, pin: PIN_TOUCH_INT, level: true }); }
         self.touch_int_low = true;
@@ -263,5 +276,71 @@ mod tests {
         assert_eq!(b.named_pin("ai"), Some(7));
         assert_eq!(b.named_pin("boot"), Some(61));
         assert!(b.input_levels().contains(&(PIN_AI_BUTTON, true)) && b.input_levels().contains(&(PIN_BOOT_BUTTON, true)), "released: high");
+    }
+
+    #[test]
+    fn touch_drives_shared_cst92xx_and_int_edges() {
+        let mut b = Mosaico::new();
+        let mut devs = b.i2c_devices();
+        let touch = &mut *devs.iter_mut().find(|(bus, addr, _)| *bus == 0 && *addr == 0x5a).unwrap().2;
+        let mut read16 = |reg: u16, n: usize| -> Vec<u8> {
+            touch.start(false); touch.write((reg >> 8) as u8); touch.write(reg as u8); touch.stop();
+            touch.start(true); (0..n).map(|_| touch.read()).collect()
+        };
+        assert_eq!(u16::from_le_bytes(read16(0xd204, 4)[2..4].try_into().unwrap()), 0x9220);
+        b.touch(300, 123, true);
+        assert_eq!(b.take_edges(), [esp_soc::board::BoardEdge { cycle: 0, pin: PIN_TOUCH_INT, level: false }]);
+        assert_eq!(read16(0xd000, 7), [0x06, 0x12, 0x07, 0xcb, 0, 1, 0xab]);
+        // A move followed by a lift before the next poll still releases instead of sticking down.
+        b.touch(310, 123, true);
+        b.touch(310, 123, false);
+        let _ = b.take_edges();
+        assert_eq!(read16(0xd000, 7), [0x00, 0x13, 0x07, 0x6b, 0, 1, 0xab], "event-0 release record");
+        assert_eq!(read16(0xd000, 7), [0, 0, 0, 0, 0, 0, 0xab], "then count 0");
+        b.advance_to(TOUCH_RELEASE_NS);
+        assert!(b.take_edges().contains(&esp_soc::board::BoardEdge { cycle: TOUCH_RELEASE_NS, pin: PIN_TOUCH_INT, level: true }));
+    }
+
+    /// A driver that reads the controller once per falling edge of INT, 30 ms late at most (the
+    /// Mosaico demo reads from LVGL's 30 ms timer when INT has fallen). A 5 ms tap is over before
+    /// its press is read: the release must still reach the driver, and so must the next press.
+    #[test]
+    fn an_int_driven_reader_gets_a_5_ms_tap_its_release_and_the_next_press() {
+        const MS: u64 = 1_000_000;
+        let mut b = Mosaico::new();
+        let mut devs = b.i2c_devices();
+        let touch = &mut *devs.iter_mut().find(|(bus, addr, _)| *bus == 0 && *addr == 0x5a).unwrap().2;
+        // (event, x, y, count) of the report at 0xD000
+        let mut report = || -> (u8, u16, u16, u8) {
+            touch.start(false); touch.write(0xd0); touch.write(0x00); touch.stop();
+            touch.start(true);
+            let r: Vec<u8> = (0..7).map(|_| touch.read()).collect();
+            (r[0] & 15, u16::from(r[1]) << 4 | u16::from(r[3] >> 4), u16::from(r[2]) << 4 | u16::from(r[3] & 15), r[5])
+        };
+        let (mut fell, mut falls, mut reports) = (false, 0, Vec::new());
+        for ms in 0..=1200 {
+            b.advance_to(ms * MS);
+            match ms {
+                100 => b.touch(300, 200, true),
+                105 => b.touch(300, 200, false),
+                800 => b.touch(120, 360, true),
+                1100 => b.touch(120, 360, false),
+                _ => {}
+            }
+            let n = b.take_edges().iter().filter(|e| e.pin == PIN_TOUCH_INT && !e.level).count();
+            falls += n;
+            fell |= n != 0;
+            if ms % 30 == 0 && fell { fell = false; reports.push((ms, report())); }
+        }
+        assert_eq!(reports, [
+            (120, (6, 300, 200, 1)),  // the tap's press, read 15 ms after the finger lifted
+            (150, (0, 300, 200, 1)),  // its release, because INT fell again after that read
+            (810, (6, 120, 360, 1)),  // the next press is a press, not a move of a finger still down
+            (1110, (0, 120, 360, 1)),
+        ]);
+        // INT pulsed once a millisecond from the lift until the release was read, and then stopped.
+        assert_eq!(falls, 1 + 46 + 1 + 1, "press, lift and 45 repeats, press, lift");
+        assert_eq!((b.touch_release_at, b.touch_int_low), (None, false));
+        assert!(b.input_levels().contains(&(PIN_TOUCH_INT, true)));
     }
 }

@@ -123,6 +123,10 @@ impl esp_soc::SocBus for SocBus {
         self.board.touch_at(self.cycles, x, y, down);
         if self.board.next_deadline().is_some() { self.refresh_tick_budget(); }
     }
+    fn touch_contact_input(&mut self, id: u8, x: u16, y: u16, down: bool) {
+        self.board.touch_contact(self.cycles, id, x, y, down);
+        if self.board.next_deadline().is_some() { self.refresh_tick_budget(); }
+    }
     fn misc(&mut self) -> &mut Misc { &mut self.periph.misc }
     fn load_bytes(&mut self, addr: u32, data: &[u8]) -> Result<(), String> { SocBus::load_bytes(self, addr, data) }
     fn write_flash(&mut self, offset: usize, data: &[u8]) -> Result<(), String> {
