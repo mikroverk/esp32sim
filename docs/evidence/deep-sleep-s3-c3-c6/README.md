@@ -158,10 +158,9 @@ unchanged.
 `esp32c6/tests/deep_sleep.rs` (5) need no ROM. All three check that the cores stay parked until the
 alarm, the reset cause and the wake cause after the reboot, that RTC (LP) memory and the STORE
 registers are kept, that a light sleep is not entered, that nothing wakes without the wake source
-or the alarm enable, and that an alarm already past wakes at once. The C3 also checks the CRC and
-RTC_CNTL across a software reset,
-with its watchdog disarmed and locked; the C6, that a light sleep with the top domain powered down
-is not entered.
+or the alarm enable, and that an alarm already past wakes at once. The C3 also checks the CRC, and
+that RTC_CNTL survives a software reset with its watchdog disarmed and locked. The C6 also checks
+that a light sleep with the top domain powered down is not entered.
 
 20 mutations of the model were each caught by at least one of them: no parking of the cores, no
 check of DG_WRAP_PD_EN, PD_TOP_PD_EN or the C6's STORE9 flag, no check of the wake enable or of
