@@ -120,14 +120,13 @@ impl Extmem {
 }
 
 
-/// Seed the efuse block the way real C3 silicon reads back. The S3's `Efuse::new` lays the
-/// wafer-version fields out for its own chip; on the C3 they live in BLK1 bits 114 (minor low),
-/// 183 (minor high) and 184 (major), and the bootloader refuses to start an app whose
-/// `min_chip_rev` is above what it finds — so getting these wrong stops the boot with
-/// "chip revision check failed".
+/// Seed the efuse block the way real C3 silicon reads back. The C3 keeps the wafer-version fields
+/// where the S3 does, in BLK1 bits 114 (minor low), 183 (minor high) and 184 (major) (IDF v5.5.5
+/// esp32c3 efuse_reg.h:675-703, 783-825); this writes the C3's own values there. The bootloader
+/// refuses to start an app whose `min_chip_rev` is above what it finds — so getting these wrong
+/// stops the boot with "chip revision check failed".
 /// Values verified against real silicon (a C3 module, MAC 3c:84:27:b6:a7:1c, 2026-08-29):
-/// wafer v0.4, package 0, block revision v1.3. The bootloader prints both and refuses to start
-/// an app whose `min_chip_rev` is above the wafer version.
+/// wafer v0.4, package 0, block revision v1.3. The bootloader prints both.
 pub fn efuse_c3(mac: [u8; 6], rev_major: u32, rev_minor: u32, blk_minor: u32) -> Efuse {
     let mut e = Efuse::new(mac);
     e.write(0x48, (mac[0] as u32) << 8 | mac[1] as u32);       // BLK1 word 1: MAC high, nothing else
