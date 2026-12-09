@@ -194,8 +194,12 @@ trap timing and next pc. The model may refuse any event it cannot price.
 
 Without a cost model, `Machine::run` interleaves the cores in quanta of 256 instructions in the browser (wasm32) build and 64 natively ([EX047](experiments.md#ex047)); on the S3, `esp32sim_set_quantum` selects 64–4096 in multiples of 64. A core sitting in `waiti`
 with nothing pending costs nothing. When both cores are idle, each advance is at most
-512 cycles and is shortened to the earliest enabled-core wakeup, bus deadline, script event,
-cycle limit or remaining instruction allowance. The S3 bus deadline also bounds idle steps to
+`IDLE_CHUNK` cycles (512 on the S3 and classic ESP32, 64 on the others) and is shortened to the
+earliest enabled-core wakeup, bus deadline, script event, cycle limit or remaining instruction
+allowance. A bus may lift the chunk while its deadline covers every device that keeps time
+(`SocBus::idle_skip_limit`): the classic ESP32 does, unless I2S DMA, MCPWM, the Wi-Fi MAC, the RTC
+watchdog or deep sleep runs, and nothing watches the rounds in between (observers, real-time
+pacing, the web UI); time then goes to the deadline in one step ([EX274](experiments.md#ex274)). The S3 bus deadline also bounds idle steps to
 its pending device-time flush. On the S3, device models see time lazily: cycles accumulate in the bus and are delivered in one
 batch when a timer alarm is due, when a peripheral register is accessed (so registers always
 read exact time), or after 256 cycles at most. The classic ESP32, C3, C6 and P4 deliver device

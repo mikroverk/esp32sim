@@ -8,6 +8,9 @@ const CHUNK: u64 = <esp32::Esp32 as Soc>::IDLE_CHUNK;
 const RTC: u32 = 0x3ff4_8000;
 const DPORT_PERIP_CLK_EN: u32 = 0x3ff0_00c0;
 
+/// Starts something on a bus.
+type Start = fn(&mut esp32::bus::SocBus);
+
 fn bus() -> esp32::bus::SocBus { esp32::bus::SocBus::new(4 << 20, [0; 6]) }
 
 /// RTC_CNTL_WDTCONFIG0 0x8c (WDT_EN bit 31, stage 0's action at 30:28), WDTCONFIG1 0x90 (stage 0's
@@ -28,7 +31,7 @@ fn a_quiet_bus_lets_an_idle_machine_skip_past_the_chunk() {
 
 #[test]
 fn a_device_without_a_deadline_keeps_the_chunk() {
-    let cases: [(&str, fn(&mut esp32::bus::SocBus)); 5] = [
+    let cases: [(&str, Start); 5] = [
         ("RTC watchdog", |b| arm_rtc_wdt(b, 1000)),
         // I2S0 clock (DPORT bit 4) and IN_LINK.INLINK_START (0x34 bit 29): dport_reg.h, i2s_reg.h.
         ("I2S DMA", |b| { b.write32(DPORT_PERIP_CLK_EN, 1 << 4).unwrap(); b.write32(0x3ff4_f034, 1 << 29).unwrap(); }),
