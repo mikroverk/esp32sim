@@ -300,8 +300,8 @@ impl SocBus {
     /// retention), so PD_TOP_PD_EN alone does not tell them apart. What does is the flag
     /// `lp_aon_hal_inform_wakeup_type(dslp)` sets for the ROM right before (pmu_sleep.c:367): bit 0 of
     /// RTC_SLEEP_MODE_REG, LP_AON_STORE9 (hal/esp32c6/include/hal/lp_aon_ll.h:78-86,
-    /// esp_rom/esp32c6/include/esp32c6/rom/rtc.h:69; the same since v5.1 (Arduino-ESP32 3.0;
-    /// v5.1.5 pmu_sleep.c:326, SLEEP_MODE_REG in esp_rom/include/esp32c6/rom/rtc.h:67). esp-hal 1.2.3
+    /// esp_rom/esp32c6/include/esp32c6/rom/rtc.h:69). It is the same since v5.1 (Arduino-ESP32 3.0):
+    /// v5.1.5 pmu_sleep.c:326, SLEEP_MODE_REG in esp_rom/include/esp32c6/rom/rtc.h:67. esp-hal 1.2.3
     /// writes the flag the same way before SLEEP_REQ (src/rtc_cntl/sleep/esp32c6.rs:794-797).
     /// Without both this is a light sleep, which is not modelled. Entry is synchronous at SLEEP_REQ.
     /// `C6::peripheral_event` parks the core (every write here but an INT_ENA one sets `irq_dirty`).
