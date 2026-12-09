@@ -470,6 +470,7 @@ Models, and where they answer:
 | `pn532` | I2C 0x24 | NFC reader with a default MIFARE Classic tag, UID DE AD BE EF; the simulator accepts any configured address, although hardware uses 0x24 (UM0701-02 Rev. 02 §6.2.4) |
 | `rda5807m` | I2C 0x10 and 0x11 | FM tuner; deterministic stations at 88.0, 94.7 and 101.1 MHz |
 | `drv2605l` | I2C 0x5A by default; any configured address in the simulator (hardware uses fixed 0x5A, TI SLOS854D §8.5.3.1) | haptic driver register interface and timed GO |
+| `pcf8523` | I2C 0x68 | RTC; starts at 2000-01-01 with oscillator-stop flag set, advances in emulated time; firmware can set the clock |
 | `vl6180x` | I2C 0x29 by default; any configured address, and the guest can move it through I2C_SLAVE__DEVICE_ADDRESS (0x212) | single-shot proximity and ambient light |
 | `max30102` | I2C 0x57 | red/IR optical FIFO, sample rate and LED amplitude; SparkFun's default three-LED setup assumes a MAX30105, so select two LEDs for MAX30102 |
 | `pcf8574`, `pcf8574a` | I2C 0x20–0x27, 0x38–0x3f respectively | quasi-bidirectional GPIO, defaults high |
