@@ -110,7 +110,7 @@ Console-only, real time, from the same mask ROM and binaries. See [wasm.md](wasm
 | CPU | RV32IMC, machine mode, `mstatus`/`mtvec`/`mepc`/`mcause`/`mtval`, vectored traps, WFI |
 | Interrupts | the C3 interrupt matrix: 62 sources → 31 lines, per-line priority and threshold, level and edge, plus the four `FROM_CPU` software interrupts |
 | Memory | 400 KB SRAM (SRAM1 dual-mapped IRAM/DRAM), mask ROM, RTC slow RAM, 8 MB flash cache windows through a 128-entry MMU |
-| Peripherals | UART0/1, USB-Serial/JTAG, systimer, TIMG0/1, GPIO, RTC_CNTL with RTC watchdog reset stages, efuse, SPI0/1 flash controller, GDMA, GP-SPI2 master (MOSI only, data from GDMA, as esp-hal's `SpiDma::write_buffer` drives it), SHA/AES/RSA, cache controller, hardware RNG |
+| Peripherals | UART0/1, USB-Serial/JTAG, systimer, TIMG0/1, GPIO, RTC_CNTL with RTC watchdog reset stages, efuse, SPI0/1 flash controller, GDMA, GP-SPI2 master (CPU buffer or GDMA in both directions: MOSI from the OUT channel, as esp-hal's `SpiDma::write_buffer` drives it, MISO into the IN channel of trigger 0), SHA/AES/RSA, cache controller, hardware RNG |
 
 Peripheral models are **shared with the S3 through the `esp-periph` crate** wherever the IP is
 identical (which is most of it — same UART, same systimer, same timer groups, same USB-Serial/JTAG,

@@ -709,8 +709,10 @@ mod tests {
         let original = bus.flash[..256].to_vec();
         let flash_code = |bus: &mut SocBus| { let i = emu_core::Bus::code_page(bus, crate::bus::FLASH_LOW); emu_core::Bus::page_versions(bus)[i as usize] };
         let before = flash_code(&mut bus);
+        let guest = bus.flash.to_vec();
         install(&mut bus).unwrap();
         assert_ne!(&bus.flash[..256], &original);
+        assert_eq!(esp_soc::flash::guest_image(&bus).unwrap(), guest, "a saved image holds the guest's bytes, not the trampoline");
         assert_ne!(flash_code(&mut bus), before, "patched flash code must be decoded again");
         let hooks = bus.ble.hooks.clone();
         bus.mmu[0] = crate::bus::MMU_VALID | 1;
