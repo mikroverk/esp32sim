@@ -30,6 +30,19 @@ fn custom_board_wires_devices_from_flags() {
 }
 
 #[test]
+fn custom_board_wires_rda5807m() {
+    use esp_soc::board::{DeviceSpec, validate_specs};
+    let radio = DeviceSpec::parse("0:0x10:rda5807m").unwrap();
+    let other = DeviceSpec::parse("0:0x11:bmp280").unwrap();
+    assert!(validate_specs(&[radio.clone(), other.clone()]).is_err());
+    assert!(validate_specs(&[other, radio]).is_err());
+    assert!(DeviceSpec::parse("0:0x12:rda5807m").is_err());
+    let args = ["esp32sim", "--board", "custom", "--device", "0:0x10:rda5807m"].map(String::from);
+    let machine = setup_s3(&parse(&args, "esp32s3"));
+    assert!(machine.bus.periph.i2c[0].has_device(0x10));
+}
+
+#[test]
 fn custom_board_wires_pn532() {
     let args = ["esp32sim", "--board", "custom", "--device", "0:0x24:pn532"].map(String::from);
     let machine = setup_s3(&parse(&args, "esp32s3"));

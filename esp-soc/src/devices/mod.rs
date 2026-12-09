@@ -19,6 +19,7 @@ pub mod cardkb2;
 pub mod co5300;
 pub mod cst92xx;
 pub mod dcs_panel;
+pub mod rda5807m;
 pub mod ft5x06;
 pub mod icm20948;
 pub mod imu_motion;
