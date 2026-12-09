@@ -1,7 +1,7 @@
 //! Timer group: two 54-bit timers on APB with prescaler and alarm, plus the RTC calibration register.
 use crate::device::{Device, WriteEffect};
 use crate::regram::RegRam;
-use crate::{RTC_SLOW_HZ, XTAL_HZ};
+use crate::{APB_HZ, RTC_SLOW_HZ, XTAL_HZ};
 use emu_core::ClockDomain;
 
 // ------------------------------------------------------------------ Timer group (T0/T1 + WDT + RTC calibration)
@@ -11,7 +11,15 @@ pub struct TimerGroup {
     pub int_raw: u32, pub int_ena: u32,
 }
 #[derive(Default, Clone, Copy)]
-pub struct Timer { pub config: u32, pub count: u64, pub latch: u64, pub alarm: u64, pub load: u64, pub prescale_acc: u64 }
+pub struct Timer {
+    pub config: u32, pub count: u64, pub latch: u64, pub alarm: u64, pub load: u64, pub prescale_acc: u64,
+    /// TnCONFIG.USE_XTAL (bit 9) picks the counter's clock: "1: Use XTAL_CLK as the source clock of timer group. 0: Use
+    /// APB_CLK" (IDF v5.5.1 components/soc/esp32s3/register/soc/timer_group_reg.h; esp32c3's is the same). Set on the
+    /// chips where the bit selects the clock; the C6 and later select it in PCR, the classic ESP32 has no such bit.
+    pub use_xtal_bit: bool,
+}
+// The XTAL_CLK a timer selects is half the model's fixed APB_CLK, so it counts at half the rate.
+const _: () = assert!(APB_HZ == 2 * XTAL_HZ);
 impl Timer {
     pub fn read(&self, o: u32) -> u32 {
         match o { 0x0 => self.config, 0x4 => self.latch as u32, 0x8 => (self.latch >> 32) as u32, 0x10 => self.alarm as u32, 0x14 => (self.alarm >> 32) as u32, 0x18 => self.load as u32, 0x1c => (self.load >> 32) as u32, _ => 0 }
@@ -32,7 +40,7 @@ impl Timer {
     pub fn step(&mut self, apb_ticks: u64, width_mask: u64, mut on_alarm: impl FnMut()) {
         let t = self;
         if t.config & (1 << 31) == 0 { return; }   // TIMG_T0_EN
-        let div = Self::divisor(t.config);
+        let div = t.apb_ticks_per_step();
         t.prescale_acc += apb_ticks;
         let inc = t.config & (1 << 30) != 0;   // TIMG_T0_INCREASE
         let alarm = t.alarm;
@@ -74,7 +82,7 @@ impl Timer {
     #[inline(always)]
     pub fn alarm_gap(&self) -> Option<(u64, u64)> {
         if self.config & (1 << 31) == 0 || self.config & (1 << 10) == 0 { return None; }   // TIMG_T0_EN, ALARM_EN
-        let div = Self::divisor(self.config);
+        let div = self.apb_ticks_per_step();
         let one_shot = self.config & (1 << 29) == 0;
         let steps = if self.config & (1 << 30) != 0 {
             if self.count >= self.alarm { return one_shot.then_some((0, div)) } else { self.alarm - self.count }
@@ -88,6 +96,11 @@ impl Timer {
     #[inline(always)]
     fn divisor(config: u32) -> u64 {
         match (config >> 13) & 0xffff { 0 => 65536, 1 => 2, d => u64::from(d) }
+    }
+    /// APB ticks per counter step: the divisor, doubled when the timer counts XTAL_CLK.
+    #[inline(always)]
+    fn apb_ticks_per_step(&self) -> u64 {
+        Self::divisor(self.config) << u32::from(self.use_xtal_bit && self.config & (1 << 9) != 0)   // TIMG_T0_USE_XTAL
     }
     /// APB ticks to the alarm, saturating: 64-bit counters (classic ESP32) can be further away
     /// than `u64::MAX` APB ticks.
@@ -103,6 +116,14 @@ impl TimerGroup {
     pub fn new() -> Self {
         let t = Timer { config: 0x6000_2000, ..Timer::default() };
         TimerGroup { ram: RegRam::new(), t: [t; 2], int_raw: 0, int_ena: 0 }
+    }
+    /// The S3's and C3's group, whose TnCONFIG.USE_XTAL selects XTAL_CLK. esp-hal 1.2.3 sets it on `TimerGroup::new`
+    /// (`TimgFunctionClockConfig` defaults to `XtalClk`, src/soc/esp32s3/clocks.rs `configure_function_clock_impl`); IDF's
+    /// gptimer keeps APB_CLK, its default source (`GPTIMER_CLK_SRC_DEFAULT`, components/soc/esp32s3/include/soc/clk_tree_defs.h).
+    pub fn with_use_xtal() -> Self {
+        let mut g = Self::new();
+        for t in &mut g.t { t.use_xtal_bit = true; }
+        g
     }
     pub fn tick(&mut self, apb_ticks: u64) {
         for i in 0..2 {
@@ -203,7 +224,7 @@ mod prescaler_tests {
                     for residual in [0, div - 1, div, 2 * div + 1] {
                         for alarm in [97, 100, 103] {
                             let config = (field << 13) | ((flags & 1) << 31) | (((flags >> 1) & 1) << 30) | (((flags >> 2) & 1) << 29) | (((flags >> 3) & 1) << 10);
-                            let mut a = Timer { config, count: 100, latch: 123, alarm, load: 100, prescale_acc: residual };
+                            let mut a = Timer { config, count: 100, latch: 123, alarm, load: 100, prescale_acc: residual, use_xtal_bit: false };
                             let mut b = a;
                             let (mut got, mut want) = (0, 0);
                             for ticks in [0, 1, div - 1, 1, div, 3 * div, u32::MAX as u64] {
@@ -219,7 +240,7 @@ mod prescaler_tests {
         let mut seed = 0x1234_5678_9abc_def0u64;
         for i in 0..100_000 {
             seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
-            let mut a = Timer { config: seed as u32, count: seed.rotate_left(7), latch: seed, alarm: seed.rotate_left(23), load: seed.rotate_left(41), prescale_acc: (seed >> 32) & 0x1ffff };
+            let mut a = Timer { config: seed as u32, count: seed.rotate_left(7), latch: seed, alarm: seed.rotate_left(23), load: seed.rotate_left(41), prescale_acc: (seed >> 32) & 0x1ffff, use_xtal_bit: false };
             let mut b = a;
             let (mut got, mut want) = (0, 0);
             let mask = if i & 1 == 0 { u64::MAX } else { (1u64 << 54) - 1 };
@@ -228,5 +249,29 @@ mod prescaler_tests {
             reference(&mut b, ticks, mask, &mut want);
             assert_eq!(state(&a, got), state(&b, want), "case={i}");
         }
+    }
+
+    #[test]
+    fn use_xtal_halves_the_count_rate_on_the_s3_and_c3_only() {
+        use super::TimerGroup;
+        use crate::{APB_HZ, XTAL_HZ};
+        // Enabled, up, one-shot alarm, divider 2, alarm 10: 20 APB ticks on APB_CLK, 40 on XTAL_CLK.
+        let cfg = (1 << 31) | (1 << 30) | (1 << 10) | (2 << 13);
+        let fires_after = |mut g: TimerGroup, config: u32| {
+            g.write(0x0, config); g.write(0x10, 10); g.write(0x70, 1);
+            let deadline = g.t[0].deadline();
+            let ticks = (1..=100).find(|_| { g.tick(1); g.int_raw & 1 != 0 });
+            assert_eq!(ticks, deadline, "the deadline matches when the alarm fires");
+            (ticks, g.t[0].count)
+        };
+        assert_eq!(fires_after(TimerGroup::with_use_xtal(), cfg | (1 << 9)), (Some(40), 10), "XTAL_CLK: half the APB rate");
+        assert_eq!(fires_after(TimerGroup::with_use_xtal(), cfg), (Some(20), 10), "APB_CLK");
+        assert_eq!(fires_after(TimerGroup::new(), cfg | (1 << 9)), (Some(20), 10), "no USE_XTAL on this chip: bit 9 is ignored");
+        assert_eq!(APB_HZ / XTAL_HZ, 2);
+        // A 500 ms period as esp-hal programs it (divider 2, XTAL_CLK: 20 MHz) takes 500 ms of APB ticks.
+        let mut g = TimerGroup::with_use_xtal();
+        g.write(0x0, cfg | (1 << 9)); g.write(0x10, 10_000_000); g.write(0x70, 1);
+        g.tick(APB_HZ / 2 - 1); assert_eq!(g.int_raw & 1, 0, "not before 500 ms");
+        g.tick(1); assert_eq!(g.int_raw & 1, 1, "at 500 ms");
     }
 }
