@@ -157,9 +157,9 @@ unchanged.
 `esp32s3/tests/deep_sleep.rs` (4 tests), `esp32c3/tests/deep_sleep.rs` (6) and
 `esp32c6/tests/deep_sleep.rs` (5) need no ROM. All three check that the cores stay parked until the
 alarm, the reset cause and the wake cause after the reboot, that RTC (LP) memory and the STORE
-registers are kept, that a light sleep is not entered, and that an alarm already past wakes at
-once. The C3 and C6 also check that nothing wakes without the wake source or the alarm enable (the
-S3 shares that code with the C3 in `RtcCntl`); the C3, the CRC and RTC_CNTL across a software reset,
+registers are kept, that a light sleep is not entered, that nothing wakes without the wake source
+or the alarm enable, and that an alarm already past wakes at once. The C3 also checks the CRC and
+RTC_CNTL across a software reset,
 with its watchdog disarmed and locked; the C6, that a light sleep with the top domain powered down
 is not entered.
 
@@ -172,14 +172,15 @@ timer-group watchdogs are register RAM in this model and never reset the chip.
 
 ## Limits
 
+- Only the cores are parked. The digital peripherals (systimer, timer groups, LEDC, UART, GDMA,
+  the radio, GPIO outputs a board sees) keep running through the sleep; on silicon the digital
+  domain is off and the pads return to their defaults unless held.
 - Only the RTC timer (LP timer on the C6) wakes the chip. GPIO, EXT0/EXT1, touch, UART and ULP
   wakes are not modelled, and neither is light sleep: a sleep request without DG_WRAP_PD_EN still
   spins as before. On the C6 a light sleep may power the top domain down too (with peripheral
   retention), so a deep sleep there needs both PD_TOP_PD_EN and the deep-sleep flag that
-  `pmu_sleep_start` leaves for the ROM in LP_AON_STORE9 bit 0 (IDF v5.1.5 to v5.5.5).
-- Only the cores are parked. The digital peripherals (systimer, timer groups, LEDC, UART, GDMA,
-  the radio, GPIO outputs a board sees) keep running through the sleep; on silicon the digital
-  domain is off and the pads return to their defaults unless held.
+  `pmu_sleep_start` leaves for the ROM in LP_AON_STORE9 bit 0 (IDF 5.1 onward: checked in v5.1,
+  v5.1.5, v5.3.6 and v5.5.5; esp-hal 1.2.3 writes it the same way before SLEEP_REQ).
 - On the C3, RTC_CNTL now survives every reset, as on the S3 and on silicon, not only the wake:
   after `esp_restart()` the STORE registers (boot time, clock calibration, the wake stub address),
   CLK_CONF and the RTC timer carry on, so the RTC time is continuous across it.
