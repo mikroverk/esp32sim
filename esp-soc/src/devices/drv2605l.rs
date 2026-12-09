@@ -67,7 +67,6 @@ impl Drv2605l {
     }
 }
 impl I2cDevice for Drv2605l {
-    fn address(&self, _: u8) -> u8 { DRV2605L_ADDRESS }
     fn start(&mut self, read: bool) -> bool { if !read { self.selecting = true; } true }
     fn write(&mut self, b: u8) -> bool {
         if self.selecting { self.ptr = b; self.selecting = false; }
@@ -87,7 +86,7 @@ mod tests {
     #[test]
     fn drv2605l_registers_and_reset() {
         let mut d = Drv2605l::new(Arc::new(ImuMotion::default()), 1000);
-        assert_eq!(d.address(0), 0x5a); assert_eq!(read(&mut d, 0), 0xe0); assert_eq!(read(&mut d, 1), 0x40);
+        assert_eq!(d.address(0x5b), 0x5b); assert_eq!(read(&mut d, 0), 0xe0); assert_eq!(read(&mut d, 1), 0x40);
         write(&mut d, 0, 0); assert_eq!(read(&mut d, 0), 0xe0);
         write(&mut d, 3, 0xff); assert_eq!(read(&mut d, 3), 0x17);
         write(&mut d, 2, 0x88); assert_eq!(read(&mut d, 2), 0x88);
@@ -104,6 +103,27 @@ mod tests {
         clock.cycle.store(170, Ordering::Relaxed); assert_eq!(read(&mut d, 0x0c), 0);
         write(&mut d, 0x0c, 1); write(&mut d, 0x0c, 0); assert_eq!(read(&mut d, 0x0c), 0);
         write(&mut d, 0x0c, 1); write(&mut d, 1, 0x40); assert_eq!(read(&mut d, 0x0c), 0);
+    }
+    #[test]
+    fn drv2605l_edge_cases_and_burst() {
+        let clock = Arc::new(ImuMotion::default()); let mut d = Drv2605l::new(clock.clone(), 1000);
+        write(&mut d, 1, 0x3f); assert_eq!(read(&mut d, 1), 7);
+        for r in [0x21, 0x22] { write(&mut d, r, 0xff); assert_eq!(read(&mut d, r), 0); }
+        d.start(false); for b in [4, 1, 0x82, 2] { d.write(b); }
+        d.start(false); d.write(4); d.start(true);
+        assert_eq!([d.read(), d.read(), d.read()], [1, 0x82, 2]);
+        write(&mut d, 1, 0); write(&mut d, 3, 0); write(&mut d, 5, 0); write(&mut d, 0x0c, 1);
+        assert_eq!(read(&mut d, 0x0c), 0);
+        write(&mut d, 3, 1); write(&mut d, 0x0c, 1);
+        clock.cycle.store(30, Ordering::Relaxed); write(&mut d, 0x0c, 1);
+        clock.cycle.store(59, Ordering::Relaxed); assert_eq!(read(&mut d, 0x0c), 1);
+        clock.cycle.store(60, Ordering::Relaxed); assert_eq!(read(&mut d, 0x0c), 0);
+        write(&mut d, 1, 6); write(&mut d, 0x0c, 1);
+        clock.cycle.store(109, Ordering::Relaxed); assert_eq!(read(&mut d, 0x0c), 1);
+        clock.cycle.store(110, Ordering::Relaxed); assert_eq!(read(&mut d, 0x0c), 0);
+        write(&mut d, 1, 7); write(&mut d, 0x1a, 0x34); write(&mut d, 0x1e, 0); write(&mut d, 0x0c, 1);
+        clock.cycle.store(360, Ordering::Relaxed); assert_eq!(read(&mut d, 0x0c), 0);
+        assert_eq!(read(&mut d, 0x18), 0x0d); assert_eq!(read(&mut d, 0x19), 0x8e);
     }
     #[test]
     fn drv2605l_calibration_ranges() {

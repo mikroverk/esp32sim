@@ -516,6 +516,7 @@ impl BoardModel for ConfigurableBoard {
     /// never leaves the first frame — the clock stays at 0 for the whole run.
     fn uses_gpio_edges(&self) -> bool {
         self.bitbang.is_some() || self.nt7534_spi.is_some() || self.has_motion_sensor()
+            || self.specs.iter().any(|s| matches!(s, DeviceSpec::I2c { model, .. } if model == "drv2605l"))
     }
 
     fn advance_to(&mut self, cycle: VirtualCycle) {
@@ -749,6 +750,20 @@ impl BoardModel for ConfigurableBoard {
 #[cfg(test)]
 mod configurable_tests {
     use super::*;
+
+    #[test]
+    fn drv2605l_bare_board_clock_and_address() {
+        let mut board = ConfigurableBoard::new(vec![DeviceSpec::parse("0:0x5b:drv2605l").unwrap()], 1000);
+        assert!(board.uses_gpio_edges());
+        let mut devices = board.i2c_devices();
+        let (_, addr, d) = &mut devices[0];
+        assert!(d.start_address(*addr, 0x5b, false));
+        assert!(!d.start_address(*addr, 0x5a, false));
+        d.start(false); d.write(1); d.write(0);
+        d.start(false); d.write(0x0c); d.write(1);
+        board.advance_to(60);
+        d.start(false); d.write(0x0c); d.start(true); assert_eq!(d.read(), 0);
+    }
 
     #[test]
     fn vl6180x_configured_and_reprogrammed_address() {
