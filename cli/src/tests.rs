@@ -274,6 +274,17 @@ fn custom_board_wires_aht20_and_lsm6ds3_on_their_buses() {
 }
 
 #[test]
+fn custom_board_wires_gpio_expander_variants() {
+    for (model, address) in [("pcf8574", "0x20"), ("pcf8574a", "0x38"), ("mcp23008", "0x20"), ("mcp23017", "0x20")] {
+        let device = format!("0:{address}:{model}");
+        let args = ["esp32sim", "--board", "custom", "--device", &device].map(String::from);
+        let machine = setup_s3(&parse(&args, "esp32s3"));
+        let addr = u8::from_str_radix(&address[2..], 16).unwrap();
+        assert!(machine.bus.periph.i2c[0].has_device(addr), "{model} not attached");
+    }
+}
+
+#[test]
 fn custom_board_wires_cardkb2() {
     let args = ["esp32sim", "--board", "custom", "--device", "0:0x5f:cardkb2"].map(String::from);
     let machine = setup_s3(&parse(&args, "esp32s3"));

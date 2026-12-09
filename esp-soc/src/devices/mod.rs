@@ -22,6 +22,7 @@ pub mod dcs_panel;
 pub mod rda5807m;
 pub mod drv2605l;
 pub mod ft5x06;
+pub mod gpio_expander;
 pub mod icm20948;
 pub mod imu_motion;
 pub mod ina219;
