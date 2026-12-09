@@ -16,8 +16,7 @@ pub struct Co5300Scan {
 /// sleep (`0x10`/`0x11`), display on/off (`0x28`/`0x29`) and the brightness value (`0x51`), in the
 /// power-on state the datasheet gives (CO5300 Datasheet V0.00, Chipone, 28 Mar 2023: asleep,
 /// display off, brightness 0). Those five are user commands: `0xFE` selects the command page by
-/// its high nibble, and on a manufacturer page the same numbers are other registers. They are taken
-/// only from an exact header (`02|32 00 command 00`), so that pixel bytes are not read as one.
+/// its high nibble, and on a manufacturer page the same numbers are other registers.
 /// The state is for a board to report. Frame memory takes writes and keeps its picture whatever
 /// the state.
 pub struct Co5300 {
@@ -188,19 +187,13 @@ impl Co5300 {
             if command == 0x35 { self.tear_enabled = true; self.schedule_rise(); }
             if command == 0x34 { self.disable_tear(); }
             if command == 0x2c { self.x = self.x0; self.y = self.y0; self.frames += 1; }
-            // The display state is taken only from an exact header, `02|32 00 command 00`. A pixel
-            // run continues in transfers without a header, one of those can start with 0x02 or
-            // 0x32, and what follows it is colour, not a command. The decoding above still reads
-            // such a chunk as a header, as it did before the state was kept.
-            let exact = tx[1] == 0 && tx[3] == 0;
-            if exact && self.page == 0 {
+            if self.page == 0 {
                 match command {
                     0x10 | 0x11 => self.sleeping = command == 0x10,
                     0x28 | 0x29 => self.display_on = command == 0x29,
                     _ => {}
                 }
             }
-            if !exact && matches!(command, 0x51 | 0xfe) { self.pending = None; }
             &tx[4..]
         } else { tx };
         match self.pending {
@@ -759,6 +752,7 @@ mod tests {
     fn pixel_bytes_that_start_like_a_header_do_not_change_display_state() {
         // Waveshare's 06_LVGL_Widgets sends its pixels in 2048-byte transfers without a header,
         // and some start with 0x02 or 0x32 (`02 4f 02 6f 08 c4 01 a9`, `32 2b 32 2b 32 2a 32 2a`).
+        // Here the third byte is one of the state's commands, and each transfer is three pixels.
         let mut panel = Co5300::new(466, 466, 6);
         command(&mut panel, 0x11, &[]);
         command(&mut panel, 0x29, &[]);
@@ -771,8 +765,10 @@ mod tests {
             assert_eq!((display_state(&panel), panel.page, panel.pending), ((false, true, 200), 0, Some(0x2c)), "{chunk:02x?}");
             panel.transaction(&[0x20, 0x55]);
             assert_eq!((display_state(&panel), panel.page), ((false, true, 200), 0), "{chunk:02x?}");
+            assert_eq!(panel.frame[..4], [u16::from_be_bytes([chunk[0], chunk[1]]), u16::from_be_bytes([chunk[2], chunk[3]]),
+                                          u16::from_be_bytes([chunk[4], chunk[5]]), 0x2055], "{chunk:02x?}");
         }
-        // An exact header is still a command, whatever was pending.
+        // Four pixel bytes shaped exactly like a header are still that command.
         command(&mut panel, 0x2c, &[]);
         panel.transaction(&[0x02, 0x00, 0x28, 0x00]);
         assert_eq!(display_state(&panel), (false, false, 200));

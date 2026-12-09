@@ -150,20 +150,15 @@ panel is asleep, the display is off and brightness is 0, as CO5300 Datasheet V0.
 (Chipone, 28 Mar 2023) gives them. The state is reported, not drawn: frame memory,
 `--tft-png`, `--gram-png` and the page show the last picture written whatever the
 state, and writes land while the panel is asleep or off. `mosaico` and a `custom`
-board's `co5300` print it; `waveshare-amoled18-v2` and `stopwatch` keep it and do
-not print it. Not modeled: brightness control enable and dimming (`0x53`), high
-brightness mode (`0x63`, `0x66`), sunlight enhancement (`0x58`), inversion, all
-pixels off/on, idle and partial modes, deep standby (`0x4F`: the panel reads as
-asleep and keeps taking commands, where the chip needs a reset pulse), every read,
-the 120 ms settling times, analog rails, porches and progressive scanout. Window,
-memory-write and tear commands are decoded on any page.
-
-The display state is taken only from an exact header, `02|32 00 command 00`. The
-model is not told where a chip-select ends, so it reads any transfer of four bytes or
-more that starts with `0x02` or `0x32` as a header. A pixel run that continues in
-transfers without a header can start with either byte: its third byte is then
-decoded as a command by the window, memory-write, tear and reset decoding, as before
-the state was kept, and one read as `0x01` resets the panel and the state with it.
+board's `co5300` print it; `waveshare-amoled18-v2`, `waveshare-amoled175` and
+`stopwatch` keep it and do not print it. Not modeled: brightness control enable and
+dimming (`0x53`), high brightness mode (`0x63`, `0x66`), sunlight enhancement
+(`0x58`), inversion, all pixels off/on, idle and partial modes, deep standby (`0x4F`:
+the panel reads as asleep and keeps taking commands, where the chip needs a reset
+pulse), every read, the 120 ms settling times, analog rails, porches and progressive
+scanout. Window, memory-write and tear commands are decoded on any page. The header
+limit above holds here too: a pixel transfer that begins `02 00 28 00` turns the
+display off.
 
 The directed tests choose 500 lines, a 15,000-cycle period and a 120-cycle pulse.
 Treating a test cycle as one microsecond, alternating STE 0 and 320 gives gaps of
