@@ -736,7 +736,7 @@ impl<S: Soc> Machine<S> {
             if idle[..S::CORES].iter().all(|&x| x) && !slow_path {
                 // Stop at every known source of new work, including core-local timers. Device
                 // deadlines alone do not include CCOMPARE or host-script actions.
-                let limit = S::IDLE_CHUNK.min(max_insns - n).min(self.bus.cpu_cycles_for_bus(self.max_cycles - self.bus.cycles()));
+                let limit = self.idle_chunk().min(max_insns - n).min(self.bus.cpu_cycles_for_bus(self.max_cycles - self.bus.cycles()));
                 let chunk = self.idle_budget(limit, &on);
                 for (i, &enabled) in on.iter().enumerate().take(S::CORES) { if enabled { self.cores[i].idle_advance(chunk as u32); } }
                 n += chunk;
@@ -1041,6 +1041,14 @@ impl<S: Soc> Machine<S> {
 
     /// Positive idle advance bounded by device work, enabled cores' wakeups and host actions.
     /// Callers settle actions already due and check their own stop bound before using this.
+    /// The longest idle step: `IDLE_CHUNK`, or more where the bus allows it (EX274) and the host
+    /// sees no difference between steps either (no observers, real-time pacing or display push).
+    #[inline]
+    fn idle_chunk(&self) -> u64 {
+        let skip = self.bus.idle_skip_limit();
+        if skip > S::IDLE_CHUNK && self.probes.0 == 0 && !self.rt.enabled && self.web.is_none() { skip } else { S::IDLE_CHUNK }
+    }
+
     fn idle_budget(&self, limit: u64, on: &[bool]) -> u64 {
         let mut budget = limit.min(u32::MAX as u64 >> 1);
         if let Some(delta) = self.bus.next_deadline() { budget = budget.min(delta.max(1)); }

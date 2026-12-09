@@ -1237,6 +1237,18 @@ impl Peripherals {
         let hz = self.uart_pace_hz();
         self.uart.iter().filter_map(|u| u.input_deadline(hz)).min()
     }
+    /// Whether a device advances with time without a deadline in `cycles_until_timer` (EX274): I2S
+    /// DMA, MCPWM, the Wi-Fi MAC with something on the air side (an image that starts Wi-Fi with no
+    /// network or station attached has nothing to receive), or the RTC watchdog (RTC_CNTL_WDTCONFIG0_REG
+    /// 0x8c, WDT_EN bit 31: IDF v5.5.5 soc/esp32/register/soc/rtc_cntl_reg.h:1615-1618; an app
+    /// disables it at start unless CONFIG_BOOTLOADER_WDT_DISABLE_IN_USER_CODE,
+    /// esp_system/startup_funcs.c:180-189). The classic I2C finishes a transaction at
+    /// TRANS_START, so it has nothing pending.
+    pub(crate) fn untimed_activity(&self) -> bool {
+        self.mcpwm_on || (self.wifi.clock_enabled && !self.wifi.link.detached())
+            || self.i2s.iter().any(|i2s| i2s.streaming())
+            || self.rtc.0.ram.read(0x8c) & (1 << 31) != 0
+    }
     pub fn cycles_until_timer(&self) -> u32 {
         let mut best = self.rtc.next_deadline().map_or(u64::MAX, |t| t.saturating_sub(1) * 1600);
         for timer in &self.timg {
