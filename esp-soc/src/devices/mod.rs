@@ -36,6 +36,7 @@ pub mod st_accel;
 pub mod max30102;
 pub mod max30100;
 pub mod mono_lcd;
+pub mod serlcd;
 pub mod pointer_thermometer;
 pub mod pn532;
 pub mod pcf8523;

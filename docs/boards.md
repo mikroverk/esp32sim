@@ -467,6 +467,7 @@ Models, and where they answer:
 | `aht21` | I2C 0x38 | the AHT20's protocol and frame |
 | `cardkb2` | I2C 0x5F | keyboard FIFO; host input wiring is not yet exposed by the CLI |
 | `tcs34725` | I2C 0x29 | RGBC counts, integration time and gain |
+| `serlcd` | I2C 0x72 by default; guest can change address | OpenLCD 16×2 text and RGB backlight; rows and RGB in the CLI report and accessible through `ConfigurableBoard::serlcd` |
 | `pn532` | I2C 0x24 | NFC reader with a default MIFARE Classic tag, UID DE AD BE EF; the simulator accepts any configured address, although hardware uses 0x24 (UM0701-02 Rev. 02 §6.2.4) |
 | `rda5807m` | I2C 0x10 and 0x11 | FM tuner; deterministic stations at 88.0, 94.7 and 101.1 MHz |
 | `drv2605l` | I2C 0x5A by default; any configured address in the simulator (hardware uses fixed 0x5A, TI SLOS854D §8.5.3.1) | haptic driver register interface and timed GO |

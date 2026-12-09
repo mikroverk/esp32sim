@@ -51,6 +51,14 @@ fn custom_board_wires_pcf8523() {
 }
 
 #[test]
+fn custom_board_wires_serlcd() {
+    let args = ["esp32sim", "--board", "custom", "--device", "0:0x72:serlcd"].map(String::from);
+    let machine = setup_s3(&parse(&args, "esp32s3"));
+    assert!(machine.bus.periph.i2c[0].has_device(0x72));
+    assert!(!machine.bus.periph.i2c[1].has_device(0x72));
+}
+
+#[test]
 fn custom_board_wires_pn532() {
     let args = ["esp32sim", "--board", "custom", "--device", "0:0x24:pn532"].map(String::from);
     let machine = setup_s3(&parse(&args, "esp32s3"));
