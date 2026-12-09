@@ -143,6 +143,7 @@ impl Cache {
     }
     /// Hand the NOR array (including SPI1 program/erase results) across a chip reset.
     pub(crate) fn take_flash(&mut self) -> Vec<u8> { std::mem::take(&mut self.flash) }
+    pub(crate) fn flash_bytes(&self) -> &[u8] { &self.flash }
     pub(crate) fn flash_bytes_mut(&mut self) -> &mut [u8] { &mut self.flash }
     pub(crate) fn psram_bytes_mut(&mut self) -> &mut [u8] { &mut self.psram }
     /// A DMA master's view of the external-memory window: the AXI request goes through the same

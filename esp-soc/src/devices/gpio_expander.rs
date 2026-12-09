@@ -72,7 +72,8 @@ impl I2cDevice for GpioExpander {
         if self.first { self.ptr = value; self.first = false; return true; }
         if let Some((r, p)) = self.locate(self.ptr) {
             match r {
-                5 => self.regs[5] = [value; 2],
+                // MCP23017 DS20001952D Register 3-5; MCP23008 DS21919E Register 1-6.
+                5 => self.regs[5] = [value & if self.wide() { 0xfe } else { 0x3e }; 2],
                 7 | 8 => (),
                 9 | 10 => self.regs[10][p] = value,
                 _ => self.regs[r][p] = value,
@@ -125,6 +126,38 @@ mod tests {
         assert_eq!(rd(&mut d, 0x1a, 1), [0xaa]);
         wr(&mut d, &[0x05, 0x80]); wr(&mut d, &[0x10, 0x12, 0x34]);
         assert_eq!(rd(&mut d, 0x10, 2), [0x12, 0x34]);
+    }
+    #[test]
+    fn gpio_expander_iocon_reserved_and_mirrored() {
+        let mut d = GpioExpander::new(GpioExpanderKind::Mcp23008);
+        wr(&mut d, &[5, 0xc1]); assert_eq!(rd(&mut d, 5, 1), [0]);
+        let mut d = GpioExpander::new(GpioExpanderKind::Mcp23017);
+        wr(&mut d, &[0x0a, 0x01]); assert_eq!(rd(&mut d, 0x0a, 2), [0, 0]);
+        wr(&mut d, &[0x0a, 0x02]); assert_eq!(rd(&mut d, 0x0b, 1), [0x02]);
+    }
+    #[test]
+    fn gpio_expander_read_only_interrupts_and_input_polarity() {
+        for (kind, intf, intcap, ipol, gpio) in [
+            (GpioExpanderKind::Mcp23008, 7, 8, 1, 9),
+            (GpioExpanderKind::Mcp23017, 14, 16, 2, 18),
+        ] {
+            let mut d = GpioExpander::new(kind);
+            wr(&mut d, &[intf, 0xff]); wr(&mut d, &[intcap, 0xff]);
+            assert_eq!(rd(&mut d, intf, 1), [0]); assert_eq!(rd(&mut d, intcap, 1), [0]);
+            wr(&mut d, &[0, 0xfe]); wr(&mut d, &[gpio, 1]); wr(&mut d, &[ipol, 1]);
+            assert_eq!(rd(&mut d, gpio, 1), [0xff]);
+        }
+    }
+    #[test]
+    fn gpio_expander_sequential_rollovers() {
+        let mut d = GpioExpander::new(GpioExpanderKind::Mcp23008);
+        wr(&mut d, &[0, 0x12]); wr(&mut d, &[10, 0x34]);
+        assert_eq!(rd(&mut d, 10, 2), [0x34, 0x12]);
+        let mut d = GpioExpander::new(GpioExpanderKind::Mcp23017);
+        wr(&mut d, &[0, 0x12]); wr(&mut d, &[0x15, 0x34]);
+        assert_eq!(rd(&mut d, 0x15, 2), [0x34, 0x12]);
+        wr(&mut d, &[0x0a, 0x80]);
+        assert_eq!(rd(&mut d, 0x1a, 2), [0x34, 0x12]);
     }
     #[test]
     fn gpio_expander_mcp23008_and_invalid_register() {
