@@ -7,6 +7,16 @@ use crate::regram::RegRam;
 /// Pins the arrays have room for: the P4's 57. `Gpio::pins` is how many a chip has (S3 49).
 pub const GPIO_MAX_PINS: usize = 57;
 
+/// IO_MUX as a reset leaves it on the S3, C3 and C6: PIN_CTRL at 0, pad n's register at 4 + 4n
+/// (IDF v5.5.5 components/soc/esp32{s3,c3,c6}/register/soc/io_mux_reg.h). Pair with
+/// `Gpio::with_reset_pads` for the pulls.
+pub fn io_mux_at_reset(pin_ctrl: u32, pads: &[u32]) -> RegRam {
+    let mut ram = RegRam::new();
+    ram.write(0, pin_ctrl);
+    for (pin, &v) in pads.iter().enumerate() { ram.write(4 + 4 * pin as u32, v); }
+    ram
+}
+
 pub struct Gpio {
     pub out: u64, pub enable: u64, pub input: u64, pub status: u64, pub pin: [u32; GPIO_MAX_PINS],
     pub func_in_sel: [u32; 256], pub func_out_sel: [u32; GPIO_MAX_PINS], ram: RegRam,
@@ -71,6 +81,16 @@ impl Gpio {
     /// IDF v5.5.4 components/soc/esp32{c3,c6,s3}/register/soc/io_mux_reg.h:42-50.
     pub fn set_pad(&mut self, pin: u8, v: u32) {
         self.set_pulls(pin, v & (1 << 8) != 0, v & (1 << 7) != 0);
+    }
+    /// The pulls of the pad registers a reset leaves, `pads[n]` for pin n (as `set_pad`), without
+    /// recording the levels they settle as input edges.
+    pub fn with_reset_pads(mut self, pads: &[u32]) -> Self {
+        for (pin, &v) in pads.iter().enumerate().take(self.pins as usize) {
+            if v & (1 << 8) != 0 { self.pull_up |= 1 << pin; }
+            if v & (1 << 7) != 0 { self.pull_down |= 1 << pin; }
+        }
+        self.resolve(u64::MAX, 0);
+        self
     }
     pub fn set_pulls(&mut self, pin: u8, up: bool, down: bool) {
         if pin >= self.pins { return; }

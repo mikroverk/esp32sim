@@ -467,9 +467,15 @@ Models, and where they answer:
 | `aht21` | I2C 0x38 | the AHT20's protocol and frame |
 | `cardkb2` | I2C 0x5F | keyboard FIFO; host input wiring is not yet exposed by the CLI |
 | `tcs34725` | I2C 0x29 | RGBC counts, integration time and gain |
+| `serlcd` | I2C 0x72 by default; guest can change address | OpenLCD 16×2 text and RGB backlight; rows and RGB in the CLI report and accessible through `ConfigurableBoard::serlcd` |
 | `pn532` | I2C 0x24 | NFC reader with a default MIFARE Classic tag, UID DE AD BE EF; the simulator accepts any configured address, although hardware uses 0x24 (UM0701-02 Rev. 02 §6.2.4) |
+| `rda5807m` | I2C 0x10 and 0x11 | FM tuner; deterministic stations at 88.0, 94.7 and 101.1 MHz |
+| `drv2605l` | I2C 0x5A by default; any configured address in the simulator (hardware uses fixed 0x5A, TI SLOS854D §8.5.3.1) | haptic driver register interface and timed GO |
+| `pcf8523` | I2C 0x68 | RTC; starts at 2000-01-01 with oscillator-stop flag set, advances in emulated time; firmware can set the clock |
 | `vl6180x` | I2C 0x29 by default; any configured address, and the guest can move it through I2C_SLAVE__DEVICE_ADDRESS (0x212) | single-shot proximity and ambient light |
 | `max30102` | I2C 0x57 | red/IR optical FIFO, sample rate and LED amplitude; SparkFun's default three-LED setup assumes a MAX30105, so select two LEDs for MAX30102 |
+| `pcf8574`, `pcf8574a` | I2C 0x20–0x27, 0x38–0x3f respectively | quasi-bidirectional GPIO, defaults high |
+| `mcp23008`, `mcp23017` | I2C 0x20–0x27 | 8/16 GPIO, BANK and SEQOP register modes; interrupt outputs not modelled |
 | `htu21d`, `sht21`, `si7021` | I2C 0x40 | temperature and humidity, CRC-checked frame |
 | `lsm6ds3` | I2C 0x6A or 0x6B | IMU with a die temperature; follows `--imu-motion` |
 | `mpu6500`, `mpu6886`, `mpu9250` | I2C 0x68 or 0x69 | Accelerometer, gyro and die temperature; follows `--imu-motion`. MPU-6886 resets asleep with PWR_MGMT_1 = 0x41 and CONFIG = 0x80 (DS-000193 rev 1.1 §7). MPU-9250 also attaches an AK8963 at 0x0c, reachable with INT_PIN_CFG.BYPASS_EN; its auxiliary master and FIFO are not modelled. Bypass-based compass access works with SparkFun, hideakitai and asukiaaa; bolderflight and InvenSense DMP use the unmodelled auxiliary master. FIFO-based calibration in the SparkFun and hideakitai MPU-9250 libraries fails: the count stays zero, causing integer division by zero or NaN biases. |

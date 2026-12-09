@@ -51,7 +51,7 @@ pub use analog::{AdcObservation, AnalogInputs, AnalogSource};
 pub use ledc::{Ledc, LedcLayout};
 pub use mcpwm::Mcpwm;
 pub use pcnt::{Pcnt, PcntLayout};
-pub use rtc_cntl::{reset_cause_name, RtcCntl, RST_POWERON, RST_RTCWDT_CPU, RST_RTCWDT_RTC, RST_RTCWDT_SYS, RST_SW_CPU, RST_SW_SYS};
+pub use rtc_cntl::{reset_cause_name, RtcCntl, RST_DEEPSLEEP, RST_POWERON, RST_RTCWDT_CPU, RST_RTCWDT_RTC, RST_RTCWDT_SYS, RST_SW_CPU, RST_SW_SYS};
 pub use efuse::Efuse;
 pub use system::SystemRegs;
 pub use spi_mem::{flash_jedec, opi_psram_density, DirtyMem, SpiMem};

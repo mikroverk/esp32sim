@@ -11,7 +11,7 @@ use crate::wifi::{ModemBb, WifiMac};
 use emu_core::{ClockDomain, ClockTree};
 use esp_periph::{device_set, mmio, Device, DeviceSet, Dispatch, Misc, RegRam, WriteEffect, NO_SOURCE};
 use esp_periph::{Aes, Efuse, Gpio, GpSpi, Ledc, LedcLayout, Mcpwm, Rsa, Sha, SpiMem, Systimer, ClockRatio, TimerGroup, Uart, UartLayout, UsbSerialJtag};
-use esp_periph::{RST_POWERON, RST_SW_CPU, RST_SW_SYS};
+use esp_periph::{RST_DEEPSLEEP, RST_POWERON, RST_SW_CPU, RST_SW_SYS};
 
 pub const CPU_HZ: u64 = 160_000_000;
 pub const PERIPH_BASE: u32 = 0x6000_0000;
@@ -176,11 +176,31 @@ pub struct LpSys {
     /// LP_TIMER: RTC slow-clock ticks since power-on and the value latched by an UPDATE
     pub slow_ticks: u64,
     pub time_latch: u64,
+    /// The HP domain is powered down in deep sleep (`SocBus::pmu_sleep_request`) until a wake resets it.
+    pub deep_sleep: bool,
+    /// PMU_SLP_WAKEUP_CNTL2 (the enabled wake sources) at entry, and the source that woke the chip,
+    /// which the bus copies to PMU_SLP_WAKEUP_STATUS0 after the reset.
+    pub wake_ena: u32,
+    pub wake_cause: u32,
 }
 impl Default for LpSys { fn default() -> Self { Self::new() } }
 impl LpSys {
     pub const CLKRST: u32 = 0x000; pub const AON: u32 = 0x400; pub const WDT: u32 = 0x800; pub const TIMER: u32 = 0xc00;
-    pub fn new() -> Self { LpSys { ram: RegRam::new(), reset_cause: RST_POWERON, sw_reset: false, slow_ticks: 0, time_latch: 0 } }
+    pub fn new() -> Self { LpSys { ram: RegRam::new(), reset_cause: RST_POWERON, sw_reset: false, slow_ticks: 0, time_latch: 0, deep_sleep: false, wake_ena: 0, wake_cause: 0 } }
+    /// PMU_LP_TIMER_WAKEUP_EN, bit 4 of PMU_SLP_WAKEUP_CNTL2 and of STATUS0 (IDF v5.5.5
+    /// esp_hw_support/port/esp32c6/private_include/pmu_bit_defs.h:17).
+    pub const LP_TIMER_WAKEUP: u32 = 1 << 4;
+    /// The LP timer's alarm 0 wakes a deep sleep. `lp_timer_hal_set_alarm_target` writes the target to
+    /// LP_TIMER_TAR0_LOW and TAR0_HIGH[15:0] and sets TAR0_HIGH.MAIN_TIMER_TAR_EN0 (bit 31): IDF v5.5.5
+    /// hal/lp_timer_hal.c:18-23, soc/esp32c6/register/soc/lp_timer_reg.h:17-43. The wake resets the
+    /// HP domain with DEEPSLEEP_RESET.
+    pub fn timer_wake(&mut self) {
+        if self.wake_ena & Self::LP_TIMER_WAKEUP == 0 || self.sw_reset { return; }
+        let high = self.ram.read(Self::TIMER + 0x04);
+        if high & (1 << 31) == 0 || self.slow_ticks < (u64::from(high & 0xffff) << 32 | u64::from(self.ram.read(Self::TIMER))) { return; }
+        self.wake_cause = Self::LP_TIMER_WAKEUP;
+        self.request_reset(RST_DEEPSLEEP);
+    }
     fn request_reset(&mut self, cause: u32) { self.reset_cause = cause; self.sw_reset = true; }
     pub fn read(&self, off: u32) -> u32 {
         match off {
@@ -204,7 +224,7 @@ impl Device for LpSys {
     fn read(&mut self, off: u32) -> u32 { LpSys::read(self, off) }
     fn write(&mut self, off: u32, v: u32) -> WriteEffect { LpSys::write(self, off, v); WriteEffect::NONE }
     fn clock(&self) -> Option<ClockDomain> { Some(ClockDomain::RtcSlow) }
-    fn tick(&mut self, ticks: u64) { self.slow_ticks += ticks; }
+    fn tick(&mut self, ticks: u64) { self.slow_ticks += ticks; if self.deep_sleep { self.timer_wake(); } }
 }
 
 /// The C6's SPI flash controller is the shared `SpiMem` plus a few status registers of its own:
@@ -450,12 +470,26 @@ impl DeviceSet for Peripherals {
     }
 }
 
+/// IO_MUX_GPIOn_REG after a reset, pin n at index n: FUN_DRV (bits 10-11) and FUN_IE/WPU/WPD
+/// (9/8/7) from the DRV and Reset columns of ESP32-C6 TRM v1.2 Table 7.12-1, MCU_SEL 0. GPIO 27
+/// reads MCU_SEL 1 (its functions 0 and 1 are both the GPIO), U0TXD (GPIO 16, Reset "4": OE, WPU)
+/// IE and WPU, and MTCK (GPIO 6, "1*": IE, WPU with EFUSE_DIS_PAD_JTAG 0) IE alone, as silicon
+/// reads them before the bootloader runs (docs/evidence/io-mux-reset). The ROM then changes the
+/// flash, SDIO and UART0 pads (on U0TXD it only sets WPU).
+const IO_MUX_RESET: [u32; 31] = [
+    0x800, 0x800, 0xa00, 0xa00, 0xa00, 0xa00, 0xa00, 0xa00, 0xa00, 0xb00, 0xa00, 0xa00, 0xe00, 0xf00, 0xa00, 0xa00,
+    0xb00, 0xb00, 0xb00, 0xb00, 0xb00, 0xb00, 0xb00, 0xb00, 0xb00, 0xb00, 0xb00, 0x1800, 0xb00, 0xb00, 0xb00,
+];
+/// IO_MUX_PIN_CTRL after a reset: CLK_OUT1 15, CLK_OUT2 15, CLK_OUT3 7 (IDF v5.5.5
+/// components/soc/esp32c6/register/soc/io_mux_reg.h:313-329), as silicon reads it.
+const PIN_CTRL_RESET: u32 = 0x1def;
+
 impl Peripherals {
     pub fn new(mac: [u8; 6]) -> Self {
         Peripherals {
             adc: esp_periph::sar_adc::SarAdc::new(true, CPU_HZ),
             uart: [Uart::new(UartLayout::C6), Uart::new(UartLayout::C6)], usb: UsbSerialJtag::new(CPU_HZ), systimer: Systimer::new(),
-            timg: [TimerGroup::with_clock(ClockRatio::XTAL), TimerGroup::with_clock(ClockRatio::XTAL)], gpio: { let mut g = Gpio::new(); g.func_out_sel.fill(128); g }, io_mux: RegRam::new(), i2c: esp_periph::i2c::I2c::new(), ledc: Ledc::new(LedcLayout::C6), mcpwm: Mcpwm::new(87, 8), pcnt: esp_periph::Pcnt::new(esp_periph::PcntLayout::C6),
+            timg: [TimerGroup::with_clock(ClockRatio::XTAL), TimerGroup::with_clock(ClockRatio::XTAL)], gpio: { let mut g = Gpio::new().with_reset_pads(&IO_MUX_RESET); g.func_out_sel.fill(128); g }, io_mux: esp_periph::gpio::io_mux_at_reset(PIN_CTRL_RESET, &IO_MUX_RESET), i2c: esp_periph::i2c::I2c::new(), ledc: Ledc::new(LedcLayout::C6), mcpwm: Mcpwm::new(87, 8), pcnt: esp_periph::Pcnt::new(esp_periph::PcntLayout::C6),
             efuse: efuse_c6(mac, 0, 1, 1, 0, 3),
             spi0: SpiMemC6({ let mut s = SpiMem::new(false); s.has_psram = false; s }),
             spi1: SpiMemC6({ let mut s = SpiMem::new(true); s.has_psram = false; s }),   // no PSRAM on the C6

@@ -378,17 +378,37 @@ impl DeviceSet for Peripherals {
     }
 }
 
+/// IO_MUX_GPIOn_REG after a reset, pin n at index n: FUN_DRV (bits 10-11) and FUN_IE/WPU/WPD
+/// (9/8/7) from the DRV and RST columns of ESP32-S3 TRM v1.8 Table 6.12-1, MCU_SEL 0. GPIO 22-25
+/// have no pad, and GPIO 26 (SPICS1), 47 and 48 read MCU_SEL 1 (the GPIO), as silicon reads them
+/// before the bootloader runs (docs/evidence/io-mux-reset). Two pads follow silicon, not the RST
+/// column: U0TXD (GPIO 43, "4": OE, WPU) reads IE and WPU, and MTCK (GPIO 39, "1*": IE, WPU with
+/// EFUSE_DIS_PAD_JTAG 0) reads IE alone. The ROM then changes the flash and UART0 pads (on U0TXD
+/// it only sets WPU).
+const IO_MUX_RESET: [u32; 49] = [
+    0xb00, 0xa00, 0xa00, 0xa00, 0x800, 0x800, 0x800, 0x800, 0x800, 0xa00, 0xa00, 0xa00, 0xa00, 0xa00, 0xa00, 0x800,
+    0x800, 0xa00, 0xa00, 0xc00, 0xc00, 0x800, 0x800, 0x800, 0x800, 0x800, 0x1b00, 0xb00, 0xb00, 0xb00, 0xb00, 0xb00,
+    0xb00, 0xa00, 0xa00, 0xa00, 0xa00, 0xa00, 0xa00, 0xa00, 0xa00, 0xa00, 0xa00, 0xb00, 0xb00, 0xa80, 0xa80, 0x1a00,
+    0x1a00,
+];
+/// IO_MUX_PIN_CTRL after a reset, as silicon reads it: CLK_OUT1 15, CLK_OUT2 15, CLK_OUT3 7 and
+/// SWITCH_PRT_NUM 2 (IDF v5.5.5 io_mux_reg.h:173-180: `PAD_POWER_SWITCH_DELAY`, bits 12-14).
+/// ESP32-S3 TRM v1.8 Register 6.35 gives SWITCH_PRT_NUM 2 and the CLK_OUT fields 0. PAD_POWER_CTRL
+/// (IDF `PAD_POWER_SEL`, bit 15: VDD_SPI for GPIO 33-37 and 47-48) is the ROM's, set per chip:
+/// one board read `0xa7ff`, the other `0x27ff`.
+const PIN_CTRL_RESET: u32 = 0x27ff;
+
 impl Peripherals {
     /// CPU cycles since this peripheral set was built.
     pub(crate) fn clock_cycles(&self) -> u64 { self.clock.cycles() }
     pub fn new(mac: [u8; 6]) -> Self {
         Peripherals {
             usb: UsbSerialJtag::new(CPU_HZ), uart: [Uart::new(UartLayout::S3), Uart::new(UartLayout::S3), Uart::new(UartLayout::S3)], systimer: Systimer::new(),
-            timg: [TimerGroup::with_use_xtal(), TimerGroup::with_use_xtal()], intmatrix: IntMatrix::new(), gpio: Gpio::new(), ledc: Ledc::new(LedcLayout::S3), mcpwm: [Mcpwm::new(160, 9), Mcpwm::new(166, 9)], rtc: RtcCntl::new(),
+            timg: [TimerGroup::with_use_xtal(), TimerGroup::with_use_xtal()], intmatrix: IntMatrix::new(), gpio: Gpio::new().with_reset_pads(&IO_MUX_RESET), ledc: Ledc::new(LedcLayout::S3), mcpwm: [Mcpwm::new(160, 9), Mcpwm::new(166, 9)], rtc: RtcCntl::new(),
             efuse: Efuse::new(mac), system: SystemRegs::new(0x30), extmem: Extmem::new(), spi0: SpiMem::new(false), spi1: SpiMem::new(true),
             i2c: [crate::i2c::I2c::new(), crate::i2c::I2c::new()], lcd_cam: LcdCam::new(), spi2: GpSpi::new().diverting_dma_rx(), spi3: GpSpi::with_host(3).diverting_dma_rx(), pcnt: Pcnt::new(PcntLayout::S3), wifi: WifiMac::new(CPU_HZ), fe: FeIq { word: 0 },
             aes: Aes::new(), rsa: Rsa::new(), sha: Sha::new(), wdev: Wdev::new(), i2c_mst: I2cMst::new(), gdma: Gdma::new(), i2s0: I2s::new(CPU_HZ), i2s1: I2s::new(CPU_HZ), rmt: Rmt::new(CPU_HZ),
-            io_mux: RegRam::new(), misc: Misc::new(), fake_reads: std::env::var("ESP_EMU_FAKE_READ").ok().map(|v| v.split(',').filter_map(|e| { let mut p = e.split(':'); let a = u32::from_str_radix(p.next()?.trim_start_matches("0x"), 16).ok()?; let o = u32::from_str_radix(p.next().unwrap_or("0").trim_start_matches("0x"), 16).ok()?; let m = u32::from_str_radix(p.next().unwrap_or("ffffffff").trim_start_matches("0x"), 16).ok()?; Some((a, (o, m))) }).collect()).unwrap_or_default(),
+            io_mux: esp_periph::gpio::io_mux_at_reset(PIN_CTRL_RESET, &IO_MUX_RESET), misc: Misc::new(), fake_reads: std::env::var("ESP_EMU_FAKE_READ").ok().map(|v| v.split(',').filter_map(|e| { let mut p = e.split(':'); let a = u32::from_str_radix(p.next()?.trim_start_matches("0x"), 16).ok()?; let o = u32::from_str_radix(p.next().unwrap_or("0").trim_start_matches("0x"), 16).ok()?; let m = u32::from_str_radix(p.next().unwrap_or("ffffffff").trim_start_matches("0x"), 16).ok()?; Some((a, (o, m))) }).collect()).unwrap_or_default(),
             clock: Self::new_clock(),
             spi_exec: false, last_status: [0; 4], intmatrix_dirty: false,
             usb_otg: Self::new_usb_otg(), sdmmc: Box::new(Sdmmc::new(SdmmcLayout::Esp32)), sd_cycle_base: 0,
