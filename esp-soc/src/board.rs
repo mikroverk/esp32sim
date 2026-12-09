@@ -347,6 +347,9 @@ pub struct ConfigurableBoard {
     nt7534_rs: Option<u8>,
     /// Addressable LED strips, each on the data pin its RMT channel drives.
     strips: Vec<(u8, crate::devices::Ws2812Chain)>,
+    /// The fingers an FT5x06 reports, placed by `touch` and `touch_contact`. Kept here so they reach the controller
+    /// `i2c_devices` builds after every reset; None without an FT5x06.
+    ft5x06: Option<crate::devices::Ft5x06Points>,
     gpio_events: u64,
     /// GP-SPI master transactions, recorded for `--buslog` (host, bytes). Capped.
     spi_tx_log: Vec<(u8, Vec<u8>)>,
@@ -410,7 +413,7 @@ impl ConfigurableBoard {
             specs, motion: std::sync::Arc::new(crate::devices::imu_motion::ImuMotion::default()), pn532_tags: Default::default(),
             tft: None, tft_label: "ST7735 (SPI)", bitbang: None, dc_pin: None, panel: None, panel_host: None,
             sh1106: None, serlcd: Vec::new(), nt7534: None, nt7534_driver: None, nt7534_spi: None, nt7534_rs: None,
-            strips: Vec::new(), gpio_events: 0, spi_tx_log: Vec::new(), clock_hz, buslog: false,
+            strips: Vec::new(), ft5x06: None, gpio_events: 0, spi_tx_log: Vec::new(), clock_hz, buslog: false,
         };
         for spec in board.specs.clone() {
             match spec {
@@ -462,6 +465,7 @@ impl ConfigurableBoard {
                     if model == "sh1106" {
                         board.sh1106 = Some(mono_ram(crate::devices::MonoPanel::new()));
                     }
+                    if model == "ft5x06" { board.ft5x06.get_or_insert_with(Default::default); }
                 }
             }
         }
@@ -514,8 +518,20 @@ impl ConfigurableBoard {
     }
 }
 
+impl ConfigurableBoard {
+    /// Puts finger `id` down at (x, y), or lifts it: the FT5x06 reports it from its next read, in that touch ID's slot.
+    /// A board without an FT5x06, or a contact past the five it reports, changes nothing.
+    fn place_finger(&mut self, id: u8, x: u16, y: u16, down: bool) {
+        let Some(points) = &self.ft5x06 else { return };
+        if let Some(slot) = points.lock().unwrap().get_mut(usize::from(id)) { *slot = down.then_some((x, y)); }
+    }
+}
+
 impl BoardModel for ConfigurableBoard {
     fn name(&self) -> &'static str { "custom" }
+    /// Contact 0, from a script's `touch` or the page.
+    fn touch(&mut self, x: u16, y: u16, down: bool) { self.place_finger(0, x, y, down); }
+    fn touch_contact(&mut self, _cycle: VirtualCycle, id: u8, x: u16, y: u16, down: bool) { self.place_finger(id, x, y, down); }
     /// `--imu-motion N`: 0 holds every sensor still, 1 replays the handling script. A bare board is
     /// always wired with sensors, so the selector is accepted and shared with them.
     fn set_imu_motion(&mut self, mode: u32) -> bool {
@@ -596,7 +612,6 @@ impl BoardModel for ConfigurableBoard {
 
     fn i2c_devices(&mut self) -> Vec<(u8, u8, Box<dyn I2cDevice>)> {
         use crate::devices;
-        let pts: devices::Ft5x06Points = std::sync::Arc::new(std::sync::Mutex::new([None; devices::ft5x06::FT5X06_POINTS]));
         let mut extras: Vec<(u8, u8, Box<dyn I2cDevice>)> = Vec::new();
         let mut devices: Vec<_> = self.specs.iter().filter_map(|s| match s {
             DeviceSpec::I2c { bus, addr, model } => {
@@ -638,7 +653,7 @@ impl BoardModel for ConfigurableBoard {
                     "bmm150" => Box::new(devices::Bmm150::with_motion(devices::Bmm150Trim::default(), self.motion.clone(), self.clock_hz)),
                     "qmc5883l" => Box::new(devices::qmc5883::Qmc5883::new(devices::qmc5883::Variant::L, self.motion.clone(), self.clock_hz)),
                     "qmc5883p" => Box::new(devices::qmc5883::Qmc5883::new(devices::qmc5883::Variant::P, self.motion.clone(), self.clock_hz)),
-                    "ft5x06" => Box::new(devices::Ft5x06::new(pts.clone())),
+                    "ft5x06" => Box::new(devices::Ft5x06::new(self.ft5x06.clone().unwrap_or_default())),
                     "aht10" => Box::new(devices::Aht20::with_variant_motion(devices::AhtVariant::Aht10, self.motion.clone(), self.clock_hz)),
                     "aht20" => Box::new(devices::Aht20::with_motion(self.motion.clone(), self.clock_hz)),
                     "aht21" => Box::new(devices::Aht20::with_motion(self.motion.clone(), self.clock_hz)),
@@ -927,6 +942,35 @@ mod configurable_tests {
         assert_eq!((devs[3].0, devs[3].1), (1, 0x38));
         assert_eq!((devs[4].0, devs[4].1), (0, 0x38));
         assert_eq!((devs[5].0, devs[5].1), (1, 0x6a));
+    }
+
+    #[test]
+    fn host_touches_reach_the_custom_boards_ft5x06() {
+        // TD_STATUS and the first two point records, as esp_lcd_touch_ft5x06 reads them from 0x02.
+        fn read(d: &mut Box<dyn I2cDevice>) -> Vec<u8> {
+            d.start(false); d.write(0x02); d.start(true);
+            (0..13).map(|_| d.read()).collect()
+        }
+        let mut board = ConfigurableBoard::new(vec![DeviceSpec::parse("0:0x38:ft5x06").unwrap()], 1_000_000_000);
+        let (_, _, mut ft) = board.i2c_devices().pop().unwrap();
+        assert_eq!(read(&mut ft)[0], 0, "no finger yet");
+        board.touch(100, 200, true);
+        board.touch_contact(0, 1, 0x123, 0x345, true);
+        let r = read(&mut ft);
+        assert_eq!(r[0], 2, "two fingers down");
+        assert_eq!(r[1..5], [0x80, 100, 0x00, 200], "contact 0: X, then touch ID 0 and Y");
+        assert_eq!(r[7..11], [0x81, 0x23, 0x13, 0x45], "contact 1: X 11:8 and 7:0, touch ID 1 and Y");
+        // The controller built after a reset sees the same fingers; lifting one leaves the other.
+        let (_, _, mut after_reset) = board.i2c_devices().pop().unwrap();
+        board.touch_contact(0, 0, 100, 200, false);
+        let r = read(&mut after_reset);
+        assert_eq!((r[0], r[3] >> 4), (1, 1), "only contact 1 is left");
+        board.touch_contact(0, 5, 1, 1, true);
+        assert_eq!(read(&mut ft)[0], 1, "the FT5x06 reports five contacts, 0 to 4");
+        // Without an FT5x06 a touch goes nowhere.
+        let mut bare = ConfigurableBoard::new(vec![DeviceSpec::parse("0:0x76:bmp280").unwrap()], 1_000_000_000);
+        bare.touch(1, 1, true);
+        assert!(bare.ft5x06.is_none());
     }
 
     #[test]
