@@ -1,4 +1,4 @@
-//! SparkFun SerLCD OpenLCD firmware, character stream over I2C.
+//! SparkFun SerLCD I2C: OpenLCD 88bf6f6 (OpenLCD.ino, Setting_Control.ino), LiquidCrystalFast 1.1 (begin2, write).
 use std::sync::{Arc, Mutex};
 use esp_periph::i2c::I2cDevice;
 
@@ -13,13 +13,13 @@ pub type SerLcdShared = Arc<Mutex<SerLcdState>>;
 #[derive(Clone, Copy)]
 enum Mode { Normal, Setting, Command, Contrast, Address, Rgb(usize), Glyph(u8, usize) }
 pub struct SerLcd {
-    pub state: SerLcdShared, mode: Mode, address: u8, read_pos: usize,
+    pub state: SerLcdShared, mode: Mode, address: u8, read_pos: usize, write_pos: u8,
     saved: [u8; 80], count: usize, x: usize, y: usize, messages: bool,
     pending: [u8; 8], ddram: [u8; 128], hw: u8, shift: u8, scroll: i8, wrapped: bool, increment: bool, entry_shift: bool,
 }
 impl SerLcd {
     pub fn new(state: SerLcdShared, address: u8) -> Self {
-        Self { state, mode: Mode::Normal, address, read_pos: 0, saved: [b' '; 80], count: 0, x: 0, y: 0, messages: true, pending: [0; 8], ddram: [b' '; 128], hw: 0, shift: 0, scroll: 0, wrapped: false, increment: true, entry_shift: false }
+        Self { state, mode: Mode::Normal, address, read_pos: 0, write_pos: 0, saved: [b' '; 80], count: 0, x: 0, y: 0, messages: true, pending: [0; 8], ddram: [b' '; 128], hw: 0, shift: 0, scroll: 0, wrapped: false, increment: true, entry_shift: false }
     }
     fn dimensions(&self) -> (usize, usize) { let s = self.state.lock().unwrap(); (s.width as usize, s.lines as usize) }
     fn refresh(&self) {
@@ -40,6 +40,10 @@ impl SerLcd {
         self.ddram.fill(b' '); self.hw = 0; self.shift = 0; self.scroll = 0; self.x = 0; self.y = 0; self.wrapped = false; self.increment = true;
         if saved { self.saved.fill(b' '); self.count = 0; }
         self.refresh();
+    }
+    fn begin(&mut self) {
+        { let mut s = self.state.lock().unwrap(); s.display_on = true; s.cursor = false; s.blink = false; }
+        self.entry_shift = false; self.clear(false);
     }
     fn put(&mut self, b: u8, record: bool) {
         let (w, h) = self.dimensions();
@@ -65,9 +69,9 @@ impl SerLcd {
         match b {
             3..=7 => {
                 { let mut s = self.state.lock().unwrap(); match b { 3 => s.width = 20, 4 => s.width = 16, 5 => s.lines = 4, 6 => s.lines = 2, _ => s.lines = 1 }; }
-                self.clear(true); self.message();
+                self.begin(); self.clear(true); self.message();
             }
-            8 => { self.mode = Mode::Normal; self.clear(true); self.state.lock().unwrap().display_on = true; }
+            8 => { self.mode = Mode::Normal; self.begin(); self.clear(true); }
             9..=23 | 26 | 48 | 49 => self.message(),
             24 => self.mode = Mode::Contrast,
             25 => self.mode = Mode::Address,
@@ -99,7 +103,7 @@ impl SerLcd {
             let (w, h) = self.dimensions(); self.count = if b & 4 != 0 { (self.count + 1) % (w*h) } else { (self.count + w*h - 1) % (w*h) }; self.set_cursor(self.count % w, self.count / w);
         } else if (8..=15).contains(&b) { let mut s = self.state.lock().unwrap(); s.display_on = b & 4 != 0; s.cursor = b & 2 != 0; s.blink = b & 1 != 0; s.version = s.version.wrapping_add(1); }
         else if (4..=7).contains(&b) { self.increment = b & 2 != 0; self.entry_shift = b & 1 != 0; }
-        else if b == 1 { self.clear(false); } else if b == 2 || b == 3 { self.hw = 0; self.shift = 0; self.refresh(); }
+        else if b == 1 { self.ddram.fill(b' '); self.hw = 0; self.shift = 0; self.increment = true; self.refresh(); } else if b == 2 || b == 3 { self.hw = 0; self.shift = 0; self.refresh(); }
     }
     fn receive(&mut self, b: u8) {
         match std::mem::replace(&mut self.mode, Mode::Normal) {
@@ -107,15 +111,28 @@ impl SerLcd {
             Mode::Setting => self.setting(b), Mode::Command => self.command(b), Mode::Contrast => self.message(),
             Mode::Address => { self.address = if (1..=127).contains(&b) { b } else { SERLCD_ADDRESS }; self.message(); }
             Mode::Rgb(i) => { self.pending[i] = b; if i < 2 { self.mode = Mode::Rgb(i+1); } else { let mut s = self.state.lock().unwrap(); s.rgb.copy_from_slice(&self.pending[..3]); s.version = s.version.wrapping_add(1); } }
-            Mode::Glyph(slot, i) => { self.pending[i] = b; if i < 7 { self.mode = Mode::Glyph(slot, i+1); } else { { let mut s = self.state.lock().unwrap(); s.glyphs[slot as usize] = self.pending.map(|v| v & 31); } self.clear(false); self.entry_shift = false; } }
+            Mode::Glyph(slot, i) => { self.pending[i] = b; if i < 7 { self.mode = Mode::Glyph(slot, i+1); } else { { let mut s = self.state.lock().unwrap(); s.glyphs[slot as usize] = self.pending.map(|v| v & 31); } self.begin(); } }
         }
     }
 }
 impl I2cDevice for SerLcd {
     fn address(&self, _: u8) -> u8 { self.address }
-    fn start(&mut self, read: bool) -> bool { if read { self.read_pos = 0; } true }
-    fn write(&mut self, b: u8) -> bool { self.receive(b); true }
+    fn start(&mut self, read: bool) -> bool { if read { self.read_pos = 0; } else { self.write_pos = 0; } true }
+    fn write(&mut self, b: u8) -> bool {
+        // ArduinoCore-avr 1.8.6 Wire/utility/twi.{h,c}: 32 stored bytes, byte 33 ACKed but dropped, then NACK.
+        self.write_pos = self.write_pos.saturating_add(1);
+        if self.write_pos <= 32 { self.receive(b); }
+        self.write_pos <= 33
+    }
     fn read(&mut self) -> u8 { let b = if self.read_pos == 0 { 0 } else { 0xff }; self.read_pos = self.read_pos.saturating_add(1); b }
+}
+pub struct SerLcdI2c(pub Arc<Mutex<SerLcd>>);
+impl I2cDevice for SerLcdI2c {
+    fn address(&self, configured: u8) -> u8 { self.0.lock().unwrap().address(configured) }
+    fn start(&mut self, read: bool) -> bool { self.0.lock().unwrap().start(read) }
+    fn write(&mut self, b: u8) -> bool { self.0.lock().unwrap().write(b) }
+    fn read(&mut self) -> u8 { self.0.lock().unwrap().read() }
+    fn stop(&mut self) { self.0.lock().unwrap().stop(); }
 }
 #[cfg(test)]
 mod tests {
@@ -166,4 +183,71 @@ mod tests {
         send(&mut d, &[124]); send(&mut d, &[45]); assert_eq!(s.lock().unwrap().cells[0], [b' ';20]);
         send(&mut d, &[124, 124]); assert_eq!(s.lock().unwrap().cells[0][0], b'|');
     }
+    #[test]
+    fn serlcd_wire_receive_limit() {
+        let s: SerLcdShared = Default::default(); let mut d = SerLcd::new(s.clone(), SERLCD_ADDRESS);
+        assert!(d.start(false));
+        for (i, &b) in b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ!".iter().enumerate() { assert_eq!(d.write(b), i < 33, "byte {}", i+1); }
+        d.stop();
+        { let s = s.lock().unwrap(); assert_eq!(&s.cells[0][..16], b"0123456789ABCDEF"); assert_eq!(&s.cells[1][..16], b"GHIJKLMNOPQRSTUV"); }
+        send(&mut d, b"!"); assert_eq!(s.lock().unwrap().cells[0][0], b'!');
+        send(&mut d, &[124]); send(&mut d, &[45]); assert_eq!(s.lock().unwrap().cells[0], [b' ';20]);
+    }
+    #[test]
+    fn serlcd_begin_resets_display_and_entry_flags() {
+        for restart in [&[124, 4][..], &[124, 27, 1,2,3,4,5,6,7,8], &[124, 8]] {
+            let s: SerLcdShared = Default::default(); let mut d = SerLcd::new(s.clone(), SERLCD_ADDRESS);
+            send(&mut d, &[254, 0x0b, 254, 0x05]); send(&mut d, b"Text"); send(&mut d, restart);
+            let s = s.lock().unwrap(); assert!(s.display_on); assert!(!s.cursor && !s.blink); assert!(d.increment && !d.entry_shift); assert_eq!(&s.cells[0][..16], &[b' ';16]);
+        }
+    }
+    #[test]
+    fn serlcd_raw_clear_preserves_library_cursor() {
+        let s: SerLcdShared = Default::default(); let mut d = SerLcd::new(s.clone(), SERLCD_ADDRESS);
+        send(&mut d, b"Hello"); send(&mut d, &[254, 1]);
+        assert_eq!(&s.lock().unwrap().cells[0][..16], &[b' ';16]);
+        send(&mut d, b"ABCDEFGHIJKLMNOP");
+        { let s = s.lock().unwrap(); assert_eq!(&s.cells[0][..16], b"ABCDEFGHIJK     "); assert_eq!(&s.cells[1][..16], b"LMNOP           "); }
+        send(&mut d, &[254, 0x18]); let cursor = (d.x,d.y,d.scroll,d.wrapped);
+        send(&mut d, &[254, 1]); assert_eq!((d.x,d.y,d.scroll,d.wrapped), cursor);
+    }
+    #[test]
+    fn serlcd_messages_version_and_unrecorded_glyph() {
+        let s: SerLcdShared = Default::default(); let mut d = SerLcd::new(s.clone(), SERLCD_ADDRESS);
+        send(&mut d, b"A"); send(&mut d, &[254, 0xc0]); send(&mut d, b"B");
+        send(&mut d, &[124, 47, 124, 24, 5, 124, 128]);
+        { let s = s.lock().unwrap(); assert_eq!(s.cells[0][0], b'A'); assert_eq!(s.cells[0][1], b' '); assert_eq!(s.cells[1][0], b'B'); }
+        send(&mut d, &[124, 44]); assert_eq!(&s.lock().unwrap().cells[0][..2], b"AB");
+        send(&mut d, &[124, 35]); assert_eq!(s.lock().unwrap().cells[0][2], 0);
+        send(&mut d, &[124, 46]); assert_eq!(&s.lock().unwrap().cells[0][..3], b"AB ");
+        send(&mut d, &[254, 0xc0]); send(&mut d, b"C"); send(&mut d, &[124, 24, 5]);
+        assert_eq!(&s.lock().unwrap().cells[0][..3], b"ABC");
+    }
+    #[test]
+    fn serlcd_backspace_cursor_moves_and_carriage_return() {
+        let s: SerLcdShared = Default::default(); let mut d = SerLcd::new(s.clone(), SERLCD_ADDRESS);
+        send(&mut d, b"ABC\x08Z"); assert_eq!(&s.lock().unwrap().cells[0][..3], b"ABZ");
+        send(&mut d, &[254, 0x10, b'L', 254, 0x14, b'R']); assert_eq!(&s.lock().unwrap().cells[0][..5], b"ABL R");
+        send(&mut d, b"\rN"); assert_eq!(s.lock().unwrap().cells[1][0], b'N');
+    }
+    #[test]
+    fn serlcd_geometry_scroll_and_entry_modes() {
+        let s: SerLcdShared = Default::default(); let mut d = SerLcd::new(s.clone(), SERLCD_ADDRESS);
+        send(&mut d, &[124, 5, 254, 0x94, b'C', 254, 0xd4, b'D']);
+        { let s = s.lock().unwrap(); assert_eq!(s.cells[2][0], b'C'); assert_eq!(s.cells[3][0], b'D'); }
+        assert_eq!((d.ddram[16],d.ddram[80]), (b'C',b'D'));
+        send(&mut d, &[124, 7]); assert_eq!(s.lock().unwrap().lines, 1);
+        send(&mut d, &[254, 0x18, 254, 0x80, b'S']); assert_eq!(s.lock().unwrap().cells[0][0], b'S');
+        send(&mut d, &[124, 45, 254, 0x07, b'A']); assert_eq!(d.shift, 1); assert_eq!(s.lock().unwrap().cells[0][0], b' ');
+        send(&mut d, &[254, 0x06, 124, 45, 254, 0x04, b'X', b'Y']);
+        assert_eq!(d.ddram[0x67], b'Y'); assert_eq!(d.hw, 0x66);
+    }
+    #[test]
+    fn serlcd_command_glyph_slot_and_clear() {
+        let s: SerLcdShared = Default::default(); let mut d = SerLcd::new(s.clone(), SERLCD_ADDRESS);
+        send(&mut d, b"Text"); send(&mut d, &[254, 0x40, 1,2,3,4,5,6,7,255]);
+        { let s = s.lock().unwrap(); assert_eq!(s.glyphs[5], [1,2,3,4,5,6,7,31]); assert_eq!(&s.cells[0][..16], &[b' ';16]); }
+        send(&mut d, &[124, 44]); assert_eq!(&s.lock().unwrap().cells[0][..4], b"Text");
+    }
+
 }
