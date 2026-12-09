@@ -110,6 +110,9 @@ pub trait BoardModel {
     fn touch(&mut self, _x: u16, _y: u16, _down: bool) {}
     /// Touch input observed at a specific bus horizon. Untimed boards use the ordinary input path.
     fn touch_at(&mut self, _cycle: VirtualCycle, x: u16, y: u16, down: bool) { self.touch(x, y, down); }
+    /// One of several simultaneous contacts, numbered from 0. Contact 0 is the ordinary touch; a
+    /// board whose controller reports one contact ignores the others.
+    fn touch_contact(&mut self, cycle: VirtualCycle, id: u8, x: u16, y: u16, down: bool) { if id == 0 { self.touch_at(cycle, x, y, down); } }
     /// The (pin, level) a touch controller's interrupt line takes after the last `touch` call, for
     /// boards whose controller pulls an input low while touched (CYD: XPT2046 T_IRQ on GPIO 36).
     fn touch_irq(&self) -> Option<(u8, bool)> { None }
@@ -223,7 +226,7 @@ impl DeviceSpec {
             u8::try_from(v).map_err(|_| format!("--device: {what} {v} outside 0..255"))
         };
         match kind.as_str() {
-            "tmp102" | "max30205" | "adxl345" | "ina226" | "amg8833" | "ms5611" | "ms5837" | "max30100" | "bmp180" | "bmp280" | "bmp388" | "bmp390" | "bmi160" | "bma400" | "bmi270" | "bmm150" | "qmc5883l" | "qmc5883p" | "lis2mdl" | "lsm303dlhc-accel" | "lsm303dlhc-mag" | "ft5x06" | "aht10" | "aht20" | "aht21" | "lsm6ds3" | "mpu6500" | "mpu6886" | "mpu9250" | "lis3dh" | "lis2dw12" | "sh1106" | "tcs34725" | "htu21d" | "sht21" | "si7021" | "max30102" | "vl6180x" | "rda5807m" => {
+            "tmp102" | "max30205" | "adxl345" | "ina226" | "amg8833" | "ms5611" | "ms5837" | "max30100" | "bmp180" | "bmp280" | "bmp388" | "bmp390" | "bmi160" | "bma400" | "bmi270" | "bmm150" | "qmc5883l" | "qmc5883p" | "lis2mdl" | "lsm303dlhc-accel" | "lsm303dlhc-mag" | "ft5x06" | "aht10" | "aht20" | "aht21" | "lsm6ds3" | "mpu6500" | "mpu6886" | "mpu9250" | "lis3dh" | "lis2dw12" | "sh1106" | "tcs34725" | "htu21d" | "sht21" | "si7021" | "max30102" | "vl6180x" | "cardkb2" | "pn532" | "rda5807m" => {
                 if fields.len() != 2 {
                     return Err(format!("--device: I2C needs BUS:ADDR:{kind}, got {s:?}"));
                 }
@@ -275,7 +278,7 @@ impl DeviceSpec {
                 let x_offset = u16::try_from(n[3]).map_err(|_| format!("--device: x offset {} too large", n[3]))?;
                 Ok(DeviceSpec::Co5300 { host: byte(n[0], "host")?, width: n[1] as usize, height: n[2] as usize, x_offset })
             }
-            _ => Err(format!("--device: unknown model {kind:?} (tmp102, max30205, adxl345, ina226, amg8833, ms5611, ms5837, max30100, bmp180, bmp280, bmp388, bmp390, bma400, bmi160, bmi270, bmm150, qmc5883l, qmc5883p, lis2mdl, lsm303dlhc-accel, lsm303dlhc-mag, ft5x06, aht10, aht20, aht21, lsm6ds3, mpu6500, mpu6886, mpu9250, lis3dh, lis2dw12, sh1106, tcs34725, htu21d, sht21, si7021, max30102, vl6180x, rda5807m, ws2812, st7735, ili9341, ili9486, ili9488, nt7534, co5300)")),
+            _ => Err(format!("--device: unknown model {kind:?} (tmp102, max30205, adxl345, ina226, amg8833, ms5611, ms5837, max30100, bmp180, bmp280, bmp388, bmp390, bma400, bmi160, bmi270, bmm150, qmc5883l, qmc5883p, lis2mdl, lsm303dlhc-accel, lsm303dlhc-mag, ft5x06, aht10, aht20, aht21, lsm6ds3, mpu6500, mpu6886, mpu9250, lis3dh, lis2dw12, sh1106, tcs34725, htu21d, sht21, si7021, max30102, vl6180x, cardkb2, pn532, rda5807m, ws2812, st7735, ili9341, ili9486, ili9488, nt7534, co5300)")),
         }
     }
 }
@@ -324,6 +327,7 @@ pub fn validate_specs(specs: &[DeviceSpec]) -> Result<(), String> {
 pub struct ConfigurableBoard {
     specs: Vec<DeviceSpec>,
     motion: std::sync::Arc<crate::devices::imu_motion::ImuMotion>,
+    pn532_tags: std::collections::HashMap<(u8, u8), crate::devices::pn532::SharedTag>,
     /// A DCS panel on SPI, with its D/C line kept out of the SPI model.
     tft: Option<crate::devices::DcsPanel>,
     /// What that panel is, for the page's caption: ST7735 and ILI9341 share the pixel path.
@@ -380,6 +384,9 @@ impl ConfigurableBoard {
     /// exposes, and the report alone cannot tell the two apart.
     pub fn recorded_transactions(&self) -> usize { self.spi_tx_log.len() }
 
+    /// Shared card for a PN532 at this bus/address; persists across chip resets.
+    pub fn pn532_tag(&self, bus: u8, addr: u8) -> Option<crate::devices::pn532::SharedTag> { self.pn532_tags.get(&(bus, addr)).cloned() }
+
     /// Whether a spec carries a part that samples the shared motion script. Used to keep the
     /// guest clock running on a board with no panels, since that is what `--imu-motion` rides on.
     pub fn has_motion_sensor(&self) -> bool {
@@ -399,7 +406,7 @@ impl ConfigurableBoard {
     /// seconds, so a sensor on this board moves on guest time like a preset board's does.
     pub fn new(specs: Vec<DeviceSpec>, clock_hz: u64) -> Self {
         let mut board = ConfigurableBoard {
-            specs, motion: std::sync::Arc::new(crate::devices::imu_motion::ImuMotion::default()),
+            specs, motion: std::sync::Arc::new(crate::devices::imu_motion::ImuMotion::default()), pn532_tags: Default::default(),
             tft: None, tft_label: "ST7735 (SPI)", bitbang: None, dc_pin: None, panel: None, panel_host: None,
             sh1106: None, nt7534: None, nt7534_driver: None, nt7534_spi: None, nt7534_rs: None,
             strips: Vec::new(), gpio_events: 0, spi_tx_log: Vec::new(), clock_hz, buslog: false,
@@ -446,7 +453,10 @@ impl ConfigurableBoard {
                 DeviceSpec::Ws2812 { pin, leds } => {
                     board.strips.push((pin, crate::devices::Ws2812Chain::new(leds)));
                 }
-                DeviceSpec::I2c { model, .. } => {
+                DeviceSpec::I2c { bus, addr, model } => {
+                    if model == "pn532" {
+                        board.pn532_tags.insert((bus, addr), std::sync::Arc::new(std::sync::Mutex::new(crate::devices::pn532::Pn532Tag::new(&[0xde, 0xad, 0xbe, 0xef]))));
+                    }
                     if model == "sh1106" {
                         board.sh1106 = Some(mono_ram(crate::devices::MonoPanel::new()));
                     }
@@ -585,7 +595,9 @@ impl BoardModel for ConfigurableBoard {
                 let dev: Box<dyn I2cDevice> = match model.as_str() {
                     "adxl345" => Box::new(devices::adxl345::Adxl345::new(self.motion.clone(), self.clock_hz)),
                     "max30102" => Box::new(devices::max30102::Max30102::new(self.motion.clone(), self.clock_hz)),
+                    "cardkb2" => Box::new(devices::CardKb2::new()),
                     "tcs34725" => Box::new(devices::Tcs34725::new()),
+                    "pn532" => Box::new(devices::pn532::Pn532::with_tag(self.pn532_tags[&(*bus, *addr)].clone())),
                     "rda5807m" => Box::new(devices::rda5807m::Rda5807m::new()),
                     "vl6180x" => Box::new(devices::vl6180x::Vl6180x::with_address(*addr)),
                     "ina226" => Box::new(devices::ina226::Ina226::new(self.motion.clone(), self.clock_hz)),
@@ -775,6 +787,36 @@ mod configurable_tests {
             d.start(false); d.write(0); d.start(true);
             assert_eq!(d.read(), expected);
         }
+    }
+
+    #[test]
+    fn pn532_card_survives_device_reattachment() {
+        fn cmd(d: &mut dyn I2cDevice, bytes: &[u8], response_len: usize) -> Vec<u8> {
+            let mut body = vec![0xd4]; body.extend_from_slice(bytes);
+            let len = body.len() as u8;
+            let mut f = vec![0, 0, 0xff, len, len.wrapping_neg()]; f.extend_from_slice(&body);
+            f.extend([body.iter().fold(0u8, |a, b| a.wrapping_add(*b)).wrapping_neg(), 0]);
+            d.start(false); for b in f { assert!(d.write(b)); } d.stop();
+            d.start(true); let ack: Vec<_> = (0..7).map(|_| d.read()).collect(); d.stop();
+            assert_eq!(ack, [1, 0, 0, 0xff, 0, 0xff, 0]);
+            d.start(true); let response: Vec<_> = (0..response_len+9).map(|_| d.read()).collect(); d.stop();
+            response[8..8+response_len].to_vec()
+        }
+        let mut board = ConfigurableBoard::new(vec![DeviceSpec::parse("0:0x24:pn532").unwrap()], 1_000_000);
+        let auth = [0x40, 1, 0x60, 4, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xde, 0xad, 0xbe, 0xef];
+        let mut devices = board.i2c_devices(); let d = devices[0].2.as_mut();
+        cmd(d, &[0x4a, 1, 0], 10); assert_eq!(cmd(d, &auth, 1), [0]);
+        let mut write = vec![0x40, 1, 0xa0, 4]; write.extend(1..=16);
+        assert_eq!(cmd(d, &write, 1), [0]);
+        drop(devices);
+        let mut devices = board.i2c_devices(); let d = devices[0].2.as_mut();
+        cmd(d, &[0x4a, 1, 0], 10); assert_eq!(cmd(d, &auth, 1), [0]);
+        assert_eq!(cmd(d, &[0x40, 1, 0x30, 4], 17), [&[0][..], &(1..=16).collect::<Vec<_>>()].concat());
+        drop(devices);
+        let tag = board.pn532_tag(0, 0x24).unwrap();
+        *tag.lock().unwrap() = None;
+        let mut devices = board.i2c_devices();
+        assert_eq!(cmd(devices[0].2.as_mut(), &[0x4a, 1, 0], 1), [0]);
     }
 
     #[test]

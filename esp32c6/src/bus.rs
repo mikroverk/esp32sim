@@ -507,8 +507,29 @@ impl SocBus {
                 self.board.spi_transfer(2, &transfer.tx, transfer.rx_len)
             };
             self.periph.spi2.finish_transfer(transfer, &rx);
+            if let Some(data) = self.periph.spi2.dma_rx.take() { self.spi2_dma_rx(&data); }
         }
         if !self.periph.rmt.rmt.done.is_empty() { self.deliver_rmt_frames(); }
+    }
+
+    /// MISO of a GP-SPI2 transfer with DMA_CONF.DMA_RX_ENA (bit 27) into the GDMA IN channel of
+    /// trigger 0 (IDF v5.5.5 soc/esp32c6 gdma_channel.h:11), ended with SUC_EOF: a master's inlink
+    /// EOF is its transfer's end, whether SPI_RX_EOF_EN counts the bytes or waits for TRANS_DONE
+    /// (register/soc/spi_reg.h:917-933). Without a running IN channel the bytes are dropped. A MISO
+    /// phase longer than the chain fills the chain and raises IN_DSCR_EMPTY, plus the shared
+    /// scatter's IN_DSCR_ERR (see the S3's `gpspi_dma_rx`).
+    #[cold]
+    #[inline(never)]
+    fn spi2_dma_rx(&mut self, data: &[u8]) {
+        let Some(ch) = self.periph.gdma.gdma.in_channel_for(0) else {
+            if self.periph.spi2.log { eprintln!("[spi2] {} MISO bytes by DMA, but no GDMA IN channel on trigger 0 runs", data.len()); }
+            return;
+        };
+        let mut channel = self.periph.gdma.gdma.inp[ch];
+        let mut irq_changed = false;
+        let _ = channel.receive(self, data, Some(data.len() as u32), false, Self::is_periph, &mut irq_changed);
+        self.irq_dirty |= irq_changed;
+        self.periph.gdma.gdma.inp[ch] = channel;
     }
 
     /// Every routed pin of a completed transmitter receives its frame (mirrored strips).
@@ -851,6 +872,39 @@ mod parlio_dma_tests {
         assert!(frames.lock().unwrap().is_empty());
         bus.write32(0x6001_5008, (24 << 2) | (1 << 19) | (3 << 27)).unwrap();
         assert_eq!(*frames.lock().unwrap(), [(4, vec![false; 24])]);
+    }
+
+    /// MISO with DMA_CONF.DMA_RX_ENA (bit 27) goes to the GDMA IN channel of trigger 0 (IDF v5.5.5
+    /// soc/esp32c6 gdma_channel.h:11; IN_PERI_SEL_CH0 0xa0, IN_LINK_CH0 0x80 with INLINK_START bit
+    /// 22, register/soc/gdma_reg.h:1486-1513,1636): two 4-byte descriptors take 6 bytes, the
+    /// second comes back with length 2 and SUC_EOF, and W0..W15 keep their contents.
+    #[test]
+    fn spi2_miso_by_dma_fills_the_in_chain_of_trigger_0() {
+        struct Miso;
+        impl crate::board::BoardModel for Miso {
+            fn name(&self) -> &'static str { "miso" }
+            fn spi_transfer(&mut self, _: u8, _: &[u8], n: usize) -> Vec<u8> { (0..n).map(|i| 0x50 + i as u8).collect() }
+        }
+        const SPI2: u32 = 0x6008_1000;
+        let mut bus = SocBus::new(1024, [0; 6]);
+        bus.board = Box::new(Miso);
+        let (desc, buf) = (SRAM_LOW + 32, SRAM_LOW + 128);
+        for i in 0..2 {
+            bus.write32(desc + 12 * i, (1 << 31) | 4).unwrap();
+            bus.write32(desc + 12 * i + 4, buf + 4 * i).unwrap();
+            bus.write32(desc + 12 * i + 8, if i == 0 { desc + 12 } else { 0 }).unwrap();
+        }
+        bus.write32(0x6008_00a0, 0).unwrap();
+        bus.write32(0x6008_0080, (1 << 22) | (desc & 0xfffff)).unwrap();
+        for (reg, value) in [(0x98, 0x1234_5678), (0x10, 1 << 28), (0x1c, 6 * 8 - 1), (0x30, 1 << 27), (0, 1 << 24)] {
+            bus.write32(SPI2 + reg, value).unwrap();
+        }
+        assert_eq!((bus.sram32(buf), bus.sram32(buf + 4) & 0xffff), (0x5352_5150, 0x5554));
+        assert_eq!(bus.sram32(desc), (4 << 12) | 4, "full, owner CPU, no EOF");
+        assert_eq!(bus.sram32(desc + 12), (1 << 30) | (2 << 12) | 4, "length 2, SUC_EOF");
+        assert_eq!(bus.periph.gdma.gdma.inp[0].int_raw & 3, 3, "IN_DONE, IN_SUC_EOF");
+        assert_eq!(bus.read32(SPI2 + 0x98).unwrap(), 0x1234_5678, "W0 untouched");
+        assert_eq!(bus.read32(SPI2 + 0x3c).unwrap() & (1 << 12), 1 << 12, "TRANS_DONE");
     }
 
     #[test]

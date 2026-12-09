@@ -122,6 +122,7 @@
       <div class="row" id="mosaicobuttons" style="display:none;margin-top:8px"><span class="boardbtn" data-pin="7">AI button (GPIO 7)</span><span class="boardbtn" data-pin="61">Boot key (GPIO 61)</span><span class="st">click = single press, hold = long press</span><span class="led" id="mosaicomotor" title="vibration motor (GPIO 8)"></span><span class="st">vibration motor</span></div>
       <div class="row" id="tdbuttons" style="display:none;margin-top:8px"><span class="boardbtn" data-pin="0">left (GPIO 0)</span><span class="boardbtn" data-pin="35">right (GPIO 35)</span><span class="st">the board's two buttons</span></div>
       <div class="row" id="tc001buttons" style="display:none;margin-top:8px"><span class="boardbtn" data-pin="26">left (GPIO 26)</span><span class="boardbtn" data-pin="27">select (GPIO 27)</span><span class="boardbtn" data-pin="14">right (GPIO 14)</span><span class="st">the clock's three buttons</span></div>
+      <div class="row" id="amoled175buttons" style="display:none;margin-top:8px"><span class="boardbtn" data-pin="0">BOOT (GPIO 0)</span></div>
       <div class="row" id="stopwatchbuttons" style="display:none;margin-top:8px"><span class="boardbtn" data-pin="2">A (GPIO 2)</span><span class="boardbtn" data-pin="1">B (GPIO 1)</span></div>
     </div>
     <div class="card" id="xiaocard" style="display:none">
@@ -393,10 +394,12 @@ function handleMessage(data) {
     if (m.t === 'board' && window.EmuLink && window.EmuLink.console) document.querySelector(`.tabs button[data-src="${window.EmuLink.console}"]`)?.click();
     if (m.t === 'board' && m.name === 'waveshare-p4-lcd35') { document.querySelector('h1').textContent = 'ESP32‑P4 emulator, Waveshare ESP32‑P4‑WIFI6‑Touch‑LCD‑3.5'; $('#lcdstat').textContent = 'ST7796 320×480 over SPI2 + AXI‑GDMA, FT5x06 touch: click or drag to touch'; const lcd = $('#lcd'); const quarter = lcdRotation === 90 || lcdRotation === 270; lcd.style.width = (quarter ? 480 : 320) + 'px'; lcd.style.height = (quarter ? 320 : 480) + 'px'; $('#lcdpanel').style.display = ''; syncTitle(); }
     if (m.t === 'board' && m.name === 'mosaico') { document.querySelector('h1').textContent = 'ESP32‑S31 emulator, Espressif ESP‑Mosaico'; $('#lcdstat').textContent = 'CO5300 480×480 over QSPI (GP‑SPI2), CST9220 touch: click or drag to touch'; const lcd = $('#lcd'); lcd.style.width = '480px'; lcd.style.height = '480px'; $('#lcdpanel').style.display = ''; $('#mosaicobuttons').style.display = ''; document.querySelector(`.tabs button[data-src="${window.EmuLink && window.EmuLink.terminal ? 'term' : 'uart0'}"]`).click(); syncTitle(); }
+    if (m.t === 'board' && m.name === 'waveshare-amoled175') { document.querySelector('h1').textContent = 'ESP32‑S3 emulator, Waveshare ESP32‑S3‑Touch‑AMOLED‑1.75'; $('#lcdstat').textContent = 'CO5300 466×466 over QSPI, CST9217 touch (two contacts), click to tap, Alt‑drag to pinch'; const lcd = $('#lcd'); lcd.style.width = '466px'; lcd.style.height = '466px'; $('#lcdpanel').style.display = ''; syncTitle(); }
     if (m.t === 'board' && m.name === 'waveshare-amoled18-v2') { document.querySelector('h1').textContent = 'ESP32‑S3 emulator, Waveshare ESP32‑S3‑Touch‑AMOLED‑1.8 V2'; $('#lcdstat').textContent = 'CO5300 368×448 over QSPI, click or drag to touch'; const lcd = $('#lcd'); const quarter = lcdRotation === 90 || lcdRotation === 270; lcd.style.width = (quarter ? 448 : 368) + 'px'; lcd.style.height = (quarter ? 368 : 448) + 'px'; $('#lcdpanel').style.display = ''; syncTitle(); }
     if (m.t === 'board') {
+      $('#amoled175buttons').style.display = m.name === 'waveshare-amoled175' ? '' : 'none';
       $('#stopwatchbuttons').style.display = m.name === 'stopwatch' ? '' : 'none';
-      $('#lcd').classList.toggle('round', m.name === 'mosaico');   // the Mosaico's AMOLED is round
+      $('#lcd').classList.toggle('round', m.name === 'mosaico' || m.name === 'waveshare-amoled175');   // round AMOLED panels
       if (m.name === 'stopwatch') {
         document.querySelector('h1').textContent = 'ESP32‑S3 emulator — M5Stack StopWatch';
         $('#lcdstat').textContent = PANEL_TEXT.stopwatch;
@@ -485,7 +488,7 @@ window.recordTouchTrace = (entry) => {
   if (touchTrace.length >= 2048) touchTrace.shift();
   touchTrace.push(entry);
 };
-installTouchInput($('#lcd'), linkSend, { intervalMs: +(new URLSearchParams(location.search).get('touchms') ?? 8), trace: touchTrace ? window.recordTouchTrace : null, rotation: () => lcdRotation });
+installTouchInput($('#lcd'), linkSend, { intervalMs: +(new URLSearchParams(location.search).get('touchms') ?? 8), trace: touchTrace ? window.recordTouchTrace : null, rotation: () => lcdRotation, contacts: () => boardName === 'waveshare-amoled175' ? 2 : 1 });
 $('#lcdrot').onchange = (e) => setLcdRotation(e.target.value);
 // ---- camera source (waveshare-cam): send RGBA frames as binary type 3
 const camCanvas = $('#camcanvas'), camCtx = camCanvas.getContext('2d'); let camStream = null, camTimer = null, camGeneration = 0;

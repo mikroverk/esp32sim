@@ -496,7 +496,8 @@ pub unsafe extern "C" fn esp32sim_in_bin(e: *mut Emu, ptr: *const u8, len: usize
 }
 
 /// Select a scripted IMU motion before execution (0 = still, 1 = the 30 s handling script) on a
-/// board with an IMU model: the S3's `waveshare-amoled18-v2` (the fluidbox benchmark) or the S31's
+/// board with an IMU model: the S3's `waveshare-amoled18-v2` (the fluidbox benchmark) and
+/// `waveshare-amoled175`, or the S31's
 /// `mosaico` (its BMI270, the two BMM150 turning with it), as the CLI's `--imu-motion`. Returns 1
 /// if the board has none, the mode is unknown or the machine has executed an instruction.
 /// # Safety

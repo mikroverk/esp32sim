@@ -1,4 +1,4 @@
-//! RDA5807M FM tuner, datasheet rev 1.1 §§2.4–2.5, 6.
+//! RDA5807M FM tuner, datasheet rev 1.1 §§2.4–2.5, 6; indexed 0x11 follows PU2CLR RDA5807 1.1.9.
 use esp_periph::i2c::I2cDevice;
 
 pub const RDA5807M_ADDRESS: u8 = 0x10;
@@ -34,7 +34,7 @@ impl Rda5807m {
             _ if self.regs[7] & 0x200 != 0 => (65_000, 76_000), _ => (50_000, 76_000),
         };
         let step = [100, 200, 50, 25][usize::from(self.regs[3] & 3)];
-        (lo, step, ((hi - lo) / step) as u16)
+        (lo, step, ((hi - lo) / step).min(0x3ff) as u16)
     }
     fn signal(&self, channel: u16) -> Option<u8> {
         let (lo, step, _) = self.band();
@@ -142,6 +142,44 @@ mod tests {
         d.set_stations(&[(87_500, 33)]); write(&mut d, 2, 0x101);
         assert_eq!(read(&mut d, 10) & 0x3ff, 5);
         assert_eq!(read(&mut d, 11) >> 9, 33);
+    }
+    #[test]
+    fn rda5807m_reset_read_only_and_wrap() {
+        let mut d = Rda5807m::new();
+        for (reg, expected) in [(4, 0x0200), (7, 0x4202), (10, 0x0400), (12, 0x5803)] {
+            assert_eq!(read(&mut d, reg), expected);
+        }
+        for reg in 10..=15 { let before = read(&mut d, reg); write(&mut d, reg, !before); assert_eq!(read(&mut d, reg), before); }
+        write(&mut d, 5, 0x1234); write(&mut d, 2, 2); assert_eq!(read(&mut d, 5), 0x880f);
+        assert!(d.start_address(0, 0x11, false)); assert!(d.write(0x3a));
+        assert!(d.start_address(0, 0x11, true));
+        assert_eq!([d.read(), d.read(), d.read(), d.read()], [0, 0, 0x58, 0x04]);
+    }
+    #[test]
+    fn rda5807m_tune_seek_and_signal() {
+        let mut d = Rda5807m::new();
+        write(&mut d, 3, 10 << 6 | 0x10); assert_eq!(read(&mut d, 10) & 0x3ff, 0);
+        write(&mut d, 3, 0); write(&mut d, 2, 1); write(&mut d, 3, 10 << 6 | 0x10);
+        assert_eq!(read(&mut d, 3) & 0x10, 0); assert_eq!(read(&mut d, 10) & 0x3ff, 10);
+        write(&mut d, 3, 77 << 6 | 0x10); assert_eq!(read(&mut d, 10) & 0x3ff, 77);
+        write(&mut d, 2, 0x301); assert_eq!(read(&mut d, 10) & 0x3ff, 141);
+        assert_eq!(read(&mut d, 3) >> 6, 141);
+        d.set_stations(&[(101_100, 255)]); assert_eq!(read(&mut d, 11) >> 9, 127);
+        write(&mut d, 3, 40 << 6 | 0x10); assert_eq!(read(&mut d, 11), 10 << 9 | 0x80);
+        write(&mut d, 2, 0); assert_eq!(read(&mut d, 11), 0);
+    }
+    #[test]
+    fn rda5807m_bands_spacing_and_seek_limit() {
+        let mut d = Rda5807m::new();
+        write(&mut d, 3, 1 << 2); assert_eq!(d.band(), (76_000, 100, 150));
+        write(&mut d, 3, 3 << 2); assert_eq!(d.band(), (65_000, 100, 110));
+        write(&mut d, 7, 0); assert_eq!(d.band(), (50_000, 100, 260));
+        write(&mut d, 3, 2); assert_eq!(d.band().1, 50);
+        write(&mut d, 3, 3); assert_eq!(d.band().1, 25);
+        write(&mut d, 2, 1); write(&mut d, 3, 1004 << 6 | 0x10 | 2 << 2 | 3);
+        d.set_stations(&[]); write(&mut d, 2, 0x381);
+        assert_eq!(read(&mut d, 10) & 0x3ff, 1023); assert_eq!(read(&mut d, 3) >> 6, 1023);
+        assert_eq!(read(&mut d, 10) & (STC | SF), STC | SF);
     }
     #[test]
     fn rda5807m_wrap_partial_and_invalid_pointer() {

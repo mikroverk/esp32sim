@@ -19,6 +19,8 @@ default too, with 16 MB of flash ([esp32p4.md](esp32p4.md)).
 | `--boot rom\|app` | `rom`: start at the mask ROM reset vector (real boot chain). `app`: load the app image segments and jump to its entry |
 | `--bootloader F`, `--ptable F`, `--app F` | written to flash at 0x0 / 0x8000 / 0x10000 |
 | `--flash-image F` | whole flash dump written at 0 |
+| `--flash-file F` | the whole flash as a file that survives the run: loaded when it holds an image, written back at exit — and on a handled `SIGINT`/`SIGTERM` — atomically (a temporary file in the same directory, then a rename). Exactly `--flash-mb` bytes: a larger file is refused, a shorter one is padded with `0xff` (the erased state) and never with zeros. A file that already holds an image wins over `--flash-image`, which then only seeds a file that does not exist yet; `--bootloader`, `--ptable`, `--app` and `--flash-at` are written on top of either, and the source that won is printed |
+| `--flash-out F` | dump the flash as the run left it to F without changing what was loaded; one-shot — nothing is read back on the next start |
 | `--chip esp32\|s3\|c3\|c6\|p4\|s31` | which chip (default s3; `esp32` is the classic ESP32) |
 | `--rom F` | mask ROM ELF (default: the chip's in `ESP32SIM_ROM_DIR`, then `~/.espressif/tools/esp-rom-elfs/*/`) |
 | `--mac xx:xx:xx:xx:xx:xx` | the station MAC the efuses report |
@@ -32,8 +34,8 @@ default too, with 16 MB of flash ([esp32p4.md](esp32p4.md)).
 | `--sd-timing` | (P4 only: the S3 refuses it, its SDMMC clock tree is not decoded) commands and data take their time on the SD bus at the slot's card clock and width: CMD_DONE, DATA_OVER and the auto-stop come when the bits are through (default: at once); with `--coproc` the SDIO link's too. See [esp32p4.md](esp32p4.md), "The host" |
 | `--usb-host F` | (P4, S3, S31) a USB host on the USB-OTG port (high speed on the P4 and S31, full speed on the S3), running the commands in F (below) from power-up; the run then goes on to `--max-seconds`. On the S3 the host sees the device only once the firmware gives the internal PHY to USB-OTG (TinyUSB does). See [esp32p4.md](esp32p4.md), "USB", and [peripherals.md](peripherals.md) |
 | `--coproc c6:KEY=VALUE,...` | (P4) an ESP32-C6 co-processor on SDIO slot 1, run in lock-step with the P4 (below); `--wifi` and `--net` then go to the C6's radio |
-| `--board atech14\|waveshare-cam\|waveshare-lcd4b\|waveshare-amoled18-v2\|stopwatch\|none` | board model (default atech14); on the C6: `waveshare-c6-lcd147`, `xiao-esp32c6` or `none`; on the P4: `waveshare-p4-lcd35` (rev ≥ 3) or `none`; on the S31: `mosaico` (alias `esp-mosaico`) or `none`; on the classic ESP32: `ttgo-tdisplay` (alias `tdisplay`), `cyd` (alias `esp32-2432s028`), `ulanzi-tc001` (alias `tc001`), `ai-thinker-cam` (alias `esp32cam`), `waveshare-ros-driver` (aliases `ros-driver`, `ugv-rover`; `waveshare-ros-driver,sim=HOST:PORT` links it to a physics simulation and implies `--realtime`, [esp32.md](esp32.md#linking-a-physics-simulation)), `esp32dev-loopback` or `none`/`esp32dev`; on the S3: `custom` with `--device`; and on the classic ESP32, the S3 and the C6: `socket:PATH` or `tcp:HOST:PORT`, a board in another process ([socket-board.md](socket-board.md)) |
-| `--board custom`, `--device SPEC` (repeatable) | (S3) a bare board with nothing but the parts you wire on it, each on its real bus. SPEC is `BUS:ADDR:MODEL` for I2C (bus 0 or 1, address 0x08 to 0x77 in decimal or `0x` hex), `PIN:LEDS:ws2812`, `SCLK:MOSI:CS:DC:st7735`, `ili9341`, `ili9486` or `ili9488`, `SCLK:MOSI:CS:RS:nt7534`, `HOST:WIDTH:HEIGHT:XOFF:co5300`. Models: `tmp102`, `max30205`, `adxl345`, `max30100`, `ms5611`, `ms5837`, `amg8833`, `ina226`, `bmp180`, `bmp280`, `bmp388`, `bmp390`, `bmi160`, `bma400`, `bmi270`, `bmm150`, `qmc5883l`, `qmc5883p`, `lis2mdl`, `lsm303dlhc-accel`, `lsm303dlhc-mag`, `ft5x06`, `aht10`, `aht20`, `aht21`, `lsm6ds3`, `mpu6500`, `mpu6886`, `mpu9250`, `lis3dh`, `lis2dw12`, `sh1106`, `tcs34725`, `htu21d`, `sht21`, `si7021`, `max30102`, `vl6180x`, `rda5807m`. RDA5807M reserves both 0x10 and 0x11. MPU-9250 includes a bypass-gated AK8963 at I2C 0x0c (INT_PIN_CFG bit 1); the auxiliary master is not modelled. One device per (bus, address) and one panel per kind, both refused otherwise. The ST7735, ILI9341, ILI9486, ILI9488 and NT7534 take software SPI or a GP-SPI host routed onto the same SCLK, MOSI and CS pins. See [boards.md](boards.md), "`custom`" |
+| `--board atech14\|waveshare-cam\|waveshare-lcd4b\|waveshare-amoled18-v2\|waveshare-amoled175\|stopwatch\|none` | board model (default atech14); on the C6: `waveshare-c6-lcd147`, `xiao-esp32c6` or `none`; on the P4: `waveshare-p4-lcd35` (rev ≥ 3) or `none`; on the S31: `mosaico` (alias `esp-mosaico`) or `none`; on the classic ESP32: `ttgo-tdisplay` (alias `tdisplay`), `cyd` (alias `esp32-2432s028`), `ulanzi-tc001` (alias `tc001`), `ai-thinker-cam` (alias `esp32cam`), `waveshare-ros-driver` (aliases `ros-driver`, `ugv-rover`; `waveshare-ros-driver,sim=HOST:PORT` links it to a physics simulation and implies `--realtime`, [esp32.md](esp32.md#linking-a-physics-simulation)), `esp32dev-loopback` or `none`/`esp32dev`; on the S3: `custom` with `--device`; and on the classic ESP32, the S3 and the C6: `socket:PATH` or `tcp:HOST:PORT`, a board in another process ([socket-board.md](socket-board.md)) |
+| `--board custom`, `--device SPEC` (repeatable) | (S3) a bare board with nothing but the parts you wire on it, each on its real bus. SPEC is `BUS:ADDR:MODEL` for I2C (bus 0 or 1, address 0x08 to 0x77 in decimal or `0x` hex), `PIN:LEDS:ws2812`, `SCLK:MOSI:CS:DC:st7735`, `ili9341`, `ili9486` or `ili9488`, `SCLK:MOSI:CS:RS:nt7534`, `HOST:WIDTH:HEIGHT:XOFF:co5300`. Models: `tmp102`, `max30205`, `adxl345`, `max30100`, `ms5611`, `ms5837`, `amg8833`, `ina226`, `bmp180`, `bmp280`, `bmp388`, `bmp390`, `bmi160`, `bma400`, `bmi270`, `bmm150`, `qmc5883l`, `qmc5883p`, `lis2mdl`, `lsm303dlhc-accel`, `lsm303dlhc-mag`, `ft5x06`, `aht10`, `aht20`, `aht21`, `lsm6ds3`, `mpu6500`, `mpu6886`, `mpu9250`, `lis3dh`, `lis2dw12`, `sh1106`, `cardkb2`, `tcs34725`, `htu21d`, `sht21`, `si7021`, `max30102`, `vl6180x`, `pn532`, `rda5807m`. RDA5807M reserves both 0x10 and 0x11. MPU-9250 includes a bypass-gated AK8963 at I2C 0x0c (INT_PIN_CFG bit 1); the auxiliary master is not modelled. One device per (bus, address) and one panel per kind, both refused otherwise. The ST7735, ILI9341, ILI9486, ILI9488 and NT7534 take software SPI or a GP-SPI host routed onto the same SCLK, MOSI and CS pins. See [boards.md](boards.md), "`custom`" |
 | `--strap HEX`, `--reset-cause HEX`, `--efuse-regs F`, `--regs-init F` | reproduce a real chip's boot state (used by the differential tests) |
 | `--no-reboot` | stop at the first chip reset instead of rebooting from ROM |
 | `--flash-at OFFSET=FILE` (repeatable) | write a file into flash at a hex offset — a data partition's contents (the panel's `demo` partition takes `energydata.json`) |
@@ -53,12 +55,57 @@ default too, with 16 MB of flash ([esp32p4.md](esp32p4.md)).
 | `--trace-fn PREFIX` (repeatable) | log every call to functions whose name starts with PREFIX, with args and caller; append `$` for an exact name |
 | `--regstat FILE` | write per-register access statistics (count, pc, symbol) at exit — for reverse-engineering |
 
+### Persistent flash
+
+Everything a guest stores in flash — NVS (WiFi credentials, its own settings), `otadata`, calibration, a
+filesystem — lives in the same array the run boots from, so a one-shot `--flash-image` loses all of it at
+exit: the next run starts from the same image again. `--flash-file F` makes the array a file:
+
+- It is loaded at start when it already holds an image, so the run begins where the previous one ended.
+  The image gets the check `--flash-image` gets: a bootloader or app built for another P4 silicon
+  revision is refused (exit status 2).
+- It is written back at exit, after the report, and also when `SIGINT`/`SIGTERM` interrupts the run (on
+  Unix hosts; elsewhere, and for `SIGHUP`, a signal ends the run without a save): the
+  loop is split into chunks of 16 M instructions — about 0.2 s of emulated work at native speed — so a
+  signal is noticed within that grain, and a second signal of the same kind kills the process as it would
+  without a handler (`SIGINT` followed by `SIGTERM` is still handled, and saves). The report then says
+  `interrupted by a signal`, and the exit status is 130. A run without `--flash-file` is killed by a
+  signal exactly as before. A signal the run was started with ignored (`nohup`, a background job of a
+  script) stays ignored, with or without the file. A `--web` run uses the same loop: closing the page does not end it, and
+  Ctrl-C ends it with a save. `--coproc` saves the P4's flash the same way. Under
+  `--cooja` the file is written when the run ends, but no handler is installed, so a signal kills a Cooja
+  run without a save. A `--board socket:` or `tcp:` run whose peer fails ends at once with exit status 1
+  and no save; the file keeps the previous image. During a `--usb-host` script the signal is noticed only
+  when the script ends.
+- It is written atomically — a `.<name>.<pid>.tmp` file in the same directory, flushed and renamed over
+  the target — so a killed run leaves the previous image, never half of one. A run killed during the
+  write (a second signal, say) also leaves its `.tmp` file behind; it is never read back, and can be
+  deleted. A symlink is followed: the file it points to gets the image. A file that exists keeps its
+  permissions (`chmod 600` stays 600: NVS holds WiFi passwords). The directory is checked before the run
+  starts, so a path that cannot be written fails at once (exit status 2) rather than after the run. A
+  write that still fails at exit is reported, the other file (`--flash-out`) is still written, and the
+  exit status is 1.
+- Nothing locks the file: two runs on one file each write their own image at exit, and the last one wins.
+- What the guest wrote is saved, not what the emulator patched: `--ble` writes its controller trampoline
+  over the app's code in flash, and the saved image has the guest's own bytes there.
+- The file is exactly the configured flash size (`--flash-mb`). A longer file is refused (exit status 2);
+  a shorter one is padded with `0xff`, what an unwritten cell reads as.
+- With `--flash-image` as well, the file wins as soon as it holds an image, because it is the state of the
+  previous run; `--flash-image` then only seeds a file that does not exist yet. The `[emu] flash:` line
+  says which source was used (`… (--flash-file)`, with `; --flash-image ignored` when both were given).
+  `--bootloader`, `--ptable`, `--app` and `--flash-at` are written on top of either, so a run can refresh
+  the firmware and keep the guest's settings.
+
+`--flash-out F` dumps the array as the run left it and changes nothing about the run: a harness that wants
+the final image of a one-shot run uses it, a harness that wants "configure once, then test" uses
+`--flash-file`.
+
 ## Running
 | Flag | Meaning |
 | --- | --- |
 | `--version`, `-V` | print `esp32sim <version>` and exit |
 | `--help`, `-h` | print the usage line and exit |
-| `--imu-motion N` | scripted IMU motion: 0 at rest, 1 the shared 30 s tilt, flip and shake script on guest time. Boards with an IMU model: `waveshare-amoled18-v2` (QMI8658, S3), `mosaico` (BMI270, S31; the two BMM150 magnetometers turn with it), and `custom` with `--device ...:adxl345`, `bma400`, `bmi160`, `bmi270`, `bmm150`, `qmc5883l`, `qmc5883p`, `lis2mdl`, `lsm303dlhc-accel`, `lsm303dlhc-mag`, `lsm6ds3`, `mpu6500`, `mpu6886`, `mpu9250`, `aht10`, `aht20`, `lis3dh`, `lis2dw12` or `aht21` — on a bare board the same script is sampled at `cycle / CPU_HZ`, so it moves on guest time like a preset board's |
+| `--imu-motion N` | scripted IMU motion: 0 at rest, 1 the shared 30 s tilt, flip and shake script on guest time. Boards with an IMU model: `waveshare-amoled18-v2` and `waveshare-amoled175` (QMI8658, S3), `mosaico` (BMI270, S31; the two BMM150 magnetometers turn with it), and `custom` with `--device ...:adxl345`, `bma400`, `bmi160`, `bmi270`, `bmm150`, `qmc5883l`, `qmc5883p`, `lis2mdl`, `lsm303dlhc-accel`, `lsm303dlhc-mag`, `lsm6ds3`, `mpu6500`, `mpu6886`, `mpu9250`, `aht10`, `aht20`, `lis3dh`, `lis2dw12` or `aht21` — on a bare board the same script is sampled at `cycle / CPU_HZ`, so it moves on guest time like a preset board's |
 | `--max-seconds S` | stop after this much emulated time, including all reboots; also applies to `--cooja` |
 | `--max-insns N` | cap scheduler work across all reboots (details below); unavailable with `--cooja`, which uses `--max-seconds` |
 | `--i2s-tone PORT:HZ:AMPLITUDE` | continuous RX sine on I2S controller 0 or 1; amplitude 0..1, for example `0:1000:0.5`; repeat for multiple controllers |
@@ -138,6 +185,7 @@ Where esp32sim differs from Espressif's esp-emu, whose flag names these follow:
 | `--no-dump` | skip the register dump at exit |
 | `--adc PIN` | (repeatable) last completed ADC conversion on that GPIO: 12-bit raw count and generation |
 | `--adc-raw PIN=COUNT` | (repeatable) a post-attenuation 12-bit count (0..4095) on that pad, before the first instruction |
+| `--flash-out F` | the whole flash as the run left it (see [Persistent flash](#persistent-flash)) |
 
 ### PWM observation
 
@@ -198,7 +246,7 @@ One action per line, `<seconds> <cmd> [args]`; buttons/encoder are active low.
 3.0  knob cw 3             # 3 detents clockwise (ccw for the other way)
 4.0  serial {"action":"set_note","value":"5"}
 4.2  uart0 root              # a line into UART0's receive FIFO (also `uart1`): a login on a Linux console
-4.5  touch 450 30 1        # touch panel press at (450,30); `touch x y 0` releases
+4.5  touch 450 30 1        # touch panel press at (450,30); `touch x y 0` releases; a fourth field is the contact (`touch x y 1 1` on a board whose controller reports two, such as `waveshare-amoled175`; other boards ignore it)
 5.5  stop
 ```
 
