@@ -110,7 +110,7 @@ Console-only, real time, from the same mask ROM and binaries. See [wasm.md](wasm
 | CPU | RV32IMC, machine mode, `mstatus`/`mtvec`/`mepc`/`mcause`/`mtval`, vectored traps, WFI |
 | Interrupts | the C3 interrupt matrix: 62 sources → 31 lines, per-line priority and threshold, level and edge, plus the four `FROM_CPU` software interrupts |
 | Memory | 400 KB SRAM (SRAM1 dual-mapped IRAM/DRAM), mask ROM, RTC slow RAM, 8 MB flash cache windows through a 128-entry MMU |
-| Peripherals | UART0/1, USB-Serial/JTAG, systimer, TIMG0/1, GPIO, RTC_CNTL with RTC watchdog reset stages, efuse, SPI0/1 flash controller, GDMA, GP-SPI2 master (CPU buffer or GDMA in both directions: MOSI from the OUT channel, as esp-hal's `SpiDma::write_buffer` drives it, MISO into the IN channel of trigger 0), SHA/AES/RSA, cache controller, hardware RNG |
+| Peripherals | UART0/1, USB-Serial/JTAG, systimer, TIMG0/1, GPIO, RTC_CNTL with RTC watchdog reset stages and deep sleep (below), efuse, SPI0/1 flash controller, GDMA, GP-SPI2 master (CPU buffer or GDMA in both directions: MOSI from the OUT channel, as esp-hal's `SpiDma::write_buffer` drives it, MISO into the IN channel of trigger 0), SHA/AES/RSA, cache controller, hardware RNG |
 
 Peripheral models are **shared with the S3 through the `esp-periph` crate** wherever the IP is
 identical (which is most of it — same UART, same systimer, same timer groups, same USB-Serial/JTAG,
@@ -153,6 +153,15 @@ The guest can be the access point too: `--wifi-sta ssid=…,psk=…` puts a virt
 air that joins it, completes WPA2 and takes a lease from the guest's DHCP server
 (docs/wifi-plan.md). `wifi_softap_c3` runs `examples/wifi-softap` built for the C3
 (`web/wasm/fw/public/c3-*softap*`).
+
+**Deep sleep.** `esp_deep_sleep_start()` after `esp_sleep_enable_timer_wakeup()` works as on the S3:
+SLEEP_EN with DIG_PWC.DG_WRAP_PD_EN parks the core, and the RTC timer alarm wakes it with
+`rst:0x5 (DSLEEP)` and the timer in SLP_WAKEUP_CAUSE. RTC FAST memory and RTC_CNTL (the STORE
+registers, the RTC timer) survive the wake, as they survive any reset; the RTC watchdog's
+configuration is cleared by the reset, as on the S3. Before SLEEP_EN, IDF's
+`rtc_deep_sleep_start` waits for the RTC FAST memory CRC (SYSTEM_RTC_FASTMEM_CONFIG); it completes
+at once, with CRC-32/ISO-HDLC standing in for the undocumented hardware CRC, as on the classic
+chip. Light sleep and the other wake sources are not modelled.
 
 ## Not there yet
 

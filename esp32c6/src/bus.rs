@@ -266,6 +266,7 @@ impl SocBus {
         if self.periph.sha.dma_pending { self.sha_dma_write(a); }
         if matches!(a >> 12, 0x60015 | 0x60080) || a == PERIPH_BASE + 0x960ac { self.parlio_dma_write(a); }
         if a >> 12 == 0x60017 { self.sdio_slc_write(); }
+        if a == 0x600b_0120 && v & (1 << 31) != 0 { self.pmu_sleep_request(); }   // PMU_SLP_WAKEUP_CNTL0.SLEEP_REQ
         if old_drive != (self.periph.gpio.enable, self.periph.gpio.out) {
             self.deliver_gpio_output();
         }
@@ -287,6 +288,33 @@ impl SocBus {
             Some(i) => { if self.ena_latency.on_write(old_ena, self.periph.uart[i].int_ena) { self.irq_dirty = true; } else { self.uart_busy = true; } }
             None => self.irq_dirty = true,
         }
+    }
+
+    /// Deep sleep. IDF v5.5.5 `pmu_sleep_start` (esp_hw_support/port/esp32c6/pmu_sleep.c:363-386)
+    /// writes the wake sources to PMU_SLP_WAKEUP_CNTL2 (0x128), then SLEEP_REQ (PMU_SLP_WAKEUP_CNTL0,
+    /// 0x120, bit 31), then polls PMU_HP_INT_RAW for a wake or reject that only a light sleep returns
+    /// from (soc/esp32c6/register/soc/pmu_reg.h:2260-2291). A deep sleep powers the top domain down:
+    /// `PMU_SLEEP_POWER_CONFIG_DEFAULT` sets PMU_HP_SLEEP_DIG_POWER.PD_TOP_PD_EN (0x68, bit 31) for
+    /// PMU_SLEEP_PD_TOP (port/esp32c6/private_include/pmu_param.h:272-283, pmu_reg.h:840-889).
+    /// A light sleep may power the top domain down too (`sleep_modes.c:2788-2791`, with peripheral
+    /// retention), so PD_TOP_PD_EN alone does not tell them apart. What does is the flag
+    /// `lp_aon_hal_inform_wakeup_type(dslp)` sets for the ROM right before (pmu_sleep.c:367): bit 0 of
+    /// RTC_SLEEP_MODE_REG, LP_AON_STORE9 (hal/esp32c6/include/hal/lp_aon_ll.h:78-86,
+    /// esp_rom/esp32c6/include/esp32c6/rom/rtc.h:69). It is the same since v5.1 (Arduino-ESP32 3.0):
+    /// v5.1.5 pmu_sleep.c:326, SLEEP_MODE_REG in esp_rom/include/esp32c6/rom/rtc.h:67. esp-hal 1.2.3
+    /// writes the flag the same way before SLEEP_REQ (src/rtc_cntl/sleep/esp32c6.rs:794-797).
+    /// Without both this is a light sleep, which is not modelled. Entry is synchronous at SLEEP_REQ.
+    /// `C6::peripheral_event` parks the core (every write here but an INT_ENA one sets `irq_dirty`).
+    /// Only the LP timer wakes it (`LpSys::timer_wake`).
+    #[cold]
+    #[inline(never)]
+    fn pmu_sleep_request(&mut self) {
+        if self.periph.read32(0x600b_0068) & (1 << 31) == 0 || self.periph.lpsys.ram.read(crate::periph::LpSys::AON + 0x24) & 1 == 0 { return; }
+        let wake_ena = self.periph.read32(0x600b_0128);
+        let lp = &mut self.periph.lpsys;
+        lp.deep_sleep = true;
+        lp.wake_ena = wake_ena;
+        lp.timer_wake();   // an alarm already past wakes at once
     }
 
     /// SHA DMA after a write, out of line so idle MMIO writes test only `dma_pending`.

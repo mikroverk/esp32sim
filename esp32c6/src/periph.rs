@@ -11,7 +11,7 @@ use crate::wifi::{ModemBb, WifiMac};
 use emu_core::{ClockDomain, ClockTree};
 use esp_periph::{device_set, mmio, Device, DeviceSet, Dispatch, Misc, RegRam, WriteEffect, NO_SOURCE};
 use esp_periph::{Aes, Efuse, Gpio, GpSpi, Ledc, LedcLayout, Mcpwm, Rsa, Sha, SpiMem, Systimer, TimerGroup, Uart, UartLayout, UsbSerialJtag};
-use esp_periph::{RST_POWERON, RST_SW_CPU, RST_SW_SYS};
+use esp_periph::{RST_DEEPSLEEP, RST_POWERON, RST_SW_CPU, RST_SW_SYS};
 
 pub const CPU_HZ: u64 = 160_000_000;
 pub const PERIPH_BASE: u32 = 0x6000_0000;
@@ -176,11 +176,31 @@ pub struct LpSys {
     /// LP_TIMER: RTC slow-clock ticks since power-on and the value latched by an UPDATE
     pub slow_ticks: u64,
     pub time_latch: u64,
+    /// The HP domain is powered down in deep sleep (`SocBus::pmu_sleep_request`) until a wake resets it.
+    pub deep_sleep: bool,
+    /// PMU_SLP_WAKEUP_CNTL2 (the enabled wake sources) at entry, and the source that woke the chip,
+    /// which the bus copies to PMU_SLP_WAKEUP_STATUS0 after the reset.
+    pub wake_ena: u32,
+    pub wake_cause: u32,
 }
 impl Default for LpSys { fn default() -> Self { Self::new() } }
 impl LpSys {
     pub const CLKRST: u32 = 0x000; pub const AON: u32 = 0x400; pub const WDT: u32 = 0x800; pub const TIMER: u32 = 0xc00;
-    pub fn new() -> Self { LpSys { ram: RegRam::new(), reset_cause: RST_POWERON, sw_reset: false, slow_ticks: 0, time_latch: 0 } }
+    pub fn new() -> Self { LpSys { ram: RegRam::new(), reset_cause: RST_POWERON, sw_reset: false, slow_ticks: 0, time_latch: 0, deep_sleep: false, wake_ena: 0, wake_cause: 0 } }
+    /// PMU_LP_TIMER_WAKEUP_EN, bit 4 of PMU_SLP_WAKEUP_CNTL2 and of STATUS0 (IDF v5.5.5
+    /// esp_hw_support/port/esp32c6/private_include/pmu_bit_defs.h:17).
+    pub const LP_TIMER_WAKEUP: u32 = 1 << 4;
+    /// The LP timer's alarm 0 wakes a deep sleep. `lp_timer_hal_set_alarm_target` writes the target to
+    /// LP_TIMER_TAR0_LOW and TAR0_HIGH[15:0] and sets TAR0_HIGH.MAIN_TIMER_TAR_EN0 (bit 31): IDF v5.5.5
+    /// hal/lp_timer_hal.c:18-23, soc/esp32c6/register/soc/lp_timer_reg.h:17-43. The wake resets the
+    /// HP domain with DEEPSLEEP_RESET.
+    pub fn timer_wake(&mut self) {
+        if self.wake_ena & Self::LP_TIMER_WAKEUP == 0 || self.sw_reset { return; }
+        let high = self.ram.read(Self::TIMER + 0x04);
+        if high & (1 << 31) == 0 || self.slow_ticks < (u64::from(high & 0xffff) << 32 | u64::from(self.ram.read(Self::TIMER))) { return; }
+        self.wake_cause = Self::LP_TIMER_WAKEUP;
+        self.request_reset(RST_DEEPSLEEP);
+    }
     fn request_reset(&mut self, cause: u32) { self.reset_cause = cause; self.sw_reset = true; }
     pub fn read(&self, off: u32) -> u32 {
         match off {
@@ -204,7 +224,7 @@ impl Device for LpSys {
     fn read(&mut self, off: u32) -> u32 { LpSys::read(self, off) }
     fn write(&mut self, off: u32, v: u32) -> WriteEffect { LpSys::write(self, off, v); WriteEffect::NONE }
     fn clock(&self) -> Option<ClockDomain> { Some(ClockDomain::RtcSlow) }
-    fn tick(&mut self, ticks: u64) { self.slow_ticks += ticks; }
+    fn tick(&mut self, ticks: u64) { self.slow_ticks += ticks; if self.deep_sleep { self.timer_wake(); } }
 }
 
 /// The C6's SPI flash controller is the shared `SpiMem` plus a few status registers of its own:
