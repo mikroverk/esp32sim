@@ -187,8 +187,9 @@ at `54816190`).
 | CO5300 466×466 round panel | SPI2 QSPI: SIO0-SIO3 4/5/6/7, SCLK 38, CS 12; reset GPIO 39, active low | `Co5300::new(466, 466, 6)`: CASET 6..471, RASET 0..465, RGB565 frame memory; reset low clears it. The pins are not decoded: every SPI2 transfer goes to the panel |
 | CST9217 touch at 0x5A | I2C0: SCL 14, SDA 15; interrupt GPIO 11, active low; reset GPIO 40, active low | `Cst92xx` (`0x9217`): identity words and the report at `0xD000` (SensorLib's `TouchDrvCST92xx` and `esp_lcd_touch_cst9220`); two contacts, each with its number. On the first report after the last contact lifts, one release record is sent with event 0 (`count = 1`), then `count = 0` |
 | QMI8658 at 0x6B | I2C0 | Soft reset and the CTRL9 command handshake (every command is done at once and does nothing else). Mode 0 (default) provides initialization registers. Mode 1 (`--imu-motion 1` or `imu_motion: 1` in a web manifest) adds accelerometer and gyro samples from the shared 30 s handling script |
+| PCF85063A at 0x51 | I2C0 | `Pcf85063`: seconds to years in BCD with the oscillator-stop flag, 12- or 24-hour, counted in emulated time; Control_1 with STOP and the software reset, Control_2, Offset and RAM_byte. It powers on at 2000-01-01 00:00:00 with the flag set, the firmware sets it, and it keeps its time through a chip reset. The alarm and timer registers keep what is written |
 | TCA9554 at 0x20 | I2C0 | disconnected register-RAM initialization stub; the PWR key on EXIO4 is not modelled |
-| AXP2101 at 0x34, PCF85063A at 0x51, ES8311 at 0x18, ES7210 at 0x40 | I2C0 | initialization-compatible register stubs (chip IDs on AXP2101, ES8311 and ES7210), not behavioral models |
+| AXP2101 at 0x34, ES8311 at 0x18, ES7210 at 0x40 | I2C0 | initialization-compatible register stubs with their chip IDs, not behavioral models |
 | BOOT button | GPIO 0, active low | released-high input; script name `boot`; a button on the page |
 | microSD socket | SDMMC with one data line: CLK 2, CMD 1, D0 3 | `--sd` or `--sd-rw`: a card behind the S3's SD/MMC host ([peripherals.md](peripherals.md)). The pins are not checked: the card answers on the slot whose clock the firmware routes to a pin |
 
@@ -226,8 +227,18 @@ Limits:
 - Mode commands other than `0xD11E` (probe) and `0xD105` / `0xD109` (sleep / wake) are accepted
   and ignored. The check code's lower half, the project ID (`0x6854`), the firmware version and
   its checksum are synthetic; the boot loader at 0x1A is absent.
+- The PCF85063A counts emulated time, never the host's clock, so a run reads the same time every
+  time. Every run starts as a board without a battery does: 2000-01-01 00:00:00 with the
+  oscillator-stop flag set, until the firmware sets the clock. No option sets it from outside
+  (`Pcf85063State::set_epoch` is there for a host that builds the board itself). The alarm, the
+  countdown timer, the minute and half minute interrupts, INT, CLKOUT, the offset correction and
+  the external clock test mode are not modelled: their registers keep what is written, and AF
+  and TF stay 0. A written time that is not BCD or not a date is refused, where the data sheet
+  leaves the result open. After 2099 the calendar starts over at 2000. Waveshare's
+  `03_LVGL_PCF85063_simpleTime` (SensorLib's `SensorPCF85063`) sets the clock and reads it once a
+  second ([the example](../examples/waveshare-amoled175/README.md#clock)).
 - The tear signal, brightness, sleep and the display rail are not modelled.
-  Battery, PWR key, clock and audio are behind the stubs above.
+  Battery, PWR key and audio are behind the stubs above.
 - The microSD card is `--sd`'s, as on every S3 board: commands and data take no bus time, and
   a card reached over SPI (CS on GPIO 41) is not modelled. Waveshare's `07_LVGL_SD_Test`
   (`SD_MMC` with one data line on these pins) mounts a card image and lists its root directory
@@ -235,7 +246,7 @@ Limits:
 - The `-G` variant's LC76G GNSS module (I2C 0x50/0x54, reset on EXIO7) is not modelled.
 - Nothing here was compared with a board. The directed tests are `esp32s3 --test waveshare_amoled175`.
 
-`examples/waveshare-amoled175/` runs two unmodified Waveshare sketches on it.
+`examples/waveshare-amoled175/` runs four unmodified Waveshare sketches on it.
 
 ## `stopwatch` — M5Stack StopWatch (ESP32-S3)
 

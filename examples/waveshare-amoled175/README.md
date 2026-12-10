@@ -1,10 +1,11 @@
 # Waveshare ESP32-S3-Touch-AMOLED-1.75
 
-Runs three of Waveshare's Arduino sketches, unmodified, on `--board waveshare-amoled175`
+Runs four of Waveshare's Arduino sketches, unmodified, on `--board waveshare-amoled175`
 ([boards.md](../../docs/boards.md#waveshare-amoled175--waveshare-esp32-s3-touch-amoled-175)):
 `01_HelloWorld` (Arduino_GFX on the CO5300), `10_Touch_CST9217` (SensorLib on the CST9217,
-interrupt driven) and `07_LVGL_SD_Test` (`SD_MMC` on the microSD socket). Nothing of theirs is
-in this repository.
+interrupt driven), `07_LVGL_SD_Test` (`SD_MMC` on the microSD socket) and
+`03_LVGL_PCF85063_simpleTime` (SensorLib on the PCF85063A). Nothing of theirs is in this
+repository.
 
 Sources: [waveshareteam/ESP32-S3-Touch-AMOLED-1.75](https://github.com/waveshareteam/ESP32-S3-Touch-AMOLED-1.75)
 (Apache-2.0) at `54816190c194c3a9cf612f85063899c89b18a776`, with the libraries that commit bundles
@@ -18,7 +19,7 @@ git clone https://github.com/waveshareteam/ESP32-S3-Touch-AMOLED-1.75 ws175
 git -C ws175 checkout 54816190c194c3a9cf612f85063899c89b18a776
 arduino-cli core install esp32:esp32@3.3.10 \
   --additional-urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
-for s in 01_HelloWorld 10_Touch_CST9217 07_LVGL_SD_Test; do
+for s in 01_HelloWorld 10_Touch_CST9217 07_LVGL_SD_Test 03_LVGL_PCF85063_simpleTime; do
   arduino-cli compile --fqbn "esp32:esp32:esp32s3:FlashSize=16M,PartitionScheme=app3M_fat9M_16MB" \
     --libraries ws175/examples/arduino/libraries --output-dir build/$s ws175/examples/arduino/$s
 done
@@ -144,3 +145,35 @@ Listing directory: /
 The run ends with `[sdmmc] 35 commands (2 unanswered), 2256 bytes read, 0 written`. The empty
 64 MiB card of `sd_image::fat32` gives the first three lines. Without `--sd` the sketch prints
 `Card Mount Failed` and `No SD_MMC card attached`.
+
+## Clock
+
+```sh
+B=build/03_LVGL_PCF85063_simpleTime/03_LVGL_PCF85063_simpleTime.ino
+target/release/esp32sim --chip s3 --board waveshare-amoled175 --boot rom --flash-mb 16 --psram-mb 8 \
+  --bootloader $B.bootloader.bin --ptable $B.partitions.bin --app $B.bin \
+  --max-seconds 21 --no-dump --tft-png clock.png
+```
+
+The sketch finds the PCF85063A with SensorLib's `SensorPCF85063` (no `Failed to find PCF8563`),
+sets it to 2024-09-24 11:09:41, and reads it once a second, on the console and on the panel. The
+chip counts emulated seconds, so the 20 lines of this run start at `Sec :42`, pass `Sec :59` and
+carry into the minute:
+
+```
+ Year :2024 Month:9 Day :24 Hour:11 Minute:9 Sec :42
+ Year :2024 Month:9 Day :24 Hour:11 Minute:9 Sec :43
+ ...
+ Year :2024 Month:9 Day :24 Hour:11 Minute:9 Sec :59
+ Year :2024 Month:9 Day :24 Hour:11 Minute:10 Sec :0
+ Year :2024 Month:9 Day :24 Hour:11 Minute:10 Sec :1
+```
+
+The report line is `[amoled175] size=466x466 frames=53 pixels=882196 touch_contact_reports=0`, and
+`clock.png` shows `11:10:01` over `24-09-2024`:
+
+```
+b454376129cf047b9548f492cb4760b3d3d2fcc6e64ddbc18616fac8c8899c8f  clock.png
+```
+
+The time is the board's, never the host's: two runs print the same lines and write the same file.
