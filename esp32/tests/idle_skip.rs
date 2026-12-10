@@ -87,7 +87,7 @@ fn an_idle_machine_still_resets_at_the_rtc_watchdog_timeout() {
 /// TIMG_T0CONFIG EN 31, INCREASE 30, DIVIDER 13, LEVEL_INT_EN 11, ALARM_EN 10 and T0ALARMLO 0x10
 /// (register/soc/timer_group_reg.h:16-59, 86).
 #[test]
-fn a_far_timer_alarm_wakes_an_idle_core_on_its_cycle() {
+fn a_far_timer_alarm_wakes_an_idle_core_within_two_chunks() {
     let mut m = esp32::machine([0; 6], 4 << 20);
     m.bus.load_bytes(0x4008_0000, &[0x00, 0x70, 0x00, 0x06, 0xff, 0xff]).unwrap(); // waiti 0; j .
     for vector in [0x300, 0x340] { // rsr a2, ccount; waiti 15
@@ -125,7 +125,7 @@ fn a_host_that_watches_the_rounds_keeps_the_chunk() {
     m.rt.enabled = true;
     assert_eq!(m.idle_chunk(), CHUNK, "real-time pacing");
     m.rt.enabled = false;
-    m.web = Some(esp_soc::web::WebServer::start(0, String::new()).unwrap());
+    m.web = Some(esp_soc::web::WebServer::queued()); // as the browser build sets it
     assert_eq!(m.idle_chunk(), CHUNK, "web UI");
     m.web = None;
 

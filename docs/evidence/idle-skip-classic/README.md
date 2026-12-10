@@ -1,7 +1,7 @@
 # EX274: the classic ESP32 skips idle time to the next deadline
 
 [EX274](../../experiments.md#ex274). Base: main `dbd421ae`. Measured code: `b27ce4f3` (the
-branch's first commit), except the Arduino pairs below, measured on the review commit that moves
+branch's first commit), except the Arduino pairs below, measured on `cc3c0a67`, which moves
 `idle_chunk` and `ClassicI2s::streaming` next to their doc comments and makes `idle_chunk` public;
 on it, IDF hello and the MicroPython script were rerun with the same instructions and console.
 
@@ -21,7 +21,7 @@ limit unless one of these runs, since none of them has a deadline:
 | I2S DMA (clock on and a receive link started) | `i2s_step` moves samples each round |
 | MCPWM (a group's clock on) | it ticks with APB time and has no `next_deadline` |
 | The Wi-Fi MAC with an access point, virtual station, network or relay attached | `wifi_step` delivers frames and polls the network by time |
-| The RTC watchdog (RTC_CNTL_WDTCONFIG0 0x8c, WDT_EN bit 31: IDF v5.5.5 `rtc_cntl_reg.h:1615-1618`, v4.4.8 `:1632-1635`) | `wdt_tick` counts slow ticks; the app disables it at start unless `CONFIG_BOOTLOADER_WDT_DISABLE_IN_USER_CODE` (IDF v5.5.5 `esp_system/startup_funcs.c:180-189`, v4.4.8 `esp_system/startup.c:455-460`); Arduino-ESP32 2.0.17 and 3.3.9 leave that option unset |
+| The RTC watchdog (RTC_CNTL_WDTCONFIG0 0x8c, WDT_EN bit 31: IDF v5.5.5 `rtc_cntl_reg.h:1615-1618`, v4.4.8 `:1632-1635`) | `wdt_tick` counts slow ticks; the app disables it at start unless `CONFIG_BOOTLOADER_WDT_DISABLE_IN_USER_CODE` (IDF v5.5.5 `esp_system/startup_funcs.c:180-189`, v4.4.8 `esp_system/startup.c:455-460`); Arduino-ESP32 2.0.17 (`tools/sdk/esp32/sdkconfig:67-68`) and 3.3.4 (its `framework-arduinoespressif32-libs` 5.5.0+sha.8410210c9a, `esp32/sdkconfig:345-346`) leave that option unset |
 | Deep sleep | the RTC timer wake is checked in the tick ([EX233](../../experiments.md#ex233)) |
 
 What `next_deadline` covers: the timer groups (T0, T1, LACT), LEDC, RMT, queued UART input, a
@@ -68,12 +68,15 @@ the `esp32`, `esp-soc` and `esp32sim-wasm` crates' tests (992 tests).
   do not;
 - `an_idle_machine_still_resets_at_the_rtc_watchdog_timeout`: within 4 slow ticks of a 1000-tick
   stage;
-- `a_far_timer_alarm_wakes_an_idle_core_on_its_cycle`: a TIMG0 alarm 8×10⁸ CPU cycles (20 s at
+- `a_far_timer_alarm_wakes_an_idle_core_within_two_chunks`: a TIMG0 alarm 8×10⁸ CPU cycles (20 s at
   40 MHz) ahead, past the saturation of `cycles_until_timer`, wakes the core from `waiti` within
   two chunks of its cycle;
 - `a_host_that_watches_the_rounds_keeps_the_chunk`: `Machine::idle_chunk` with real-time pacing,
-  the web UI (a server on an ephemeral localhost port) and an observer, which then sees at least
+  the web UI (`WebServer::queued`, as the browser build sets it) and an observer, which then sees at least
   one round per chunk of an idle run.
+
+Not caught by a test: `run_unmodeled` using `S::IDLE_CHUNK` instead of `self.idle_chunk()`, which
+only loses the speed-up (the CPU tables show it).
 
 Mutants, each run against these tests: on the bus, dropping the MCPWM, Wi-Fi, I2S, RTC watchdog or
 deep-sleep condition; Wi-Fi's clock without the attached-link test; testing only I2S's clock or
@@ -199,8 +202,10 @@ bcb7857ca00653afbf8cf1223d6b0860d0049426e0c4f7811db2551db7de8ef1  pocket-tank-fl
 
 ## Limits
 
-- Native CPU time on one machine; not a browser (wasm32) measurement, though the browser build
-  runs the same scheduler.
+- Native CLI only. The browser (wasm32) build always sets `Machine::web` (`wasm/src/lib.rs`,
+  `prepare`), so it keeps the chunk and gains nothing; so do native runs with `--web`,
+  `--realtime` (also implied by `--uart-tcp`, `--cam-stream` and a `sim=` board) or an observer.
+- Native CPU time on one machine.
 - Classic only. The S3 has the same 512-cycle chunk; lifting it needs the same audit of the S3's
   devices (its GDMA-fed I2S is what EX005 tripped on).
 - The gain depends on how much an image idles. A firmware that keeps a core busy (the T-Display
