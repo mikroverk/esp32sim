@@ -164,6 +164,7 @@ fn display_off_and_sleep_in_blank_the_display_and_gram_keeps_the_picture() {
     assert!(blank(&board));
     command(&mut board, 0x29, &[]);
     assert!(blank(&board), "on, but still asleep");
+    assert_eq!(board.display_state(), Some((true, true, 0)), "(display on, asleep, brightness)");
     command(&mut board, 0x11, &[]);
     assert_eq!(board.display().unwrap().2[0], 0x1234);
     assert!(board.display().unwrap().2 == board.gram().unwrap().0);

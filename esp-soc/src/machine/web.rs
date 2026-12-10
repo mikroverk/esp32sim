@@ -58,6 +58,12 @@ fn trace_message(t: &GpioTrace, gen: u64, on: bool, first: u64, edges: &str) -> 
             on as u8, t.capacity(), t.len(), t.total(), t.dropped(), t.late())
 }
 
+/// `stat`'s `display` field: `[on,sleeping,brightness]` (0/1, 0/1, the `0x51` value), or nothing
+/// on a board without a display state.
+fn display_state_field(state: Option<(bool, bool, u8)>) -> String {
+    state.map_or_else(String::new, |(on, sleeping, brightness)| format!(",\"display\":[{},{},{brightness}]", on as u8, sleeping as u8))
+}
+
 /// Most trace edges one push carries to the page (50 pushes a second); the ring keeps the rest.
 const TRACE_LIVE_MAX: u64 = 512;
 
@@ -211,7 +217,9 @@ impl<S: Soc> Machine<S> {
             Some(t) => format!(",\"gpio_trace\":[{},{},{},{},{},{},{}]", self.ws.trace_gen, self.has_observer("gpio-trace") as u8, t.capacity(), t.len(), t.total(), t.dropped(), t.late()),
             None => String::new(),
         };
-        w.send_text(&format!("{{\"t\":\"stat\",\"time\":{:.2},\"insns\":{},\"frames\":{},\"behind\":{:.2},\"resyncs\":{},\"speed\":{},\"cam\":{},\"gpio_in\":\"{:x}\"{trace}}}", self.seconds(), self.insns(), board.display_frames(), self.rt.behind, self.rt.resyncs, self.rt.speed.map_or_else(|| "null".to_string(), |s| format!("{:.3}", s)), self.bus.camera_frames(), self.bus.gpio_input()));
+        // the panel's display state in every `stat` too, for the page's caption and dimming
+        let display = display_state_field(board.display_state());
+        w.send_text(&format!("{{\"t\":\"stat\",\"time\":{:.2},\"insns\":{},\"frames\":{},\"behind\":{:.2},\"resyncs\":{},\"speed\":{},\"cam\":{},\"gpio_in\":\"{:x}\"{trace}{display}}}", self.seconds(), self.insns(), board.display_frames(), self.rt.behind, self.rt.resyncs, self.rt.speed.map_or_else(|| "null".to_string(), |s| format!("{:.3}", s)), self.bus.camera_frames(), self.bus.gpio_input()));
     }
 
     /// The page's GPIO trace, when it has new edges or the page has not had its state: the
@@ -401,6 +409,13 @@ mod tests {
         assert_eq!(&message[..6], &[6, 1, 128, 0, 64, 0]);
         assert_eq!(message.len(), 6 + 2 * 2);
         assert_eq!(u16::from_le_bytes([message[6], message[7]]), 0x1234);
+    }
+
+    #[test]
+    fn the_display_state_field_is_on_sleeping_and_brightness() {
+        assert_eq!(display_state_field(Some((true, false, 128))), r#","display":[1,0,128]"#);
+        assert_eq!(display_state_field(Some((false, true, 0))), r#","display":[0,1,0]"#);
+        assert_eq!(display_state_field(None), "", "a board without one sends no field");
     }
 
     #[test]

@@ -173,6 +173,10 @@ pub trait BoardModel {
     /// with its own supply does. Not called at power-on.
     /// Appended to preserve the existing board vtable's hot-call offsets.
     fn guest_reset(&mut self, _cycle: VirtualCycle, _cause: u32) {}
+    /// The display state of the panel `display()` shows, for the page: (display on, asleep, the
+    /// `0x51` brightness value). Boards whose panel is a CO5300 have it; others return None.
+    /// Appended to preserve the existing board vtable's hot-call offsets.
+    fn display_state(&self) -> Option<(bool, bool, u8)> { None }
 }
 
 pub type Board = Box<dyn BoardModel>;
@@ -733,6 +737,9 @@ impl BoardModel for ConfigurableBoard {
             0
         }
     }
+    fn display_state(&self) -> Option<(bool, bool, u8)> {
+        self.panel.as_ref().map(|p| (p.display_on(), p.sleeping(), p.brightness()))
+    }
     fn leds(&self) -> Option<(&[[u8; 3]], u64)> {
         self.strips.first().map(|(_, chain)| (&chain.leds[..], chain.updates))
     }
@@ -1144,6 +1151,7 @@ mod configurable_tests {
         ];
         let board = ConfigurableBoard::new(specs, 1_000_000_000);
         assert_eq!(board.extra_displays(), 1, "one panel beyond what display() publishes");
+        assert_eq!(board.display_state(), None, "no CO5300, no display state for the page");
         assert_eq!(board.display_label(0), "ILI9341 240×320 (SPI)");
         assert_eq!(board.display_label(1), "SH1106 1.3\" (I2C)");
         assert_eq!(board.display_label(2), "custom", "past the last panel");
@@ -1458,9 +1466,11 @@ mod configurable_tests {
         let specs = vec![DeviceSpec::parse("2:466:466:6:co5300").unwrap()];
         let mut board = ConfigurableBoard::new(specs, 1_000_000_000);
         assert!(board.report().contains("[emu] panel: 0 frames, 466x466, display off, asleep, brightness 0\n"), "{}", board.report());
+        assert_eq!(board.display_state(), Some((false, true, 0)));
         let wake: [&[u8]; 4] = [&[0x02, 0, 0x11, 0], &[0x02, 0, 0x29, 0], &[0x02, 0, 0x51, 0, 0x80], &[0x02, 0, 0x2c, 0]];
         for tx in wake { board.spi_transfer(2, tx, 0); }
         assert!(board.report().contains("[emu] panel: 1 frames, 466x466, display on, awake, brightness 128\n"), "{}", board.report());
+        assert_eq!(board.display_state(), Some((true, false, 128)), "(display on, asleep, brightness)");
     }
 
     /// The `co5300` slot shows frame memory only while the panel is awake with its display on.
