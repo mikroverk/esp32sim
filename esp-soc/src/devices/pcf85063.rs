@@ -1,4 +1,7 @@
 //! NXP PCF85063A real-time clock on I2C (0x51), from the product data sheet Rev. 7 (30 March 2018).
+//! Sections and tables are cited as Rev. 7 numbers them. From Rev. 7.1 on, NXP numbers each one
+//! lower (§8.2.1 is §7.2.1, Table 8 is Table 7). Its revision history shows that 7.1 to 7.3
+//! (14 July 2026) change nothing this model uses.
 //!
 //! 18 registers behind a 5-bit address pointer that steps after every data byte and wraps from 11h
 //! to 00h (§8.1, §9.5.2). Bits Table 5 marks as not implemented read 0.
@@ -193,8 +196,9 @@ impl I2cDevice for Pcf85063 {
             let time = self.time.get_or_insert_with(|| chip.registers(self.access)[4..11].try_into().expect("seven time registers"));
             time[reg - 4] = b & BITS[reg];
         } else if chip.write_register(reg, b) {
-            // §8.2.1.3: the reset takes the time and the address pointer with it.
-            (self.ptr, self.time) = (0, None);
+            // §8.2.1.3: the reset takes the time with it. The pointer stays at 00h: the reset was
+            // written there, and returning here skips the step.
+            self.time = None;
             return true;
         }
         drop(chip);

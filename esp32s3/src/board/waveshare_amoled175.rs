@@ -1,4 +1,3 @@
-
 //! Waveshare ESP32-S3-Touch-AMOLED-1.75: the CO5300 466x466 panel on QSPI, two CST9217 contacts, QMI8658 IMU
 //! and PCF85063A clock.
 use esp_soc::board::{BoardEdge, BoardModel, VirtualCycle};
