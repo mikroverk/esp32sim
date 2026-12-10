@@ -1,15 +1,16 @@
 # Command line
 
 ```
-esp32sim [--chip esp32|s3|c3|c6|p4|s31] --boot rom --bootloader B.bin --ptable P.bin --app A.bin [--elf X.elf ...] [options]
+esp32sim [--chip esp32|s3|c3|c5|c6|p4|s31] --boot rom --bootloader B.bin --ptable P.bin --app A.bin [--elf X.elf ...] [options]
 esp32sim --flash-image flash.bin --boot rom ...
 ```
 
-One binary for every chip; `esp32sim-c3` is `esp32sim --chip c3`, `esp32sim-c6` is
-`esp32sim --chip c6`, `esp32sim-p4` is `esp32sim --chip p4`, and `esp32sim-s31` is
+One binary for every chip; `esp32sim-c3` is `esp32sim --chip c3`, `esp32sim-c5` is
+`esp32sim --chip c5`, `esp32sim-c6` is `esp32sim --chip c6`, `esp32sim-p4` is `esp32sim --chip p4`, and `esp32sim-s31` is
 `esp32sim --chip s31`. The RISC-V chips' defaults differ
 where the chip does (`--boot rom`, `--console uart0`, `--flash-mb 4`) and they refuse the flags
-their chip has nothing behind: the C3 board, camera, PSRAM and register presets; the C6, which has
+their chip has nothing behind: the C3 board, camera, PSRAM and register presets; the C5 also WiFi
+([esp32c5.md](esp32c5.md)); the C6, which has
 a board and WiFi, only camera, PSRAM and register presets. The P4 boots from its ROM on UART0 by
 default too, with 16 MB of flash ([esp32p4.md](esp32p4.md)).
 
@@ -21,7 +22,7 @@ default too, with 16 MB of flash ([esp32p4.md](esp32p4.md)).
 | `--flash-image F` | whole flash dump written at 0 |
 | `--flash-file F` | the whole flash as a file that survives the run: loaded when it holds an image, written back at exit — and on a handled `SIGINT`/`SIGTERM` — atomically (a temporary file in the same directory, then a rename). Exactly `--flash-mb` bytes: a larger file is refused, a shorter one is padded with `0xff` (the erased state) and never with zeros. A file that already holds an image wins over `--flash-image`, which then only seeds a file that does not exist yet; `--bootloader`, `--ptable`, `--app` and `--flash-at` are written on top of either, and the source that won is printed |
 | `--flash-out F` | dump the flash as the run left it to F without changing what was loaded; one-shot — nothing is read back on the next start |
-| `--chip esp32\|s3\|c3\|c6\|p4\|s31` | which chip (default s3; `esp32` is the classic ESP32) |
+| `--chip esp32\|s3\|c3\|c5\|c6\|p4\|s31` | which chip (default s3; `esp32` is the classic ESP32) |
 | `--rom F` | mask ROM ELF (default: the chip's in `ESP32SIM_ROM_DIR`, then `~/.espressif/tools/esp-rom-elfs/*/`) |
 | `--mac xx:xx:xx:xx:xx:xx` | the station MAC the efuses report |
 | `--cam-stream PATH\|-`, `--cam-size WIDTHxHEIGHT` | live RGB24 camera source and its dimensions; requires `waveshare-cam` |
@@ -34,7 +35,7 @@ default too, with 16 MB of flash ([esp32p4.md](esp32p4.md)).
 | `--sd-timing` | (P4 only: the S3 refuses it, its SDMMC clock tree is not decoded) commands and data take their time on the SD bus at the slot's card clock and width: CMD_DONE, DATA_OVER and the auto-stop come when the bits are through (default: at once); with `--coproc` the SDIO link's too. See [esp32p4.md](esp32p4.md), "The host" |
 | `--usb-host F` | (P4, S3, S31) a USB host on the USB-OTG port (high speed on the P4 and S31, full speed on the S3), running the commands in F (below) from power-up; the run then goes on to `--max-seconds`. On the S3 the host sees the device only once the firmware gives the internal PHY to USB-OTG (TinyUSB does). See [esp32p4.md](esp32p4.md), "USB", and [peripherals.md](peripherals.md) |
 | `--coproc c6:KEY=VALUE,...` | (P4) an ESP32-C6 co-processor on SDIO slot 1, run in lock-step with the P4 (below); `--wifi` and `--net` then go to the C6's radio |
-| `--board atech14\|waveshare-cam\|waveshare-lcd4b\|waveshare-amoled18-v2\|waveshare-amoled175\|stopwatch\|none` | board model (default atech14); on the C6: `waveshare-c6-lcd147`, `xiao-esp32c6` or `none`; on the P4: `waveshare-p4-lcd35` (rev ≥ 3) or `none`; on the S31: `mosaico` (alias `esp-mosaico`) or `none`; on the classic ESP32: `ttgo-tdisplay` (alias `tdisplay`), `cyd` (alias `esp32-2432s028`), `ulanzi-tc001` (alias `tc001`), `ai-thinker-cam` (alias `esp32cam`), `waveshare-ros-driver` (aliases `ros-driver`, `ugv-rover`; `waveshare-ros-driver,sim=HOST:PORT` links it to a physics simulation and implies `--realtime`, [esp32.md](esp32.md#linking-a-physics-simulation)), `esp32dev-loopback` or `none`/`esp32dev`; on the S3: `custom` with `--device`; and on the classic ESP32, the S3 and the C6: `socket:PATH` or `tcp:HOST:PORT`, a board in another process ([socket-board.md](socket-board.md)) |
+| `--board atech14\|waveshare-cam\|waveshare-lcd4b\|waveshare-amoled18-v2\|waveshare-amoled175\|stopwatch\|none` | board model (default atech14); on the C5: `none`; on the C6: `waveshare-c6-lcd147`, `xiao-esp32c6` or `none`; on the P4: `waveshare-p4-lcd35` (rev ≥ 3) or `none`; on the S31: `mosaico` (alias `esp-mosaico`) or `none`; on the classic ESP32: `ttgo-tdisplay` (alias `tdisplay`), `cyd` (alias `esp32-2432s028`), `ulanzi-tc001` (alias `tc001`), `ai-thinker-cam` (alias `esp32cam`), `waveshare-ros-driver` (aliases `ros-driver`, `ugv-rover`; `waveshare-ros-driver,sim=HOST:PORT` links it to a physics simulation and implies `--realtime`, [esp32.md](esp32.md#linking-a-physics-simulation)), `esp32dev-loopback` or `none`/`esp32dev`; on the S3: `custom` with `--device`; and on the classic ESP32, the S3 and the C6: `socket:PATH` or `tcp:HOST:PORT`, a board in another process ([socket-board.md](socket-board.md)) |
 | `--board custom`, `--device SPEC` (repeatable) | (S3) a bare board with nothing but the parts you wire on it, each on its real bus. SPEC is `BUS:ADDR:MODEL` for I2C (bus 0 or 1, address 0x08 to 0x77 in decimal or `0x` hex), `PIN:LEDS:ws2812`, `SCLK:MOSI:CS:DC:st7735`, `ili9341`, `ili9486` or `ili9488`, `SCLK:MOSI:CS:RS:nt7534`, `HOST:WIDTH:HEIGHT:XOFF:co5300`. Models: `tmp102`, `max30205`, `adxl345`, `max30100`, `ms5611`, `ms5837`, `amg8833`, `ina226`, `bmp180`, `bmp280`, `bmp388`, `bmp390`, `bmi160`, `bma400`, `bmi270`, `bmm150`, `qmc5883l`, `qmc5883p`, `lis2mdl`, `lsm303dlhc-accel`, `lsm303dlhc-mag`, `ft5x06`, `aht10`, `aht20`, `aht21`, `lsm6ds3`, `mpu6500`, `mpu6886`, `mpu9250`, `lis3dh`, `lis2dw12`, `sh1106`, `cardkb2`, `tcs34725`, `htu21d`, `sht21`, `si7021`, `max30102`, `vl6180x`, `pn532`, `serlcd`, `pcf8523`, `pcf8574`, `pcf8574a`, `mcp23008`, `mcp23017`, `drv2605l`, `rda5807m`. RDA5807M reserves both 0x10 and 0x11. MPU-9250 includes a bypass-gated AK8963 at I2C 0x0c (INT_PIN_CFG bit 1); the auxiliary master is not modelled. One device per (bus, address) and one panel per kind, both refused otherwise. The ST7735, ILI9341, ILI9486, ILI9488 and NT7534 take software SPI or a GP-SPI host routed onto the same SCLK, MOSI and CS pins. See [boards.md](boards.md), "`custom`" |
 | `--strap HEX`, `--reset-cause HEX`, `--efuse-regs F`, `--regs-init F` | reproduce a real chip's boot state (used by the differential tests) |
 | `--no-reboot` | stop at the first chip reset instead of rebooting from ROM |

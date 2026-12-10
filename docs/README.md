@@ -35,6 +35,7 @@ New here? [quick-start.md](quick-start.md) runs your own firmware from a release
 | [experiments.md](experiments.md) | Every speed and timing experiment, kept or rejected, with its receipt in `evidence/`; search it before trying one |
 | [esp32.md](esp32.md) | The classic ESP32 (dual LX6): what boots and how to run it |
 | [esp32c3.md](esp32c3.md) | The ESP32-C3 (RISC-V) model: what boots, how to run it, and the bring-up gotchas |
+| [esp32c5.md](esp32c5.md) | The ESP32-C5 (RISC-V, RV32IMAC, CLIC) model: IDF hello_world from the ECO2 mask ROM, the register facts, what is stubbed |
 | [esp32c6.md](esp32c6.md) | The ESP32-C6 (RISC-V, RV32IMAC) model: the Waveshare LCD-1.47 bring-up, what silicon found, what is left for the board |
 | [esp32p4.md](esp32p4.md) | The ESP32-P4 (dual RISC-V) model, draft: rev < 3, and rev ≥ 3 up to hello_world, on one and two cores, the CLIC and hart support in the core, the SD card, USB, the ESP32-C6 co-processor over SDIO (ESP-Hosted, lock-step) |
 | [esp32s31.md](esp32s31.md) | Experimental standalone S31 bring-up: explicit inputs, source-built fixtures, supported subset and remaining faults |

@@ -23,6 +23,7 @@ CameraWebServer path is unsupported. See the [camera scope and example](docs/esp
 | --- | --- | --- | --- |
 | ESP32-S3 | 2 x Xtensa LX7 | mature | Atech 14-port kit, Waveshare Touch-LCD-4B, Touch-AMOLED-1.8, Touch-AMOLED-1.75, ESP32-S3-CAM, M5Stack StopWatch |
 | ESP32-C3 | RISC-V RV32IMC | draft | console only |
+| ESP32-C5 | RISC-V RV32IMAC (CLIC) | early | console only: IDF hello_world from the mask ROM ([esp32c5.md](docs/esp32c5.md)) |
 | ESP32-C6 | RISC-V RV32IMAC | draft | Waveshare ESP32-C6-LCD-1.47 (with the 802.15.4 radio), Seeed XIAO ESP32-C6 |
 | ESP32 (classic) | 2 x Xtensa LX6 | early | LilyGO TTGO T-Display, ESP32-2432S028 "Cheap Yellow Display", AI-Thinker ESP32-CAM (raw capture), Ulanzi TC001 |
 | ESP32-P4 (rev < 3 and rev ≥ 3) | 2 x RISC-V RV32IMAFC | draft | Waveshare ESP32-P4-WIFI6-Touch-LCD-3.5 (rev ≥ 3); WiFi through an emulated ESP32-C6 co-processor on SDIO (ESP-Hosted) |
