@@ -10,6 +10,9 @@
 use crate::periph::{Peripherals, CLIC_BASE, CLIC_END, PERIPH_BASE, PERIPH_END};
 use riscv_rv32::bus::{Bus, Fault, PREV_PAGE_BYTES, VPAGE_SHIFT};
 
+/// GPIO matrix output signal of RMT TX channel 0 (IDF v5.5.4 soc/esp32c5/include/soc/gpio_sig_map.h:117,
+/// RMT_SIG_OUT0_IDX 64; 71 on the C6); channel n is this + n.
+pub const RMT_SIG_OUT0: u32 = 64;
 pub const ROM_LOW: u32 = 0x4000_0000;
 pub const ROM_HIGH: u32 = 0x4005_0000;
 pub const SRAM_LOW: u32 = 0x4080_0000;
@@ -335,6 +338,17 @@ impl SocBus {
         self.irq_dirty |= esp_periph::Dispatch::tick(&mut self.periph, cycles as u64);
         if self.uart_busy { self.pace_uart_input(cycles); }
         if !self.periph.gpio.g.changes.is_empty() { self.deliver_gpio_output(); }
+        if !self.periph.rmt.rmt.done.is_empty() { self.deliver_rmt_frames(); }
+    }
+
+    /// Every pin the GPIO matrix routes a finished transmitter's signal to receives its frame.
+    #[cold]
+    #[inline(never)]
+    fn deliver_rmt_frames(&mut self) {
+        for (ch, bits) in std::mem::take(&mut self.periph.rmt.rmt.done) {
+            for pin in esp_soc::pins::ChipPins::C5.routes(&self.periph.gpio.g, &self.periph.io_mux).output_pins(RMT_SIG_OUT0 + ch as u32) { self.board.rmt_frame(pin, &bits); }
+        }
+        self.irq_dirty = true;
     }
 }
 

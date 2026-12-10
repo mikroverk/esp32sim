@@ -186,6 +186,7 @@ impl esp_soc::SocBus for SocBus {
     fn irq_sources_of(&self, _core: usize, line: u32) -> Vec<usize> { self.periph.sources_of(line + CLIC_EXT_OFFSET) }
     fn report(&self) -> String {
         let mut r: Vec<String> = Vec::new();
+        if self.periph.rmt.rmt.tx_count > 0 { r.push(format!("[emu] rmt: {} transmissions", self.periph.rmt.rmt.tx_count)); }
         let b = self.board.report(); if !b.is_empty() { r.push(b); }
         r.extend(self.periph.usb.report());
         r.join("\n")

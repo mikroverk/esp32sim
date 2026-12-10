@@ -31,7 +31,7 @@ pub mod src {
     pub const FROM_CPU0: usize = 23;
     pub const GPIO: usize = 31; pub const MSPI: usize = 44;
     pub const UART0: usize = 47; pub const UART1: usize = 48;
-    pub const USB_SERIAL_JTAG: usize = 54;
+    pub const USB_SERIAL_JTAG: usize = 54; pub const RMT: usize = 55;
     pub const TG0_T0: usize = 57; pub const TG0_WDT: usize = 58; pub const TG1_T0: usize = 59; pub const TG1_WDT: usize = 60;
     pub const SYSTIMER_T0: usize = 61; pub const SYSTIMER_T1: usize = 62; pub const SYSTIMER_T2: usize = 63;
     pub const AES: usize = 78; pub const SHA: usize = 79; pub const RSA: usize = 80;
@@ -314,6 +314,8 @@ pub struct Peripherals {
     pub spi1: SpiMemC5,
     pub sha: Sha,
     pub rsa: Rsa,
+    /// the RMT: the C6's register map (rmt_reg.h offsets match), the shared transmitter behind it
+    pub rmt: esp_periph::rmt_compact::RmtCompact,
     pub intmtx: IntMatrix,
     pub intpri: IntPri,
     pub clic: Clic,
@@ -337,6 +339,7 @@ device_set! { Peripherals; clock: (clock) CPU_HZ, [(ClockDomain::Systimer, 15), 
     0x00 "UART0" (uart[0]) => [src::UART0];
     0x01 "UART1" (uart[1]) => [src::UART1];
     0x02 "SPI0" (spi0) => [];
+    0x06 "RMT" (rmt) => [src::RMT];
     0x03 "SPI1" (spi1) => [];
     0x08 "TIMG0" (timg[0]) => [src::TG0_T0];
     0x09 "TIMG1" (timg[1]) => [src::TG1_T0];
@@ -385,7 +388,7 @@ impl Peripherals {
             efuse: EfuseC5(efuse_c5(mac, (1, 0), (0, 0), xtal)),
             spi0: SpiMemC5({ let mut s = SpiMem::new(false); s.has_psram = false; s }),
             spi1: SpiMemC5({ let mut s = SpiMem::new(true); s.has_psram = false; s }),
-            sha: Sha::new(), rsa: Rsa::new(),
+            sha: Sha::new(), rsa: Rsa::new(), rmt: esp_periph::rmt_compact::RmtCompact::new(CPU_HZ),
             intmtx: IntMatrix::new(), intpri: IntPri::default(), clic: Clic::default(), cache: Cache::new(), lpsys: LpC5(LpSys::new()), pcr: Pcr::new(xtal),
             ana_mst: AnaMst::default(), assist_debug: AssistDebug::new(), rng: Rng::new(),
             misc: Misc::new(), spi_exec: false, last_status: [0; 4], clock: Self::new_clock(),
