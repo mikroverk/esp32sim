@@ -1,7 +1,9 @@
 # EX274: the classic ESP32 skips idle time to the next deadline
 
 [EX274](../../experiments.md#ex274). Base: main `dbd421ae`. Measured code: `b27ce4f3` (the
-branch's first commit; later commits change tests and documentation only).
+branch's first commit), except the Arduino pairs below, measured on the review commit that moves
+`idle_chunk` and `ClassicI2s::streaming` next to their doc comments and makes `idle_chunk` public;
+on it, IDF hello and the MicroPython script were rerun with the same instructions and console.
 
 ## The change
 
@@ -19,7 +21,7 @@ limit unless one of these runs, since none of them has a deadline:
 | I2S DMA (clock on and a receive link started) | `i2s_step` moves samples each round |
 | MCPWM (a group's clock on) | it ticks with APB time and has no `next_deadline` |
 | The Wi-Fi MAC with an access point, virtual station, network or relay attached | `wifi_step` delivers frames and polls the network by time |
-| The RTC watchdog (RTC_CNTL_WDTCONFIG0 0x8c, WDT_EN bit 31) | `wdt_tick` counts slow ticks; IDF's app start disables it (`esp_system/startup_funcs.c:180-189`, IDF v5.5.5) unless `CONFIG_BOOTLOADER_WDT_DISABLE_IN_USER_CODE` |
+| The RTC watchdog (RTC_CNTL_WDTCONFIG0 0x8c, WDT_EN bit 31: IDF v5.5.5 `rtc_cntl_reg.h:1615-1618`, v4.4.8 `:1632-1635`) | `wdt_tick` counts slow ticks; the app disables it at start unless `CONFIG_BOOTLOADER_WDT_DISABLE_IN_USER_CODE` (IDF v5.5.5 `esp_system/startup_funcs.c:180-189`, v4.4.8 `esp_system/startup.c:455-460`); Arduino-ESP32 2.0.17 and 3.3.9 leave that option unset |
 | Deep sleep | the RTC timer wake is checked in the tick ([EX233](../../experiments.md#ex233)) |
 
 What `next_deadline` covers: the timer groups (T0, T1, LACT), LEDC, RMT, queued UART input, a
@@ -68,12 +70,16 @@ the `esp32`, `esp-soc` and `esp32sim-wasm` crates' tests (992 tests).
   stage;
 - `a_far_timer_alarm_wakes_an_idle_core_on_its_cycle`: a TIMG0 alarm 8×10⁸ CPU cycles (20 s at
   40 MHz) ahead, past the saturation of `cycles_until_timer`, wakes the core from `waiti` within
-  two chunks of its cycle.
+  two chunks of its cycle;
+- `a_host_that_watches_the_rounds_keeps_the_chunk`: `Machine::idle_chunk` with real-time pacing,
+  the web UI (a server on an ephemeral localhost port) and an observer, which then sees at least
+  one round per chunk of an idle run.
 
-Mutants, each run against these tests: dropping the MCPWM, Wi-Fi, I2S, RTC watchdog or
+Mutants, each run against these tests: on the bus, dropping the MCPWM, Wi-Fi, I2S, RTC watchdog or
 deep-sleep condition; Wi-Fi's clock without the attached-link test; testing only I2S's clock or
-only its link; the cap raised past the saturation (`u32::MAX * 8` bus cycles); a limit of 0. All
-ten fail a test.
+only its link; the cap raised past the saturation (`u32::MAX * 8` bus cycles); a limit of 0. In
+`Machine::idle_chunk`, dropping the observer, real-time or web UI condition. All thirteen fail a
+test.
 
 ## CPU time
 
@@ -122,6 +128,17 @@ pocket-tank difference is layout or noise, not code the S3 runs.
 The T-Display sketch keeps core 1 busy (2.0×10⁹ instructions in 12 s), so it rarely idles: one run
 each, 15.58 and 15.50 s.
 
+### Arduino (`arduino-workloads.txt`), five pairs, 30 emulated seconds
+
+`examples/arduino-busy-poll` (Arduino-ESP32 3.3.4 on IDF v5.5.1), the `esp32-delay` and
+`esp32-busy-poll` environments, built here byte-identical to its `SHA256SUMS`; `--board esp32dev
+--console uart0`. Instructions and console identical in every pair. Load average 4.4 to 6.1.
+
+| Workload | main median | branch median | Change | Branch slower | Instructions (core 0 + core 1) | Console |
+| --- | --- | --- | --- | --- | --- | --- |
+| `delay(1000)` loop | 1.358 | 0.763 | -43.8% | 0/5 | 48,158,871 + 32,906,901 | `1cefb2a9024d` |
+| `millis()` busy-poll loop | 52.918 | 52.877 | -0.1% | 3/5 | 51,508,277 + 7,188,409,491 | `71c4fcc175ef` |
+
 ## Reproduce
 
 ```sh
@@ -141,7 +158,10 @@ docs/evidence/idle-skip-classic/ab.sh <main>/esp32sim <branch>/esp32sim tdisplay
   --app $F/schematik-tdisplay-app.bin --script docs/evidence/idle-skip-classic/tdisplay.txt
 ```
 
-The PSRAM app adds `--psram-mb 4` with `classic-psram-idf-*`; `wifi_softap` and `wifi_apsta` use
+The Arduino images: `pio run -d examples/arduino-busy-poll -e esp32-delay -e esp32-busy-poll`
+(PlatformIO 6.1.18 under Python 3.13), then `ab.sh ... arduino-delay 30 --board esp32dev --boot rom
+--rom $R/esp32_rev300_rom.elf --console uart0 --bootloader .../bootloader.bin --ptable
+.../partitions.bin --app .../firmware.bin`. The PSRAM app adds `--psram-mb 4` with `classic-psram-idf-*`; `wifi_softap` and `wifi_apsta` use
 `classic-softap-bootloader.bin`, `classic-softap-ptable.bin` and `classic-wifi_softap.bin` or
 `classic-wifi_apsta.bin`.
 
@@ -171,6 +191,10 @@ d9142e72453e8b71f6903f4dd869a4ee09c34d94cfafcb4f4309f8d2bf9040c9  hello_world.bi
 88fd358b406ebc874cda1f4d14c1fd50d37cd064a1826192ee275ce67741ff75  c6-hello-bootloader.bin
 e302a3769d3122759ea85ed6caff857da36f558f83f9bf0eb652276657de0131  c6-hello_world.bin
 bcb7857ca00653afbf8cf1223d6b0860d0049426e0c4f7811db2551db7de8ef1  pocket-tank-flash.bin
+64f662d003e8f7548abdc368068655a41170758bf0b7bee1687976d027b9c093  arduino-busy-poll esp32-*/bootloader.bin
+148b959cbff1c38aa8e1d5c0ba9d612c54997b945e56a63f41223eef650653a1  arduino-busy-poll esp32-*/partitions.bin
+1b5bd3beebc7bcc89d4b896e667bddf6b163041883cf7bd7186244c8becd28a1  arduino-busy-poll esp32-delay/firmware.bin
+2e4e7462190281259ccd1adfa75e7f57dc8863dabc014f5c874191f204b802fc  arduino-busy-poll esp32-busy-poll/firmware.bin
 ```
 
 ## Limits
@@ -183,3 +207,7 @@ bcb7857ca00653afbf8cf1223d6b0860d0049426e0c4f7811db2551db7de8ef1  pocket-tank-fl
   sketch) or holds one of the devices above running gains nothing.
 - A board model that changes inputs on its own without reporting `next_deadline` would now see
   them late by more than a chunk; that breaks the board contract, which the in-tree boards keep.
+- No classic Bluetooth or LEDC fade workload is in the A/B set. The VHCI controller runs when the
+  guest calls it (its host task wakes on timer deadlines), and the classic LEDC's `next_deadline`
+  is the next timer wrap, which a fade steps on. This is from reading the code, not from a run. The
+  classic RMT models transmit only (its running channels are in `next_deadline`).

@@ -1240,10 +1240,11 @@ impl Peripherals {
     /// Whether a device advances with time without a deadline in `cycles_until_timer` (EX274): I2S
     /// DMA, MCPWM, the Wi-Fi MAC with something on the air side (an image that starts Wi-Fi with no
     /// network or station attached has nothing to receive), or the RTC watchdog (RTC_CNTL_WDTCONFIG0_REG
-    /// 0x8c, WDT_EN bit 31: IDF v5.5.5 soc/esp32/register/soc/rtc_cntl_reg.h:1615-1618; an app
-    /// disables it at start unless CONFIG_BOOTLOADER_WDT_DISABLE_IN_USER_CODE,
-    /// esp_system/startup_funcs.c:180-189). The classic I2C finishes a transaction at
-    /// TRANS_START, so it has nothing pending.
+    /// 0x8c, WDT_EN bit 31: IDF v5.5.5 soc/esp32/register/soc/rtc_cntl_reg.h:1615-1618, the same in
+    /// v4.4.8 soc/esp32/include/soc/rtc_cntl_reg.h:1632-1635). An app disables it at start unless
+    /// CONFIG_BOOTLOADER_WDT_DISABLE_IN_USER_CODE (IDF v5.5.5 esp_system/startup_funcs.c:180-189,
+    /// v4.4.8 esp_system/startup.c:455-460), which Arduino-ESP32 2.0.17 and 3.3.9 leave unset. The
+    /// classic I2C finishes a transaction at TRANS_START, so it has nothing pending.
     pub(crate) fn untimed_activity(&self) -> bool {
         self.mcpwm_on || (self.wifi.clock_enabled && !self.wifi.link.detached())
             || self.i2s.iter().any(|i2s| i2s.streaming())

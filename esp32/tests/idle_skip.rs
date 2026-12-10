@@ -14,14 +14,15 @@ type Start = fn(&mut esp32::bus::SocBus);
 fn bus() -> esp32::bus::SocBus { esp32::bus::SocBus::new(4 << 20, [0; 6]) }
 
 /// RTC_CNTL_WDTCONFIG0 0x8c (WDT_EN bit 31, stage 0's action at 30:28), WDTCONFIG1 0x90 (stage 0's
-/// timeout in slow ticks), WDTWPROTECT 0xa4: IDF v5.5.5 soc/esp32/register/soc/rtc_cntl_reg.h.
+/// timeout in slow ticks), WDTWPROTECT 0xa4: IDF v5.5.5 soc/esp32/register/soc/rtc_cntl_reg.h:1615-1628,
+/// 1706, 1746.
 fn arm_rtc_wdt(b: &mut esp32::bus::SocBus, ticks: u32) {
     b.write32(RTC + 0xa4, 0x50d8_3aa1).unwrap();
     b.write32(RTC + 0x90, ticks).unwrap();
     b.write32(RTC + 0x8c, 1 << 31 | 3 << 28).unwrap(); // RESET_SYS
 }
 
-/// DPORT_WIFI_CLK_EN_REG 0xcc: the MAC's clock bits 0x406 (IDF v5.5.5 dport_reg.h:1039-1043).
+/// DPORT_WIFI_CLK_EN_REG 0xcc: the MAC's clock bits 0x406 (IDF v5.5.5 dport_reg.h:1031, 1039-1043).
 fn wifi_clock(b: &mut esp32::bus::SocBus) { b.write32(0x3ff0_00cc, 0x406).unwrap(); }
 
 #[test]
@@ -33,10 +34,13 @@ fn a_quiet_bus_lets_an_idle_machine_skip_past_the_chunk() {
 fn a_device_without_a_deadline_keeps_the_chunk() {
     let cases: [(&str, Start); 5] = [
         ("RTC watchdog", |b| arm_rtc_wdt(b, 1000)),
-        // I2S0 clock (DPORT bit 4) and IN_LINK.INLINK_START (0x34 bit 29): dport_reg.h, i2s_reg.h.
+        // I2S0 clock (DPORT_PERIP_CLK_EN bit 4) and IN_LINK.INLINK_START (0x34 bit 29): IDF v5.5.5
+        // soc/esp32/register/soc/dport_reg.h:934,965 and i2s_reg.h:738,753.
         ("I2S DMA", |b| { b.write32(DPORT_PERIP_CLK_EN, 1 << 4).unwrap(); b.write32(0x3ff4_f034, 1 << 29).unwrap(); }),
+        // DPORT_PWM0_CLK_EN bit 17: dport_reg.h:952.
         ("MCPWM clock", |b| b.write32(DPORT_PERIP_CLK_EN, 1 << 17).unwrap()),
         ("Wi-Fi with an access point", |b| { wifi_clock(b); b.attach_wifi(esp_soc::wifi::ApConfig::parse("").unwrap(), None).unwrap(); }),
+        // RTC_CNTL_DIG_PWC 0x84 DG_WRAP_PD_EN, then STATE0 0x18 SLEEP_EN: rtc_cntl_reg.h:246-252, 1281-1287.
         ("deep sleep", |b| { b.write32(RTC + 0x84, 1 << 31).unwrap(); b.write32(RTC + 0x18, 1 << 31).unwrap(); }),
     ];
     for (name, start) in cases {
@@ -77,8 +81,11 @@ fn an_idle_machine_still_resets_at_the_rtc_watchdog_timeout() {
 
 /// A timer group alarm further away than the classic deadline can say (`cycles_until_timer`
 /// saturates at `u32::MAX` bus cycles, 17.9 s): the skip stops short of it, so the alarm still
-/// wakes the core at its cycle. TIMG0 T0 at 40 MHz XTAL (APB = CPU), divider 2, alarm 20 s ahead;
-/// its level line routed to CPU line 1 (DPORT_PRO_TG_T0_LEVEL_INT_MAP_REG, source 14).
+/// wakes the core within two chunks of its cycle. TIMG0 T0 at 40 MHz XTAL (APB = CPU), divider 2,
+/// alarm 20 s ahead; its level line routed to CPU line 1. IDF v5.5.5: DPORT_PRO_TG_T0_LEVEL_INT_MAP_REG
+/// 0x13c (soc/esp32/register/soc/dport_reg.h:1336; source 14, soc/esp32/include/soc/interrupts.h:32),
+/// TIMG_T0CONFIG EN 31, INCREASE 30, DIVIDER 13, LEVEL_INT_EN 11, ALARM_EN 10 and T0ALARMLO 0x10
+/// (register/soc/timer_group_reg.h:16-59, 86).
 #[test]
 fn a_far_timer_alarm_wakes_an_idle_core_on_its_cycle() {
     let mut m = esp32::machine([0; 6], 4 << 20);
@@ -100,4 +107,38 @@ fn a_far_timer_alarm_wakes_an_idle_core_on_its_cycle() {
     let woke = u64::from(m.cores[0].ar[2].wrapping_sub(start));
     let due = 2 * u64::from(alarm);
     assert!((due - 8..=due + 2 * CHUNK).contains(&woke), "woke {woke} cycles after the start, alarm at {due}");
+}
+
+/// Counts the scheduling rounds it sees.
+struct Rounds(std::rc::Rc<std::cell::Cell<u64>>);
+impl esp_soc::Observer<esp32::Esp32> for Rounds {
+    fn name(&self) -> &'static str { "rounds" }
+    fn wants(&self) -> esp_soc::Wants { esp_soc::Wants::ROUND }
+    fn on_round(&mut self, _cx: &esp_soc::Ctx) { self.0.set(self.0.get() + 1); }
+}
+
+/// Something that acts between rounds keeps the chunk: an observer, real-time pacing, the web UI.
+#[test]
+fn a_host_that_watches_the_rounds_keeps_the_chunk() {
+    let mut m = esp32::machine([0; 6], 4 << 20);
+    assert!(m.idle_chunk() > CHUNK);
+    m.rt.enabled = true;
+    assert_eq!(m.idle_chunk(), CHUNK, "real-time pacing");
+    m.rt.enabled = false;
+    m.web = Some(esp_soc::web::WebServer::start(0, String::new()).unwrap());
+    assert_eq!(m.idle_chunk(), CHUNK, "web UI");
+    m.web = None;
+
+    // An observer sees every chunk of an idle run.
+    let mut m = esp32::machine([0; 6], 4 << 20);
+    m.bus.load_bytes(0x4008_0000, &[0x00, 0x70, 0x00, 0x06, 0xff, 0xff]).unwrap(); // waiti 0; j .
+    m.cores[0].pc = 0x4008_0000;
+    m.cores[0].ps = 0;
+    m.run(16);
+    let rounds = std::rc::Rc::new(std::cell::Cell::new(0));
+    m.add_observer(Box::new(Rounds(rounds.clone())));
+    assert_eq!(m.idle_chunk(), CHUNK, "observer");
+    let idle = 100 * CHUNK;
+    m.run(idle);
+    assert!(rounds.get() >= 100, "{} rounds over {idle} idle cycles", rounds.get());
 }

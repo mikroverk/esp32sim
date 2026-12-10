@@ -130,11 +130,11 @@ impl ClassicI2s {
         self.raise(self.dma.int_raw, self.dma.eof_desc);
         self.dma.int_raw = 0;
     }
+    /// Whether `i2s_step` moves data with time (it has no deadline).
+    pub(crate) fn streaming(&self) -> bool { self.clock_enabled && self.dma.running }
     /// Map the shared channel's GDMA-layout interrupt bits onto classic INT_RAW: IN_DONE 0,
     /// IN_SUC_EOF 1, IN_DSCR_ERR 3 and IN_DSCR_EMPTY 4 become bits 8, 9, 13 and 15.
     #[inline]
-    /// Whether `i2s_step` moves data with time (it has no deadline).
-    pub(crate) fn streaming(&self) -> bool { self.clock_enabled && self.dma.running }
     pub(crate) fn raise(&mut self, gdma: u32, eof_desc: u32) {
         if gdma & (1 << 1) != 0 { self.ram.write(0x3c, eof_desc); }
         self.inner.int_raw |= ((gdma & 3) << 8) | ((gdma & (1 << 3)) << 10) | ((gdma & (1 << 4)) << 11);
