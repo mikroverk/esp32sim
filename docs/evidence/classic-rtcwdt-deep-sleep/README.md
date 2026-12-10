@@ -46,8 +46,15 @@ DIG_PWC.DG_WRAP_PD_EN = 0 and esp32sim read both as 1. The three-boot probe belo
 
 `build.sh OUT_DIR` builds all eight images. SHA-256 of the measured application and bootloader images
 (the partition table is `7f00b6c0…5bb7c820` for all). The images were built from these sources in
-another directory; a rebuild here has the same length and code and differs only in the application
-descriptor (the `git describe` version, the build time and the ELF hash):
+another directory. The two `3boot-*` images were rebuilt from `probe-3boot/` and compared: same
+lengths and code, differing only in build-identity fields, namely the application descriptor
+(version, build time, ELF hash), the bootloader descriptor's build time, and each image's checksum
+and appended SHA-256. Rebuild SHA-256, app and bootloader: `3boot-sys`
+`5fce9e7d6f3db6f0168249a73d27128080a4cccb5926c5d48bf90dc0c9a3b932`,
+`c44262d1a273415b48dbd6a824f90903587f090314b613e515c40ea5b030bd96`; `3boot-rtc`
+`003cdf9b18f4097e22bb2c4fff88a94cb780758ab8c8fae019d2ee2462f1ada8`,
+`6a0415fb7d6196df765b8f1708ff20fa0c5646baf78aa22648159f690f0d8c3d`. The six `probe/` images were
+not rebuilt; since the measurement only their header comment changed, line count unchanged.
 
 | Image | App | Bootloader |
 | --- | --- | --- |

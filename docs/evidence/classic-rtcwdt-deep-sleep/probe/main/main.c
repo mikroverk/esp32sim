@@ -1,6 +1,6 @@
-// RTC watchdog during classic ESP32 deep sleep. Extends ../probe-3boot: five boots, RTC_CNTL
-// dumped before the bootloader (hook) and
-// at app_main entry on each.
+// RTC watchdog during classic ESP32 deep sleep. Extends ../probe-3boot to five boots.
+// Each boot dumps RTC_CNTL before the bootloader (hook) and at app_main entry.
+// The boots:
 //   boot 1 (power-on): arm the RWDT scenario and a 10 s timer wake, deep sleep
 //   boot 2: what the scenario did; arm a 1 s timer wake only, deep sleep (control)
 //   boot 3 (cause 5): arm RESET_SYSTEM awake and spin (cause 9)
