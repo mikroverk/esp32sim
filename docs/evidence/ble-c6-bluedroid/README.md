@@ -1,8 +1,9 @@
 # EX275: Bluedroid hosts on the C6 through VHCI
 
 Base: `dbd421ae`. The final source is the commit containing this receipt. Inputs and hashes are in
-[inputs.json](inputs.json); every run, its checks and the S3/C6 HCI comparison in
-[checks.json](checks.json), produced by [run.py](run.py).
+[inputs.json](inputs.json). [checks.json](checks.json) holds the output of [run.py](run.py) for each
+IDF version (every run, its checks, the S3/C6 HCI comparison, the base's refusal and the NimBLE
+comparison) and, recorded by hand, the workspace test counts and the fork CI runs.
 
 ## The gap
 
@@ -35,8 +36,10 @@ ESP-IDF v5.5.4 (`components/bt/porting/transport`), with the C6 controller's `bt
   unless enabled, as IDF's does, and keeps the table's `notify_host_recv`.
 - Controller to host: `hci_driver_vhci_controller_tx` mallocs type byte + packet, calls
   `notify_host_recv(buf, len + 1)` and frees the buffer on return; Bluedroid's
-  `host_recv_pkt_cb` copies it. The emulator's guest task does the same from one buffer in a
-  512-byte `calloc` heap, one packet per turn and then `vTaskDelay(1)`, as on the S3/C3.
+  `host_recv_pkt_cb` copies events and ACL; an ISO packet's buffer it frees itself
+  (`hci_hal_h4.c:631-639`). The emulator's guest task does the same from one buffer in a 512-byte
+  `calloc` heap, events and ACL only (the virtual controller sends nothing else), one packet per
+  turn and then `vTaskDelay(1)`, as on the S3/C3.
 - `esp_vhci_host_check_send_available` returns `true` on the C6 and the C6 driver never calls
   `notify_host_send_available`; both stay the guest's own.
 
@@ -49,9 +52,18 @@ one with both), else VHCI when all of its are, else fails naming what each lacks
 
 ## Runs
 
-`run.py --emulator target/release/esp32sim --c6 C6_BUILDS --s3 S3_BUILDS --roms ROM_DIR --output target/ble-c6-bluedroid`,
-once with unchanged ESP-IDF **v5.5.4** examples (the tag, `735507283d5b`) and once with v5.5.5; all six runs pass
-on both. 2 MB images, `--flash-mb 2`. Times below are v5.5.4 / v5.5.5:
+```sh
+python3 docs/evidence/ble-c6-bluedroid/run.py --emulator target/release/esp32sim --base BASE_EMULATOR \
+  --c6 V554/c6 --s3 V554/s3 --roms ROM_DIR --output target/ble-c6-bluedroid-v554 \
+  --nimble BLEPRPH_LEGACY/build --nimble BLEPRPH_DEFAULT/build
+python3 docs/evidence/ble-c6-bluedroid/run.py --emulator target/release/esp32sim --base BASE_EMULATOR \
+  --c6 V555/c6 --s3 V555/s3 --roms ROM_DIR --output target/ble-c6-bluedroid-v555
+```
+
+`BASE_EMULATOR` is `esp32sim` built at `dbd421ae`. The first command takes the unchanged ESP-IDF
+**v5.5.4** examples (the tag, `735507283d5b`), the second the v5.5.5 ones; each run's ELF and image hashes
+are in `checks.json`. All six runs pass on both, and the base refuses all three C6 builds of both. 2 MB
+images, `--flash-mb 2`. Times below are v5.5.4 / v5.5.5:
 
 | Run | Result |
 | --- | --- |
@@ -64,10 +76,11 @@ on both. 2 MB images, `--flash-mb 2`. Times below are v5.5.4 / v5.5.5:
 S3/C6 HCI comparison (`--debug ble`, every packet in order): `gatt_security_server` 105 packets each on
 v5.5.4 and 103 on v5.5.5, identical. `gatt_client` 56 / 42 each; one differs, LE Create Connection's
 minimum/maximum CE length (S3 5/5, C6 0/0): Bluedroid's `BLE_CE_LEN_MIN` is 5 only on the C3 and S3
-with multiple connections (v5.5.4 `common/include/common/bt_target.h:565`).
+with multiple connections (v5.5.4 `common/include/common/bt_target.h:565-569`).
 
-NimBLE `bleprph` (IDF v5.5.4, legacy and default extended advertising builds): the base and the
-change print identical output, byte for byte after the wall-clock figures in the stop line.
+NimBLE `bleprph` (IDF v5.5.4, legacy and default extended advertising builds, connect, discover and
+read): the base and the change print identical stdout and stderr, byte for byte once the wall-clock
+figures in the stop line are replaced; `checks.json` has both outputs' SHA-256.
 
 ## Limits and negative results
 

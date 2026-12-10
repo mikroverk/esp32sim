@@ -47,6 +47,9 @@ enum Adapter {
     Native,
     Vhci,
 }
+// Native first is enough: on the C6 with IDF 5.5 a NimBLE ELF links no `esp_vhci_*`
+// (`BT_NIMBLE_LEGACY_VHCI_ENABLE` defaults on only for the ESP32, C3 and S3, v5.5.4 host/nimble/Kconfig.in:66-69),
+// so one that lacks a native symbol fails rather than falling through to VHCI.
 const NATIVE_HOOKS: [(&str, Hook); 6] = [
     ("esp_bt_controller_enable", Hook::Enable),
     ("hci_transport_host_callback_register", Hook::Register),
@@ -394,23 +397,34 @@ fn vhci_task_next(cpu: &mut Cpu, bus: &mut SocBus) {
         Receive::Delivered => if result != 0 { bus.ble.lines.note(format!("VHCI receive callback failed: {result}")) },
         _ if bus.ble.status == 2 && bus.ble.callback != 0 => {
             if let Some(bytes) = bus.ble.session.pop_packet() {
-                if bytes.len() <= 261 {
-                    let buffer = bus.ble.heap + 64;
-                    bus.load_bytes(buffer, &bytes).unwrap();
-                    if bus.debug.has("ble") { eprintln!("[ble] rx {bytes:02x?}"); }
-                    cpu.x[5] = bus.ble.callback;
-                    cpu.x[10] = buffer;
-                    cpu.x[11] = bytes.len() as u32;
-                    bus.ble.receive = Receive::Delivered;
-                    redirect(cpu, cpu.x[1]);
-                    return;
-                }
-                bus.ble.lines.note("VHCI packet exceeds 261 bytes; dropping".into());
+                if vhci_deliver(cpu, bus, &bytes) { return; }
             }
         }
         _ => {}
     }
     call(cpu, bus, "vTaskDelay", &[1]);
+}
+/// Calls the host's callback with one H4 packet, or drops it with a log line and returns false.
+fn vhci_deliver(cpu: &mut Cpu, bus: &mut SocBus, bytes: &[u8]) -> bool {
+    // Only events and ACL: Bluedroid frees an ISO packet's buffer itself (v5.5.4
+    // `hci_hal_h4.c:631-639`), and this one is the middle of the task's heap.
+    if !matches!(bytes.first(), Some(2 | 4)) {
+        bus.ble.lines.note(format!("VHCI packet type {:#04x} is not an event or ACL; dropping", bytes.first().copied().unwrap_or(0)));
+        return false;
+    }
+    if bytes.len() > 261 {
+        bus.ble.lines.note("VHCI packet exceeds 261 bytes; dropping".into());
+        return false;
+    }
+    let buffer = bus.ble.heap + 64;
+    bus.load_bytes(buffer, bytes).unwrap();
+    if bus.debug.has("ble") { eprintln!("[ble] rx {bytes:02x?}"); }
+    cpu.x[5] = bus.ble.callback;
+    cpu.x[10] = buffer;
+    cpu.x[11] = bytes.len() as u32;
+    bus.ble.receive = Receive::Delivered;
+    redirect(cpu, cpu.x[1]);
+    true
 }
 fn code(bus: &mut SocBus, pc: u32) -> bool {
     pc & 1 == 0 && ((FLASH_LOW..FLASH_HIGH).contains(&pc) || (SRAM_LOW..SRAM_HIGH).contains(&pc)) && bus.fetch(pc).is_ok()
@@ -755,6 +769,29 @@ mod tests {
         let mut cpu = caller(bus.ble.base + TASK_NEXT, 0);
         assert!(intercept(&mut cpu, &mut bus));
         assert_eq!(cpu.x[5], symbols["vTaskDelay"]);
+    }
+
+    #[test]
+    fn vhci_delivers_only_events_and_acl_that_fit_the_buffer() {
+        let (mut bus, _) = vhci_fixture();
+        bus.ble.heap = HEAP;
+        bus.ble.callback = CALLBACK;
+        for (bytes, delivered) in [
+            (vec![4, 14, 4, 1, 3, 12, 0], true),
+            (vec![2, 1, 0x20, 0, 0], true),
+            (vec![5, 1, 0, 0, 0], false),
+            (vec![1, 3, 12, 0], false),
+            (vec![], false),
+            ([vec![2], vec![0; 260]].concat(), true),
+            ([vec![2], vec![0; 261]].concat(), false),
+        ] {
+            bus.ble.receive = Receive::Poll;
+            let mut cpu = caller(bus.ble.base + TASK_NEXT, 0);
+            assert_eq!(vhci_deliver(&mut cpu, &mut bus, &bytes), delivered, "{:?}", bytes.first());
+            assert_eq!(cpu.x[5] == CALLBACK, delivered);
+            assert_eq!(matches!(bus.ble.receive, Receive::Delivered), delivered);
+            if delivered { assert_eq!(&cpu.x[10..12], &[HEAP + 64, bytes.len() as u32]); }
+        }
     }
 
     #[test]

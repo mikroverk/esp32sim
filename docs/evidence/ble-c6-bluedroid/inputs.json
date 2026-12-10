@@ -18,7 +18,7 @@
   "examples": "unchanged examples/bluetooth/bluedroid/ble/{gatt_server,gatt_client,gatt_security_server}, each with its own sdkconfig.defaults; 2 MB flash image; gatt_server CONFIG_BT_BLE_42_FEATURES_SUPPORTED=y",
   "toolchain": "riscv32-esp-elf / xtensa-esp-elf esp-14.2.0_20260121, cmake 3.30.2, ninja 1.12.1: what both versions' tools.json recommend, and what the v5.5.4 container ships",
   "commands": "idf.py set-target esp32c6|esp32s3; ninja -C build -j 2; IDF_CCACHE_ENABLE=0. For v5.5.4 the environment was set by hand (IDF_PATH, PATH to those tools, the idf5.5 Python env): export.sh also requires the v5.5.4 gdb and openocd, which no build uses",
-  "note": "the pinned v5.5.4 container was not used: its build stopped when the build host's disk filled. The IDF sources read are the container's"
+  "note": "built outside the pinned v5.5.4 container, with the same toolchain release. The IDF sources read are the container's and the tag's"
  },
  "nimble_regression_inputs": {
   "idf": "ESP-IDF v5.5.4, examples/bluetooth/nimble/bleprph for esp32c6",
@@ -31,7 +31,8 @@
     "bleprph.elf": "33fadbd40cef925a859957d2820b4fe8b1feb0d668136752f2618a7d3314835c",
     "bleprph.bin": "2e63f7887dad56d631802e946787dadc9b5c2e2cba227dd403345ea38089fca5"
    }
-  }
+  },
+  "builds_and_outputs": "hashes and outputs in checks.json idf_v5.5.4.base.nimble_bleprph_c6"
  },
  "roms": "esp-rom-elfs: esp32c6_rev0_rom.elf 788e1d38724aeb8fd974fa10c4a7b089c02627d35342ce84b9e0b12b239f3551 (the EX200 C6 ROM), esp32s3_rev0_rom.elf c0ce0f338d1de1bdc6efbef1591779a2a42c1ab7d759d3c6ae8ae63a7dd34cfd",
  "machine": "macOS arm64, Rust 1.100.1; runs niced, other load uncontrolled (load average 8 to 18)"

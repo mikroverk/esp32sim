@@ -2,7 +2,10 @@
 """EX275: unchanged ESP-IDF Bluedroid examples on the C6 against the virtual BLE controller.
 
 Each build directory holds EXAMPLE/build from `idf.py set-target CHIP && idf.py build` of
-examples/bluetooth/bluedroid/ble/EXAMPLE. Logs go to --output; the summary is printed as JSON.
+examples/bluetooth/bluedroid/ble/EXAMPLE. With --base (the emulator before the change) it also checks
+that the base refuses the C6 Bluedroid builds, and that every --nimble build (a C6 bleprph build
+directory) prints the same output on both emulators, wall-clock figures in the stop line aside.
+Logs go to --output; the summary is printed as JSON.
 """
 import argparse, hashlib, json, pathlib, re, subprocess, sys
 
@@ -45,6 +48,7 @@ RUNS = [
         "[ble] tx [01, 06, 20, 0f, 00, 01, 00, 01, 00, 02,", 'advertising service=0d18 name="ESP_BLE_SECURITY"'], [
         "SEC_GATTS_DEMO: Pairing failed, reason 0x52"]),
 ]
+NIMBLE_SCRIPT = "0.5 ble connect\n0.6 ble discover\n1.0 ble read 0x002a\n"
 ROMS = {"c6": "esp32c6_rev0_rom.elf", "s3": "esp32s3_rev0_rom.elf"}
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 HCI = re.compile(r"\[ble\] (?:tx|rx) \[[^]]*\]")
@@ -54,6 +58,12 @@ def sha(path):
     return hashlib.sha256(pathlib.Path(path).read_bytes()).hexdigest()
 
 
+def boot(emulator, roms, chip, build, app):
+    return [emulator, "--chip", chip, "--boot", "rom", "--rom", str(pathlib.Path(roms) / ROMS[chip]),
+            "--bootloader", str(build / "bootloader/bootloader.bin"), "--ptable", str(build / "partition_table/partition-table.bin"),
+            "--app", str(build / f"{app}.bin"), "--elf", str(build / f"{app}.elf"), "--ble", "--flash-mb", "2", "--no-dump"]
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--emulator", required=True)
@@ -61,6 +71,8 @@ def main():
     p.add_argument("--s3", required=True, help="directory holding EXAMPLE/build for esp32s3")
     p.add_argument("--roms", required=True, help="directory with the ROM ELFs (esp-rom-elfs)")
     p.add_argument("--output", required=True)
+    p.add_argument("--base", help="the emulator before the change")
+    p.add_argument("--nimble", action="append", default=[], help="a C6 bleprph build directory (needs --base)")
     a = p.parse_args()
     out = pathlib.Path(a.output)
     out.mkdir(parents=True, exist_ok=True)
@@ -69,10 +81,7 @@ def main():
     for name, chip, example, script, seconds, extra, ble, serial in RUNS:
         build = pathlib.Path(getattr(a, chip)) / example / "build"
         app = APPS[example]
-        command = [a.emulator, "--chip", chip, "--boot", "rom", "--rom", str(pathlib.Path(a.roms) / ROMS[chip]),
-                   "--bootloader", str(build / "bootloader/bootloader.bin"), "--ptable", str(build / "partition_table/partition-table.bin"),
-                   "--app", str(build / f"{app}.bin"), "--elf", str(build / f"{app}.elf"), "--ble", "--flash-mb", "2",
-                   "--max-seconds", str(seconds), "--no-dump", *extra]
+        command = boot(a.emulator, a.roms, chip, build, app) + ["--max-seconds", str(seconds), *extra]
         if script:
             path = out / f"{script}.script"
             path.write_text(SCRIPTS[script])
@@ -97,13 +106,35 @@ def main():
             "first_advertising_s": float(m.group(1)) if (m := re.search(r"\[ble\] t=([0-9.]+)s advertising", stderr)) else None,
             "stop": re.sub(r"in [0-9.]+s wall = [0-9.]+ Minsn/s", "in WALL", stop[-1]) if stop else None,
         })
+    if a.base:
+        summary["base"] = {"emulator_sha256": sha(a.base), "c6_bluedroid": {}, "nimble_bleprph_c6": []}
+        for example, app in APPS.items():
+            build = pathlib.Path(a.c6) / example / "build"
+            result = subprocess.run(boot(a.base, a.roms, "c6", build, app) + ["--max-seconds", "1"], capture_output=True)
+            refusal = [line for line in result.stderr.decode(errors="replace").splitlines() if "requires" in line]
+            summary["base"]["c6_bluedroid"][example] = {"exit_code": result.returncode, "error": refusal[-1] if refusal else None}
+        path = out / "server.script"
+        path.write_text(NIMBLE_SCRIPT)
+        for build in map(pathlib.Path, a.nimble):
+            outputs = []
+            for emulator in (a.base, a.emulator):
+                result = subprocess.run(boot(emulator, a.roms, "c6", build, "bleprph") + ["--max-seconds", "1.5", "--no-reboot", "--script", str(path)],
+                                        capture_output=True)
+                outputs.append(re.sub(rb"in [0-9.]+s wall = [0-9.]+ Minsn/s", b"in WALL", result.stdout + result.stderr))
+            summary["base"]["nimble_bleprph_c6"].append({
+                "bleprph.elf": sha(build / "bleprph.elf"), "bleprph.bin": sha(build / "bleprph.bin"),
+                "output_sha256": [hashlib.sha256(o).hexdigest() for o in outputs], "lines": outputs[1].count(b"\n"),
+                "identical": outputs[0] == outputs[1]})
     for example in ["gatt_client", "gatt_security_server"]:
         s3, c6 = hci[f"s3-{example}"], hci[f"c6-{example}"]
         summary[f"hci_{example}"] = {"s3_packets": len(s3), "c6_packets": len(c6),
                                      "differing": [[x, y] for x, y in zip(s3, c6) if x != y] + ([] if len(s3) == len(c6) else [["length", ""]])}
     json.dump(summary, sys.stdout, indent=1)
     print()
-    return 0 if all(r["passed"] for r in summary["runs"]) else 1
+    base = summary.get("base", {})
+    refused = all(r["exit_code"] != 0 and r["error"] and "ble_transport_to_ll_cmd_impl" in r["error"] for r in base.get("c6_bluedroid", {}).values())
+    same = all(n["identical"] for n in base.get("nimble_bleprph_c6", []))
+    return 0 if all(r["passed"] for r in summary["runs"]) and refused and same else 1
 
 
 if __name__ == "__main__":
