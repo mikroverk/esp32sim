@@ -446,7 +446,8 @@ function setEmulatorStatus(status) {
 }
 function connect() {
   if (window.EmuLink) { link = window.EmuLink.connect(handleMessage, setEmulatorStatus); return; }
-  ws = new WebSocket(`ws://${location.host}/ws`); ws.binaryType = 'arraybuffer';
+  // wss behind an https page (a TLS proxy or tunnel in front of --web): a browser refuses ws there.
+  ws = new WebSocket(`${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}/ws`); ws.binaryType = 'arraybuffer';
   ws.onopen = () => { $('#status').textContent = 'connected'; if (window.GpioTrace) window.GpioTrace.forget(); };
   ws.onclose = () => { setEmulatorStatus('disconnected — retrying'); link = null; setTimeout(connect, 1000); };
   ws.onmessage = ev => handleMessage(ev.data);
