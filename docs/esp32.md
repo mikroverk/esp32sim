@@ -127,6 +127,33 @@ LC_CONF CHECK_OWNER (off at reset, as IDF leaves it). APLL, slave clocks and
 bit-level I2S timing are not modeled. An inline DPORT clock/channel gate guards
 receive work. See EX229 for checks and limits.
 
+## Deep sleep and the RTC watchdog
+
+STATE0.SLEEP_EN with DIG_PWC.DG_WRAP_PD_EN puts the chip into deep sleep: both
+cores park, the digital engines stop, and RTC memory is kept or cleared by PWC.
+EXT0 and the RTC timer wake it with DEEPSLEEP_RESET (5); RTC_CNTL keeps its
+registers across that reset, DG_WRAP_PD_EN included. See [EX233](experiments.md#ex233).
+
+The RTC watchdog keeps counting in deep sleep unless WDTCONFIG0.WDT_PAUSE_IN_SLP
+(bit 7) is set; IDF's `wdt_hal_init` sets it, so a firmware has to clear it to
+watch a sleep. Its stage actions there, as measured on two ESP32-D0WDQ6 v1.0
+boards ([EX275](experiments.md#ex275)):
+
+| Stage action (WDT_STGn) | Awake | In deep sleep |
+| --- | --- | --- |
+| RESET_CPU (2) | reset, cause 13 | no reset; the next stage starts counting |
+| RESET_SYSTEM (3) | reset, cause 9 | no reset; the next stage starts counting |
+| RESET_RTC (4) | reset, cause 16 | reset, cause 16 |
+
+RTCWDT_RTC_RESET (16) is the TRM's system reset: RTC_CNTL, its STORE registers
+(the reset hint in STORE6 among them) and the RTC slow-clock counter return to
+their power-on values, so SLEEP_EN and DG_WRAP_PD_EN read 0 afterwards. RTC slow
+and fast memory are kept. Every other reset (3, 5, 9, 12 and 13 among them) keeps RTC_CNTL. The model's
+power-on values themselves still differ from silicon in about twenty registers
+(STATE0 reads `0x20300000` on silicon and 0 here); the receipt has the table.
+SENS and RTC_IO are kept across every reset, cause 16 included; silicon was not
+sampled for them.
+
 ## The camera: `--board ai-thinker-cam`
 
 The AI-Thinker ESP32-CAM (alias `esp32cam`) models OV2640 SCCB configuration,
