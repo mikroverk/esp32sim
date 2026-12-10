@@ -226,7 +226,7 @@ impl DeviceSpec {
             u8::try_from(v).map_err(|_| format!("--device: {what} {v} outside 0..255"))
         };
         match kind.as_str() {
-            "tmp102" | "max30205" | "adxl345" | "ina226" | "amg8833" | "ms5611" | "ms5837" | "max30100" | "bmp180" | "bmp280" | "bmp388" | "bmp390" | "bmi160" | "bma400" | "bmi270" | "bmm150" | "qmc5883l" | "qmc5883p" | "lis2mdl" | "lsm303dlhc-accel" | "lsm303dlhc-mag" | "ft5x06" | "aht10" | "aht20" | "aht21" | "lsm6ds3" | "mpu6500" | "mpu6886" | "mpu9250" | "lis3dh" | "lis2dw12" | "sh1106" | "tcs34725" | "htu21d" | "sht21" | "si7021" | "max30102" | "vl6180x" | "cardkb2" | "pn532" => {
+            "tmp102" | "max30205" | "adxl345" | "ina226" | "amg8833" | "ms5611" | "ms5837" | "max30100" | "bmp180" | "bmp280" | "bmp388" | "bmp390" | "bmi160" | "bma400" | "bmi270" | "bmm150" | "qmc5883l" | "qmc5883p" | "lis2mdl" | "lsm303dlhc-accel" | "lsm303dlhc-mag" | "ft5x06" | "aht10" | "aht20" | "aht21" | "lsm6ds3" | "mpu6500" | "mpu6886" | "mpu9250" | "lis3dh" | "lis2dw12" | "sh1106" | "tcs34725" | "htu21d" | "sht21" | "si7021" | "max30102" | "vl6180x" | "cardkb2" | "pn532" | "serlcd" | "pcf8523" | "pcf8574" | "pcf8574a" | "mcp23008" | "mcp23017" | "drv2605l" | "rda5807m" => {
                 if fields.len() != 2 {
                     return Err(format!("--device: I2C needs BUS:ADDR:{kind}, got {s:?}"));
                 }
@@ -245,6 +245,9 @@ impl DeviceSpec {
                 // 0x00-0x07 and 0x78-0x7f are the reserved 7-bit addresses; no part sits there.
                 if !(0x08..=0x77).contains(&addr) {
                     return Err(format!("--device: I2C address {a:?} outside the usable 7-bit range 0x08..0x77"));
+                }
+                if kind == "rda5807m" && addr != 0x10 && addr != 0x11 {
+                    return Err("--device: rda5807m requires address 0x10 or 0x11".into());
                 }
                 Ok(DeviceSpec::I2c { bus: byte(bus, "bus")?, addr, model: kind })
             }
@@ -275,7 +278,7 @@ impl DeviceSpec {
                 let x_offset = u16::try_from(n[3]).map_err(|_| format!("--device: x offset {} too large", n[3]))?;
                 Ok(DeviceSpec::Co5300 { host: byte(n[0], "host")?, width: n[1] as usize, height: n[2] as usize, x_offset })
             }
-            _ => Err(format!("--device: unknown model {kind:?} (tmp102, max30205, adxl345, ina226, amg8833, ms5611, ms5837, max30100, bmp180, bmp280, bmp388, bmp390, bma400, bmi160, bmi270, bmm150, qmc5883l, qmc5883p, lis2mdl, lsm303dlhc-accel, lsm303dlhc-mag, ft5x06, aht10, aht20, aht21, lsm6ds3, mpu6500, mpu6886, mpu9250, lis3dh, lis2dw12, sh1106, tcs34725, htu21d, sht21, si7021, max30102, vl6180x, cardkb2, pn532, ws2812, st7735, ili9341, ili9486, ili9488, nt7534, co5300)")),
+            _ => Err(format!("--device: unknown model {kind:?} (tmp102, max30205, adxl345, ina226, amg8833, ms5611, ms5837, max30100, bmp180, bmp280, bmp388, bmp390, bma400, bmi160, bmi270, bmm150, qmc5883l, qmc5883p, lis2mdl, lsm303dlhc-accel, lsm303dlhc-mag, ft5x06, aht10, aht20, aht21, lsm6ds3, mpu6500, mpu6886, mpu9250, lis3dh, lis2dw12, sh1106, tcs34725, htu21d, sht21, si7021, max30102, vl6180x, cardkb2, pn532, serlcd, pcf8523, pcf8574, pcf8574a, mcp23008, mcp23017, drv2605l, rda5807m, ws2812, st7735, ili9341, ili9486, ili9488, nt7534, co5300)")),
         }
     }
 }
@@ -297,6 +300,11 @@ pub fn validate_specs(specs: &[DeviceSpec]) -> Result<(), String> {
                     return Err(format!("--device: another device already answers on bus {bus} at address {addr:#04x}"));
                 }
                 addrs.push((*bus, *addr));
+                if model == "rda5807m" {
+                    let other = if *addr == 0x10 { 0x11 } else { 0x10 };
+                    if addrs.contains(&(*bus, other)) { return Err(format!("--device: another device already answers on bus {bus} at address {other:#04x}")); }
+                    addrs.push((*bus, other));
+                }
                 if model == "mpu9250" {
                     if addrs.contains(&(*bus, 0x0c)) { return Err(format!("--device: MPU-9250 magnetometer conflicts on bus {bus} at address 0x0c")); }
                     addrs.push((*bus, 0x0c));
@@ -331,6 +339,7 @@ pub struct ConfigurableBoard {
     panel_host: Option<u8>,
     /// A 128×64 monochrome LCD on I2C; the RAM is shared so `display()` can publish it.
     sh1106: Option<MonoRam>,
+    serlcd: Vec<(u8, u8, std::sync::Arc<std::sync::Mutex<crate::devices::serlcd::SerLcd>>)>,
     /// The same monochrome panel behind SPI (NT7534): its RAM, driver, bus and RS pin.
     nt7534: Option<MonoRam>,
     nt7534_driver: Option<crate::devices::Nt7534>,
@@ -338,6 +347,9 @@ pub struct ConfigurableBoard {
     nt7534_rs: Option<u8>,
     /// Addressable LED strips, each on the data pin its RMT channel drives.
     strips: Vec<(u8, crate::devices::Ws2812Chain)>,
+    /// The fingers an FT5x06 reports, placed by `touch` and `touch_contact`. Kept here so they reach the controller
+    /// `i2c_devices` builds after every reset; None without an FT5x06.
+    ft5x06: Option<crate::devices::Ft5x06Points>,
     gpio_events: u64,
     /// GP-SPI master transactions, recorded for `--buslog` (host, bytes). Capped.
     spi_tx_log: Vec<(u8, Vec<u8>)>,
@@ -400,8 +412,8 @@ impl ConfigurableBoard {
         let mut board = ConfigurableBoard {
             specs, motion: std::sync::Arc::new(crate::devices::imu_motion::ImuMotion::default()), pn532_tags: Default::default(),
             tft: None, tft_label: "ST7735 (SPI)", bitbang: None, dc_pin: None, panel: None, panel_host: None,
-            sh1106: None, nt7534: None, nt7534_driver: None, nt7534_spi: None, nt7534_rs: None,
-            strips: Vec::new(), gpio_events: 0, spi_tx_log: Vec::new(), clock_hz, buslog: false,
+            sh1106: None, serlcd: Vec::new(), nt7534: None, nt7534_driver: None, nt7534_spi: None, nt7534_rs: None,
+            strips: Vec::new(), ft5x06: None, gpio_events: 0, spi_tx_log: Vec::new(), clock_hz, buslog: false,
         };
         for spec in board.specs.clone() {
             match spec {
@@ -446,18 +458,24 @@ impl ConfigurableBoard {
                     board.strips.push((pin, crate::devices::Ws2812Chain::new(leds)));
                 }
                 DeviceSpec::I2c { bus, addr, model } => {
+                    if model == "serlcd" { board.serlcd.push((bus, addr, std::sync::Arc::new(std::sync::Mutex::new(crate::devices::serlcd::SerLcd::new(Default::default(), addr))))); }
                     if model == "pn532" {
                         board.pn532_tags.insert((bus, addr), std::sync::Arc::new(std::sync::Mutex::new(crate::devices::pn532::Pn532Tag::new(&[0xde, 0xad, 0xbe, 0xef]))));
                     }
                     if model == "sh1106" {
                         board.sh1106 = Some(mono_ram(crate::devices::MonoPanel::new()));
                     }
+                    if model == "ft5x06" { board.ft5x06.get_or_insert_with(Default::default); }
                 }
             }
         }
         board
     }
     pub fn specs(&self) -> &[DeviceSpec] { &self.specs }
+    /// Shared display state, selected by its initial bus and address.
+    pub fn serlcd(&self, bus: u8, address: u8) -> Option<crate::devices::serlcd::SerLcdShared> {
+        self.serlcd.iter().find(|(b, a, _)| *b == bus && *a == address).map(|(_, _, lcd)| lcd.lock().unwrap().state.clone())
+    }
 
     /// The panels wired on, in the order the page lays them out: slot 0 is whatever `display()`
     /// publishes, so a board with one panel keeps the layout it always had.
@@ -500,8 +518,20 @@ impl ConfigurableBoard {
     }
 }
 
+impl ConfigurableBoard {
+    /// Puts finger `id` down at (x, y), or lifts it: the FT5x06 reports it from its next read, in that touch ID's slot.
+    /// A board without an FT5x06, or a contact past the five it reports, changes nothing.
+    fn place_finger(&mut self, id: u8, x: u16, y: u16, down: bool) {
+        let Some(points) = &self.ft5x06 else { return };
+        if let Some(slot) = points.lock().unwrap().get_mut(usize::from(id)) { *slot = down.then_some((x, y)); }
+    }
+}
+
 impl BoardModel for ConfigurableBoard {
     fn name(&self) -> &'static str { "custom" }
+    /// Contact 0, from a script's `touch` or the page.
+    fn touch(&mut self, x: u16, y: u16, down: bool) { self.place_finger(0, x, y, down); }
+    fn touch_contact(&mut self, _cycle: VirtualCycle, id: u8, x: u16, y: u16, down: bool) { self.place_finger(id, x, y, down); }
     /// `--imu-motion N`: 0 holds every sensor still, 1 replays the handling script. A bare board is
     /// always wired with sensors, so the selector is accepted and shared with them.
     fn set_imu_motion(&mut self, mode: u32) -> bool {
@@ -516,6 +546,8 @@ impl BoardModel for ConfigurableBoard {
     /// never leaves the first frame — the clock stays at 0 for the whole run.
     fn uses_gpio_edges(&self) -> bool {
         self.bitbang.is_some() || self.nt7534_spi.is_some() || self.has_motion_sensor()
+            || self.specs.iter().any(|s| matches!(s, DeviceSpec::I2c { model, .. } if model == "drv2605l"))
+            || self.specs.iter().any(|s| matches!(s, DeviceSpec::I2c { model, .. } if model == "pcf8523"))
     }
 
     fn advance_to(&mut self, cycle: VirtualCycle) {
@@ -580,17 +612,30 @@ impl BoardModel for ConfigurableBoard {
 
     fn i2c_devices(&mut self) -> Vec<(u8, u8, Box<dyn I2cDevice>)> {
         use crate::devices;
-        let pts: devices::Ft5x06Points = std::sync::Arc::new(std::sync::Mutex::new([None; devices::ft5x06::FT5X06_POINTS]));
         let mut extras: Vec<(u8, u8, Box<dyn I2cDevice>)> = Vec::new();
         let mut devices: Vec<_> = self.specs.iter().filter_map(|s| match s {
             DeviceSpec::I2c { bus, addr, model } => {
                 let dev: Box<dyn I2cDevice> = match model.as_str() {
+                    "pcf8574" | "pcf8574a" | "mcp23008" | "mcp23017" => {
+                        use devices::gpio_expander::{GpioExpander, GpioExpanderKind};
+                        let kind = match model.as_str() {
+                            "pcf8574" => GpioExpanderKind::Pcf8574,
+                            "pcf8574a" => GpioExpanderKind::Pcf8574a,
+                            "mcp23008" => GpioExpanderKind::Mcp23008,
+                            _ => GpioExpanderKind::Mcp23017,
+                        };
+                        Box::new(GpioExpander::new(kind))
+                    }
+                    "serlcd" => Box::new(devices::serlcd::SerLcdI2c(self.serlcd.iter().find(|(b, a, _)| b == bus && a == addr).unwrap().2.clone())),
                     "adxl345" => Box::new(devices::adxl345::Adxl345::new(self.motion.clone(), self.clock_hz)),
                     "max30102" => Box::new(devices::max30102::Max30102::new(self.motion.clone(), self.clock_hz)),
                     "cardkb2" => Box::new(devices::CardKb2::new()),
                     "tcs34725" => Box::new(devices::Tcs34725::new()),
                     "pn532" => Box::new(devices::pn532::Pn532::with_tag(self.pn532_tags[&(*bus, *addr)].clone())),
+                    "rda5807m" => Box::new(devices::rda5807m::Rda5807m::new()),
+                    "drv2605l" => Box::new(devices::drv2605l::Drv2605l::new(self.motion.clone(), self.clock_hz)),
                     "vl6180x" => Box::new(devices::vl6180x::Vl6180x::with_address(*addr)),
+                    "pcf8523" => Box::new(devices::pcf8523::Pcf8523::new(self.motion.clone(), self.clock_hz)),
                     "ina226" => Box::new(devices::ina226::Ina226::new(self.motion.clone(), self.clock_hz)),
                     "amg8833" => Box::new(devices::amg8833::Amg8833::new(self.motion.clone(), self.clock_hz)),
                     "ms5611" | "ms5837" => Box::new(devices::ms56xx::Ms56xx::new(model == "ms5837")),
@@ -608,7 +653,7 @@ impl BoardModel for ConfigurableBoard {
                     "bmm150" => Box::new(devices::Bmm150::with_motion(devices::Bmm150Trim::default(), self.motion.clone(), self.clock_hz)),
                     "qmc5883l" => Box::new(devices::qmc5883::Qmc5883::new(devices::qmc5883::Variant::L, self.motion.clone(), self.clock_hz)),
                     "qmc5883p" => Box::new(devices::qmc5883::Qmc5883::new(devices::qmc5883::Variant::P, self.motion.clone(), self.clock_hz)),
-                    "ft5x06" => Box::new(devices::Ft5x06::new(pts.clone())),
+                    "ft5x06" => Box::new(devices::Ft5x06::new(self.ft5x06.clone().unwrap_or_default())),
                     "aht10" => Box::new(devices::Aht20::with_variant_motion(devices::AhtVariant::Aht10, self.motion.clone(), self.clock_hz)),
                     "aht20" => Box::new(devices::Aht20::with_motion(self.motion.clone(), self.clock_hz)),
                     "aht21" => Box::new(devices::Aht20::with_motion(self.motion.clone(), self.clock_hz)),
@@ -724,6 +769,11 @@ impl BoardModel for ConfigurableBoard {
                 if frames.len() > 24 { out.push_str(&format!("[buslog]   … {} more transactions\n", frames.len() - 24)); }
             }
         }
+        for (bus, configured, lcd) in &self.serlcd {
+            let lcd = lcd.lock().unwrap(); let s = lcd.state.lock().unwrap();
+            let rows = s.cells[..usize::from(s.lines)].iter().map(|row| format!("{:?}", String::from_utf8_lossy(&row[..usize::from(s.width)]))).collect::<Vec<_>>().join(" / ");
+            out.push_str(&format!("[emu] serlcd {bus}:{:#04x}: {rows} rgb={:02x}{:02x}{:02x}\n", lcd.address(*configured), s.rgb[0], s.rgb[1], s.rgb[2]));
+        }
         if let Some(tft) = &self.tft {
             out.push_str(&format!("[emu] tft: {} RAMWR, {} pixels, madctl={:#x}\n", tft.frames, tft.pixels_written, tft.madctl));
         }
@@ -748,6 +798,37 @@ impl BoardModel for ConfigurableBoard {
 #[cfg(test)]
 mod configurable_tests {
     use super::*;
+
+    #[test]
+    fn drv2605l_bare_board_clock_and_address() {
+        let mut board = ConfigurableBoard::new(vec![DeviceSpec::parse("0:0x5b:drv2605l").unwrap()], 1000);
+        assert!(board.uses_gpio_edges());
+        let mut devices = board.i2c_devices();
+        let (_, addr, d) = &mut devices[0];
+        assert!(d.start_address(*addr, 0x5b, false));
+        assert!(!d.start_address(*addr, 0x5a, false));
+        d.start(false); d.write(1); d.write(0);
+        d.start(false); d.write(0x0c); d.write(1);
+        board.advance_to(60);
+        d.start(false); d.write(0x0c); d.start(true); assert_eq!(d.read(), 0);
+    }
+
+    #[test]
+    fn serlcd_reattach_preserves_state_and_reports_rows() {
+        let mut board = ConfigurableBoard::new(vec![DeviceSpec::parse("0:0x72:serlcd").unwrap()], 1_000_000);
+        let state = board.serlcd(0, 0x72).unwrap();
+        let mut d = board.i2c_devices().pop().unwrap().2;
+        d.start(false); for &b in b"Hello" { assert!(d.write(b)); } d.stop();
+        d.start(false); for b in [124,25,0x30,124,47,124,43,255,0,0] { assert!(d.write(b)); } d.stop(); drop(d);
+        let mut d = board.i2c_devices().pop().unwrap().2;
+        assert_eq!(d.address(0x72), 0x30);
+        d.start(false); for &b in b"\xfe\xc0World" { assert!(d.write(b)); } d.stop();
+        d.start(false); for b in [124,24,5] { assert!(d.write(b)); } d.stop();
+        { let s = state.lock().unwrap(); assert_eq!(&s.cells[0][..16], b"Hello           "); assert_eq!(&s.cells[1][..16], b"World           "); }
+        assert!(board.report().contains("[emu] serlcd 0:0x30: \"Hello           \" / \"World           \" rgb=ff0000\n"));
+        d.start(false); for b in [124,44] { assert!(d.write(b)); } d.stop();
+        assert_eq!(&state.lock().unwrap().cells[0][..10], b"HelloWorld");
+    }
 
     #[test]
     fn vl6180x_configured_and_reprogrammed_address() {
@@ -861,6 +942,35 @@ mod configurable_tests {
         assert_eq!((devs[3].0, devs[3].1), (1, 0x38));
         assert_eq!((devs[4].0, devs[4].1), (0, 0x38));
         assert_eq!((devs[5].0, devs[5].1), (1, 0x6a));
+    }
+
+    #[test]
+    fn host_touches_reach_the_custom_boards_ft5x06() {
+        // TD_STATUS and the first two point records, as esp_lcd_touch_ft5x06 reads them from 0x02.
+        fn read(d: &mut Box<dyn I2cDevice>) -> Vec<u8> {
+            d.start(false); d.write(0x02); d.start(true);
+            (0..13).map(|_| d.read()).collect()
+        }
+        let mut board = ConfigurableBoard::new(vec![DeviceSpec::parse("0:0x38:ft5x06").unwrap()], 1_000_000_000);
+        let (_, _, mut ft) = board.i2c_devices().pop().unwrap();
+        assert_eq!(read(&mut ft)[0], 0, "no finger yet");
+        board.touch(100, 200, true);
+        board.touch_contact(0, 1, 0x123, 0x345, true);
+        let r = read(&mut ft);
+        assert_eq!(r[0], 2, "two fingers down");
+        assert_eq!(r[1..5], [0x80, 100, 0x00, 200], "contact 0: X, then touch ID 0 and Y");
+        assert_eq!(r[7..11], [0x81, 0x23, 0x13, 0x45], "contact 1: X 11:8 and 7:0, touch ID 1 and Y");
+        // The controller built after a reset sees the same fingers; lifting one leaves the other.
+        let (_, _, mut after_reset) = board.i2c_devices().pop().unwrap();
+        board.touch_contact(0, 0, 100, 200, false);
+        let r = read(&mut after_reset);
+        assert_eq!((r[0], r[3] >> 4), (1, 1), "only contact 1 is left");
+        board.touch_contact(0, 5, 1, 1, true);
+        assert_eq!(read(&mut ft)[0], 1, "the FT5x06 reports five contacts, 0 to 4");
+        // Without an FT5x06 a touch goes nowhere.
+        let mut bare = ConfigurableBoard::new(vec![DeviceSpec::parse("0:0x76:bmp280").unwrap()], 1_000_000_000);
+        bare.touch(1, 1, true);
+        assert!(bare.ft5x06.is_none());
     }
 
     #[test]
@@ -1149,6 +1259,17 @@ mod configurable_tests {
         assert!(loud.contains("(40 bytes)"), "the suffix must say what was left out:\n{loud}");
         let line = loud.lines().find(|l| l.contains("#1")).expect("transaction line");
         assert!(line.len() < 40 * 3, "the hex must be truncated, not printed whole: {line}");
+    }
+
+    #[test]
+    fn pcf8523_bare_board_clock() {
+        let specs = vec![DeviceSpec::parse("0:0x68:pcf8523").unwrap()];
+        let mut board = ConfigurableBoard::new(specs, 1_000_000);
+        assert!(board.uses_gpio_edges());
+        let mut rtc = board.i2c_devices().pop().unwrap().2;
+        board.advance_to(3_000_000);
+        rtc.start(false); rtc.write(3); rtc.start(true);
+        assert_eq!(rtc.read(), 0x83);
     }
 
     #[test]

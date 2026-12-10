@@ -5,7 +5,7 @@ use emu_core::ClockDomain;
 // ------------------------------------------------------------------ RTC controller
 /// Reset causes (RTC_CNTL_RESET_CAUSE_PROCPU), as the ROM prints them.
 pub const RST_POWERON: u32 = 1; pub const RST_SW_SYS: u32 = 3; pub const RST_RTCWDT_SYS: u32 = 9; pub const RST_SW_CPU: u32 = 12;
-pub const RST_RTCWDT_CPU: u32 = 13; pub const RST_RTCWDT_RTC: u32 = 16;
+pub const RST_RTCWDT_CPU: u32 = 13; pub const RST_RTCWDT_RTC: u32 = 16; pub const RST_DEEPSLEEP: u32 = 5;
 pub fn reset_cause_name(c: u32) -> &'static str {
     match c { 1 => "POWERON", 3 => "RTC_SW_SYS_RESET", 5 => "DEEPSLEEP", 7 => "TG0WDT_SYS_RESET", 8 => "TG1WDT_SYS_RESET", 9 => "RTCWDT_SYS_RESET", 11 => "TG0WDT_CPU_RESET",
             12 => "RTC_SW_CPU_RESET", 13 => "RTCWDT_CPU_RESET", 15 => "RTCWDT_BROWN_OUT_RESET", 16 => "RTCWDT_RTC_RESET", 17 => "TG1WDT_CPU_RESET", 18 => "SUPER_WDT_RESET", _ => "?" }
@@ -18,7 +18,22 @@ pub struct RtcCntl { pub ram: RegRam, pub slow_ticks: u64, pub time_latch: u64, 
                      wdt_base: u32, wdt_count: u64, wdt_stage: usize, wdt_unlocked: bool,
                      /// S3 only: the SENS block at +0x800 converts on SAR_MEAS1_START (see `sens_meas`); the chip refreshes
                      /// `now_cycles` before each access so a waveform source is sampled at the right emulated time.
-                     pub sens_adc: bool, pub analog: crate::analog::AnalogInputs, pub now_cycles: u64 }
+                     pub sens_adc: bool, pub analog: crate::analog::AnalogInputs, pub now_cycles: u64,
+                     /// S3 and C3 only (`DeepSleepRegs`); `None` on the classic chip, which models its own.
+                     deep_sleep_regs: Option<DeepSleepRegs>,
+                     /// SLEEP_EN was set with DIG_PWC.DG_WRAP_PD_EN: the digital domain is off until a wake resets it.
+                     pub deep_sleep: bool }
+
+/// Where the S3 and C3 differ for deep sleep: RTC_CNTL_DIG_PWC_REG (DG_WRAP_PD_EN, bit 31) and
+/// RTC_CNTL_SLP_WAKEUP_CAUSE_REG (WAKEUP_CAUSE, bits 16:0). IDF v5.5.5
+/// soc/esp32s3/register/soc/rtc_cntl_reg.h:1774-1780, 3217-3223 (0x90, 0x130);
+/// soc/esp32c3/register/soc/rtc_cntl_reg.h:1327-1333, 2171-2177 (0x88, 0xf8). Both chips share
+/// SLP_TIMER0/1 (0x04/0x08), STATE0 (0x18) and WAKEUP_STATE (0x3c). IDF v4.4.8 (Arduino-ESP32 2.x),
+/// soc/esp32s3/include/soc/rtc_cntl_reg.h and soc/esp32c3/include/soc/rtc_cntl_reg.h, has the same
+/// offsets and bits, and enters deep sleep the same way (sleep_modes.c:598-614).
+#[derive(Clone, Copy)]
+struct DeepSleepRegs { dig_pwc: u32, wakeup_cause: u32 }
+
 impl RtcCntl {
     pub fn preset_after_bootloader(&mut self) { self.ram.write(0xc0, 0xFFD7_0028); self.ram.write(0xc4, 0xFF0F_00F0); }
     fn request_reset(&mut self, cause: u32) { if !self.sw_reset { self.sw_reset = true; self.reset_cause = cause; } }
@@ -44,11 +59,11 @@ impl RtcCntl {
         }
         if self.wdt_stage >= 4 { self.wdt_stage = 0; }
     }
-    pub fn new() -> Self { let mut r = Self::with_wdt_base(0x98); r.sens_adc = true; r }
-    pub fn new_c3() -> Self { Self::with_wdt_base(0x90) }
+    pub fn new() -> Self { let mut r = Self::with_wdt_base(0x98); r.sens_adc = true; r.deep_sleep_regs = Some(DeepSleepRegs { dig_pwc: 0x90, wakeup_cause: 0x130 }); r }
+    pub fn new_c3() -> Self { let mut r = Self::with_wdt_base(0x90); r.deep_sleep_regs = Some(DeepSleepRegs { dig_pwc: 0x88, wakeup_cause: 0xf8 }); r }
     pub fn with_wdt_base(wdt_base: u32) -> Self {
         let mut r = RtcCntl { ram: RegRam::new(), slow_ticks: 0, time_latch: 0, sw_reset: false, reset_cause: RST_POWERON, wdt_base, wdt_count: 0, wdt_stage: 0, wdt_unlocked: false,
-                              sens_adc: false, analog: crate::analog::AnalogInputs::new(240_000_000), now_cycles: 0 };
+                              sens_adc: false, analog: crate::analog::AnalogInputs::new(240_000_000), now_cycles: 0, deep_sleep_regs: None, deep_sleep: false };
         r.ram.write(0x38, 1 | (1 << 6));           // RESET_STATE: reset cause POWERON for both CPUs
         r.ram.write(0x74, 0);                        // CLK_CONF
         r
@@ -67,12 +82,44 @@ impl RtcCntl {
         match off {
             0x0 => { if v & (1 << 31) != 0 { self.request_reset(RST_SW_SYS); } else if v & (1 << 5) != 0 { self.request_reset(RST_SW_CPU); } self.ram.write(off, v & !((1 << 31) | (1 << 5))); }   // OPTIONS0.SW_SYS_RST / SW_PROCPU_RST
             0xc => { if v & (1 << 31) != 0 { self.time_latch = self.slow_ticks; } self.ram.write(off, v); }
+            0x18 if self.deep_sleep_regs.is_some() => { self.ram.write(off, v); if v & (1 << 31) != 0 { self.enter_deep_sleep(); } }
             0x80c | 0x830 if self.sens_adc => self.sens_meas(off, v),
             _ if off == wdt + 0x18 => { self.wdt_unlocked = v == 0x50D8_3AA1; self.ram.write(off, v); }
             _ if (wdt..=wdt + 0x10).contains(&off) => { if self.wdt_unlocked { if off == wdt && (v ^ self.ram.read(wdt)) & (1 << 31) != 0 { self.wdt_count = 0; self.wdt_stage = 0; } self.ram.write(off, v); } }
             _ if off == wdt + 0x14 => { if self.wdt_unlocked && v & (1 << 31) != 0 { self.wdt_count = 0; self.wdt_stage = 0; } }   // WDTFEED
             _ => self.ram.write(off, v),
         }
+    }
+}
+
+/// Deep sleep on the S3 and C3. IDF v5.5.5 enters it from `rtc_sleep_start` (S3,
+/// esp_hw_support/port/esp32s3/rtc_sleep.c:269-284) or `rtc_deep_sleep_start` (C3,
+/// port/esp32c3/rtc_sleep.c:280-355): WAKEUP_ENA, then STATE0.SLEEP_EN, then a poll of INT_RAW that
+/// only a light sleep returns from. `rtc_sleep_init` set DIG_PWC.DG_WRAP_PD_EN for a deep sleep
+/// (rtc_sleep.c:224-232 on the S3, :211-221 on the C3). Only the RTC timer wakes the chip here.
+/// Entry is synchronous at SLEEP_EN; analog sequencing and delays are not simulated.
+impl RtcCntl {
+    fn enter_deep_sleep(&mut self) {
+        let Some(regs) = self.deep_sleep_regs else { return };
+        if self.ram.read(regs.dig_pwc) & (1 << 31) == 0 { return; }   // light sleep is not modelled
+        self.deep_sleep = true;
+        self.timer_wake();   // an alarm already past wakes at once
+    }
+    /// The RTC timer alarm: SLP_TIMER0 and SLP_TIMER1[15:0] hold the target and SLP_TIMER1 bit 16
+    /// (MAIN_TIMER_ALARM_EN) enables it, as `rtc_cntl_ll_set_wakeup_timer` writes them
+    /// (hal/esp32s3/include/hal/rtc_cntl_ll.h:22-29, hal/esp32c3/include/hal/rtc_cntl_ll.h:18-25).
+    /// RTC_TIMER_TRIG_EN is bit 3 of WAKEUP_ENA, WAKEUP_STATE[31:15] (esp_hw_support/port/esp32s3/
+    /// include/soc/rtc.h:678; port/esp32c3/include/soc/rtc.h:665). The wake resets the digital
+    /// domain with DEEPSLEEP_RESET and leaves the cause in SLP_WAKEUP_CAUSE, where
+    /// `esp_sleep_get_wakeup_cause` reads it.
+    fn timer_wake(&mut self) {
+        let Some(regs) = self.deep_sleep_regs else { return };
+        let (timer1, ena) = (self.ram.read(0x08), self.ram.read(0x3c) >> 15);
+        if ena & (1 << 3) == 0 || timer1 & (1 << 16) == 0 { return; }
+        if self.slow_ticks < (u64::from(timer1 & 0xffff) << 32 | u64::from(self.ram.read(0x04))) { return; }
+        self.ram.write(regs.wakeup_cause, 1 << 3);
+        self.ram.write(0x18, self.ram.read(0x18) & !(1 << 31));
+        self.request_reset(RST_DEEPSLEEP);
     }
 }
 
@@ -116,5 +163,5 @@ impl Device for RtcCntl {
     fn read(&mut self, off: u32) -> u32 { RtcCntl::read(self, off) }
     fn write(&mut self, off: u32, v: u32) -> WriteEffect { RtcCntl::write(self, off, v); WriteEffect::NONE }
     fn clock(&self) -> Option<ClockDomain> { Some(ClockDomain::RtcSlow) }
-    fn tick(&mut self, ticks: u64) { self.slow_ticks += ticks; self.wdt_tick(ticks); }
+    fn tick(&mut self, ticks: u64) { self.slow_ticks += ticks; self.wdt_tick(ticks); if self.deep_sleep { self.timer_wake(); } }
 }
