@@ -16,7 +16,7 @@ SCRIPTS = {
 # (name, chip, example, script, seconds, extra arguments, [ble]/HCI lines on stderr in order, guest console in order)
 RUNS = [
     ("c6-gatt_server", "c6", "gatt_server", "server", 2.2, ["--no-reboot"], [
-        '[ble] t=0.219844s advertising name="ESP_GATTS_DEMO" service=00ee service=00ff',
+        'advertising name="ESP_GATTS_DEMO" service=00ee service=00ff',
         "connected handle=0x0001 guest=peripheral", "service start=0x0028 end=0x002b uuid=00ff",
         "discovery complete", "read handle=0x002a value=deedbeef",
         "notification handle=0x002a value=000102030405060708090a0b0c0d0e", "write complete handle=0x002b",
@@ -25,7 +25,7 @@ RUNS = [
         "GATTS_DEMO: Notification enable", "GATTS_DEMO: 68 65 6c 6c 6f",
         "GATTS_DEMO: Disconnected, remote 02:53:49:00:00:02, reason 0x13", "GATTS_DEMO: Advertising start successfully"]),
     ("c6-gatt_server-reboot", "c6", "gatt_server", "reboot", 1.8, [], [
-        '[ble] t=0.219844s advertising name="ESP_GATTS_DEMO"', 'advertising name="ESP_GATTS_DEMO"',
+        'advertising name="ESP_GATTS_DEMO"', 'advertising name="ESP_GATTS_DEMO"',
         "connected handle=0x0001", "read handle=0x002a value=deedbeef"], [
         "GATTS_DEMO: Advertising start successfully", "rst:0x3 (LP_SW_HPSYS)", "GATTS_DEMO: Advertising start successfully",
         "GATTS_DEMO: Connected"]),
@@ -94,6 +94,7 @@ def main():
             "name": name, "exit_code": result.returncode, "checks": checks,
             "passed": result.returncode == 0 and all(checks.values()),
             "inputs": {f.name: sha(f) for f in [build / f"{app}.elf", build / f"{app}.bin"]},
+            "first_advertising_s": float(m.group(1)) if (m := re.search(r"\[ble\] t=([0-9.]+)s advertising", stderr)) else None,
             "stop": re.sub(r"in [0-9.]+s wall = [0-9.]+ Minsn/s", "in WALL", stop[-1]) if stop else None,
         })
     for example in ["gatt_client", "gatt_security_server"]:

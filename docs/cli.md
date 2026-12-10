@@ -375,7 +375,7 @@ S3/C3 accept builds exposing the required VHCI/lifecycle symbols, controller BSS
 and function sizes; there is no IDF version gate. Enable takes the mode of the
 config given to init, as IDF does: BLE (1) on S3/C3, whose init takes nothing
 else, and 1, 2 or 3 on the classic ESP32 ([esp32.md](esp32.md)). Arduino 3.3.8
-with IDF 5.5.4 is validated, and on C6 ESP-IDF 5.5.5's unchanged Bluedroid `gatt_server`,
+with IDF 5.5.4 is validated, and on C6 ESP-IDF 5.5.4's and 5.5.5's unchanged Bluedroid `gatt_server`,
 `gatt_client` and `gatt_security_server` examples (EX275 in [experiments.md](experiments.md)).
 IDF 4.4 Bluedroid is unsupported and fails with a missing-symbol error.
 Other IDF releases have not been validated.

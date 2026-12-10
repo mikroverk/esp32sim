@@ -14,7 +14,7 @@ application was refused before any hook was installed:
 ```
 
 Reproduced on the base for the C6 builds of `gatt_server`, `gatt_client` and
-`gatt_security_server` (exit status 2). Their ELFs have `esp_vhci_host_send_packet`,
+`gatt_security_server`, v5.5.4 and v5.5.5 (exit status 2). Their ELFs have `esp_vhci_host_send_packet`,
 `esp_vhci_host_register_callback`, `esp_vhci_host_check_send_available`, `calloc`,
 `xTaskCreatePinnedToCore` and `vTaskDelay`, and no `ble_transport_to_ll_*`.
 
@@ -49,22 +49,22 @@ one with both), else VHCI when all of its are, else fails naming what each lacks
 
 ## Runs
 
-`run.py --emulator target/release/esp32sim --c6 C6_BUILDS --s3 S3_BUILDS --roms ROM_DIR --output target/ble-c6-bluedroid`;
-all six pass. Unchanged ESP-IDF **v5.5.5** examples (the v5.5.4 container builds were not completed:
-the build host ran out of disk), 2 MB images, `--flash-mb 2`:
+`run.py --emulator target/release/esp32sim --c6 C6_BUILDS --s3 S3_BUILDS --roms ROM_DIR --output target/ble-c6-bluedroid`,
+once with unchanged ESP-IDF **v5.5.4** examples (the tag, `735507283d5b`) and once with v5.5.5; all six runs pass
+on both. 2 MB images, `--flash-mb 2`. Times below are v5.5.4 / v5.5.5:
 
 | Run | Result |
 | --- | --- |
-| C6 `gatt_server` | advertises `ESP_GATTS_DEMO` (0x00EE, 0x00FF) at 0.219844 s, connects, discovery finds service 0x00FF (0x0028-0x002b), reads `deedbeef`, CCCD write 0x002b → notification of 15 bytes on 0x002a, write `hello` reaches the app, disconnect (reason 0x13) and advertises again |
+| C6 `gatt_server` | advertises `ESP_GATTS_DEMO` (0x00EE, 0x00FF) at 0.276966 / 0.219844 s, connects, discovery finds service 0x00FF (0x0028-0x002b), reads `deedbeef`, CCCD write 0x002b → notification of 15 bytes on 0x002a, write `hello` reaches the app, disconnect (reason 0x13) and advertises again |
 | C6 `gatt_server`, ROM reboot at 0.6 s | advertises before and after `rst:0x3`, connects and reads after |
 | C6 `gatt_client` + `--ble-nearby name=ESP_GATTS_DEMO` | scans, reports `esp32sim` and `ESP_GATTS_DEMO`, finds the name, connects: LE Create Connection is answered 0x12, `Open failed, status 133` |
-| C6 `gatt_security_server` | local privacy, advertises `ESP_BLE_SECURITY` with own address type 2, connects, `Pairing failed, reason 0x52` (Pairing Not Supported), discovers and reads |
+| C6 `gatt_security_server` | local privacy, advertises `ESP_BLE_SECURITY` with own address type 2 at 0.306640 / 0.293534 s, connects, `Pairing failed, reason 0x52` (Pairing Not Supported), discovers and reads |
 | S3 `gatt_client`, `gatt_security_server` | the same outcomes |
 
-S3/C6 HCI comparison (`--debug ble`, every packet in order): `gatt_security_server` 103 packets each,
-identical. `gatt_client` 42 each; one differs, LE Create Connection's minimum/maximum CE length
-(S3 5/5, C6 0/0): Bluedroid's `BLE_CE_LEN_MIN` is 5 only on the C3 and S3 with multiple
-connections (`common/include/common/bt_target.h:594`).
+S3/C6 HCI comparison (`--debug ble`, every packet in order): `gatt_security_server` 105 packets each on
+v5.5.4 and 103 on v5.5.5, identical. `gatt_client` 56 / 42 each; one differs, LE Create Connection's
+minimum/maximum CE length (S3 5/5, C6 0/0): Bluedroid's `BLE_CE_LEN_MIN` is 5 only on the C3 and S3
+with multiple connections (v5.5.4 `common/include/common/bt_target.h:565`).
 
 NimBLE `bleprph` (IDF v5.5.4, legacy and default extended advertising builds): the base and the
 change print identical output, byte for byte after the wall-clock figures in the stop line.
