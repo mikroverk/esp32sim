@@ -353,19 +353,31 @@ ahead of them, EN pulses too short to reset it, and each fault with the time it 
 ## Virtual BLE
 
 `--ble --elf firmware.elf` substitutes the controller lifecycle and legacy VHCI
-functions on S3 and C3, or the native NimBLE transport on C6. The guest host and sketch remain unchanged.
+functions on S3 and C3. On C6 it substitutes the transport the application links:
+the native NimBLE transport for a NimBLE host, or the public VHCI functions
+(`esp_vhci_host_send_packet`, `esp_vhci_host_register_callback`) for a Bluedroid
+host; an ELF with both gets the native one. The guest host and sketch remain unchanged.
 An emulator-created FreeRTOS task delivers controller packets through guest
-callbacks. S3 uses the windowed Xtensa ABI; C3 uses RV32IMC. Unstripped controller,
+callbacks. S3 uses the windowed Xtensa ABI; C3 and C6 use RV32IMC. Unstripped controller,
 VHCI, task and BSS symbols are required on S3/C3. C6 requires native transport,
-NPL and mbuf allocator symbols; its board image needs `--flash-mb 8`.
+NPL and mbuf allocator symbols for NimBLE, or the VHCI functions, `calloc`,
+`xTaskCreatePinnedToCore` and `vTaskDelay` for Bluedroid; when neither set is
+complete, the error names what each lacks. Its Arduino board image needs `--flash-mb 8`;
+an ESP-IDF example takes the flash size its image header names (`--flash-mb 2` by default).
 C6 is **ESP-IDF 5.5.x only**. Enable reads `esp_app_desc.idf_ver` from the application
 ELF and refuses missing, malformed or other versions before installing hooks.
 Its native transport uses that version's `os_mbuf` layout and NPL initialization.
+Its VHCI delivers each packet, H4 type byte first, from a buffer the callback must
+copy, as IDF 5.5's `hci_driver_vhci_controller_tx` does, and never calls
+`notify_host_send_available`: `esp_vhci_host_check_send_available` stays the
+guest's own, which answers true.
 S3/C3 accept builds exposing the required VHCI/lifecycle symbols, controller BSS
 and function sizes; there is no IDF version gate. Enable takes the mode of the
 config given to init, as IDF does: BLE (1) on S3/C3, whose init takes nothing
 else, and 1, 2 or 3 on the classic ESP32 ([esp32.md](esp32.md)). Arduino 3.3.8
-with IDF 5.5.4 is validated. IDF 4.4 Bluedroid is unsupported and fails with a missing-symbol error.
+with IDF 5.5.4 is validated, and on C6 ESP-IDF 5.5.5's unchanged Bluedroid `gatt_server`,
+`gatt_client` and `gatt_security_server` examples (EX275 in [experiments.md](experiments.md)).
+IDF 4.4 Bluedroid is unsupported and fails with a missing-symbol error.
 Other IDF releases have not been validated.
 
 VHCI transmit packets may also reside in mapped PSRAM: on the S3, as used by

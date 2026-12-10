@@ -1,4 +1,5 @@
-//! Native NimBLE transport. Guest allocators and mbuf operations retain packet ownership.
+//! The C6 controller's host transports: the native NimBLE one, where guest allocators and mbuf
+//! operations retain packet ownership, or Bluedroid's VHCI, which copies every packet.
 use crate::bus::{SocBus, FLASH_HIGH, FLASH_LOW, SRAM_HIGH, SRAM_LOW};
 use emu_core::{Bus, Core};
 use esp_soc::ble::peer::Session;
@@ -13,6 +14,9 @@ const TASK_NEXT: u32 = 116;
 const HEAP_SIZE: u32 = 512 + 16 * 288;
 const INVALID_ARG: u32 = 0x102;
 const INVALID_STATE: u32 = 0x103;
+const ESP_FAIL: u32 = u32::MAX;
+/// VHCI keeps the task name at +48 and one H4 receive buffer at +64: a type byte and 260 bytes.
+const VHCI_HEAP_SIZE: u32 = 512;
 
 #[derive(Clone, Copy)]
 enum Hook {
@@ -31,7 +35,53 @@ enum Hook {
     Acl,
     PowerGet,
     PowerSet,
+    VhciRegister,
+    VhciSend,
 }
+/// The host transport the application ELF links (IDF v5.5.4 `components/bt/porting/transport`):
+/// NimBLE's own (`ble_transport_to_ll_*`), or the VHCI functions Bluedroid calls
+/// (`driver/vhci/hci_driver_standard.c`).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+enum Adapter {
+    #[default]
+    Native,
+    Vhci,
+}
+const NATIVE_HOOKS: [(&str, Hook); 6] = [
+    ("esp_bt_controller_enable", Hook::Enable),
+    ("hci_transport_host_callback_register", Hook::Register),
+    ("r_ble_hci_trans_buf_alloc", Hook::Alloc),
+    ("r_ble_hci_trans_buf_free", Hook::Free),
+    ("ble_transport_to_ll_cmd_impl", Hook::Command),
+    ("ble_transport_to_ll_acl_impl", Hook::Acl),
+];
+const NATIVE_CALLS: [&str; 17] = [
+    "npl_freertos_funcs_init",
+    "npl_freertos_funcs_get",
+    "esp_register_npl_funcs",
+    "npl_freertos_mempool_init",
+    "nimble_port_get_dflt_eventq",
+    "npl_freertos_eventq_init",
+    "calloc",
+    "malloc",
+    "free",
+    "r_os_mempool_init",
+    "r_os_mbuf_pool_init",
+    "r_os_msys_register",
+    "r_os_msys_get_pkthdr",
+    "r_os_mbuf_append",
+    "r_os_mbuf_free_chain",
+    "xTaskCreatePinnedToCore",
+    "vTaskDelay",
+];
+// The public VHCI entries replace the controller's whole path below them: hci_transport_init,
+// which `esp_bt_controller_init` calls, is what gives that path its forward callback.
+const VHCI_HOOKS: [(&str, Hook); 3] = [
+    ("esp_bt_controller_enable", Hook::Enable),
+    ("esp_vhci_host_register_callback", Hook::VhciRegister),
+    ("esp_vhci_host_send_packet", Hook::VhciSend),
+];
+const VHCI_CALLS: [&str; 3] = ["calloc", "xTaskCreatePinnedToCore", "vTaskDelay"];
 #[derive(Default)]
 enum Receive {
     #[default]
@@ -50,6 +100,7 @@ pub struct Ble {
     pub hooks: Vec<u32>,
     kinds: HashMap<u32, Hook>,
     symbols: HashMap<&'static str, u32>,
+    adapter: Adapter,
     base: u32,
     init_step: u8,
     status: u32,
@@ -66,21 +117,26 @@ impl Ble {
     pub fn enable(&mut self, symbols: &HashMap<String, u32>, init_size: u32, idf_version: &str) -> Result<(), String> {
         let get = |name: &str| symbols.get(name).copied().ok_or_else(|| format!("BLE requires ELF symbol {name}"));
         let entry = get("esp_bt_controller_init")?;
+        let missing = |hooks: &[(&'static str, Hook)], calls: &[&'static str]| -> Vec<&'static str> {
+            hooks.iter().map(|&(name, _)| name).chain(calls.iter().copied()).filter(|name| !symbols.contains_key(*name)).collect()
+        };
+        let (native, vhci) = (missing(&NATIVE_HOOKS, &NATIVE_CALLS), missing(&VHCI_HOOKS, &VHCI_CALLS));
+        let (adapter, hooks, calls): (_, &[_], &[_]) = if native.is_empty() {
+            (Adapter::Native, &NATIVE_HOOKS, &NATIVE_CALLS)
+        } else if vhci.is_empty() {
+            (Adapter::Vhci, &VHCI_HOOKS, &VHCI_CALLS)
+        } else {
+            return Err(format!("BLE requires the ELF symbols of the NimBLE transport (missing {}) or of Bluedroid's VHCI (missing {})",
+                native.join(", "), vhci.join(", ")));
+        };
         if !supported_idf(idf_version) { return Err(format!("C6 BLE requires esp_app_desc.idf_ver v5.5.x, got {idf_version:?}")); }
         let base = entry.checked_add(3).ok_or("BLE invalid init address")? & !3;
         if !(FLASH_LOW..FLASH_HIGH).contains(&entry)
             || entry.checked_add(init_size).is_none_or(|end| end.saturating_sub(base) < CODE.len() as u32)
         { return Err("BLE controller init has no room for the guest task trampoline".into()); }
-        let mut next = Self { base, ..Self::default() };
-        for (name, kind) in [
-            ("esp_bt_controller_init", Hook::Init),
-            ("esp_bt_controller_enable", Hook::Enable),
-            ("hci_transport_host_callback_register", Hook::Register),
-            ("r_ble_hci_trans_buf_alloc", Hook::Alloc),
-            ("r_ble_hci_trans_buf_free", Hook::Free),
-            ("ble_transport_to_ll_cmd_impl", Hook::Command),
-            ("ble_transport_to_ll_acl_impl", Hook::Acl),
-        ] { next.kinds.insert(get(name)?, kind); }
+        let mut next = Self { base, adapter, ..Self::default() };
+        next.kinds.insert(entry, Hook::Init);
+        for &(name, kind) in hooks { next.kinds.insert(symbols[name], kind); }
         for (name, kind) in [
             ("esp_bt_controller_disable", Hook::Disable),
             ("esp_bt_controller_deinit", Hook::Deinit),
@@ -90,25 +146,7 @@ impl Ble {
             ("esp_ble_tx_power_get", Hook::PowerGet),
             ("esp_ble_tx_power_set", Hook::PowerSet),
         ] { if let Some(&pc) = symbols.get(name) { next.kinds.insert(pc, kind); } }
-        for name in [
-            "npl_freertos_funcs_init",
-            "npl_freertos_funcs_get",
-            "esp_register_npl_funcs",
-            "npl_freertos_mempool_init",
-            "nimble_port_get_dflt_eventq",
-            "npl_freertos_eventq_init",
-            "calloc",
-            "malloc",
-            "free",
-            "r_os_mempool_init",
-            "r_os_mbuf_pool_init",
-            "r_os_msys_register",
-            "r_os_msys_get_pkthdr",
-            "r_os_mbuf_append",
-            "r_os_mbuf_free_chain",
-            "xTaskCreatePinnedToCore",
-            "vTaskDelay",
-        ] { next.symbols.insert(name, get(name)?); }
+        for &name in calls { next.symbols.insert(name, symbols[name]); }
         next.kinds.insert(base + INIT_NEXT, Hook::InitNext);
         next.kinds.insert(base + TASK_NEXT, Hook::TaskNext);
         next.hooks = next.kinds.keys().copied().collect();
@@ -222,11 +260,14 @@ fn init_next(cpu: &mut Cpu, bus: &mut SocBus) {
         3 => call(cpu, bus, "npl_freertos_mempool_init", &[]),
         4 => call(cpu, bus, "nimble_port_get_dflt_eventq", &[]),
         5 if ram(result, 4) => call(cpu, bus, "npl_freertos_eventq_init", &[result]),
-        6 => call(cpu, bus, "calloc", &[1, HEAP_SIZE]),
-        7 if ram(result, HEAP_SIZE as usize) && result & 3 == 0 => {
+        6 => call(cpu, bus, "calloc", &[1, heap_size(bus.ble.adapter)]),
+        7 if ram(result, heap_size(bus.ble.adapter) as usize) && result & 3 == 0 => {
             bus.ble.heap = result;
             bus.load_bytes(result + 48, b"ble\0").unwrap();
-            call(cpu, bus, "r_os_mempool_init", &[result, 16, 288, result + 512, result + 48]);
+            if bus.ble.adapter == Adapter::Vhci {
+                bus.ble.init_step = 11;
+                create_task(cpu, bus);
+            } else { call(cpu, bus, "r_os_mempool_init", &[result, 16, 288, result + 512, result + 48]); }
         }
         8 => {
             // ESP-IDF's r_os_msys_get_pkthdr selects pools with mp_flags bit 1 set.
@@ -234,17 +275,25 @@ fn init_next(cpu: &mut Cpu, bus: &mut SocBus) {
             call(cpu, bus, "r_os_mbuf_pool_init", &[heap + 32, heap, 288, 16]);
         }
         9 => call(cpu, bus, "r_os_msys_register", &[heap + 32]),
-        10 => call(cpu, bus, "xTaskCreatePinnedToCore", &[bus.ble.base + TASK, heap + 48, 4096, 0, 23, 0, 0]),
+        10 => create_task(cpu, bus),
         11 if result == 1 => {
             bus.ble.task_created = true;
             bus.ble.status = 1;
             finish(cpu, bus, 0);
         }
         _ => {
-            bus.ble.lines.note(format!("native initialization step {step} returned invalid result {result:#x}"));
+            bus.ble.lines.note(format!("{} initialization step {step} returned invalid result {result:#x}", bus.ble.adapter.name()));
             finish(cpu, bus, 0x101);
         }
     }
+}
+fn heap_size(adapter: Adapter) -> u32 { if adapter == Adapter::Vhci { VHCI_HEAP_SIZE } else { HEAP_SIZE } }
+fn create_task(cpu: &mut Cpu, bus: &mut SocBus) {
+    let heap = bus.ble.heap;
+    call(cpu, bus, "xTaskCreatePinnedToCore", &[bus.ble.base + TASK, heap + 48, 4096, 0, 23, 0, 0]);
+}
+impl Adapter {
+    fn name(self) -> &'static str { if self == Adapter::Vhci { "VHCI" } else { "native" } }
 }
 fn receive(cpu: &mut Cpu, bus: &mut SocBus, kind: u8, bytes: Vec<u8>) {
     if bytes.len() > 260 {
@@ -335,6 +384,37 @@ fn task_next(cpu: &mut Cpu, bus: &mut SocBus) {
     // Let the host finish command processing before the next asynchronous event.
     call(cpu, bus, "vTaskDelay", &[1]);
 }
+/// One H4 packet a turn into the callback `esp_vhci_host_register_callback` took, then a tick's
+/// delay, as on the S3/C3. IDF v5.5.4 hands `notify_host_recv` the type byte and the packet in a
+/// buffer it frees on return (`hci_driver_vhci_controller_tx`), and Bluedroid copies it
+/// (`hci_hal_h4.c` `host_recv_pkt_cb`), so one buffer serves every packet.
+fn vhci_task_next(cpu: &mut Cpu, bus: &mut SocBus) {
+    let result = cpu.x[10];
+    match std::mem::take(&mut bus.ble.receive) {
+        Receive::Delivered => if result != 0 { bus.ble.lines.note(format!("VHCI receive callback failed: {result}")) },
+        _ if bus.ble.status == 2 && bus.ble.callback != 0 => {
+            if let Some(bytes) = bus.ble.session.pop_packet() {
+                if bytes.len() <= 261 {
+                    let buffer = bus.ble.heap + 64;
+                    bus.load_bytes(buffer, &bytes).unwrap();
+                    if bus.debug.has("ble") { eprintln!("[ble] rx {bytes:02x?}"); }
+                    cpu.x[5] = bus.ble.callback;
+                    cpu.x[10] = buffer;
+                    cpu.x[11] = bytes.len() as u32;
+                    bus.ble.receive = Receive::Delivered;
+                    redirect(cpu, cpu.x[1]);
+                    return;
+                }
+                bus.ble.lines.note("VHCI packet exceeds 261 bytes; dropping".into());
+            }
+        }
+        _ => {}
+    }
+    call(cpu, bus, "vTaskDelay", &[1]);
+}
+fn code(bus: &mut SocBus, pc: u32) -> bool {
+    pc & 1 == 0 && ((FLASH_LOW..FLASH_HIGH).contains(&pc) || (SRAM_LOW..SRAM_HIGH).contains(&pc)) && bus.fetch(pc).is_ok()
+}
 
 pub fn intercept(cpu: &mut Cpu, bus: &mut SocBus) -> bool {
     let Some(&hook) = bus.ble.kinds.get(&cpu.pc) else {
@@ -357,7 +437,8 @@ pub fn intercept(cpu: &mut Cpu, bus: &mut SocBus) -> bool {
                 bus.ble.lines.note(error);
                 result = INVALID_ARG;
             } else {
-                bus.ble.init_step = 0;
+                // Bluedroid's VHCI needs neither NPL nor an mbuf pool: it starts at the heap.
+                bus.ble.init_step = if bus.ble.adapter == Adapter::Vhci { 6 } else { 0 };
                 cpu.flush_caches();
                 redirect(cpu, bus.ble.base + INIT);
                 return true;
@@ -368,7 +449,7 @@ pub fn intercept(cpu: &mut Cpu, bus: &mut SocBus) -> bool {
             return true;
         }
         Hook::TaskNext => {
-            task_next(cpu, bus);
+            if bus.ble.adapter == Adapter::Vhci { vhci_task_next(cpu, bus) } else { task_next(cpu, bus) }
             return true;
         }
         Hook::Enable => {
@@ -398,12 +479,32 @@ pub fn intercept(cpu: &mut Cpu, bus: &mut SocBus) -> bool {
         // retain the guest task and pool until reboot; teardown needs a guest task join.
         Hook::Release => { if bus.ble.status != 0 { result = INVALID_STATE; } }
         Hook::Register => {
-            if arg & 1 != 0
-                || !((FLASH_LOW..FLASH_HIGH).contains(&arg) || (SRAM_LOW..SRAM_HIGH).contains(&arg))
-                || bus.fetch(arg).is_err()
-            {
-                result = INVALID_ARG;
-            } else { bus.ble.callback = arg; }
+            if code(bus, arg) { bus.ble.callback = arg; } else { result = INVALID_ARG; }
+        }
+        // ESP_FAIL unless enabled, as IDF v5.5.4's; the table's second entry is notify_host_recv.
+        Hook::VhciRegister => {
+            let recv = if bus.ble.status == 2 { arg.checked_add(4).and_then(|at| bus.read32_unpriced(at).ok()) } else { None };
+            match recv {
+                Some(recv) if code(bus, recv) => bus.ble.callback = recv,
+                _ => result = ESP_FAIL,
+            }
+        }
+        // IDF v5.5.4 returns nothing and drops the packet unless enabled; the caller keeps the buffer.
+        Hook::VhciSend => {
+            let len = cpu.x[11] as u16 as usize;
+            if bus.ble.status == 2 {
+                let bytes = if len == 0 { Err("BLE invalid packet pointer or length".to_string()) } else {
+                    packet(bus, arg, 1).and_then(|kind| Ok([kind, packet(bus, arg + 1, len - 1)?].concat()))
+                };
+                match bytes {
+                    Ok(bytes) => {
+                        if bus.debug.has("ble") { eprintln!("[ble] tx {bytes:02x?}"); }
+                        bus.ble.session.send(&bytes);
+                        bus.ble.log(bus.cycles);
+                    }
+                    Err(error) => bus.ble.lines.note(error),
+                }
+            }
         }
         Hook::Alloc => {
             if (1..=3).contains(&arg) {
@@ -512,6 +613,165 @@ mod tests {
         cpu.x[2] = SRAM_HIGH - 0x100;
         cpu.x[10] = arg;
         cpu
+    }
+
+    /// Bluedroid's v5.5.4 gatt_server ELF: VHCI and the shared lifecycle, no NimBLE transport.
+    fn vhci_fixture() -> (SocBus, HashMap<String, u32>) {
+        let mut bus = SocBus::new(4 << 20, [0; 6]);
+        bus.mmu[0] = crate::bus::MMU_VALID;
+        let names = ["esp_bt_controller_enable", "esp_vhci_host_register_callback", "esp_vhci_host_send_packet",
+            "esp_vhci_host_check_send_available", "hci_transport_host_callback_register", "r_ble_hci_trans_buf_alloc",
+            "r_ble_hci_trans_buf_free", "calloc", "malloc", "free", "xTaskCreatePinnedToCore", "vTaskDelay"];
+        let mut symbols: HashMap<String, u32> =
+            names.into_iter().enumerate().map(|(i, name)| (name.into(), FLASH_LOW + 0x200 + i as u32 * 4)).collect();
+        symbols.insert("esp_bt_controller_init".into(), ENTRY);
+        bus.ble.enable(&symbols, 0x200, "v5.5.4").unwrap();
+        (bus, symbols)
+    }
+
+    #[test]
+    fn enable_picks_the_transport_the_elf_links_and_names_what_each_lacks() {
+        let (bus, symbols) = fixture();
+        assert_eq!(bus.ble.adapter, Adapter::Native);
+        assert!(bus.ble.kinds.contains_key(&symbols["ble_transport_to_ll_cmd_impl"]));
+        let (bus, symbols) = vhci_fixture();
+        assert_eq!(bus.ble.adapter, Adapter::Vhci);
+        assert!(matches!(bus.ble.kinds[&symbols["esp_vhci_host_send_packet"]], Hook::VhciSend));
+        assert!(matches!(bus.ble.kinds[&symbols["esp_vhci_host_register_callback"]], Hook::VhciRegister));
+        // The controller path below the public VHCI entries stays the guest's own and unreached.
+        for name in ["hci_transport_host_callback_register", "r_ble_hci_trans_buf_alloc", "esp_vhci_host_check_send_available"] {
+            assert!(!bus.ble.kinds.contains_key(&symbols[name]), "{name}");
+        }
+        assert_eq!(bus.ble.symbols.keys().copied().collect::<std::collections::BTreeSet<_>>(), VHCI_CALLS.into());
+        let mut ble = Ble::default();
+        let mut partial = symbols.clone();
+        partial.remove("esp_vhci_host_send_packet");
+        partial.remove("vTaskDelay");
+        let error = ble.enable(&partial, 0x200, "v5.5.4").unwrap_err();
+        assert!(error.starts_with("BLE requires the ELF symbols of the NimBLE transport (missing "), "{error}");
+        assert!(error.ends_with("or of Bluedroid's VHCI (missing esp_vhci_host_send_packet, vTaskDelay)"), "{error}");
+        for name in ["ble_transport_to_ll_cmd_impl", "nimble_port_get_dflt_eventq", "r_os_mbuf_append", "vTaskDelay"] {
+            assert!(error.contains(name), "{name}: {error}");
+        }
+        assert!(ble.hooks.is_empty(), "a refused enable installs nothing");
+        // Both complete: the native transport, as before.
+        let (_, mut both) = fixture();
+        both.insert("esp_vhci_host_register_callback".into(), FLASH_LOW + 0x100);
+        both.insert("esp_vhci_host_send_packet".into(), FLASH_LOW + 0x104);
+        ble.enable(&both, 0x200, "v5.5.4").unwrap();
+        assert_eq!(ble.adapter, Adapter::Native);
+        assert!(!ble.kinds.contains_key(&(FLASH_LOW + 0x104)));
+        assert!(vhci_fixture().0.ble.enable(&symbols, 0x200, "v5.4.2").unwrap_err().contains("idf_ver"));
+    }
+
+    #[test]
+    fn vhci_init_allocates_a_heap_and_creates_the_task_without_npl() {
+        let (mut bus, symbols) = vhci_fixture();
+        let mut cpu = caller(ENTRY, SRAM_LOW + 0x100);
+        let mut calls = Vec::new();
+        for _ in 0..100 {
+            if cpu.pc == RETURN { break; }
+            if !intercept(&mut cpu, &mut bus) {
+                if let Some((name, _)) = symbols.iter().find(|(_, pc)| **pc == cpu.pc) {
+                    calls.push(name.as_str());
+                    let result = match name.as_str() {
+                        "calloc" => {
+                            assert_eq!(&cpu.x[10..12], &[1, VHCI_HEAP_SIZE]);
+                            HEAP
+                        }
+                        "xTaskCreatePinnedToCore" => {
+                            assert_eq!(&cpu.x[10..17], &[bus.ble.base + TASK, HEAP + 48, 4096, 0, 23, 0, 0]);
+                            assert_eq!(packet(&mut bus, HEAP + 48, 4).unwrap(), b"ble\0");
+                            1
+                        }
+                        _ => 0,
+                    };
+                    cpu.return_from_stub(&mut bus, result);
+                } else { assert!(cpu.step(&mut bus).trap().is_none()); }
+            }
+        }
+        assert_eq!(calls, ["calloc", "xTaskCreatePinnedToCore"]);
+        assert_eq!((cpu.pc, cpu.x[2], cpu.x[10]), (RETURN, SRAM_HIGH - 0x100, 0));
+        assert!(bus.ble.task_created);
+        assert_eq!(bus.ble.status, 1);
+        let (mut bus, _) = vhci_fixture();
+        let mut cpu = caller(ENTRY, SRAM_LOW + 0x100);
+        assert!(intercept(&mut cpu, &mut bus));
+        let mut cpu = caller(bus.ble.base + INIT_NEXT, 0);
+        bus.ble.init_step = 7;
+        assert!(intercept(&mut cpu, &mut bus));
+        assert_eq!((cpu.x[5], cpu.x[10]), (0, 0x101), "a failed calloc fails init as ESP_ERR_NO_MEM");
+    }
+
+    #[test]
+    fn vhci_register_send_and_receive_follow_idf_and_yield_after_each_packet() {
+        let (mut bus, symbols) = vhci_fixture();
+        install(&mut bus).unwrap();
+        bus.ble.heap = HEAP;
+        let table = SRAM_LOW + 0x9000;
+        bus.load_bytes(table, &(FLASH_LOW + 0x1700).to_le_bytes()).unwrap();
+        bus.load_bytes(table + 4, &CALLBACK.to_le_bytes()).unwrap();
+        let call = |bus: &mut SocBus, name: &str, args: &[u32]| {
+            let mut cpu = caller(symbols[name], args[0]);
+            cpu.x[11..10 + args.len()].copy_from_slice(&args[1..]);
+            assert!(intercept(&mut cpu, bus));
+            assert_eq!(cpu.pc, RETURN);
+            cpu.x[10]
+        };
+        bus.ble.status = 1;
+        assert_eq!(call(&mut bus, "esp_vhci_host_register_callback", &[table]), ESP_FAIL, "IDF refuses before enable");
+        bus.ble.status = 2;
+        assert_eq!(call(&mut bus, "esp_vhci_host_register_callback", &[SRAM_HIGH - 2]), ESP_FAIL);
+        assert_eq!(call(&mut bus, "esp_vhci_host_register_callback", &[table]), 0);
+        assert_eq!(bus.ble.callback, CALLBACK);
+        // HCI Reset as Bluedroid sends it: H4 type first, the buffer stays the caller's.
+        bus.load_bytes(HEAP + 0x200, &[1, 3, 12, 0]).unwrap();
+        call(&mut bus, "esp_vhci_host_send_packet", &[HEAP + 0x200, 4]);
+        for (address, len) in [(HEAP + 0x200, 0), (HEAP + 0x200, 262), (SRAM_HIGH - 2, 4)] {
+            call(&mut bus, "esp_vhci_host_send_packet", &[address, len]);
+        }
+        let mut cpu = caller(bus.ble.base + TASK, 0);
+        let (mut delivered, mut yielded) = (false, false);
+        for _ in 0..40 {
+            if cpu.pc == CALLBACK {
+                let len = cpu.x[11];
+                assert_eq!(packet(&mut bus, cpu.x[10], len as usize).unwrap(), [4, 14, 4, 1, 3, 12, 0]);
+                assert_eq!(cpu.x[10], HEAP + 64);
+                cpu.return_from_stub(&mut bus, 0);
+                delivered = true;
+            } else if cpu.pc == symbols["vTaskDelay"] {
+                assert!(delivered);
+                assert_eq!(cpu.x[10], 1);
+                yielded = true;
+                break;
+            } else if !intercept(&mut cpu, &mut bus) { assert!(cpu.step(&mut bus).trap().is_none()); }
+        }
+        assert!(delivered && yielded, "one Command Complete for the one valid packet, then a tick's delay");
+        assert!(bus.ble.session.pop_packet().is_none(), "none of the invalid packets reached the controller");
+        // A disabled controller drops what the host sends and delivers nothing.
+        bus.ble.status = 1;
+        call(&mut bus, "esp_vhci_host_send_packet", &[HEAP + 0x200, 4]);
+        assert!(bus.ble.session.pop_packet().is_none());
+        let mut cpu = caller(bus.ble.base + TASK_NEXT, 0);
+        assert!(intercept(&mut cpu, &mut bus));
+        assert_eq!(cpu.x[5], symbols["vTaskDelay"]);
+    }
+
+    #[test]
+    fn vhci_reboot_restores_flash_and_keeps_the_adapter() {
+        let (mut bus, _) = vhci_fixture();
+        let original = bus.flash[..256].to_vec();
+        install(&mut bus).unwrap();
+        bus.ble.status = 2;
+        bus.ble.callback = CALLBACK;
+        bus.ble.task_created = true;
+        let hooks = bus.ble.hooks.clone();
+        bus.mmu[0] = crate::bus::MMU_VALID | 1;
+        esp_soc::SocBus::reboot(&mut bus, [0; 6]);
+        assert_eq!(&bus.flash[..256], &original);
+        assert_eq!((bus.ble.status, bus.ble.callback, bus.ble.task_created), (0, 0, false));
+        assert_eq!(bus.ble.hooks, hooks);
+        assert_eq!(bus.ble.adapter, Adapter::Vhci);
     }
 
     #[test]

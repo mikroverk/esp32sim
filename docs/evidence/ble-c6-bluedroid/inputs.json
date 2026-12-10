@@ -1,0 +1,37 @@
+{
+  "experiment": "EX275",
+  "source_base": "dbd421ae (mikroverk/esp32sim main)",
+  "idf_sources_read": {
+    "version": "v5.5.4, espressif/idf@sha256:b9f2d6ea1c19e0c9f7959bdb74a9e3c775642f9d0f3b841937c5fa3363db892b",
+    "files": [
+      "components/bt/porting/transport/src/hci_transport.c",
+      "components/bt/porting/transport/driver/vhci/hci_driver_standard.c",
+      "components/bt/controller/esp32c6/bt.c",
+      "components/bt/host/bluedroid/hci/hci_hal_h4.c",
+      "components/bt/host/bluedroid/api/esp_bluedroid_hci.c (v5.5.5 checkout)"
+    ],
+    "also_compared": "v5.3.6 hci_driver_standard.c and hci_transport.c: same VHCI entry points and H4 framing"
+  },
+  "firmware_builds": {
+    "idf": "ESP-IDF v5.5.5 (b774170ff46c393eeb5e495ea37936038d3f4f4f), unchanged examples/bluetooth/bluedroid/ble/{gatt_server,gatt_client,gatt_security_server}",
+    "toolchain": "riscv32-esp-elf / xtensa-esp-elf esp-14.2.0_20260121 (the same release the v5.5.4 container ships)",
+    "commands": "idf.py set-target esp32c6|esp32s3; ninja -C build -j 2; IDF_CCACHE_ENABLE=0",
+    "sdkconfig": "each example's own sdkconfig.defaults; 2 MB flash image; gatt_server CONFIG_BT_BLE_42_FEATURES_SUPPORTED=y",
+    "why_not_v5_5_4": "the v5.5.4 container build stopped when the build machine's disk filled and Docker exited; the v5.5.4 builds were not completed. The v5.5.4 sources were read from the container."
+  },
+  "nimble_regression_inputs": {
+    "idf": "ESP-IDF v5.5.4, examples/bluetooth/nimble/bleprph for esp32c6",
+    "builds": {
+      "legacy advertising (CONFIG_BT_NIMBLE_50_FEATURE_SUPPORT=n, CONFIG_BT_NIMBLE_EXT_ADV=n)": {
+        "bleprph.elf": "f54e7320e89ebb2de75a15e8ba4872f83886c47033f2afda4e5f0d4e5dcc3892",
+        "bleprph.bin": "159df04a162fc52f15996b0a09f6c0deb5987cb362ae3a1647c75b3238b4adb3"
+      },
+      "default (extended advertising)": {
+        "bleprph.elf": "33fadbd40cef925a859957d2820b4fe8b1feb0d668136752f2618a7d3314835c",
+        "bleprph.bin": "2e63f7887dad56d631802e946787dadc9b5c2e2cba227dd403345ea38089fca5"
+      }
+    }
+  },
+  "roms": "esp-rom-elfs: esp32c6_rev0_rom.elf 788e1d38724aeb8fd974fa10c4a7b089c02627d35342ce84b9e0b12b239f3551 (the EX200 C6 ROM), esp32s3_rev0_rom.elf c0ce0f338d1de1bdc6efbef1591779a2a42c1ab7d759d3c6ae8ae63a7dd34cfd",
+  "machine": "macOS arm64, Rust 1.100.1; runs niced, other load uncontrolled (load average 8 to 18)"
+}

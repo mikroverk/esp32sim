@@ -1,0 +1,88 @@
+# EX275: Bluedroid hosts on the C6 through VHCI
+
+Base: `dbd421ae`. The final source is the commit containing this receipt. Inputs and hashes are in
+[inputs.json](inputs.json); every run, its checks and the S3/C6 HCI comparison in
+[checks.json](checks.json), produced by [run.py](run.py).
+
+## The gap
+
+The C6 adapter (EX200) hooked only the native NimBLE transport, so an unchanged Bluedroid
+application was refused before any hook was installed:
+
+```text
+--ble: BLE requires ELF symbol ble_transport_to_ll_cmd_impl
+```
+
+Reproduced on the base for the C6 builds of `gatt_server`, `gatt_client` and
+`gatt_security_server` (exit status 2). Their ELFs have `esp_vhci_host_send_packet`,
+`esp_vhci_host_register_callback`, `esp_vhci_host_check_send_available`, `calloc`,
+`xTaskCreatePinnedToCore` and `vTaskDelay`, and no `ble_transport_to_ll_*`.
+
+## Where to intercept
+
+ESP-IDF v5.5.4 (`components/bt/porting/transport`), with the C6 controller's `bt.c`:
+
+- `esp_bt_controller_init` calls `hci_transport_init`, and only that gives the VHCI driver its
+  `forward_cb` (`hci_driver_vhci_init`). The emulator replaces `esp_bt_controller_init`, so below
+  the public functions the path is never set up: `esp_vhci_host_send_packet` →
+  `hci_driver_vhci_host_tx` would call a null `forward_cb`. Hooking `r_ble_hci_trans_hs_*_tx`
+  would also need the command buffer and mbuf allocation `hci_driver_vhci_host_tx` does first.
+- The public, global entry points `esp_vhci_host_send_packet` and
+  `esp_vhci_host_register_callback` are what Bluedroid calls (`esp_bluedroid_hci.c`, with
+  `BT_CONTROLLER_INCLUDED`), the same ones the S3/C3 adapter hooks. They are hooked.
+  `send_packet` takes the H4 packet, type byte first; the caller keeps the buffer. It drops the
+  packet unless the controller is enabled, as IDF's does. `register_callback` answers `ESP_FAIL`
+  unless enabled, as IDF's does, and keeps the table's `notify_host_recv`.
+- Controller to host: `hci_driver_vhci_controller_tx` mallocs type byte + packet, calls
+  `notify_host_recv(buf, len + 1)` and frees the buffer on return; Bluedroid's
+  `host_recv_pkt_cb` copies it. The emulator's guest task does the same from one buffer in a
+  512-byte `calloc` heap, one packet per turn and then `vTaskDelay(1)`, as on the S3/C3.
+- `esp_vhci_host_check_send_available` returns `true` on the C6 and the C6 driver never calls
+  `notify_host_send_available`; both stay the guest's own.
+
+No mbuf or NPL layout is involved: the VHCI path initializes no NPL and no mbuf pool.
+The IDF 5.5.x gate stays: v5.3.6 has the same VHCI functions and framing, but no other release was
+run.
+
+`Ble::enable` takes the native transport when all of its symbols are present (a NimBLE ELF, and
+one with both), else VHCI when all of its are, else fails naming what each lacks.
+
+## Runs
+
+`run.py --emulator target/release/esp32sim --c6 C6_BUILDS --s3 S3_BUILDS --roms ROM_DIR --output target/ble-c6-bluedroid`;
+all six pass. Unchanged ESP-IDF **v5.5.5** examples (the v5.5.4 container builds were not completed:
+the build host ran out of disk), 2 MB images, `--flash-mb 2`:
+
+| Run | Result |
+| --- | --- |
+| C6 `gatt_server` | advertises `ESP_GATTS_DEMO` (0x00EE, 0x00FF) at 0.219844 s, connects, discovery finds service 0x00FF (0x0028-0x002b), reads `deedbeef`, CCCD write 0x002b → notification of 15 bytes on 0x002a, write `hello` reaches the app, disconnect (reason 0x13) and advertises again |
+| C6 `gatt_server`, ROM reboot at 0.6 s | advertises before and after `rst:0x3`, connects and reads after |
+| C6 `gatt_client` + `--ble-nearby name=ESP_GATTS_DEMO` | scans, reports `esp32sim` and `ESP_GATTS_DEMO`, finds the name, connects: LE Create Connection is answered 0x12, `Open failed, status 133` |
+| C6 `gatt_security_server` | local privacy, advertises `ESP_BLE_SECURITY` with own address type 2, connects, `Pairing failed, reason 0x52` (Pairing Not Supported), discovers and reads |
+| S3 `gatt_client`, `gatt_security_server` | the same outcomes |
+
+S3/C6 HCI comparison (`--debug ble`, every packet in order): `gatt_security_server` 103 packets each,
+identical. `gatt_client` 42 each; one differs, LE Create Connection's minimum/maximum CE length
+(S3 5/5, C6 0/0): Bluedroid's `BLE_CE_LEN_MIN` is 5 only on the C3 and S3 with multiple
+connections (`common/include/common/bt_target.h:594`).
+
+NimBLE `bleprph` (IDF v5.5.4, legacy and default extended advertising builds): the base and the
+change print identical output, byte for byte after the wall-clock figures in the stop line.
+
+## Limits and negative results
+
+- `gatt_client` cannot connect to, discover 0x00FF on, subscribe to or write a peer named
+  `ESP_GATTS_DEMO`: the virtual peer is `esp32sim` with the Battery Service, and a `--ble-nearby`
+  device is not connectable. Same on the S3.
+- `gatt_security_server` does not pair: the peer's security manager answers Pairing Not
+  Supported (`docs/cli.md`), so Just Works, Secure Connections, bonding and the bond surviving a
+  reboot are not exercised. It advertises with own address type 2 (controller-generated RPA from
+  the resolving list); the controller makes no resolvable private address (EX248), so the
+  advertising address is not an RPA. Same on the S3. Both need peer and controller work, not
+  hooks.
+- Bluedroid's ADV report flow-control vendor command 0xFD0A gets a Command Complete it does not
+  wait for (`filter_incoming_event ... no matching command`), on both chips.
+- The NimBLE default (extended advertising) `bleprph` resets after LE Set Extended Advertising
+  Parameters (0x2036) is answered Unknown Command, with or without this change.
+- Single runs on a loaded machine; times are emulated, no speed claim. No `--ble` off path,
+  per-tick or bus change: CPU time not compared.
