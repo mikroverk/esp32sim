@@ -84,7 +84,7 @@ figures in the stop line are replaced; `checks.json` has both outputs' SHA-256. 
 capture, recorded at `167af8fd` as 159 lines / `c47a88fda34c9d64` for the legacy build, ran the
 six-line `gatt_server` script (connect, discover, read, subscribe, write, disconnect) with stderr
 merged into stdout, not the three-line one it named; rerun so, base and change still give those 159
-lines and that hash.
+lines and that hash, and the default build's 128 lines / `6eefde3dac3e21ae` recorded with it.
 
 ## Limits and negative results
 
