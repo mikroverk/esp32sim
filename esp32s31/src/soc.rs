@@ -1410,6 +1410,9 @@ mod tests {
             bus.write32(spi, 1 << 24).unwrap();
             assert_eq!(bus.read32(spi).unwrap() & 1 << 24, 0, "USR done");
         };
+        // Sleep out and display on, which a firmware sends after reset before the glass shows frame memory.
+        send(&mut bus, 0x02, 0x11, &[]);
+        send(&mut bus, 0x02, 0x29, &[]);
         send(&mut bus, 0x02, 0x2a, &[0, 10, 0, 11]);
         send(&mut bus, 0x02, 0x2b, &[0, 20, 0, 20]);
         send(&mut bus, 0x32, 0x2c, &[0xf8, 0x00, 0x07, 0xe0]);

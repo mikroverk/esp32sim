@@ -141,8 +141,28 @@ is followed by a falling edge `pulse_width` cycles later. Changing STE during a
 high pulse preserves that falling deadline; crossings while already high do not
 extend the pulse. TE off immediately drives a high signal low and cancels future
 edges. Reset clears RAM and command state, disables TE and retains the board's
-geometry, scan parameters and absolute phase. Sleep, display power, analog rails,
-porches and progressive scanout are not modeled.
+geometry, scan parameters and absolute phase.
+
+The model keeps sleep (`0x10`/`0x11`), display on/off (`0x28`/`0x29`) and the
+brightness value (`0x51`, 0 to 255), from commands on the user page (`0xFE` with a
+high nibble of 0). After a reset (`0x01`, the reset pin, a board's power gate) the
+panel is asleep, the display is off and brightness is 0, as CO5300 Datasheet V0.01
+(Chipone, 24 Jul 2023) gives them: SLPIN §7.5.11, DISPOFF §7.5.19, WRDISBV §7.5.38 and
+the page register `0xFE` §7.5.61. While the display is off or the panel asleep,
+`display()` is black, and so are `--tft-png` and the page: DISPOFF inserts a blank
+page and Sleep In stops panel scanning. Frame memory keeps the last picture written
+and takes writes in any state; `--gram-png` (on `waveshare-amoled175`) shows it.
+Brightness is reported, not drawn. The page gets a new picture only when the firmware
+draws, as for the other panels, so after `0x28` or `0x10` alone it keeps the last one
+until the next drawing. `mosaico` and a `custom` board's `co5300` print the state;
+`waveshare-amoled18-v2`, `waveshare-amoled175` and `stopwatch` keep it and do not
+print it. Not modeled: brightness control enable and dimming (`0x53`), high brightness
+mode (`0x63`, `0x66`), sunlight enhancement (`0x58`), inversion, all pixels off/on,
+idle and partial modes, deep standby (`0x4F`: the panel reads as asleep and keeps
+taking commands, where the chip needs a reset pulse), every read, the 120 ms settling
+times, analog rails, porches and progressive scanout. Window, memory-write and tear
+commands are decoded on any page. The header limit above holds here too: a pixel
+transfer that begins `02 00 28 00` turns the display off.
 
 The directed tests choose 500 lines, a 15,000-cycle period and a 120-cycle pulse.
 Treating a test cycle as one microsecond, alternating STE 0 and 320 gives gaps of
@@ -486,7 +506,7 @@ Models, and where they answer:
 | `st7735` / `ili9341` | three output pins + D/C | 160×80 / 240×320 panel |
 | `ili9486` / `ili9488` | three output pins + D/C | 320×480 panel; SPI uses three-byte RGB666 even if COLMOD 0x55 is requested (ILI9486_SPEC_V001 §7.7.2; ILI9488_IDT_V100_20121128 §4.7.2.2); SPI-to-16-bit front ends are not modelled |
 | `nt7534` | three output pins + RS | 128×64 monochrome LCD; the glass shows GDDRAM columns 1..128 |
-| `co5300` | GP-SPI host | QSPI panel with its geometry |
+| `co5300` | GP-SPI host | QSPI panel with its geometry; the report prints sleep, display on/off and brightness |
 
 Two rules the CLI enforces, because the board has one slot for each: no two devices may share a
 (bus, address), and no second panel of a kind (a second `st7735`, `ili9341`, `ili9486`, `ili9488`, `nt7534`, `sh1106` or

@@ -502,7 +502,7 @@ impl ConfigurableBoard {
     fn slot_frame(&self, slot: PanelSlot, full: bool) -> Option<(u32, u32, Vec<u16>, u64)> {
         match slot {
             PanelSlot::Co5300 => self.panel.as_ref().map(|p| {
-                (p.width() as u32, p.height() as u32, if full { p.frame.clone() } else { Vec::new() }, p.frames)
+                (p.width() as u32, p.height() as u32, if full { p.visible() } else { Vec::new() }, p.frames)
             }),
             PanelSlot::Tft => self.tft.as_ref().map(|t| {
                 (t.cols as u32, t.rows as u32, if full { t.gram.clone() } else { Vec::new() }, t.pixels_written)
@@ -688,7 +688,7 @@ impl BoardModel for ConfigurableBoard {
 
     fn display(&self) -> Option<(u32, u32, Vec<u16>, u64)> {
         if let Some(panel) = &self.panel {
-            Some((panel.width() as u32, panel.height() as u32, panel.frame.clone(), panel.frames))
+            Some((panel.width() as u32, panel.height() as u32, panel.visible(), panel.frames))
         } else if let Some(tft) = &self.tft {
             Some((tft.cols as u32, tft.rows as u32, tft.gram.clone(), tft.pixels_written))
         } else if let Some(ram) = &self.nt7534 {
@@ -778,7 +778,8 @@ impl BoardModel for ConfigurableBoard {
             out.push_str(&format!("[emu] tft: {} RAMWR, {} pixels, madctl={:#x}\n", tft.frames, tft.pixels_written, tft.madctl));
         }
         if let Some(panel) = &self.panel {
-            out.push_str(&format!("[emu] panel: {} frames, {}x{}\n", panel.frames, panel.width(), panel.height()));
+            out.push_str(&format!("[emu] panel: {} frames, {}x{}, display {}, {}, brightness {}\n", panel.frames, panel.width(), panel.height(),
+                                  if panel.display_on() { "on" } else { "off" }, if panel.sleeping() { "asleep" } else { "awake" }, panel.brightness()));
         }
         if let Some(ram) = &self.nt7534 {
             let p = mono_lock(ram);
@@ -1449,6 +1450,30 @@ mod configurable_tests {
         let report = loud.report();
         assert_eq!(loud.recorded_transactions(), 1, "with --buslog the transaction is kept");
         assert!(report.contains("gpspi"), "with --buslog the transactions show:\n{report}");
+    }
+
+    /// The `co5300` slot prints what the firmware set: sleep, display on/off and the `0x51` value.
+    #[test]
+    fn the_co5300_panel_report_shows_its_display_state() {
+        let specs = vec![DeviceSpec::parse("2:466:466:6:co5300").unwrap()];
+        let mut board = ConfigurableBoard::new(specs, 1_000_000_000);
+        assert!(board.report().contains("[emu] panel: 0 frames, 466x466, display off, asleep, brightness 0\n"), "{}", board.report());
+        let wake: [&[u8]; 4] = [&[0x02, 0, 0x11, 0], &[0x02, 0, 0x29, 0], &[0x02, 0, 0x51, 0, 0x80], &[0x02, 0, 0x2c, 0]];
+        for tx in wake { board.spi_transfer(2, tx, 0); }
+        assert!(board.report().contains("[emu] panel: 1 frames, 466x466, display on, awake, brightness 128\n"), "{}", board.report());
+    }
+
+    /// The `co5300` slot shows frame memory only while the panel is awake with its display on.
+    #[test]
+    fn the_co5300_panel_is_black_until_awake_and_on() {
+        let specs = vec![DeviceSpec::parse("2:466:466:6:co5300").unwrap()];
+        let mut board = ConfigurableBoard::new(specs, 1_000_000_000);
+        board.spi_transfer(2, &[0x32, 0, 0x2c, 0, 0x12, 0x34], 0);
+        assert_eq!(board.display().unwrap().2[0], 0, "asleep, with the display off");
+        for tx in [[0x02, 0, 0x11, 0], [0x02, 0, 0x29, 0]] { board.spi_transfer(2, &tx, 0); }
+        assert_eq!(board.display().unwrap().2[0], 0x1234);
+        board.spi_transfer(2, &[0x02, 0, 0x28, 0], 0);
+        assert_eq!(board.display().unwrap().2[0], 0, "display off");
     }
 
     /// The board has to hand its shared motion to the sensor it wires. Constructing the BMM150
