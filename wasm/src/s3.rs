@@ -478,6 +478,7 @@ mod wifi_nearby_tests {
             MachineKind::Esp32(m) => ssids(&m.bus.periph.wifi.link),
             MachineKind::C6(m) => ssids(&m.bus.periph.wifi_mac.link),
             MachineKind::P4C6(m) => ssids(&m.c6.borrow().m.bus.periph.wifi_mac.link),
+            MachineKind::S31(m) => ssids(&m.bus.inner.wifi_mac.link),
             _ => panic!("no radio"),
         }
     }
@@ -487,7 +488,7 @@ mod wifi_nearby_tests {
     /// new `esp32sim_wifi` starts with none; the P4 alone has no access point.
     #[test]
     fn wifi_nearby_reaches_the_access_point_of_every_chip_with_a_radio() {
-        for board in ["none", "c3", "esp32c6", "esp32", "esp32p4+c6", "esp32p4"] {
+        for board in ["none", "c3", "esp32c6", "esp32", "esp32s31", "esp32p4+c6", "esp32p4"] {
             // SAFETY: the board name is readable for the call; the emulator is deleted below.
             let e = unsafe { esp32sim_new(board.as_ptr(), board.len(), 4, 0) };
             assert!(!e.is_null(), "{board}");
