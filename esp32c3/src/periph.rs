@@ -291,7 +291,7 @@ impl Peripherals {
             adc: esp_periph::sar_adc::SarAdc::new(false, CPU_HZ),
             wifi: Box::new(crate::wifi::WifiMac::new(CPU_HZ)), fe_iq: Default::default(), i2c_mst: Default::default(),
             uart: [Uart::new(UartLayout::C3), Uart::new(UartLayout::C3)], usb: UsbSerialJtag::new(CPU_HZ), systimer: Systimer::new(),
-            timg: [TimerGroup::new(), TimerGroup::new()], gpio: { let mut g = Gpio::new().with_reset_pads(&IO_MUX_RESET); g.func_out_sel.fill(128); g.input_select = esp_soc::pins::ChipPins::C3.input_select; g }, rtc: RtcCntl::new_c3(), ledc: Ledc::new(LedcLayout::C3),
+            timg: [TimerGroup::with_use_xtal(), TimerGroup::with_use_xtal()], gpio: { let mut g = Gpio::new().with_reset_pads(&IO_MUX_RESET); g.func_out_sel.fill(128); g.input_select = esp_soc::pins::ChipPins::C3.input_select; g }, rtc: RtcCntl::new_c3(), ledc: Ledc::new(LedcLayout::C3),
             efuse: efuse_c3(mac, 0, 4, 3), system: {
                 let mut s = SystemRegs::new(0x28);
                 // IDF v5.5.5 soc/esp32c3/register/soc/system_reg.h:
@@ -437,6 +437,23 @@ impl Peripherals {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The C3's groups have T0 only; esp-hal 1.2.3 sets its TnCONFIG.USE_XTAL (bit 9), and it then counts XTAL_CLK.
+    #[test]
+    fn use_xtal_selects_each_groups_clock() {
+        use esp_periph::ClockRatio;
+        let mut p = Peripherals::new([0; 6]);
+        let sources = |p: &Peripherals| p.timg.each_ref().map(|g| g.t[0].source());
+        assert_eq!(sources(&p), [ClockRatio::APB; 2], "APB_CLK at reset");
+        for (group, base) in [0x6001_f000, 0x6002_0000].into_iter().enumerate() {
+            p.write32(base, 0x6000_2000 | 1 << 9);
+            let mut want = [ClockRatio::APB; 2];
+            want[group] = ClockRatio::XTAL;
+            assert_eq!(sources(&p), want, "USE_XTAL on TIMG{group}");
+            p.write32(base, 0x6000_2000);
+            assert_eq!(sources(&p), [ClockRatio::APB; 2], "cleared on TIMG{group}");
+        }
+    }
 
     #[test]
     fn wifi_and_pin_sources_survive_interrupt_refresh() {

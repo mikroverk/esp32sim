@@ -404,7 +404,7 @@ impl Peripherals {
     pub fn new(mac: [u8; 6]) -> Self {
         Peripherals {
             usb: UsbSerialJtag::new(CPU_HZ), uart: [Uart::new(UartLayout::S3), Uart::new(UartLayout::S3), Uart::new(UartLayout::S3)], systimer: Systimer::new(),
-            timg: [TimerGroup::new(), TimerGroup::new()], intmatrix: IntMatrix::new(), gpio: Gpio::new().with_reset_pads(&IO_MUX_RESET), ledc: Ledc::new(LedcLayout::S3), mcpwm: [Mcpwm::new(160, 9), Mcpwm::new(166, 9)], rtc: RtcCntl::new(),
+            timg: [TimerGroup::with_use_xtal(), TimerGroup::with_use_xtal()], intmatrix: IntMatrix::new(), gpio: Gpio::new().with_reset_pads(&IO_MUX_RESET), ledc: Ledc::new(LedcLayout::S3), mcpwm: [Mcpwm::new(160, 9), Mcpwm::new(166, 9)], rtc: RtcCntl::new(),
             efuse: Efuse::new(mac), system: SystemRegs::new(0x30), extmem: Extmem::new(), spi0: SpiMem::new(false), spi1: SpiMem::new(true),
             i2c: [crate::i2c::I2c::new(), crate::i2c::I2c::new()], lcd_cam: LcdCam::new(), spi2: GpSpi::new().diverting_dma_rx(), spi3: GpSpi::with_host(3).diverting_dma_rx(), pcnt: Pcnt::new(PcntLayout::S3), wifi: WifiMac::new(CPU_HZ), fe: FeIq { word: 0 },
             aes: Aes::new(), rsa: Rsa::new(), sha: Sha::new(), wdev: Wdev::new(), i2c_mst: I2cMst::new(), gdma: Gdma::new(), i2s0: I2s::new(CPU_HZ), i2s1: I2s::new(CPU_HZ), rmt: Rmt::new(CPU_HZ),
@@ -623,4 +623,28 @@ impl Peripherals {
     }
     /// SYSTEM_CORE_1_CONTROL_0: (clkgate_en, reseting, runstall)
     pub fn core1_control(&self) -> (bool, bool, bool) { let v = self.system.ram.read(0); (v & 2 != 0, v & 4 != 0, v & 1 != 0) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use esp_periph::ClockRatio;
+
+    /// esp-hal 1.2.3 sets TnCONFIG.USE_XTAL (bit 9) on T0 and T1 of both groups: each timer then counts XTAL_CLK.
+    #[test]
+    fn use_xtal_selects_each_timers_clock() {
+        let mut p = Peripherals::new([0; 6]);
+        let sources = |p: &Peripherals| p.timg.each_ref().map(|g| g.t.map(|t| t.source()));
+        assert_eq!(sources(&p), [[ClockRatio::APB; 2]; 2], "APB_CLK at reset");
+        for (group, base) in [0x6001_f000, 0x6002_0000].into_iter().enumerate() {
+            for (timer, config) in [0x00, 0x24].into_iter().enumerate() {
+                p.write32(base + config, 0x6000_2000 | 1 << 9);
+                let mut want = [[ClockRatio::APB; 2]; 2];
+                want[group][timer] = ClockRatio::XTAL;
+                assert_eq!(sources(&p), want, "USE_XTAL on TIMG{group} T{timer}");
+                p.write32(base + config, 0x6000_2000);
+                assert_eq!(sources(&p), [[ClockRatio::APB; 2]; 2], "cleared on TIMG{group} T{timer}");
+            }
+        }
+    }
 }
