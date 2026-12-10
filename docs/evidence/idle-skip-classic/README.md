@@ -114,8 +114,9 @@ masked (`objdump -d --no-show-raw-insn`, hex immediates and symbol names replace
 binary, 8 of 4,284 functions differ under that masking: the classic `Machine`'s `run`,
 `run_unmodeled` and `web_push_due`, and five whose differences are in unmasked address arithmetic
 (`esp32c3` `uart_route`, the S31's LEDC `cycles_until_step`, `set_camera_image`, a `hashbrown`
-rehash and a `OnceCell` initializer); one function is new (the classic `idle_skip_limit`). The
-pocket-tank difference is layout or noise, not code the S3 runs.
+rehash and a `OnceCell` initializer); one function is new (the classic `idle_skip_limit`). This
+was compared on `b27ce4f3` and again on `d2f4ccfc`, with the same result. The pocket-tank difference
+is layout or noise, not code the S3 runs.
 
 ### Classic workloads (`classic-workloads.txt`), five pairs
 
@@ -164,7 +165,9 @@ docs/evidence/idle-skip-classic/ab.sh <main>/esp32sim <branch>/esp32sim tdisplay
 The Arduino images: `pio run -d examples/arduino-busy-poll -e esp32-delay -e esp32-busy-poll`
 (PlatformIO 6.1.18 under Python 3.13), then `ab.sh ... arduino-delay 30 --board esp32dev --boot rom
 --rom $R/esp32_rev300_rom.elf --console uart0 --bootloader .../bootloader.bin --ptable
-.../partitions.bin --app .../firmware.bin`. The PSRAM app adds `--psram-mb 4` with `classic-psram-idf-*`; `wifi_softap` and `wifi_apsta` use
+.../partitions.bin --app .../firmware.bin`.
+
+The PSRAM app adds `--psram-mb 4` with `classic-psram-idf-*`; `wifi_softap` and `wifi_apsta` use
 `classic-softap-bootloader.bin`, `classic-softap-ptable.bin` and `classic-wifi_softap.bin` or
 `classic-wifi_apsta.bin`.
 
