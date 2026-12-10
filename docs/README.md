@@ -1,9 +1,9 @@
 # esp32sim documentation
 
-Five chips, two CPU architectures: the ESP32-S3 and the classic ESP32 (Xtensa), and the ESP32-C3,
-ESP32-C6 and ESP32-P4 (RISC-V). Most documents describe the S3; [esp32.md](esp32.md),
-[esp32c3.md](esp32c3.md), [esp32c6.md](esp32c6.md) and [esp32p4.md](esp32p4.md) cover the other
-chips.
+Six chips, two CPU architectures: the ESP32-S3 and the classic ESP32 (Xtensa), and the ESP32-C3,
+ESP32-C5, ESP32-C6 and ESP32-P4 (RISC-V). Most documents describe the S3; [esp32.md](esp32.md),
+[esp32c3.md](esp32c3.md), [esp32c5.md](esp32c5.md), [esp32c6.md](esp32c6.md) and
+[esp32p4.md](esp32p4.md) cover the other chips.
 
 [ESP32-S31](esp32s31.md) is a separate experimental bring-up crate and example;
 it is not a regular CLI/browser chip or a supported product board.

@@ -1,6 +1,6 @@
 # ESP32-C5 (RISC-V) — early
 
-The fifth chip in the workspace: a single RV32IMAC core at 240 MHz with the RISC-V CLIC, 384 KB of
+The sixth chip in the workspace: a single RV32IMAC core at 240 MHz with the RISC-V CLIC, 384 KB of
 unified HP SRAM and 16 KB of LP SRAM, modelled on the chip of the Waveshare ESP32-C5-MINI-KIT
 (ESP32-C5-MINI-1 module: an ESP32-C5HF4 v1.0 with 4 MB of XMC flash in the package, no PSRAM, a 48 MHz
 crystal, the console on USB-Serial/JTAG). An unmodified ESP-IDF v5.5.4 `hello_world` boots from the
