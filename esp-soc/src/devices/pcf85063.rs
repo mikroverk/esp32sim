@@ -24,7 +24,8 @@
 //! seconds, and an increment due during the access comes right after it.
 //!
 //! Time is the board's cycle counter, never the host's clock: the same run reads the same time.
-//! A host that wants a set clock, as a board that kept its battery has, calls `set_epoch`.
+//! A host that wants a set clock, as a board that kept its battery has, calls `set_epoch`
+//! (`--rtc-epoch` on the command line).
 //!
 //! Not modelled: the alarm, the countdown timer, the minute and half minute interrupts, INT,
 //! CLKOUT, the offset correction, the external clock test mode and the time the oscillator takes

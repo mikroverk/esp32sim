@@ -229,8 +229,9 @@ Limits:
   its checksum are synthetic; the boot loader at 0x1A is absent.
 - The PCF85063A counts emulated time, never the host's clock, so a run reads the same time every
   time. Every run starts as a board without a battery does: 2000-01-01 00:00:00 with the
-  oscillator-stop flag set, until the firmware sets the clock. No option sets it from outside
-  (`Pcf85063State::set_epoch` is there for a host that builds the board itself). The alarm, the
+  oscillator-stop flag set, until the firmware sets the clock. `--rtc-epoch S` starts it as a board that kept its battery
+  does: set to S (Unix seconds, UTC, 2000 through 2099) with the flag clear, the first increment
+  a second in. The alarm, the
   countdown timer, the minute and half minute interrupts, INT, CLKOUT, the offset correction and
   the external clock test mode are not modelled: their registers keep what is written, and AF
   and TF stay 0. A written time that is not BCD or not a date is refused, where the data sheet

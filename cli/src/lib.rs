@@ -43,6 +43,7 @@ fn help(chip: &str, code: i32) -> ! {
     eprintln!("  --console usb|uart0|both|none   which consoles to print (uart0 shows the ROM and bootloader)");
     eprintln!("  --imu-motion N        scripted sensor motion: 0 at rest, 1 the 30 s tilt/flip/shake script");
     eprintln!("                        (amoled18-v2, amoled175, mosaico; on --board custom it drives lsm6ds3 and mpu6500/mpu6886/mpu9250 and drifts aht20)");
+    eprintln!("  --rtc-epoch S         start the board's RTC set to S (Unix seconds, UTC, 2000-2099), as a board that kept its battery (amoled175)");
     eprintln!("  --wifi ssid=…,psk=…   a virtual access point with DHCP, DNS, NTP and NAT to the host network");
     eprintln!("  --wifi-sta ssid=…,psk=…   a virtual station that joins the guest's own access point (not the P4;");
     eprintln!("                        with --wifi too the guest is both, AP+STA)");
@@ -223,6 +224,8 @@ pub struct Opts {
     pub spi2_timing: bool, pub measured_te: bool,
     /// `--imu-motion N`: scripted IMU motion mode for boards with an IMU model (0 at rest, 1 the 30 s handling script)
     pub imu_motion: Option<u32>,
+    /// `--rtc-epoch S`: the board's real-time clock starts set to S, Unix seconds (UTC) in 2000 through 2099
+    pub rtc_epoch: Option<u64>,
     pub max_insns: u64, pub max_seconds: Option<f64>, pub script: Option<String>, pub script_uart_crlf: bool, pub serial: Option<String>,
     /// `--exit-on TEXT`, `--timeout DURATION` (wall clock), `--inject DATA` / `--inject-on TEXT` (paired by position)
     pub exit_on: Option<String>, pub timeout: Option<std::time::Duration>, pub injects: Vec<String>, pub inject_ons: Vec<String>,
@@ -283,6 +286,8 @@ pub fn parse(args: &[String], default_chip: &str) -> Opts {
             "--spi2-timing" => o.spi2_timing = true,
             "--measured-te" => o.measured_te = true,
             "--imu-motion" => o.imu_motion = Some(next().parse().unwrap_or_else(|_| usage_error("--imu-motion: expected a mode number (0 rest, 1 handling script)"))),
+            "--rtc-epoch" => o.rtc_epoch = Some(next().parse().ok().filter(|s| (RTC_EPOCH_MIN..=RTC_EPOCH_MAX).contains(s))
+                .unwrap_or_else(|| usage_error(&format!("--rtc-epoch: expected Unix seconds in 2000 through 2099 ({RTC_EPOCH_MIN} to {RTC_EPOCH_MAX})")))),
             "--wifi" => o.wifi.push(next()),
             "--hostfwd" => o.hostfwd.push(next()),
             "--wifi-nearby" => o.wifi_nearby.push(next()),
@@ -393,10 +398,11 @@ pub fn parse(args: &[String], default_chip: &str) -> Opts {
         if !matches!(o.chip.as_str(), "esp32" | "s3" | "esp32s3" | "c6" | "esp32c6") { usage_error("--board socket:/tcp: the classic ESP32, the S3 and the C6 so far (--chip esp32, s3 or c6)"); }
         if o.cooja { usage_error("--board socket:/tcp: not with --cooja"); }
         // flags for a board model in the emulator: refused before the peer gets its `hello`
-        for (flag, on) in [("--cam-image", o.cam_image.is_some()), ("--imu-motion", o.imu_motion.is_some()), ("--measured-te", o.measured_te)] {
+        for (flag, on) in [("--cam-image", o.cam_image.is_some()), ("--imu-motion", o.imu_motion.is_some()), ("--rtc-epoch", o.rtc_epoch.is_some()), ("--measured-te", o.measured_te)] {
             if on { usage_error(&format!("{flag}: needs a board model in the emulator, not --board socket:/tcp:")); }
         }
     }
+    if o.rtc_epoch.is_some() && !matches!(o.chip.as_str(), "s3" | "esp32s3") { usage_error("--rtc-epoch: the board with a clock model is on the S3 (--board waveshare-amoled175)"); }
     if (o.ble_observe || o.ble_scan) && !o.ble_full { usage_error("BLE central/observer use requires --ble full"); }
     if o.ble_full && o.ble { usage_error("--ble full and --ble are mutually exclusive"); }
     if !o.ble_nearby.is_empty() {
@@ -645,6 +651,7 @@ fn setup_s3(o: &Opts) -> esp32s3::Machine {
     attach_nearby_networks(&mut m.bus.periph.wifi.link, o);
     set_camera_image(&mut m.bus.board, o.cam_image.as_deref());
     set_imu_motion(m.bus.board.as_mut(), o);
+    set_rtc_epoch(m.bus.board.as_mut(), o);
     m.bus.periph.lcd_cam.frame_cycles = (esp32s3::periph::CPU_HZ as f64 / o.cam_fps) as u64;
     let stopwatch = m.bus.board.name() == "stopwatch";
     let flash_mb = o.flash_mb.unwrap_or(if stopwatch { 16 } else { 8 });
@@ -944,6 +951,16 @@ fn set_imu_motion(board: &mut dyn esp_soc::BoardModel, o: &Opts) {
     let Some(mode) = o.imu_motion else { return };
     if mode > 1 { usage_error("--imu-motion: modes are 0 (at rest) and 1 (the 30 s handling script)"); }
     if !board.set_imu_motion(mode) { usage_error(&format!("--imu-motion: board '{}' has no sensor model (waveshare-amoled18-v2, waveshare-amoled175 and custom on the S3, mosaico on the S31)", board.name())); }
+}
+
+/// 2000-01-01T00:00:00Z and 2099-12-31T23:59:59Z: the calendar the modelled RTCs hold.
+const RTC_EPOCH_MIN: u64 = 946_684_800;
+const RTC_EPOCH_MAX: u64 = 4_102_444_799;
+
+/// `--rtc-epoch`: start the board's clock set, or refuse on a board without a clock model.
+fn set_rtc_epoch(board: &mut dyn esp_soc::BoardModel, o: &Opts) {
+    let Some(seconds) = o.rtc_epoch else { return };
+    if !board.set_rtc_epoch(seconds) { usage_error(&format!("--rtc-epoch: board '{}' has no clock model it can set (waveshare-amoled175 on the S3)", board.name())); }
 }
 
 /// Everything after the chip is set up: images, boot, observers, the run, the reports.
