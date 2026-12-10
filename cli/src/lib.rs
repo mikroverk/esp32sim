@@ -50,6 +50,7 @@ fn help(chip: &str, code: i32) -> ! {
     eprintln!("  --hostfwd tcp|udp:H:HP-G:GP  publish a guest TCP or UDP port on the host (repeatable; needs --wifi or --wifi-sta;");
     eprintln!("                        with --wifi-sta, through it to the guest's access point)");
     eprintln!("  --script F            host actions at emulated times (button presses, touches, serial input, stop)");
+    eprintln!("  --script-uart-crlf    append CRLF instead of LF to script uart0/uart1 commands");
     eprintln!("  --exit-on TEXT        end the run, status 0, once the console prints TEXT (status 1 if it never does)");
     eprintln!("  --timeout DUR         end the run after DUR of wall-clock time (5s, 500ms), status 124");
     eprintln!("  --inject DATA, --inject-on TEXT   DATA (\\n, \\r escapes) into UART0, at the start or once UART0 printed TEXT");
@@ -191,6 +192,8 @@ fn console_mask(name: &str) -> u32 {
     })
 }
 
+fn script_uart_eol(crlf: bool) -> &'static str { if crlf { "\r\n" } else { "\n" } }
+
 /// Everything the command line can say, chip-agnostic; `None` means "the chip's default".
 #[derive(Default)]
 pub struct Opts {
@@ -220,7 +223,7 @@ pub struct Opts {
     pub spi2_timing: bool, pub measured_te: bool,
     /// `--imu-motion N`: scripted IMU motion mode for boards with an IMU model (0 at rest, 1 the 30 s handling script)
     pub imu_motion: Option<u32>,
-    pub max_insns: u64, pub max_seconds: Option<f64>, pub script: Option<String>, pub serial: Option<String>,
+    pub max_insns: u64, pub max_seconds: Option<f64>, pub script: Option<String>, pub script_uart_crlf: bool, pub serial: Option<String>,
     /// `--exit-on TEXT`, `--timeout DURATION` (wall clock), `--inject DATA` / `--inject-on TEXT` (paired by position)
     pub exit_on: Option<String>, pub timeout: Option<std::time::Duration>, pub injects: Vec<String>, pub inject_ons: Vec<String>,
     /// `--uart-tcp HOST:PORT`, `--uart1-tcp HOST:PORT`: UART0 / UART1 bytes over a TCP socket (esptool's `socket://`)
@@ -299,6 +302,7 @@ pub fn parse(args: &[String], default_chip: &str) -> Opts {
             "--max-insns" => o.max_insns = next().replace('_', "").parse().expect("max-insns"),
             "--max-seconds" => o.max_seconds = Some(next().parse().expect("seconds")),
             "--script" => o.script = Some(next()),
+            "--script-uart-crlf" => o.script_uart_crlf = true,
             "--serial" => o.serial = Some(next()),
             "--exit-on" => o.exit_on = Some(next()),
             "--timeout" => o.timeout = Some(duration(&next()).unwrap_or_else(|e| usage_error(&format!("--timeout: {e}")))),
@@ -363,6 +367,7 @@ pub fn parse(args: &[String], default_chip: &str) -> Opts {
         }
         i += 1;
     }
+    if o.script_uart_crlf && o.script.is_none() { usage_error("--script-uart-crlf requires --script"); }
     if !o.hostfwd.is_empty() && o.wifi.is_empty() && o.wifi_sta.is_none() { usage_error("--hostfwd requires --wifi or --wifi-sta"); }
     if o.pcap.is_some() && o.wifi.is_empty() && o.wifi_sta.is_none() { usage_error("--pcap requires --wifi or --wifi-sta"); }
     if let Some(spec) = &o.wifi_sta {
@@ -1128,6 +1133,12 @@ fn attach_net_tap<S: Soc>(m: &mut Machine<S>, o: &Opts) {
     m.net_tap = Some(tap);
 }
 
+fn load_action_script<S: Soc>(m: &mut Machine<S>, o: &Opts) -> Result<(), String> {
+    let Some(path) = &o.script else { return Ok(()) };
+    let text = std::fs::read_to_string(path).map_err(|e| format!("script: {e}"))?;
+    m.load_script_with_uart_eol(&text, script_uart_eol(o.script_uart_crlf)).map_err(|e| format!("script: {e}"))
+}
+
 fn prepare<S: Soc>(m: &mut Machine<S>, o: &Opts) -> String {
     let rom_boot = S::ROM_BOOT_DEFAULT;
     let boot = o.boot.clone().unwrap_or_else(|| if rom_boot { "rom".into() } else { "app".into() });
@@ -1198,7 +1209,7 @@ fn prepare<S: Soc>(m: &mut Machine<S>, o: &Opts) -> String {
         }
         m.bus.ble_nearby(list).unwrap_or_else(|e| usage_error(&format!("--ble-nearby: {e}")));
     }
-    if let Some(p) = &o.script { m.load_script(&std::fs::read_to_string(p).unwrap_or_else(|e| usage_error(&format!("script: {e}")))).unwrap_or_else(|e| usage_error(&format!("script: {e}"))); }
+    load_action_script(m, o).unwrap_or_else(|e| usage_error(&e));
     if let Some(s) = &o.serial { m.bus.serial_input(s.as_bytes()); }
     if !o.injects.is_empty() { m.add_injections(&inject_plan(o)); }
     m.host.exit_on = o.exit_on.clone().map(String::into_bytes);

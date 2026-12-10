@@ -643,6 +643,26 @@ fn timeout_durations_and_inject_escapes_parse_as_documented() {
 }
 
 #[test]
+fn script_uart_line_endings_follow_the_cli_flag() {
+    use esp_soc::ScriptAction::{Serial, Uart};
+
+    let path = std::env::temp_dir().join(format!("esp32sim-script-uart-{}.txt", std::process::id()));
+    std::fs::write(&path, "0 uart0 login\n0 uart1 ping\n0 serial unchanged").unwrap();
+    for (extra, expected0, expected1) in [
+        (vec![], "login\n", "ping\n"),
+        (vec!["--script-uart-crlf"], "login\r\n", "ping\r\n"),
+    ] {
+        let mut args = vec!["esp32sim".into(), "--script".into(), path.to_string_lossy().into_owned()];
+        args.extend(extra.into_iter().map(String::from));
+        let o = parse(&args, "c3");
+        let mut m = esp32c3::machine([0; 6], 4 << 20);
+        load_action_script(&mut m, &o).unwrap();
+        assert!(matches!(&m.script.events[..], [(0, Uart(0, a)), (0, Uart(1, b)), (0, Serial(s))] if a == expected0 && b == expected1 && s == "unchanged\n"), "{:?}", m.script.events);
+    }
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
 fn inject_pairs_go_on_the_script_timeline_untriggered_first() {
     let o = parse(&["esp32sim".into(), "--inject".into(), "a\\n".into(), "--inject-on".into(), "login:".into(), "--inject".into(), "b".into()], "c3");
     assert_eq!((o.injects.clone(), o.inject_ons.clone()), (vec!["a\n".to_string(), "b".to_string()], vec!["login:".to_string()]));
