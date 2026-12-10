@@ -356,7 +356,7 @@
   "failed_reason": "all P4/S31: esp32s31_rev0_rom.elf and esp32p4_rev300_rom.elf absent from the local ROM directory, and the P4/C6-hosted images tools/fetch-p4-firmware.sh fetches not fetched",
   "esp32c6_ble_unit_tests": 15,
   "skipped_after_a_first_run": "idf61_hello_world_prints_from_mask_rom_spi_boot: no esp32s31_rev0_rom.elf; cargo stopped the first run there",
-  "source": "4d33b87b (the change before review follow-up; the follow-up touches esp32c6/src/ble.rs only)",
+  "source": "4d33b87b (the change before the review follow-up, which changes no Rust file but esp32c6/src/ble.rs)",
   "rustc": "1.100.1"
  },
  "fork_ci": [
@@ -370,5 +370,19 @@
    "commit": "167af8fd",
    "result": "success"
   }
- ]
+ ],
+ "earlier_hand_capture_167af8fd": {
+  "bleprph_legacy": {
+   "lines": 159,
+   "output_sha256_prefix": "c47a88fda34c9d64"
+  },
+  "bleprph_default": {
+   "lines": 128,
+   "output_sha256_prefix": "6eefde3dac3e21ae"
+  },
+  "actual_script": "0.5 ble connect / 0.6 ble discover / 1.0 ble read 0x002a / 1.1 ble subscribe 0x002b / 1.3 ble write 0x002a 68656c6c6f / 1.5 ble disconnect",
+  "capture": "stderr merged into stdout (2>&1), wall-clock figures in the stop line replaced",
+  "recorded_as": "the three-line script, in error",
+  "rerun_after_279e1838": "legacy: base and change 159 lines, c47a88fda34c9d64"
+ }
 }

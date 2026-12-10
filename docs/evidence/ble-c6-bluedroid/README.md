@@ -80,7 +80,11 @@ with multiple connections (v5.5.4 `common/include/common/bt_target.h:565-569`).
 
 NimBLE `bleprph` (IDF v5.5.4, legacy and default extended advertising builds, connect, discover and
 read): the base and the change print identical stdout and stderr, byte for byte once the wall-clock
-figures in the stop line are replaced; `checks.json` has both outputs' SHA-256.
+figures in the stop line are replaced; `checks.json` has both outputs' SHA-256. An earlier hand
+capture, recorded at `167af8fd` as 159 lines / `c47a88fda34c9d64` for the legacy build, ran the
+six-line `gatt_server` script (connect, discover, read, subscribe, write, disconnect) with stderr
+merged into stdout, not the three-line one it named; rerun so, base and change still give those 159
+lines and that hash.
 
 ## Limits and negative results
 

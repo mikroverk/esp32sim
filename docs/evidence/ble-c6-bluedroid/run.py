@@ -74,6 +74,8 @@ def main():
     p.add_argument("--base", help="the emulator before the change")
     p.add_argument("--nimble", action="append", default=[], help="a C6 bleprph build directory (needs --base)")
     a = p.parse_args()
+    if a.nimble and not a.base:
+        p.error("--nimble needs --base")
     out = pathlib.Path(a.output)
     out.mkdir(parents=True, exist_ok=True)
     summary = {"emulator_sha256": sha(a.emulator), "roms": {c: sha(pathlib.Path(a.roms) / r) for c, r in ROMS.items()}, "runs": []}
@@ -113,7 +115,7 @@ def main():
             result = subprocess.run(boot(a.base, a.roms, "c6", build, app) + ["--max-seconds", "1"], capture_output=True)
             refusal = [line for line in result.stderr.decode(errors="replace").splitlines() if "requires" in line]
             summary["base"]["c6_bluedroid"][example] = {"exit_code": result.returncode, "error": refusal[-1] if refusal else None}
-        path = out / "server.script"
+        path = out / "nimble.script"
         path.write_text(NIMBLE_SCRIPT)
         for build in map(pathlib.Path, a.nimble):
             outputs = []
