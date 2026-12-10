@@ -1,4 +1,4 @@
-# ab.sh samples, 30 emulated s, user CPU seconds; branch = ebb1a2f6. Each line is one run, pairs alternate in file order.
+# ab.sh samples, 30 emulated s, user CPU seconds; branch = f6ed51bb. Each line is one run, pairs alternate in file order.
 # The labels main/branch are ab.sh's first and second binary; each section header says which build each one is.
 # main-here: main dbd421ae built in the branch's own worktree path; main-wt: main built in a separate worktree path.
 ## A/A: main-wt then main-wt (C3)

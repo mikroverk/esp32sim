@@ -16,7 +16,7 @@ DIG_PWC.DG_WRAP_PD_EN = 0 and esp32sim read both as 1. The three-boot probe belo
 | --- | --- |
 | Boards | A and B: ESP32-D0WDQ6, chip revision v1.0 (esptool and `efuse_hal_chip_revision()` = 100), 40 MHz crystal, 4 MB flash, CH340 UART bridge, on a boardyard farm. No ECO3 (v3.x) board was available. |
 | ESP-IDF | v5.5.5 (`b774170f`), toolchain `esp-14.2.0_20260121`, `CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_160` |
-| Emulator | main `dbd421ae`; branch `ebb1a2f6` (this change). ROM `esp32_rev300_rom.elf` from esp-rom-elfs `20241011`, SHA-256 `920b7063…8cca31` |
+| Emulator | main `dbd421ae`; branch `f6ed51bb` (this change; the runs used an earlier revision with the same model code, whose only code difference was one bit in the S3/C3 unit test). ROM `esp32_rev300_rom.elf` from esp-rom-elfs `20241011`, SHA-256 `920b7063…8cca31` |
 | Headers | IDF v5.5.5 `soc/esp32/register/soc/rtc_cntl_reg.h`, `hal/include/hal/wdt_types.h`, `esp_rom/esp32/include/esp32/rom/rtc.h`; compared with v4.4.8 (Arduino-ESP32 2.x), whose bits and values are the same (line numbers below) |
 | Manual | ESP32 Technical Reference Manual v5.9 (PDF SHA-256 `1007b90e…02340a64b82`) |
 
@@ -79,7 +79,7 @@ Emulator, for each image and for both revisions: `sim.sh target/release/esp32sim
 Times are host seconds from the EN reset on board A (board B within 0.13 s). `wake=4` is
 `ESP_SLEEP_WAKEUP_TIMER`.
 
-| Scenario | Boards A and B | esp32sim main `dbd421ae` | esp32sim branch `ebb1a2f6` |
+| Scenario | Boards A and B | esp32sim main `dbd421ae` | esp32sim branch `f6ed51bb` |
 | --- | --- | --- | --- |
 | `3boot-sys`, `SYS` (RESET_SYSTEM asleep) | no reset; timer wake at 10.29 s, cause 5 | cause 9 at 1.035 s | timer wake at 10.04 s, cause 5 |
 | `CPU` (RESET_CPU asleep) | no reset; timer wake at 10.42 s, cause 5 | cause 13 at 1.037 s | timer wake at 10.04 s, cause 5 |
@@ -202,7 +202,7 @@ measurements) made the C3 look 0.5–0.9 % slower in every series, while two A/A
 against itself showed no order effect (4.30 against 4.28 s, and 4.44 against 4.43 s across the two
 paths).
 
-| Demo | main-here | branch `ebb1a2f6` | Branch slower | Instructions and console |
+| Demo | main-here | branch `f6ed51bb` | Branch slower | Instructions and console |
 | --- | --- | --- | --- | --- |
 | classic hello | 0.64 s | 0.63 s | 0/7 | identical |
 | S3 hello | 0.38 s | 0.38 s | 2/7 | identical |
