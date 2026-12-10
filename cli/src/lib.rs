@@ -25,7 +25,7 @@ fn help(chip: &str, code: i32) -> ! {
     eprintln!("  --rom F               the chip's mask ROM ELF; default: $ESP32SIM_ROM_DIR, then ~/.espressif/tools/esp-rom-elfs/*/");
     eprintln!("                        (Espressif's, not in the tarball: tools/fetch-rom-elfs.sh DIR downloads all of them)");
     eprintln!("  --board NAME          board model (S3: atech14, waveshare-lcd4b, waveshare-amoled18-v2, waveshare-amoled175, waveshare-cam, stopwatch, none;");
-    eprintln!("                        C5: none; C6: waveshare-c6-lcd147, xiao-esp32c6, none; P4: waveshare-p4-lcd35, none; S31: mosaico, none;");
+    eprintln!("                        C5: waveshare-c5-mini, none; C6: waveshare-c6-lcd147, xiao-esp32c6, none; P4: waveshare-p4-lcd35, none; S31: mosaico, none;");
     eprintln!("                        classic: ttgo-tdisplay, cyd, ulanzi-tc001, ai-thinker-cam, waveshare-ros-driver, esp32dev, none;");
     eprintln!("                        waveshare-ros-driver,sim=HOST:PORT links a physics simulation and implies --realtime;");
     eprintln!("                        classic, S3, C6: socket:PATH or tcp:HOST:PORT, a board in another process: docs/socket-board.md)");
@@ -864,7 +864,7 @@ fn setup_c5(o: &Opts) -> esp32c5::Machine {
     }
     if !o.debug.is_empty() { let mut f = esp_soc::DebugFlags::from_env(); for d in &o.debug { f.parse(d); } m.set_debug(&f); }
     let name = if o.board == "atech14" { "none" } else { o.board.as_str() };   // the S3 default means "bare module" here
-    m.bus.board = esp32c5::board::make_board(name).unwrap_or_else(|| usage_error(&format!("--board {name}: none on the C5")));
+    m.bus.board = esp32c5::board::make_board(name).unwrap_or_else(|| usage_error(&format!("--board {name}: none or waveshare-c5-mini on the C5")));
     m.bus.attach_board_devices();
     m
 }

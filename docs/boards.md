@@ -1,7 +1,7 @@
 # Boards
 
 A board is anything implementing `esp_soc::BoardModel` (re-exported as `esp32s3::board::BoardModel`;
-the C6's boards live in `esp32c6::board`):
+the C6's boards live in `esp32c6::board`, the C5's in `esp32c5::board`):
 
 ```rust
 pub trait BoardModel {
@@ -356,6 +356,23 @@ the LED, the button and the RF switch are wired to anything, so only they are mo
 
 The blink firmware and the run recipe: `examples/xiao-esp32c6/`, [esp32c6.md](esp32c6.md). The
 firmware is also a browser demo (`?wasm&fw=c6-xiao`).
+
+## `waveshare-c5-mini` — Waveshare ESP32-C5-MINI-KIT (ESP32-C5)
+
+Pins from the board's schematic (`schematic/ESP32-C5-MINI-KIT.pdf` in
+github.com/waveshareteam/ESP32-C5-MINI-KIT at 9eb18f42, one page; net and part names as drawn there):
+
+| Device | Bus | Model |
+| --- | --- | --- |
+| LED1, a WS2812B-1010 (RGB block) | DI on net GPIO27 (U1 pin 35, IO27; R10 10K to 3V3) | `Ws2812Chain` of one, fed by the RMT frame the GPIO matrix routes to GPIO27 (RMT_SIG_OUT0 64 + channel). Shown in the UI as a one-LED strip |
+| Key1 BOOT (BOOT block) | net GPIO28 (U1 pin 4, IO28) to GND, C12 100nF; the C5's SPI-boot strap (GPIO_STRAPPING bit 4) | released reads high; `press boot 150` (also `key1`) drives it low |
+| Key2 RESET | CHIP_PU | not modelled |
+| USB-C | USB_N/USB_P on the chip's USB-Serial/JTAG | the console (`--console usb`) |
+
+The module is an ESP32-C5-MINI-1 with an ESP32-C5HF4 (4 MB of in-package flash, no PSRAM), the C5's
+defaults. BAT_ADC (GPIO6, R13 200K / R14 100K from VBAT), the charger and the header pins (U4) are not
+modelled. Waveshare's `examples/ESP-IDF/02_RGB` blinks LED1 through the led_strip RMT driver:
+`examples/waveshare-c5-mini/` has the build recipe and `run.sh`, [esp32c5.md](esp32c5.md) the chip.
 
 ## `ttgo-tdisplay` — LilyGO TTGO T-Display (classic ESP32)
 

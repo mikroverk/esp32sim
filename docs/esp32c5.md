@@ -116,7 +116,8 @@ Each was a hang or a warning on the console until modelled:
   HP_SYSTEM, the APMs and TEE, KEYMNG, APB_SARADC, MODEM blocks. They read back what was written.
 - **Watchdogs** (TIMG, LP_WDT) never fire; **deep sleep** is not wired (the C6's model would need the
   C5's PMU offsets checked first).
-- **No radio** — WiFi 6, BLE and 802.15.4 are not modelled; no GDMA, RMT, LEDC, I2C, SPI2, I2S, ADC.
+- **No radio** — WiFi 6, BLE and 802.15.4 are not modelled; no GDMA, LEDC, I2C, SPI2, I2S, ADC.
+  The RMT transmitter is the C6's (`RmtCompact`: `rmt_reg.h` has the C6's offsets), on source 55.
 - **`--boot app`** maps the image and jumps to it without the bootloader's system setup; ROM boot is
   the tested path.
 - **The RTC slow clock** ticks at 150 kHz (240 MHz / 1600, as the C6 model's 160 MHz / 1067), not
@@ -137,7 +138,26 @@ Each was a hang or a warning on the console until modelled:
 - 802.15.4: `ieee802154_reg.h` is present at the C6's address (0x600A3000); check the struct against
   the C6's before reusing `esp32c6::radio`.
 - BLE: the C6 path (`esp32c6::ble`, the controller hooks) against the C5's ROM BLE symbols.
-- The board model (`--board waveshare-c5-mini`).
+
+## The board: `--board waveshare-c5-mini`
+
+The Waveshare ESP32-C5-MINI-KIT: LED1, a WS2812B, on GPIO27 and the BOOT key on GPIO28, from the
+board's schematic ([boards.md](boards.md#waveshare-c5-mini--waveshare-esp32-c5-mini-kit-esp32-c5)).
+Waveshare's `02_RGB` example (`examples/waveshare-c5-mini/`) runs unmodified: the led_strip driver
+sends each frame through RMT channel 0, whose transmit-done interrupt reaches FreeRTOS through the
+CLIC, and the LED follows the log:
+
+```
+I (37) example: Example configured to blink addressable LED!
+I (37) example: Turning the LED OFF!
+I (1037) example: Turning the LED ON!
+...
+[emu] rmt: 5 transmissions
+[emu] waveshare-c5-mini: led [16, 16, 16] (5 updates); gpio events 0
+```
+
+`external_waveshare_02_rgb_blinks_led1` (`esp32c5/tests/board.rs`, needing `C5_RGB_DIR`) holds it to
+that; `an_rmt_frame_on_gpio27_lights_led1` checks the same path with register writes alone.
 
 ## Capturing the board's console
 
