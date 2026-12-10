@@ -146,8 +146,9 @@ geometry, scan parameters and absolute phase.
 The model keeps sleep (`0x10`/`0x11`), display on/off (`0x28`/`0x29`) and the
 brightness value (`0x51`, 0 to 255), from commands on the user page (`0xFE` with a
 high nibble of 0). After a reset (`0x01`, the reset pin, a board's power gate) the
-panel is asleep, the display is off and brightness is 0, as CO5300 Datasheet V0.00
-(Chipone, 28 Mar 2023) gives them. While the display is off or the panel asleep,
+panel is asleep, the display is off and brightness is 0, as CO5300 Datasheet V0.01
+(Chipone, 24 Jul 2023) gives them: SLPIN §7.5.11, DISPOFF §7.5.19, WRDISBV §7.5.38 and
+the page register `0xFE` §7.5.61. While the display is off or the panel asleep,
 `display()` is black, and so are `--tft-png` and the page: DISPOFF inserts a blank
 page and Sleep In stops panel scanning. Frame memory keeps the last picture written
 and takes writes in any state; `--gram-png` (on `waveshare-amoled175`) shows it.

@@ -14,9 +14,10 @@ pub struct Co5300Scan {
 ///
 /// Besides the window, memory-write and tear commands it keeps the display state a firmware sets:
 /// sleep (`0x10`/`0x11`), display on/off (`0x28`/`0x29`) and the brightness value (`0x51`), in the
-/// power-on state the datasheet gives (CO5300 Datasheet V0.00, Chipone, 28 Mar 2023: asleep,
-/// display off, brightness 0). Those five are user commands: `0xFE` selects the command page by
-/// its high nibble, and on a manufacturer page the same numbers are other registers.
+/// power-on state CO5300 Datasheet V0.01 (Chipone, 24 Jul 2023) gives: asleep (§7.5.11 SLPIN),
+/// display off (§7.5.19 DISPOFF) and brightness 0 (§7.5.38 WRDISBV). Those five are user
+/// commands: `0xFE` selects the command page by its high nibble (§7.5.61), and on a manufacturer
+/// page the same numbers are other registers.
 /// `visible()` is what the glass shows: black while the display is off or the panel asleep.
 /// Frame memory takes writes and keeps its picture whatever the state. Brightness is reported,
 /// not drawn.
@@ -109,8 +110,8 @@ impl Co5300 {
     /// The last `0x51` value: 0 is the lowest and the reset value, 255 the highest.
     pub fn brightness(&self) -> u8 { self.brightness }
     /// What the glass shows: frame memory while the display is on and the panel awake, black
-    /// otherwise. DISPOFF replaces frame memory's output with a blank page and Sleep In stops
-    /// panel scanning. Brightness is not applied.
+    /// otherwise. DISPOFF replaces frame memory's output with a blank page (§7.5.19) and Sleep In
+    /// stops panel scanning (§7.5.11). Brightness is not applied.
     pub fn visible(&self) -> Vec<u16> {
         if self.display_on && !self.sleeping { self.frame.clone() } else { vec![0; self.frame.len()] }
     }
