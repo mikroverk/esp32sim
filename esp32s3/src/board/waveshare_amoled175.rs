@@ -166,7 +166,7 @@ impl BoardModel for WaveshareAmoled175 {
         ]
     }
     fn display(&self) -> Option<(u32, u32, Vec<u16>, u64)> {
-        Some((Self::WIDTH as u32, Self::HEIGHT as u32, self.panel.frame.clone(), self.panel.pixels_written))
+        Some((Self::WIDTH as u32, Self::HEIGHT as u32, self.panel.visible(), self.panel.pixels_written))
     }
     fn gram(&self) -> Option<(Vec<u16>, usize, usize)> { Some((self.panel.frame.clone(), Self::WIDTH, Self::HEIGHT)) }
     fn display_version(&self) -> u64 { self.panel.pixels_written }

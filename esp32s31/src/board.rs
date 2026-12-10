@@ -203,7 +203,7 @@ impl BoardModel for Mosaico {
         vec![0xff; rx_len]
     }
     fn display(&self) -> Option<(u32, u32, Vec<u16>, u64)> {
-        Some((Self::WIDTH as u32, Self::HEIGHT as u32, self.panel.frame.clone(), self.panel.pixels_written))
+        Some((Self::WIDTH as u32, Self::HEIGHT as u32, self.panel.visible(), self.panel.pixels_written))
     }
     fn display_version(&self) -> u64 { self.panel.pixels_written }
     fn display_frames(&self) -> u64 { self.panel.frames }
@@ -233,6 +233,18 @@ mod tests {
         b.gpio_changes(&[(PIN_LCD_RESET, true)]);
         b.spi_transfer(2, &ramwr, 0);
         assert_eq!(b.panel.frame[0], 0x1234);
+    }
+
+    #[test]
+    fn display_is_black_until_the_panel_is_awake_and_on() {
+        let mut b = Mosaico::new();
+        b.gpio_changes(&[(PIN_LCD_POWER_N, false), (PIN_LCD_RESET, true)]);
+        b.spi_transfer(2, &[0x32, 0, 0x2c, 0, 0x12, 0x34], 0);
+        assert_eq!((b.panel.frame[0], b.display().unwrap().2[0]), (0x1234, 0), "asleep, with the display off");
+        for tx in [[0x02, 0, 0x11, 0], [0x02, 0, 0x29, 0]] { b.spi_transfer(2, &tx, 0); }
+        assert_eq!(b.display().unwrap().2[0], 0x1234);
+        b.spi_transfer(2, &[0x02, 0, 0x10, 0], 0);
+        assert_eq!(b.display().unwrap().2[0], 0, "sleep in");
     }
 
     #[test]

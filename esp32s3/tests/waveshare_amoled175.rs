@@ -79,6 +79,12 @@ fn command(board: &mut dyn BoardModel, command: u8, data: &[u8]) {
     assert_eq!(board.spi_transfer(2, &tx, 1), [0xff]);
 }
 
+/// Sleep out and display on, which a firmware sends after reset before the glass shows frame memory.
+fn wake(board: &mut dyn BoardModel) {
+    command(board, 0x11, &[]);
+    command(board, 0x29, &[]);
+}
+
 #[test]
 fn factory_devices_display_size_and_inputs() {
     for name in ["waveshare-amoled175", "amoled175"] {
@@ -97,6 +103,7 @@ fn factory_devices_display_size_and_inputs() {
 #[test]
 fn full_window_with_column_offset_6_keeps_all_four_corners() {
     let mut board = WaveshareAmoled175::new();
+    wake(&mut board);
     // Arduino_CO5300 with col_offset1 = 6: CASET 6..471, RASET 0..465.
     command(&mut board, 0x2a, &[0, 6, 1, 0xd7]);
     command(&mut board, 0x2b, &[0, 0, 1, 0xd1]);
@@ -118,6 +125,7 @@ fn full_window_with_column_offset_6_keeps_all_four_corners() {
 #[test]
 fn lcd_reset_low_clears_the_panel() {
     let mut board = WaveshareAmoled175::new();
+    wake(&mut board);
     command(&mut board, 0x2a, &[0, 6, 0, 6]);
     command(&mut board, 0x2b, &[0, 0, 0, 0]);
     command(&mut board, 0x2c, &[0x12, 0x34]);
@@ -125,7 +133,37 @@ fn lcd_reset_low_clears_the_panel() {
     board.gpio_changes(&[(39, true)]);
     assert_eq!(board.display().unwrap().2[0], 0x1234, "releasing reset changes nothing");
     board.gpio_changes(&[(39, false)]);
+    assert!(board.gram().unwrap().0.iter().all(|&pixel| pixel == 0), "frame memory is cleared");
     assert!(board.display().unwrap().2.iter().all(|&pixel| pixel == 0));
+}
+
+#[test]
+fn display_off_and_sleep_in_blank_the_display_and_gram_keeps_the_picture() {
+    let mut board = WaveshareAmoled175::new();
+    command(&mut board, 0x2a, &[0, 6, 0, 6]);
+    command(&mut board, 0x2b, &[0, 0, 0, 0]);
+    command(&mut board, 0x2c, &[0x12, 0x34]);
+    let blank = |board: &WaveshareAmoled175| board.display().unwrap().2.iter().all(|&pixel| pixel == 0);
+    assert!(blank(&board), "after power-on the panel is asleep with the display off");
+    assert_eq!(board.gram().unwrap().0[0], 0x1234, "frame memory takes writes in any state");
+    wake(&mut board);
+    assert_eq!(board.display().unwrap().2[0], 0x1234);
+    for (off, on) in [(0x28, 0x29), (0x10, 0x11)] {
+        command(&mut board, off, &[]);
+        assert!(blank(&board), "{off:#04x} blanks the display");
+        assert_eq!(board.gram().unwrap().0[0], 0x1234, "{off:#04x} keeps frame memory");
+        command(&mut board, on, &[]);
+        assert_eq!(board.display().unwrap().2[0], 0x1234, "{on:#04x} brings the picture back");
+    }
+    // Arduino_CO5300's displayOff() sends DISPOFF then SLPIN, and displayOn() DISPON then SLPOUT.
+    command(&mut board, 0x28, &[]);
+    command(&mut board, 0x10, &[]);
+    assert!(blank(&board));
+    command(&mut board, 0x29, &[]);
+    assert!(blank(&board), "on, but still asleep");
+    command(&mut board, 0x11, &[]);
+    assert_eq!(board.display().unwrap().2[0], 0x1234);
+    assert!(board.display().unwrap().2 == board.gram().unwrap().0);
 }
 
 #[test]

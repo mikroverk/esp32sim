@@ -17,8 +17,9 @@ pub struct Co5300Scan {
 /// power-on state the datasheet gives (CO5300 Datasheet V0.00, Chipone, 28 Mar 2023: asleep,
 /// display off, brightness 0). Those five are user commands: `0xFE` selects the command page by
 /// its high nibble, and on a manufacturer page the same numbers are other registers.
-/// The state is for a board to report. Frame memory takes writes and keeps its picture whatever
-/// the state.
+/// `visible()` is what the glass shows: black while the display is off or the panel asleep.
+/// Frame memory takes writes and keeps its picture whatever the state. Brightness is reported,
+/// not drawn.
 pub struct Co5300 {
     width: usize,
     height: usize,
@@ -107,6 +108,12 @@ impl Co5300 {
     pub fn display_on(&self) -> bool { self.display_on }
     /// The last `0x51` value: 0 is the lowest and the reset value, 255 the highest.
     pub fn brightness(&self) -> u8 { self.brightness }
+    /// What the glass shows: frame memory while the display is on and the panel awake, black
+    /// otherwise. DISPOFF replaces frame memory's output with a blank page and Sleep In stops
+    /// panel scanning. Brightness is not applied.
+    pub fn visible(&self) -> Vec<u16> {
+        if self.display_on && !self.sleeping { self.frame.clone() } else { vec![0; self.frame.len()] }
+    }
     pub fn tear_input(&self) -> Option<(u8, bool)> { self.scan.map(|scan| (scan.pin, self.tear_level)) }
 
     /// Reset command state, display state and RAM, retaining board geometry, scan parameters and phase.
@@ -711,6 +718,29 @@ mod tests {
         command(&mut panel, 0x11, &[]);
         assert_eq!(display_state(&panel), (false, true, 0));
         assert_eq!((panel.frame[0], panel.frame[1], panel.frames, panel.pixels_written), (0x001f, 0x07e0, 2, 3));
+    }
+
+    #[test]
+    fn display_off_and_sleep_in_each_blank_the_glass_and_keep_frame_memory() {
+        let mut panel = panel();
+        set_window(&mut panel, X_OFFSET, X_OFFSET + 1, 0, 0);
+        command(&mut panel, 0x2c, &[0xf8, 0x00, 0x07, 0xe0]);
+        let black = vec![0; panel.frame.len()];
+        assert!(panel.visible() == black, "after power-on the panel is asleep with the display off");
+        command(&mut panel, 0x11, &[]);
+        assert!(panel.visible() == black, "awake, with the display still off");
+        command(&mut panel, 0x29, &[]);
+        assert_eq!(panel.visible()[..2], [0xf800, 0x07e0]);
+        assert!(panel.visible() == panel.frame);
+        for (off, on) in [(0x28, 0x29), (0x10, 0x11)] {
+            command(&mut panel, off, &[]);
+            assert!(panel.visible() == black, "{off:#04x}");
+            assert_eq!(panel.frame[..2], [0xf800, 0x07e0], "{off:#04x} keeps frame memory");
+            command(&mut panel, on, &[]);
+            assert!(panel.visible() == panel.frame, "{on:#04x}");
+        }
+        command(&mut panel, 0x51, &[0x00]);
+        assert!(panel.visible() == panel.frame, "brightness is not drawn");
     }
 
     #[test]
