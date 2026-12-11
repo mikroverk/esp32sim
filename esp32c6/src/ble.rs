@@ -249,6 +249,13 @@ fn install(bus: &mut SocBus) -> Result<(), String> {
 fn init_next(cpu: &mut Cpu, bus: &mut SocBus) {
     let step = bus.ble.init_step;
     let result = cpu.x[10];
+    // VHCI runs steps 6, 7 and 11 only: the others call native functions it never looked up, and a
+    // guest can reach this hook at any step (a stray jump into the patched controller init).
+    if bus.ble.adapter == Adapter::Vhci && !matches!(step, 6 | 7 | 11) {
+        bus.ble.lines.note(format!("VHCI initialization reached step {step}, which it does not run"));
+        finish(cpu, bus, 0x101);
+        return;
+    }
     if matches!(step, 3 | 4 | 8 | 9 | 10) && result != 0 {
         bus.ble.lines.note(format!("native initialization step {step} failed: {result:#x}"));
         finish(cpu, bus, result);
@@ -715,6 +722,15 @@ mod tests {
         bus.ble.init_step = 7;
         assert!(intercept(&mut cpu, &mut bus));
         assert_eq!((cpu.x[5], cpu.x[10]), (0, 0x101), "a failed calloc fails init as ESP_ERR_NO_MEM");
+        // A guest that reaches the init hook at a step VHCI does not run (after enable or a reboot,
+        // step 0) fails init rather than calling a native function VHCI never looked up.
+        for step in [0, 1, 5, 8, 10, 12] {
+            let (mut bus, _) = vhci_fixture();
+            bus.ble.init_step = step;
+            let mut cpu = caller(bus.ble.base + INIT_NEXT, 0);
+            assert!(intercept(&mut cpu, &mut bus));
+            assert_eq!((cpu.x[5], cpu.x[10], bus.ble.init_step), (0, 0x101, step), "step {step}");
+        }
     }
 
     #[test]
@@ -736,6 +752,13 @@ mod tests {
         assert_eq!(call(&mut bus, "esp_vhci_host_register_callback", &[table]), ESP_FAIL, "IDF refuses before enable");
         bus.ble.status = 2;
         assert_eq!(call(&mut bus, "esp_vhci_host_register_callback", &[SRAM_HIGH - 2]), ESP_FAIL);
+        // A readable table whose notify_host_recv is no callable code.
+        let bad = SRAM_LOW + 0x9100;
+        for recv in [0, CALLBACK + 1, SRAM_HIGH] {
+            bus.load_bytes(bad + 4, &recv.to_le_bytes()).unwrap();
+            assert_eq!(call(&mut bus, "esp_vhci_host_register_callback", &[bad]), ESP_FAIL, "{recv:#x}");
+            assert_eq!(bus.ble.callback, 0);
+        }
         assert_eq!(call(&mut bus, "esp_vhci_host_register_callback", &[table]), 0);
         assert_eq!(bus.ble.callback, CALLBACK);
         // HCI Reset as Bluedroid sends it: H4 type first, the buffer stays the caller's.
@@ -769,6 +792,31 @@ mod tests {
         let mut cpu = caller(bus.ble.base + TASK_NEXT, 0);
         assert!(intercept(&mut cpu, &mut bus));
         assert_eq!(cpu.x[5], symbols["vTaskDelay"]);
+    }
+
+    #[test]
+    fn vhci_task_delays_a_tick_between_packets() {
+        let (mut bus, symbols) = vhci_fixture();
+        install(&mut bus).unwrap();
+        bus.ble.heap = HEAP;
+        bus.ble.status = 2;
+        bus.ble.callback = CALLBACK;
+        // Two Read Local Version Information commands: two Command Completes queued at once.
+        bus.ble.session.send(&[1, 1, 0x10, 0]);
+        bus.ble.session.send(&[1, 1, 0x10, 0]);
+        let mut cpu = caller(bus.ble.base + TASK, 0);
+        let mut events = Vec::new();
+        for _ in 0..80 {
+            if cpu.pc == CALLBACK {
+                events.push("packet");
+                cpu.return_from_stub(&mut bus, 0);
+            } else if cpu.pc == symbols["vTaskDelay"] {
+                events.push("delay");
+                if events.iter().filter(|e| **e == "packet").count() == 2 { break; }
+                cpu.return_from_stub(&mut bus, 0);
+            } else if !intercept(&mut cpu, &mut bus) { assert!(cpu.step(&mut bus).trap().is_none()); }
+        }
+        assert_eq!(events, ["packet", "delay", "packet", "delay"]);
     }
 
     #[test]

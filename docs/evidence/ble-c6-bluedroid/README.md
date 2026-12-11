@@ -86,6 +86,15 @@ six-line `gatt_server` script (connect, discover, read, subscribe, write, discon
 merged into stdout, not the three-line one it named; rerun so, base and change still give those 159
 lines and that hash, and the default build's 128 lines / `6eefde3dac3e21ae` recorded with it.
 
+## #492 review follow-up
+
+A guest that reached the init hook at a step VHCI does not run (step 0 after enable or a reboot,
+through a stray jump into the patched `esp_bt_controller_init`) panicked the emulator: that step
+calls a native function the VHCI adapter never looked up. Such a step now fails init with 0x101.
+New tests cover it, a tick's delay between two queued packets, and a readable callback table whose
+`notify_host_recv` is not callable code; each fails when its behaviour is removed. Both `run.py`
+runs were repeated on the fixed emulator: the same results, only the emulator hash differs.
+
 ## Limits and negative results
 
 - `gatt_client` cannot connect to, discover 0x00FF on, subscribe to or write a peer named

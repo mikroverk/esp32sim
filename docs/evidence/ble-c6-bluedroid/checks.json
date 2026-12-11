@@ -1,7 +1,7 @@
 {
- "produced_by": "run.py: idf_v5.5.4 and idf_v5.5.5 are its output, one run each (commands in README.md). workspace_tests and fork_ci are recorded by hand.",
+ "produced_by": "run.py: idf_v5.5.4 and idf_v5.5.5 are its output, one run each (commands in README.md). workspace_tests and fork_ci are recorded by hand. Rerun after the #492 review fixes; every result but the emulator hash is unchanged (earlier_emulator_sha256 is the one before).",
  "idf_v5.5.4": {
-  "emulator_sha256": "b8fdfc4689c35ba4030fb1cbb75f89739ba9b8dee3036b753c663b6bd31b7b07",
+  "emulator_sha256": "e634c2347adc2ead20d101b80cfbf877300bc368d6e1a6caa81047824afa2096",
   "roms": {
    "c6": "788e1d38724aeb8fd974fa10c4a7b089c02627d35342ce84b9e0b12b239f3551",
    "s3": "c0ce0f338d1de1bdc6efbef1591779a2a42c1ab7d759d3c6ae8ae63a7dd34cfd"
@@ -186,7 +186,7 @@
   }
  },
  "idf_v5.5.5": {
-  "emulator_sha256": "b8fdfc4689c35ba4030fb1cbb75f89739ba9b8dee3036b753c663b6bd31b7b07",
+  "emulator_sha256": "e634c2347adc2ead20d101b80cfbf877300bc368d6e1a6caa81047824afa2096",
   "roms": {
    "c6": "788e1d38724aeb8fd974fa10c4a7b089c02627d35342ce84b9e0b12b239f3551",
    "s3": "c0ce0f338d1de1bdc6efbef1591779a2a42c1ab7d759d3c6ae8ae63a7dd34cfd"
@@ -358,7 +358,7 @@
   "skipped_after_a_first_run": "idf61_hello_world_prints_from_mask_rom_spi_boot: no esp32s31_rev0_rom.elf; cargo stopped the first run there",
   "source": "4d33b87b (the change before the review follow-up, which changes no Rust file but esp32c6/src/ble.rs)",
   "rustc": "1.100.1",
-  "esp32c6_ble_unit_tests_at_head": 16
+  "esp32c6_ble_unit_tests_at_head": 17
  },
  "fork_ci": [
   {
@@ -401,5 +401,6 @@
    "bleprph_legacy": "base and change: 159 lines, c47a88fda34c9d64",
    "bleprph_default": "base and change: 128 lines, 6eefde3dac3e21ae"
   }
- }
+ },
+ "earlier_emulator_sha256": "b8fdfc4689c35ba4030fb1cbb75f89739ba9b8dee3036b753c663b6bd31b7b07"
 }

@@ -363,7 +363,8 @@ VHCI, task and BSS symbols are required on S3/C3. C6 requires native transport,
 NPL and mbuf allocator symbols for NimBLE, or the VHCI functions, `calloc`,
 `xTaskCreatePinnedToCore` and `vTaskDelay` for Bluedroid; when neither set is
 complete, the error names what each lacks. Its Arduino board image needs `--flash-mb 8`;
-an ESP-IDF example needs the flash size its image header names: `--flash-mb 2` for IDF's default 2 MB.
+an ESP-IDF example runs on the default size, IDF only warning that the detected flash is larger
+than its image header; `--flash-mb 2` matches IDF's default 2 MB header.
 C6 is **ESP-IDF 5.5.x only**. Enable reads `esp_app_desc.idf_ver` from the application
 ELF and refuses missing, malformed or other versions before installing hooks.
 Its native transport uses that version's `os_mbuf` layout and NPL initialization.
