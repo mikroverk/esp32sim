@@ -618,6 +618,85 @@ fn short_ms_dlen_retires_an_overlong_eof_descriptor() {
 }
 
 #[test]
+fn spi2_dma_tx_fifo_keeps_snapshot_and_respects_eof_mode() {
+    for eof_on_pop in [false, true] {
+        let mut bus = dma_bus();
+        let events = Arc::new(Mutex::new(Vec::new()));
+        bus.board = Box::new(ProbeBoard { events: events.clone() });
+        bus.write32(GDMA + 0x60, (1 << 2) | (u32::from(eof_on_pop) << 3)).unwrap();
+        let data = FIRST_DESC + 16;
+        bus.write32(data, 0x4433_2211).unwrap();
+        bus.write32(data + 4, 0x8877_6655).unwrap();
+        m2m_desc(&mut bus, FIRST_DESC, 8 | (8 << 12) | (1 << 30) | (1 << 31), data, 0);
+
+        start_dma(&mut bus, 32);
+
+        assert_eq!(bus.read32(FIRST_DESC).unwrap() >> 31, 0, "owner returned after prefetch");
+        assert_eq!(bus.read32(GDMA + 0x68).unwrap(), if eof_on_pop { 0x01 } else { 0x0b });
+        assert_eq!(bus.read32(GDMA + 0x88).unwrap(), FIRST_DESC);
+        bus.write32(data + 4, 0xdead_beef).unwrap();
+        bus.write32(GDMA + 0x74, u32::MAX).unwrap();
+
+        start_dma(&mut bus, 32);
+
+        assert_eq!(*events.lock().unwrap(), ["spi:2:[11, 22, 33, 44]:0", "spi:2:[55, 66, 77, 88]:0"]);
+        assert_eq!(bus.read32(GDMA + 0x68).unwrap(), if eof_on_pop { 0x0a } else { 0 });
+    }
+}
+
+#[test]
+fn spi2_dma_tx_fifo_is_discarded_on_out_reset_or_peripheral_rebind() {
+    for rebind in [false, true] {
+        let mut bus = dma_bus();
+        let events = Arc::new(Mutex::new(Vec::new()));
+        bus.board = Box::new(ProbeBoard { events: events.clone() });
+        let data = FIRST_DESC + 16;
+        bus.write32(data, 0x4433_2211).unwrap();
+        m2m_desc(&mut bus, FIRST_DESC, 4 | (4 << 12) | (1 << 30) | (1 << 31), data, 0);
+        bus.write32(GDMA + 0x60, 1 << 3).unwrap();
+        start_dma(&mut bus, 16);
+        bus.write32(GDMA + 0x74, u32::MAX).unwrap();
+
+        if rebind {
+            bus.write32(GDMA + 0xa8, 1).unwrap();
+            bus.write32(GDMA + 0xa8, 0).unwrap();
+        } else {
+            bus.write32(GDMA + 0x60, (1 << 3) | 1).unwrap();
+        }
+        start_dma(&mut bus, 16);
+
+        assert_eq!(*events.lock().unwrap(), ["spi:2:[11, 22]:0"]);
+        assert_eq!(bus.read32(GDMA + 0x68).unwrap(), 0, "discarded bytes cannot raise EOF");
+    }
+}
+
+#[test]
+fn spi2_dma_tx_transfer_larger_than_fifo_preserves_byte_order() {
+    const LEN: u32 = 400;
+    let mut bus = dma_bus();
+    let events = Arc::new(Mutex::new(Vec::new()));
+    bus.board = Box::new(ProbeBoard { events: events.clone() });
+    let data = FIRST_DESC + 16;
+    let bytes: Vec<_> = (0..LEN).map(|i| (i % 251) as u8).collect();
+    for (offset, &byte) in bytes.iter().enumerate() {
+        bus.write8(data + offset as u32, byte).unwrap();
+    }
+    m2m_desc(&mut bus, FIRST_DESC, LEN | (LEN << 12) | (1 << 30) | (1 << 31), data, 0);
+    bus.write32(GDMA + 0x60, (1 << 3) | (1 << 2)).unwrap();
+
+    let mut offset = 0;
+    for (count, raw) in [(4, 0), (200, 0), (196, 0x0b)] {
+        start_dma(&mut bus, count as u32 * 8);
+        let expected = format!("spi:2:{:02x?}:0", &bytes[offset..offset + count]);
+        assert_eq!(events.lock().unwrap().last(), Some(&expected));
+        offset += count;
+        assert_eq!(bus.read32(GDMA + 0x68).unwrap(), raw);
+        bus.write32(GDMA + 0x74, u32::MAX).unwrap();
+    }
+    assert_eq!(events.lock().unwrap().len(), 3);
+}
+
+#[test]
 fn narrow_mmio_writes_are_rejected_without_device_or_time_side_effects() {
     const USB: u32 = 0x6003_8000;
     let mut bus = SocBus::new(1024, 1024, [0; 6]);

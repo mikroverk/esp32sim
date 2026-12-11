@@ -15,7 +15,11 @@ use esp_periph::gdma::DescriptorWalk;
 
 // ESP32-S3 TRM §3.4.4: GDMA TX L1/L2/L3 FIFO depths.
 const GDMA_TX_FIFO_CAPACITY: usize = 24 + 128 + 16;
-// ESP-IDF v5.5.3 soc/esp32s3/register/soc/gdma_reg.h: OUT_CONF0 and OUT_INT_RAW.
+// ESP-IDF v5.5.4 soc/esp32s3/register/soc/gdma_reg.h:
+// 581: `OUT_EOF_ON_POP` (`GDMA_OUT_EOF_MODE_CH0` in ESP-IDF)
+// 668: `OUT_EOF` (`GDMA_OUT_EOF_CH0_INT_RAW` in ESP-IDF)
+// 653: `OUT_TOTAL_EOF` (`GDMA_OUT_TOTAL_EOF_CH0_INT_RAW` in ESP-IDF)
+// The simulator publishes these events at SPI data-phase boundaries.
 const OUT_EOF_ON_POP: u32 = 1 << 3;
 const OUT_EOF: u32 = 1 << 1;
 const OUT_TOTAL_EOF: u32 = 1 << 3;

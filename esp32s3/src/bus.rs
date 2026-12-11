@@ -559,8 +559,9 @@ impl SocBus {
         if a == PERIPH_BASE + 0x25_000 && v & (1 << 24) != 0 {
             self.spi3_dma_fault = None;
         }
-        // ESP-IDF v5.5.3 soc/esp32s3/register/soc/gdma_reg.h: OUT_RST, OUTLINK_START
-        // and OUTLINK_RESTART. RESTART continues the queue; STOP only stops new fetches.
+        // ESP-IDF v5.5.4 soc/esp32s3/register/soc/gdma_reg.h:600 (OUT_RST),
+        // 940 (OUTLINK_START), 934 (OUTLINK_RESTART).
+        // RESTART continues the queue; STOP only stops new fetches.
         if a >= PERIPH_BASE + 0x3f_000 && a < PERIPH_BASE + 0x3f_000 + crate::periph::GDMA_CH_STRIDE * crate::periph::GDMA_CHANNELS as u32 {
             let offset = a & 0xfff;
             let (channel, register) = ((offset / crate::periph::GDMA_CH_STRIDE) as usize, offset % crate::periph::GDMA_CH_STRIDE);
