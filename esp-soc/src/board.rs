@@ -99,6 +99,10 @@ pub trait BoardModel {
     fn set_imu_motion(&mut self, _mode: u32) -> bool { false }
     /// The scripted IMU motion selected by `set_imu_motion` (0 when unsupported).
     fn imu_motion(&self) -> u32 { 0 }
+    /// Set the board's real-time clock to a UTC Unix time before execution, as a board whose clock
+    /// was set earlier and kept its battery. Returns false if the board has no clock model, or the
+    /// time is outside what the clock can hold.
+    fn set_rtc_epoch(&mut self, _seconds: u64) -> bool { false }
     /// Raw display memory for a debug PNG: (pixels, columns, rows).
     fn gram(&self) -> Option<(Vec<u16>, usize, usize)> { None }
     /// LED ring / strip: colours and a change counter.
