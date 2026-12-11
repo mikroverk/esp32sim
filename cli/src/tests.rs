@@ -673,3 +673,21 @@ fn inject_pairs_go_on_the_script_timeline_untriggered_first() {
     // the first --inject pairs with the only --inject-on; the second has no trigger and goes in at the start
     assert!(matches!(&m.script.events[..], [(0, Uart(0, b)), (0, WaitUart0(t, u64::MAX, 0)), (0, Uart(0, a))] if t == "login:" && a == "a\n" && b == "b"), "{ev:?}");
 }
+
+#[test]
+fn wroom32_defaults_to_4mb_flash_no_psram_and_rejects_nonzero_psram() {
+    for alias in ["wroom32", "esp32-wroom-32"] {
+        let o = parse(&["esp32sim", "--chip", "esp32", "--board", alias].map(String::from), "s3");
+        let m = setup_esp32(&o);
+        assert_eq!(m.bus.board.name(), "wroom32");
+        assert!(!m.bus.board.uses_gpio_edges());
+        assert_eq!(m.bus.flash.len(), 4 << 20);
+        let o0 = parse(&["esp32sim", "--chip", "esp32", "--board", alias, "--psram-mb", "0"].map(String::from), "s3");
+        assert_eq!(setup_esp32(&o0).bus.board.name(), "wroom32");
+    }
+    assert_eq!(validate_esp32_psram("wroom32", 0), Ok(0));
+    for mb in [1, 2, 4, 8] {
+        assert!(validate_esp32_psram("wroom32", mb).unwrap_err().contains("ESP32-WROOM-32 has no PSRAM"));
+    }
+    assert_eq!(validate_esp32_psram("none", 4), Ok(4 << 20));
+}

@@ -171,9 +171,15 @@ fn s31_boards_and_imu_motion() {
 
 #[test]
 fn camera_binary_input_reports_boards_without_a_camera() {
-    for board in ["none", "atech14", "waveshare-cam", "c3", "c6"] {
+    for board in ["none", "atech14", "waveshare-cam", "wroom32", "c3", "c6"] {
         let mut e = Emu::new(board, 4, 0);
         e.boot();
+        let messages = texts(&e.out());
+        if board == "wroom32" {
+            assert!(has(&messages, "\"t\":\"board\",\"name\":\"wroom32\",\"chip\":\"esp32\""), "{messages:?}");
+            // SAFETY: `e.0` stays live and the query does not overlap mutable access.
+            assert_eq!(unsafe { esp32sim_cpu_hz(e.0) }, 240e6);
+        }
         let red = [3, 1, 0, 1, 0, 255, 0, 0, 255];
         // SAFETY: the emulator is live and red is readable for its length.
         unsafe { esp32sim_in_bin(e.0, red.as_ptr(), red.len()); }

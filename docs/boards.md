@@ -537,6 +537,13 @@ samples the shared script at `cycle / CPU_HZ`, so a run is deterministic and a d
 rate sees the same motion. `--buslog FILE` records the GPIO edges, the GP-SPI transactions and the
 decoded bytes of each CS pulse; without it nothing is recorded and no `[buslog]` line is printed.
 
+## `wroom32` — Espressif ESP32-WROOM-32 (classic ESP32)
+
+Select `--chip esp32 --board wroom32` (alias `esp32-wroom-32`). Models the bare
+Espressif ESP32-WROOM-32 castellated module (ESP32-D0WDQ6, 4 MB SPI flash default,
+no PSRAM): nothing is attached to the external GPIOs (`uses_gpio_edges() == false`,
+console only), and any non-zero `--psram-mb` is rejected.
+
 ## `none` — bare module
 
 No devices; console only. For stock ESP-IDF projects (`examples/hello_world`).
