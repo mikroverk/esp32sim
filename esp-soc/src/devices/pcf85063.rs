@@ -15,7 +15,8 @@
 //! - Offset 02h and RAM_byte 03h are kept (§8.2.3, §8.2.4). The offset does not change the rate.
 //! - Seconds to Years 04h–0Ah (§8.3) in BCD, with OS in bit 7 of Seconds: set at power-on, cleared
 //!   or set by a write. February has 29 days in every year divisible by 4, 00 included (Table 23).
-//!   Weekdays is a counter of its own, 0 to 6, that steps with the day (Table 25).
+//!   Weekdays is a counter of its own, 0 to 6, that steps with the day (Table 25). The coding is
+//!   the PCF8523's too, and `bcd_calendar` is the one both models use.
 //! - The alarm registers 0Bh–0Fh and the timer registers 10h–11h (§8.5, §8.6) are kept.
 //!
 //! The counters are frozen during an access (§8.4): a read returns the registers of the moment of
@@ -31,45 +32,20 @@
 //! to start (§8.3.1.1): the time counts from power-on.
 //!
 //! Where the data sheet is silent, the model does this:
-//! - A write of the time registers with a value that is not BCD or not a date changes nothing.
+//! - A write of the time registers with a value that is not BCD or not a date changes nothing, and
+//!   a weekday of 7 is 0, as on the PCF8523 (`bcd_calendar`).
 //! - A change of 12_24 keeps the hour and shows it in the new coding.
 //! - After power-on and after a software reset the first increment is one second away.
 //! - Addresses 12h–1Fh hold nothing: they read 0 and the pointer goes on from 1Fh to 00h.
 //! - After 2099 the calendar starts over at 2000, and the weekday counts on.
 use std::sync::{Arc, Mutex, atomic::Ordering::Relaxed};
 use esp_periph::i2c::I2cDevice;
-use super::imu_motion::ImuMotion;
+use super::{bcd_calendar::{self as calendar, EPOCH, SPAN}, imu_motion::ImuMotion};
 
 /// The PCF85063A's only address (§9.5.1).
 pub const PCF85063_ADDRESS: u8 = 0x51;
-/// 2000-01-01T00:00:00Z as a Unix timestamp: where the calendar starts (Table 8).
-const EPOCH: u64 = 946_684_800;
-/// Seconds in 2000 through 2099, a century with 25 leap years.
-const SPAN: u64 = 36_525 * 86_400;
 /// The bits each register has (Table 5). SR, bit 4 of Control_1, reads 0.
 const BITS: [u8; 18] = [0xa7, 0xff, 0xff, 0xff, 0xff, 0x7f, 0x3f, 0x3f, 0x07, 0x1f, 0xff, 0xff, 0xff, 0xbf, 0xbf, 0x87, 0xff, 0x1f];
-
-fn bcd(n: u64) -> u8 { (n / 10 * 16 + n % 10) as u8 }
-fn decimal(v: u8) -> Option<u64> { (v >> 4 < 10 && v & 15 < 10).then_some(u64::from(v >> 4) * 10 + u64::from(v & 15)) }
-fn days_in(year: u64, month: u64) -> u64 { [31, if year.is_multiple_of(4) { 29 } else { 28 }, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month as usize - 1] }
-/// (year, month, day) of a day of the century, year 0 being 2000.
-fn date(days: u64) -> (u64, u64, u64) {
-    // Four years are 1461 days, the leap year first.
-    let (rest, mut month) = (days % 1461, 1);
-    let (year, mut day) = if rest < 366 { (0, rest) } else { (1 + (rest - 366) / 365, (rest - 366) % 365) };
-    let year = days / 1461 * 4 + year;
-    while day >= days_in(year, month) { day -= days_in(year, month); month += 1; }
-    (year, month, day + 1)
-}
-/// Seconds into the century of the registers 04h–0Ah, or None for a value that is not BCD or not
-/// a time and date.
-fn seconds_of(r: &[u8; 7], mode12: bool) -> Option<u64> {
-    let (sec, min, day, month, year) = (decimal(r[0] & 0x7f)?, decimal(r[1])?, decimal(r[3])?, decimal(r[5])?, decimal(r[6])?);
-    let hour = if mode12 { decimal(r[2] & 0x1f).filter(|h| (1..=12).contains(h))? % 12 + if r[2] & 0x20 != 0 { 12 } else { 0 } } else { decimal(r[2])? };
-    if sec > 59 || min > 59 || hour > 23 || r[4] > 6 || !(1..=12).contains(&month) || day == 0 || day > days_in(year, month) { return None; }
-    let days = year * 365 + year.div_ceil(4) + (1..month).map(|m| days_in(year, m)).sum::<u64>() + day - 1;
-    Some(days * 86_400 + hour * 3600 + min * 60 + sec)
-}
 
 /// What the chip holds while it has power. The board keeps it and hands a [`Pcf85063`] to the bus
 /// at every attach, so the clock runs on through a reset of the SoC, as the part does.
@@ -130,21 +106,19 @@ impl Pcf85063State {
     /// All 18 registers as a read at `cycle` returns them.
     fn registers(&self, cycle: u64) -> [u8; 18] {
         let count = self.count(cycle);
-        let seconds = (count % u128::from(SPAN)) as u64;
-        let ((year, month, day), hour) = (date(seconds / 86_400), seconds / 3600 % 24);
-        let hours = if self.regs[0] & 2 == 0 { bcd(hour) } else { bcd((hour + 11) % 12 + 1) | if hour >= 12 { 0x20 } else { 0 } };
         let mut regs = self.regs;
-        regs[4..11].copy_from_slice(&[self.regs[4] | bcd(seconds % 60), bcd(seconds / 60 % 60), hours, bcd(day), self.weekday(count), bcd(month), bcd(year)]);
+        regs[4..11].copy_from_slice(&calendar::registers((count % u128::from(SPAN)) as u64, self.weekday(count), self.regs[0] & 2 != 0));
+        regs[4] |= self.regs[4];
         regs
     }
     /// The registers 04h–0Ah of a write access that began at cycle `access`.
     fn set_time(&mut self, r: &[u8; 7], access: u64) {
-        let Some(seconds) = seconds_of(r, self.regs[0] & 2 != 0) else { return };
+        let Some((seconds, weekday)) = calendar::time_of(r, self.regs[0] & 2 != 0) else { return };
         // The divider kept running: the next increment is the first one due after the access began.
         if !self.stopped() && access >= self.next_tick {
             self.next_tick = self.next_tick.saturating_add(((access - self.next_tick) / self.hz).saturating_add(1).saturating_mul(self.hz));
         }
-        self.set(seconds, u64::from(r[4]));
+        self.set(seconds, u64::from(weekday));
         self.regs[4] = r[0] & 0x80;
     }
     /// A data byte for a register other than 04h–0Ah. Returns true for the software reset.
@@ -252,6 +226,15 @@ mod tests {
         assert_eq!(read(&mut d, 4, 1), [0x81], "OS stays set while the time counts");
         clock.cycle.store(86_400_000, Relaxed);
         assert_eq!(read(&mut d, 4, 7), [0x80, 0, 0, 2, 0, 1, 0], "Sunday 2000-01-02");
+    }
+
+    #[test]
+    fn a_reset_at_the_end_of_a_wrapping_write_wins_over_the_time_written_before_it() {
+        let (clock, _, mut d) = chip(1000);
+        clock.cycle.store(5000, Relaxed);
+        // 04h–0Ah, then 0Bh–11h; the pointer wraps to 00h, where 58h is the software reset.
+        write(&mut d, 4, &[0x58, 0x59, 0x23, 0x28, 3, 0x02, 0x24, 1, 2, 3, 4, 5, 6, 7, 0x58]);
+        assert_eq!(read(&mut d, 0, 18), RESET, "the reset drops the time written earlier in the same access");
     }
 
     #[test]
@@ -394,7 +377,7 @@ mod tests {
         let good = [0x30, 0x15, 0x08, 0x29, 4, 0x02, 0x24];
         write(&mut d, 4, &good);
         // The last one, 23 in Years, would make it 29 February 2023.
-        for (reg, value) in [(4, 0x60), (4, 0x0a), (5, 0x60), (5, 0x1f), (6, 0x24), (6, 0x1a), (7, 0x00), (7, 0x30), (7, 0x2a), (8, 7), (9, 0x00), (9, 0x13), (9, 0x0a), (10, 0xa0), (10, 0x0f), (10, 0x23)] {
+        for (reg, value) in [(4, 0x60), (4, 0x0a), (5, 0x60), (5, 0x1f), (6, 0x24), (6, 0x1a), (7, 0x00), (7, 0x30), (7, 0x2a), (9, 0x00), (9, 0x13), (9, 0x0a), (10, 0xa0), (10, 0x0f), (10, 0x23)] {
             write(&mut d, reg, &[value]);
             assert_eq!(read(&mut d, 4, 7), good, "{value:#04x} in register {reg:#04x}");
         }
@@ -404,6 +387,18 @@ mod tests {
         // The bits Table 5 does not implement are not part of the value.
         write(&mut d, 4, &[0x31, 0x96, 0xc9, 0xc1, 0xfd, 0xe3, 0x25]);
         assert_eq!(read(&mut d, 4, 7), [0x31, 0x16, 0x09, 0x01, 5, 0x03, 0x25]);
+    }
+
+    #[test]
+    fn a_weekday_of_7_is_0_and_the_time_with_it_is_taken() {
+        let (clock, _, mut d) = chip(1000);
+        // Sunday 2024-09-29 23:59:59, as a firmware that counts 1, Monday, to 7, Sunday, writes it.
+        write(&mut d, 4, &[0x59, 0x59, 0x23, 0x29, 7, 0x09, 0x24]);
+        assert_eq!(read(&mut d, 4, 7), [0x59, 0x59, 0x23, 0x29, 0, 0x09, 0x24]);
+        clock.cycle.store(1000, Relaxed);
+        assert_eq!(read(&mut d, 4, 7), [0, 0, 0, 0x30, 1, 0x09, 0x24], "Monday");
+        write(&mut d, 8, &[7]);
+        assert_eq!(read(&mut d, 4, 7), [0, 0, 0, 0x30, 0, 0x09, 0x24], "7 alone is 0 too");
     }
 
     #[test]

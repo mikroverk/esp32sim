@@ -233,8 +233,8 @@ Limits:
   (`Pcf85063State::set_epoch` is there for a host that builds the board itself). The alarm, the
   countdown timer, the minute and half minute interrupts, INT, CLKOUT, the offset correction and
   the external clock test mode are not modelled: their registers keep what is written, and AF
-  and TF stay 0. A written time that is not BCD or not a date is refused, where the data sheet
-  leaves the result open. After 2099 the calendar starts over at 2000. Waveshare's
+  and TF stay 0. A written time that is not BCD or not a date is refused, and a written weekday
+  of 7 is 0, where the data sheet leaves the result open; the PCF8523 does the same. After 2099 the calendar starts over at 2000. Waveshare's
   `03_LVGL_PCF85063_simpleTime` (SensorLib's `SensorPCF85063`) sets the clock and reads it once a
   second ([the example](../examples/waveshare-amoled175/README.md#clock)).
 - The tear signal, brightness, sleep and the display rail are not modelled.

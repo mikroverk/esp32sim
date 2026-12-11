@@ -7,6 +7,7 @@ pub mod aht20;
 pub mod ak8963;
 pub mod bmi160;
 pub mod bma400;
+mod bcd_calendar;
 pub mod amg8833;
 pub mod bmi270;
 pub mod qmc5883;

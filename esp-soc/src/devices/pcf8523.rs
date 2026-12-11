@@ -1,38 +1,9 @@
 //! NXP PCF8523 RTC, datasheet Rev. 7 §§8.1–8.7, 8.10 and 8.11.
 use std::sync::{Arc, atomic::Ordering::Relaxed};
 use esp_periph::i2c::I2cDevice;
-use super::imu_motion::ImuMotion;
+use super::{bcd_calendar::{self as calendar, EPOCH, SPAN}, imu_motion::ImuMotion};
 
 pub const PCF8523_ADDRESS: u8 = 0x68;
-const EPOCH: u64 = 946_684_800;
-const SPAN: u64 = 3_155_760_000; // 2000 through 2099
-fn bcd(n: u32) -> u8 { ((n / 10) * 16 + n % 10) as u8 }
-fn decimal(v: u8) -> Option<u32> {
-    let (a, b) = (v >> 4, v & 15);
-    (a < 10 && b < 10).then_some(u32::from(a) * 10 + u32::from(b))
-}
-fn days_in(y: u32, m: u32) -> u32 {
-    [31, if y.is_multiple_of(4) { 29 } else { 28 }, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][m as usize - 1]
-}
-fn date(seconds: u64) -> [u8; 7] {
-    let mut days = (seconds - EPOCH) / 86400;
-    let mut y = 2000;
-    while days >= if y % 4 == 0 { 366 } else { 365 } { days -= if y % 4 == 0 { 366 } else { 365 }; y += 1; }
-    let mut m = 1;
-    while days >= u64::from(days_in(y, m)) { days -= u64::from(days_in(y, m)); m += 1; }
-    [bcd((seconds % 60) as u32), bcd((seconds / 60 % 60) as u32), bcd((seconds / 3600 % 24) as u32),
-     bcd(days as u32 + 1), ((seconds / 86400 + 4) % 7) as u8, bcd(m), bcd(y - 2000)]
-}
-fn epoch(r: &[u8; 7], mode12: bool) -> Option<u64> {
-    let sec = decimal(r[0] & 0x7f)?; let min = decimal(r[1] & 0x7f)?;
-    let hour = if mode12 { let h = decimal(r[2] & 0x1f)?; if !(1..=12).contains(&h) { return None; } h % 12 + if r[2] & 0x20 != 0 { 12 } else { 0 } } else { decimal(r[2] & 0x3f)? };
-    let day = decimal(r[3] & 0x3f)?; let month = decimal(r[5] & 0x1f)?; let year = 2000 + decimal(r[6])?;
-    if sec > 59 || min > 59 || hour > 23 || !(1..=12).contains(&month) || day == 0 || day > days_in(year, month) { return None; }
-    let mut days = 0u64;
-    for y in 2000..year { days += if y % 4 == 0 { 366 } else { 365 }; }
-    for m in 1..month { days += u64::from(days_in(year, m)); }
-    Some(EPOCH + (days + u64::from(day - 1)) * 86400 + u64::from(hour * 3600 + min * 60 + sec))
-}
 /// Uses the board's emulated cycle counter, not wall time. `set_epoch` seeds Unix seconds.
 pub struct Pcf8523 {
     regs: [u8; 20], ptr: u8, first: bool, clock: Arc<ImuMotion>, hz: u64,
@@ -55,18 +26,16 @@ impl Pcf8523 {
     /// Set a UTC Unix timestamp in 2000–2099; returns false outside that range.
     pub fn set_epoch(&mut self, seconds: u64) -> bool {
         if !(EPOCH..EPOCH + SPAN).contains(&seconds) { return false; }
-        self.epoch = seconds; self.anchor = self.now(); self.weekday = date(seconds)[4]; self.regs[3] &= 0x7f; self.sync(); true
+        self.epoch = seconds; self.anchor = self.now(); self.weekday = calendar::weekday(seconds - EPOCH); self.regs[3] &= 0x7f; self.sync(); true
     }
     fn sync(&mut self) {
-        let current = self.current(); let d = date(current); let h = (current / 3600 % 24) as u32;
-        let hour = if self.regs[0] & 8 != 0 { (if h >= 12 { 0x20 } else { 0 }) | bcd(if h.is_multiple_of(12) { 12 } else { h % 12 }) } else { d[2] };
-        let os = self.regs[3] & 0x80; let weekday = self.weekday_now();
-        self.regs[3..10].copy_from_slice(&[d[0] | os, d[1], hour, d[3], weekday, d[5], d[6]]);
+        let mut time = calendar::registers(self.current() - EPOCH, self.weekday_now(), self.regs[0] & 8 != 0);
+        time[0] |= self.regs[3] & 0x80; self.regs[3..10].copy_from_slice(&time);
     }
     fn commit(&mut self) {
         if let Some(p) = self.pending.take() {
-            if let Some(seconds) = epoch(&p, self.regs[0] & 8 != 0) {
-                self.epoch = seconds; self.weekday = p[4] % 7; self.anchor = self.now(); self.regs[3] = p[0] & 0x80; self.sync();
+            if let Some((seconds, weekday)) = calendar::time_of(&p, self.regs[0] & 8 != 0) {
+                self.epoch = EPOCH + seconds; self.weekday = weekday; self.anchor = self.now(); self.regs[3] = p[0] & 0x80; self.sync();
             }
         }
     }
@@ -149,6 +118,12 @@ mod tests {
         write(&mut d, 0, &[0x58]);
         assert_eq!(read(&mut d, 10, 4), [0xff, 0xbf, 0xbf, 0x87]);
         assert_eq!(read(&mut d, 16, 3), [7, 0xff, 7]);
+    }
+    #[test]
+    fn pcf8523_weekday_7_is_0() {
+        let c = Arc::new(ImuMotion::default()); let mut d = Pcf8523::new(c.clone(), 1);
+        write(&mut d, 3, &[0x59, 0x59, 0x23, 0x29, 7, 0x09, 0x24]); assert_eq!(read(&mut d, 3, 7), [0x59, 0x59, 0x23, 0x29, 0, 0x09, 0x24]);
+        c.cycle.store(1, Relaxed); assert_eq!(read(&mut d, 3, 7), [0, 0, 0, 0x30, 1, 0x09, 0x24]);
     }
     #[test]
     fn pcf8523_pointer_and_invalid_date() {
