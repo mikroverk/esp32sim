@@ -229,6 +229,15 @@ mod tests {
     }
 
     #[test]
+    fn a_reset_at_the_end_of_a_wrapping_write_wins_over_the_time_written_before_it() {
+        let (clock, _, mut d) = chip(1000);
+        clock.cycle.store(5000, Relaxed);
+        // 04h–0Ah, then 0Bh–11h; the pointer wraps to 00h, where 58h is the software reset.
+        write(&mut d, 4, &[0x58, 0x59, 0x23, 0x28, 3, 0x02, 0x24, 1, 2, 3, 4, 5, 6, 7, 0x58]);
+        assert_eq!(read(&mut d, 0, 18), RESET, "the reset drops the time written earlier in the same access");
+    }
+
+    #[test]
     fn software_reset_restores_every_register_the_time_and_the_pointer() {
         let (clock, _, mut d) = chip(1000);
         write(&mut d, 0, &[0x07, 0xb7, 0x55, 0xa5, 0x58, 0x59, 0x23, 0x28, 3, 0x02, 0x24, 1, 2, 3, 4, 5, 6, 7]);
