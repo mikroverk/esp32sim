@@ -1417,14 +1417,16 @@ mod tests {
         send(&mut bus, 0x02, 0x2a, &[0, 10, 0, 11]);
         send(&mut bus, 0x02, 0x2b, &[0, 20, 0, 20]);
         send(&mut bus, 0x32, 0x2c, &[0xf8, 0x00, 0x07, 0xe0]);
-        let (w, h, frame, written) = bus.board.display().unwrap();
-        assert_eq!((w, h, written), (480, 480, 2));
+        let (w, h, frame, version) = bus.board.display().unwrap();
+        assert_eq!((w, h, version), (480, 480, 3), "two pixels, and the wake that showed frame memory");
         assert_eq!(&frame[20 * 480 + 10..20 * 480 + 12], [0xf800, 0x07e0]);
         assert_ne!(bus.inner.spi2.int_raw & 1 << 12, 0, "TRANS_DONE");
         // GPIO 60 high cuts the panel's supply: the next window is not taken
         bus.write32(GPIO_BASE + 0x14, 1 << (60 - 32)).unwrap();
         send(&mut bus, 0x32, 0x2c, &[0x12, 0x34]);
-        assert_eq!(bus.board.display().unwrap().3, 0, "an unpowered panel lost its RAM");
+        assert!(bus.board.report().contains("CO5300 0 RAMWR, 0 pixels, display off, asleep, brightness 0; power off"),
+                "an unpowered panel lost its RAM and took nothing: {}", bus.board.report());
+        assert_ne!(bus.board.display().unwrap().3, version, "the page's counter moved: the glass went black");
     }
 
     /// MISO by DMA fills the AXI-GDMA IN chain of SPI2's trigger 1; only the descriptor holding the

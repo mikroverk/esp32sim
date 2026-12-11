@@ -152,9 +152,10 @@ the page register `0xFE` §7.5.61. While the display is off or the panel asleep,
 `display()` is black, and so are `--tft-png` and the page: DISPOFF inserts a blank
 page and Sleep In stops panel scanning. Frame memory keeps the last picture written
 and takes writes in any state; `--gram-png` (on `waveshare-amoled175`) shows it.
-Brightness is reported, not drawn. The page gets a new picture only when the firmware
-draws, as for the other panels, so after `0x28` or `0x10` alone it keeps the last one
-until the next drawing. `mosaico` and a `custom` board's `co5300` print the state;
+Brightness is reported, not drawn. The page gets the black picture after `0x28`,
+`0x10` or a reset with nothing drawn, and frame memory again after `0x29` and `0x11`:
+its change counter counts the turns between them as well as the drawing, as for the
+other shared panels. `mosaico` and a `custom` board's `co5300` print the state;
 `waveshare-amoled18-v2`, `waveshare-amoled175` and `stopwatch` keep it and do not
 print it. Not modeled: brightness control enable and dimming (`0x53`), high brightness
 mode (`0x63`, `0x66`), sunlight enhancement (`0x58`), inversion, all pixels off/on,

@@ -108,9 +108,9 @@ impl BoardModel for WaveshareAmoled18V2 {
         ]
     }
     fn display(&self) -> Option<(u32, u32, Vec<u16>, u64)> {
-        Some((Self::WIDTH as u32, Self::HEIGHT as u32, self.panel.visible(), self.panel.pixels_written))
+        Some((Self::WIDTH as u32, Self::HEIGHT as u32, self.panel.visible(), self.panel.pixels_written + self.panel.state_changes()))
     }
-    fn display_version(&self) -> u64 { self.panel.pixels_written }
+    fn display_version(&self) -> u64 { self.panel.pixels_written + self.panel.state_changes() }
     fn display_frames(&self) -> u64 { self.panel.frames }
     fn display_quiet_push(&self) -> bool { !self.smooth_display }
     fn display_push_hz(&self) -> u64 { if self.smooth_display { 120 } else { 50 } }
@@ -190,8 +190,11 @@ mod amoled_tests {
         assert_eq!((board.panel.frame[0], board.display().unwrap().2[0]), (0x1234, 0), "asleep, with the display off");
         for tx in [[0x02, 0, 0x11, 0], [0x02, 0, 0x29, 0]] { board.spi_transfer(2, &tx, 0); }
         assert_eq!(board.display().unwrap().2[0], 0x1234);
+        let version = board.display_version();
         board.spi_transfer(2, &[0x02, 0, 0x28, 0], 0);
         assert_eq!(board.display().unwrap().2[0], 0, "display off");
+        assert_ne!(board.display_version(), version, "the page's counter moves without a drawing");
+        assert_eq!(board.display().unwrap().3, board.display_version());
     }
 
     #[test]

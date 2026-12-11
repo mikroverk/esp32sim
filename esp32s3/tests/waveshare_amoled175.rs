@@ -118,7 +118,7 @@ fn full_window_with_column_offset_6_keeps_all_four_corners() {
     board.spi_transfer(2, &pixels, 0);
     let (_, _, frame, version) = board.display().unwrap();
     assert_eq!([frame[0], frame[465], frame[466 * 465], frame[466 * 466 - 1]], [0xf800, 0x07e0, 0x001f, 0xffff]);
-    assert_eq!(version, 466 * 466);
+    assert_eq!(version, 466 * 466 + 1, "every pixel, and the wake that turned the glass to frame memory");
     assert_eq!(board.display_frames(), 1);
     assert_eq!(board.gram().unwrap().0, frame, "the debug PNG is the same panel RAM");
     board.spi_transfer(3, &[0x02, 0, 0x2c, 0, 0x12, 0x34], 0);
@@ -152,11 +152,16 @@ fn display_off_and_sleep_in_blank_the_display_and_gram_keeps_the_picture() {
     wake(&mut board);
     assert_eq!(board.display().unwrap().2[0], 0x1234);
     for (off, on) in [(0x28, 0x29), (0x10, 0x11)] {
+        let version = board.display_version();
         command(&mut board, off, &[]);
         assert!(blank(&board), "{off:#04x} blanks the display");
         assert_eq!(board.gram().unwrap().0[0], 0x1234, "{off:#04x} keeps frame memory");
+        assert_ne!(board.display_version(), version, "{off:#04x} moves the page's counter without a drawing");
+        let version = board.display_version();
         command(&mut board, on, &[]);
         assert_eq!(board.display().unwrap().2[0], 0x1234, "{on:#04x} brings the picture back");
+        assert_ne!(board.display_version(), version, "and so does {on:#04x}");
+        assert_eq!(board.display().unwrap().3, board.display_version());
     }
     // Arduino_CO5300's displayOff() sends DISPOFF then SLPIN, and displayOn() DISPON then SLPOUT.
     command(&mut board, 0x28, &[]);

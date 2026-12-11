@@ -45,6 +45,8 @@ pub struct Co5300 {
     sleeping: bool,
     display_on: bool,
     brightness: u8,
+    /// Kept across resets: see `state_changes()`.
+    state_changes: u64,
     scan: Option<Co5300Scan>,
     cycle: VirtualCycle,
     next_rise: Option<VirtualCycle>,
@@ -80,6 +82,7 @@ impl Co5300 {
             sleeping: true,
             display_on: false,
             brightness: 0,
+            state_changes: 0,
             scan: None,
             cycle: 0,
             next_rise: None,
@@ -115,6 +118,11 @@ impl Co5300 {
     pub fn visible(&self) -> Vec<u16> {
         if self.display_on && !self.sleeping { self.frame.clone() } else { vec![0; self.frame.len()] }
     }
+    /// How many times `visible()` turned between frame memory and black without a pixel written:
+    /// display on/off, sleep in/out and resets. A board adds it to the change counter the page
+    /// reads, so the page gets the new picture without waiting for the next drawing.
+    pub fn state_changes(&self) -> u64 { self.state_changes }
+    fn shown(&self) -> bool { self.display_on && !self.sleeping }
     pub fn tear_input(&self) -> Option<(u8, bool)> { self.scan.map(|scan| (scan.pin, self.tear_level)) }
 
     /// Reset command state, display state and RAM, retaining board geometry, scan parameters and phase.
@@ -124,6 +132,7 @@ impl Co5300 {
         reset.scan = self.scan;
         reset.cycle = self.cycle;
         reset.edges = std::mem::take(&mut self.edges);
+        reset.state_changes = self.state_changes + u64::from(self.shown());
         *self = reset;
     }
 
@@ -196,11 +205,13 @@ impl Co5300 {
             if command == 0x34 { self.disable_tear(); }
             if command == 0x2c { self.x = self.x0; self.y = self.y0; self.frames += 1; }
             if self.page == 0 {
+                let shown = self.shown();
                 match command {
                     0x10 | 0x11 => self.sleeping = command == 0x10,
                     0x28 | 0x29 => self.display_on = command == 0x29,
                     _ => {}
                 }
+                if self.shown() != shown { self.state_changes += 1; }
             }
             &tx[4..]
         } else { tx };
@@ -818,6 +829,29 @@ mod tests {
             if software { command(&mut panel, 0x01, &[]); } else { panel.reset(); }
             assert_eq!((display_state(&panel), panel.page), ((true, false, 0), 0), "software={software}");
         }
+    }
+
+    #[test]
+    fn state_changes_count_each_turn_between_frame_memory_and_black() {
+        let mut panel = panel();
+        let mut seen = Vec::new();
+        for (command_byte, params) in [(0x29, &[][..]), (0x11, &[]), (0x11, &[]), (0x51, &[0x80]), (0x28, &[]),
+                                       (0x10, &[]), (0x29, &[]), (0x11, &[]), (0x2c, &[0x12, 0x34])] {
+            command(&mut panel, command_byte, params);
+            seen.push(panel.state_changes());
+        }
+        // on while asleep, a second SLPOUT, brightness and pixels move nothing; DISPOFF and the
+        // SLPOUT that shows frame memory again do
+        assert_eq!(seen, [0, 1, 1, 1, 2, 2, 2, 3, 3]);
+        assert_eq!(panel.pixels_written, 1, "the counter is not pixels_written");
+        command(&mut panel, 0x01, &[]);
+        assert_eq!(panel.state_changes(), 4, "a reset of a shown panel turns it black and keeps the count");
+        panel.reset();
+        assert_eq!(panel.state_changes(), 4, "a hidden panel's reset changes nothing on the glass");
+        command(&mut panel, 0xfe, &[0x20]);
+        command(&mut panel, 0x11, &[]);
+        command(&mut panel, 0x29, &[]);
+        assert_eq!(panel.state_changes(), 4, "the same numbers on another page are other registers");
     }
 
     #[test]

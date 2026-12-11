@@ -141,8 +141,8 @@ impl BoardModel for WaveshareP4Lcd35 {
     fn take_edges(&mut self) -> Vec<BoardEdge> { std::mem::take(&mut self.edges) }
     fn spi_tx(&mut self, host: u8, data: &[u8]) { if host == 2 { for &b in data { self.panel.byte(b); } } }
     fn gpio_events(&self) -> u64 { self.gpio_events }
-    fn display(&self) -> Option<(u32, u32, Vec<u16>, u64)> { Some((LCD_COLS as u32, LCD_ROWS as u32, lcd_visible(&self.panel), self.panel.pixels_written)) }
-    fn display_version(&self) -> u64 { self.panel.pixels_written }
+    fn display(&self) -> Option<(u32, u32, Vec<u16>, u64)> { Some((LCD_COLS as u32, LCD_ROWS as u32, lcd_visible(&self.panel), self.panel.pixels_written + self.panel.state_changes)) }
+    fn display_version(&self) -> u64 { self.panel.pixels_written + self.panel.state_changes }
     // LVGL redraws through DMA: push at the regular interval, not on quiet
     fn display_frames(&self) -> u64 { self.panel.frames }
     fn gram(&self) -> Option<(Vec<u16>, usize, usize)> { Some((self.panel.gram.clone(), self.panel.cols, self.panel.rows)) }
@@ -156,6 +156,16 @@ impl BoardModel for WaveshareP4Lcd35 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// DISPOFF writes no pixel, but the glass goes black: the page's change counter moves.
+    #[test]
+    fn display_off_moves_the_change_counter_without_a_drawing() {
+        let mut b = WaveshareP4Lcd35::new();
+        b.panel.on = true; b.panel.sleeping = false;
+        let version = b.display_version();
+        b.panel.dc = false; b.panel.byte(0x28);
+        assert_ne!(b.display_version(), version);
+        assert_eq!(b.display().unwrap().3, b.display_version());
+    }
     /// The touch INT line: a pulse at the touch, one every report period while held, one after the
     /// release, high in between.
     #[test]

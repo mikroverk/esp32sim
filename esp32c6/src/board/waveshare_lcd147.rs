@@ -65,8 +65,8 @@ impl BoardModel for WaveshareC6Lcd147 {
     fn rmt_frame(&mut self, _pin: u8, bits: &[bool]) { self.led.from_bits(bits); }
     fn spi_tx(&mut self, host: u8, data: &[u8]) { if host == 2 { for &b in data { self.panel.byte(b); } } }
     fn gpio_events(&self) -> u64 { self.gpio_events }
-    fn display(&self) -> Option<(u32, u32, Vec<u16>, u64)> { Some((LCD_VISIBLE_COLS as u32, self.panel.rows as u32, lcd_visible(&self.panel), self.panel.pixels_written)) }
-    fn display_version(&self) -> u64 { self.panel.pixels_written }
+    fn display(&self) -> Option<(u32, u32, Vec<u16>, u64)> { Some((LCD_VISIBLE_COLS as u32, self.panel.rows as u32, lcd_visible(&self.panel), self.panel.pixels_written + self.panel.state_changes)) }
+    fn display_version(&self) -> u64 { self.panel.pixels_written + self.panel.state_changes }
     // LVGL redraws continuously through DMA: push at the regular interval, not on quiet
     fn display_frames(&self) -> u64 { self.panel.frames }
     fn gram(&self) -> Option<(Vec<u16>, usize, usize)> { Some((self.panel.gram.clone(), self.panel.cols, self.panel.rows)) }
@@ -76,5 +76,21 @@ impl BoardModel for WaveshareC6Lcd147 {
         let p = &self.panel;
         format!("[emu] lcd147: {} RAMWR, {} pixels, madctl={:#x} colmod={:#x} inverted={} on={} backlight={} bbox={:?}; led {:?} ({} updates); gpio events {}",
                 p.frames, p.pixels_written, p.madctl, p.colmod, p.inverted, p.on, self.backlight, p.bbox(), self.led.leds[0], self.led.updates, self.gpio_events)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// DISPOFF writes no pixel, but the glass goes black: the page's change counter moves.
+    #[test]
+    fn display_off_moves_the_change_counter_without_a_drawing() {
+        let mut b = WaveshareC6Lcd147::new();
+        b.panel.on = true; b.panel.sleeping = false;
+        let version = b.display_version();
+        b.panel.dc = false; b.panel.byte(0x28);
+        assert_ne!(b.display_version(), version);
+        assert_eq!(b.display().unwrap().3, b.display_version());
     }
 }

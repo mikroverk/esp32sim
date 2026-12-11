@@ -97,9 +97,10 @@ impl BoardModel for StopWatch {
             self.wiring.sync();
             let mut state = self.wiring.panel.lock().expect("StopWatch panel mutex poisoned");
             if state.active {
-                let before = state.panel.pixels_written;
+                // pixels, and the commands that turn the glass between frame memory and black
+                let before = (state.panel.pixels_written, state.panel.state_changes());
                 state.panel.transaction(tx);
-                if state.panel.pixels_written != before || tx.get(..4) == Some(&[0x02, 0, 0x01, 0]) {
+                if (state.panel.pixels_written, state.panel.state_changes()) != before || tx.get(..4) == Some(&[0x02, 0, 0x01, 0]) {
                     state.version += 1;
                 }
             }

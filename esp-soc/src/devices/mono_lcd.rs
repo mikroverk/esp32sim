@@ -60,6 +60,11 @@ pub struct MonoPanel {
     pub contrast: u8,
     pub pixels_written: u64,
     pub commands: u64,
+    /// Commands that changed `visible()` without a data byte: start line, segment remap, COM scan
+    /// direction, inversion, all-on, and resets that changed them. Kept across resets. A board adds
+    /// it to the change counter the page reads, so the page gets the new picture without waiting
+    /// for the next write. `0xAE`/`0xAF` are not among them: `visible()` does not blank.
+    pub state_changes: u64,
 }
 
 impl Default for MonoPanel {
@@ -86,6 +91,7 @@ impl MonoPanel {
             contrast: 0x80,
             pixels_written: 0,
             commands: 0,
+            state_changes: 0,
         }
     }
 
@@ -103,13 +109,18 @@ impl MonoPanel {
         let ram = self.ram;
         let (icon, col_offset) = (self.icon, self.col_offset);
         let (pixels_written, commands) = (self.pixels_written, self.commands);
+        let (shown, state_changes) = (self.shown(), self.state_changes);
         *self = Self::new();
         self.ram = ram;
         self.icon = icon;
         self.col_offset = col_offset;
         self.pixels_written = pixels_written;
         self.commands = commands;
+        self.state_changes = state_changes + u64::from(self.shown() != shown);
     }
+
+    /// What `visible()` reads besides the RAM.
+    fn shown(&self) -> (u8, bool, bool, bool, bool) { (self.start_line, self.seg_remap, self.com_reverse, self.inverted, self.all_on) }
 
     /// One command byte. An argument that follows `0x81`/`0xA8`/`0xD3`/… is consumed here so it
     /// cannot be mistaken for the next command.
@@ -122,6 +133,7 @@ impl MonoPanel {
             return;
         }
         self.commands += 1;
+        let shown = self.shown();
         match c {
             0x00..=0x0F => self.col = (self.col & 0xF0) | (c as usize & 0x0F),
             0x10..=0x1F => self.col = (self.col & 0x0F) | ((c as usize & 0x0F) << 4),
@@ -153,6 +165,8 @@ impl MonoPanel {
             0x20..=0x33 | 0xA2 | 0xA3 | 0xB9..=0xBF | 0xE0 | 0xE3 | 0xEE => {}
             _ => {}
         }
+        // reset() counts its own change
+        if c != 0xE2 && self.shown() != shown { self.state_changes += 1; }
     }
 
     /// One data byte into GDDRAM at the current page/column, then advance within the page.
@@ -410,6 +424,25 @@ mod tests {
         assert!(!p.is_on(), "software reset turns the display off");
         assert!(lit(&p, 0, 0), "the GDDRAM survives a reset, as on silicon");
         assert_eq!(p.ram[2], 0xFF);
+    }
+
+    #[test]
+    fn state_changes_count_what_visible_reads_besides_the_ram() {
+        let mut p = MonoPanel::new();
+        let mut seen = Vec::new();
+        for c in [0xAF, 0xA7, 0xA7, 0xA1, 0xC8, 0x48, 0xA5, 0xA4, 0x81, 0xA6, 0xB0, 0x02, 0x10, 0xAE] {
+            p.command(c);
+            seen.push(p.state_changes);
+        }
+        // 0xAF/0xAE (the glass does not blank), a repeat, addressing, and 0xA6 taken as 0x81's
+        // argument move nothing
+        assert_eq!(seen, [0, 1, 1, 2, 3, 4, 5, 6, 6, 6, 6, 6, 6, 6]);
+        p.data(0xFF);
+        assert_eq!(p.state_changes, 6, "a data byte is pixels_written's");
+        p.command(0xE2);
+        assert_eq!(p.state_changes, 7, "a reset back to power-on counts once, and the count is kept");
+        p.command(0xE2);
+        assert_eq!(p.state_changes, 7);
     }
 
     /// A reset restores the command state, but the glass's column offset belongs to the module and
