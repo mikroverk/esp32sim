@@ -21,7 +21,7 @@ limit unless one of these runs, since none of them has a deadline:
 | I2S DMA (clock on and a receive link started) | `i2s_step` moves samples each round |
 | MCPWM (a group's clock on) | it ticks with APB time and has no `next_deadline` |
 | The Wi-Fi MAC with an access point, virtual station, network or relay attached | `wifi_step` delivers frames and polls the network by time |
-| The RTC watchdog (RTC_CNTL_WDTCONFIG0 0x8c, WDT_EN bit 31: IDF v5.5.5 `rtc_cntl_reg.h:1615-1618`, v4.4.8 `:1632-1635`) | `wdt_tick` counts slow ticks; the app disables it at start unless `CONFIG_BOOTLOADER_WDT_DISABLE_IN_USER_CODE` (IDF v5.5.5 `esp_system/startup_funcs.c:180-189`, v4.4.8 `esp_system/startup.c:455-460`); Arduino-ESP32 2.0.17 (`tools/sdk/esp32/sdkconfig:67-68`) and 3.3.4 (its `framework-arduinoespressif32-libs` 5.5.0+sha.8410210c9a, `esp32/sdkconfig:345-346`) leave that option unset |
+| The RTC watchdog (RTC_CNTL_WDTCONFIG0 0x8c, WDT_EN bit 31: IDF v5.5.5 `rtc_cntl_reg.h:1615-1618`, v4.4.8 `:1632-1635`) | `wdt_tick` counts slow ticks; the app disables it at start unless `CONFIG_BOOTLOADER_WDT_DISABLE_IN_USER_CODE` (IDF v5.5.5 `esp_system/startup_funcs.c:180-189`, v4.4.8 `esp_system/startup.c:456-461`); Arduino-ESP32 2.0.17 (`tools/sdk/esp32/sdkconfig:67-68`) and 3.3.4 (its `framework-arduinoespressif32-libs` 5.5.0+sha.8410210c9a, `esp32/sdkconfig:345-346`) leave that option unset |
 | Deep sleep | the RTC timer wake is checked in the tick ([EX233](../../experiments.md#ex233)) |
 
 What `next_deadline` covers: the timer groups (T0, T1, LACT), LEDC, RMT, queued UART input, a
@@ -39,6 +39,27 @@ boundaries.
 [EX005](../../experiments.md#ex005) raised the S3's idle step to 2048 cycles for every workload
 and changed the Atech WAV (I2S over GDMA, which has no deadline). This change is classic-only, and
 it keeps the chunk for every device without a deadline, I2S included.
+
+Related experiments, and what differs here:
+
+- [EX134](../../experiments.md#ex134) is the closest. On the S3 it lengthened device-tick deferral, so that virtual
+  quanta reach the next timer deadline, only while no cadence-driven device without a deadline
+  runs (its guard list includes the RTC watchdog, I2S/GDMA, Wi-Fi and RMT); as an unguarded
+  constant it changed pocket-tank's instruction count. EX274 is the same idea of a guard over the
+  devices `next_deadline` misses, applied elsewhere: to the idle chunk of a machine whose cores all
+  sleep, not to tick deferral while a core runs; on the classic bus, audited device by device
+  (where RMT has a deadline); and in the native CLI only, since the browser build keeps the chunk.
+- [EX133](../../experiments.md#ex133) (virtual quanta) lets one busy core run several quanta, bounded by device
+  deadlines, script events and the idle peers' timers. EX274 is the branch where no core is busy;
+  it uses the same bounds (`idle_budget`).
+- [EX257](../../experiments.md#ex257) made `idle_budget`'s per-round core-timer test inline, so each idle round costs
+  less. EX274 cuts the number of idle rounds.
+- [EX210](../../experiments.md#ex210) skips the Wi-Fi air step in a round when nothing can be due.
+  `StationLink::detached` is a coarser test beside it: with nothing attached, nothing is ever due,
+  so the MAC needs no chunk.
+- `Machine::run_until_cycle` already lets an idle core jump to `next_deadline`, for single-core
+  chips and the host's cycle target. EX274 does the same in `run` for the dual-core classic chip,
+  behind the guard.
 
 ## Correctness
 
@@ -63,7 +84,8 @@ the `esp32`, `esp-soc` and `esp32sim-wasm` crates' tests (992 tests).
 `esp32/tests/idle_skip.rs`:
 
 - `a_quiet_bus_lets_an_idle_machine_skip_past_the_chunk`;
-- `a_device_without_a_deadline_keeps_the_chunk`: each row of the table above sets the limit to 0;
+- `a_device_without_a_deadline_keeps_the_chunk`: each row of the table above sets the limit to 0
+  (Wi-Fi both with an access point and with a virtual station);
   Wi-Fi's clock with nothing attached, an I2S clock alone and a started I2S link without its clock
   do not;
 - `an_idle_machine_still_resets_at_the_rtc_watchdog_timeout`: within 4 slow ticks of a 1000-tick
@@ -79,10 +101,13 @@ Not caught by a test: `run_unmodeled` using `S::IDLE_CHUNK` instead of `self.idl
 only loses the speed-up (the CPU tables show it).
 
 Mutants, each run against these tests: on the bus, dropping the MCPWM, Wi-Fi, I2S, RTC watchdog or
-deep-sleep condition; Wi-Fi's clock without the attached-link test; testing only I2S's clock or
-only its link; the cap raised past the saturation (`u32::MAX * 8` bus cycles); a limit of 0. In
-`Machine::idle_chunk`, dropping the observer, real-time or web UI condition. All thirteen fail a
-test.
+deep-sleep condition; Wi-Fi's clock without the attached-link test; the virtual-station term of
+`StationLink::detached`; testing only I2S's clock or only its link; the cap raised past the
+saturation (`u32::MAX * 8` bus cycles); a limit of 0. In `Machine::idle_chunk`, dropping the
+observer, real-time or web UI condition. All fourteen fail a test. The network, relay and
+`eth_rx` terms of `detached` are not pinned: natively the network comes with an access point,
+frames wait in `eth_rx` only behind one of those, and the relay is browser-only, where the
+chunk stays anyway.
 
 ## CPU time
 

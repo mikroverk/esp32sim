@@ -32,7 +32,7 @@ fn a_quiet_bus_lets_an_idle_machine_skip_past_the_chunk() {
 
 #[test]
 fn a_device_without_a_deadline_keeps_the_chunk() {
-    let cases: [(&str, Start); 5] = [
+    let cases: [(&str, Start); 6] = [
         ("RTC watchdog", |b| arm_rtc_wdt(b, 1000)),
         // I2S0 clock (DPORT_PERIP_CLK_EN bit 4) and IN_LINK.INLINK_START (0x34 bit 29): IDF v5.5.5
         // soc/esp32/register/soc/dport_reg.h:934,965 and i2s_reg.h:738,753.
@@ -40,6 +40,10 @@ fn a_device_without_a_deadline_keeps_the_chunk() {
         // DPORT_PWM0_CLK_EN bit 17: dport_reg.h:952.
         ("MCPWM clock", |b| b.write32(DPORT_PERIP_CLK_EN, 1 << 17).unwrap()),
         ("Wi-Fi with an access point", |b| { wifi_clock(b); b.attach_wifi(esp_soc::wifi::ApConfig::parse("").unwrap(), None).unwrap(); }),
+        ("Wi-Fi with a virtual station", |b| {
+            wifi_clock(b);
+            b.attach_wifi_station(esp_soc::wifi::sta::StaConfig::parse("ssid=guest").unwrap()).unwrap();
+        }),
         // RTC_CNTL_DIG_PWC 0x84 DG_WRAP_PD_EN, then STATE0 0x18 SLEEP_EN: rtc_cntl_reg.h:246-252, 1281-1287.
         ("deep sleep", |b| { b.write32(RTC + 0x84, 1 << 31).unwrap(); b.write32(RTC + 0x18, 1 << 31).unwrap(); }),
     ];
