@@ -24,9 +24,9 @@ SPI mode:DIO, clock div:1
 I (4) boot: ESP-IDF v5.5.4 2nd stage bootloader
 I (4) boot: chip revision: v1.0
 ...
-I (24) MSPI Timing: Enter flash timing tuning
-I (25) cpu_start: Unicore app
-I (33) cpu_start: cpu freq: 240000000 Hz
+I (23) MSPI Timing: Enter flash timing tuning
+I (24) cpu_start: Unicore app
+I (32) cpu_start: cpu freq: 240000000 Hz
 ...
 I (34) main_task: Calling app_main()
 Hello world!
@@ -35,16 +35,36 @@ Minimum free heap size: 340228 bytes
 Restarting in 10 seconds...
 ```
 
-and after the countdown `rst:0xc (SW_CPU)` with `Core0 Saved PC:0x4001df20`, the instruction after the
+and after the countdown `rst:0xc (SW_CPU)` with `Core0 Saved PC:0x4001df20`, the `ret` after the
 ROM's `software_reset_cpu` store. Three complete boots in 27 emulated seconds; the same text on UART0
 and on USB-Serial/JTAG (the app's secondary console). `esp32sim --chip c5` is the same thing. The
 images are `examples/hello_world-c5` built with the defaults; `hello_world_c5` and
 `hello_world_c5_reboot` in `cli/tests/goldens.rs` pin the console and the instruction count (the JIT
 and `--no-jit` agree), `esp32c5/tests/boot.rs` the machine-level facts behind them.
 
-**Not yet compared with the board.** Everything here was built from the IDF headers and the ROM; the
-real console is still to be captured (below). The efuse block revision, the PKG_VERSION field and the
-XTAL_48M_SEL efuse are guesses until then.
+### Compared with the board
+
+The same images on the MINI-KIT (ESP32-C5HF4 v1.0), 27 s of its USB-Serial/JTAG console from a reset
+(the recipe is at the end of this page): with the log timestamps set aside, every line of both boots
+and the countdown is the emulator's, except:
+
+- **`rst:0x15 (USB_UART_HPSYS)`** on the first boot: the capture resets the chip over USB; the
+  emulator starts at power-on (`rst:0x1`).
+- **`Core0 Saved PC:0x40804c08`** after `esp_restart()`: the board stops in `esp_restart_noos`'s
+  `ESP_INFINITE_LOOP()` (IDF v5.5.4 `esp_system/port/soc/esp32c5/system_internal.c:156`), a few
+  instructions after the reset request; the emulator resets on the store itself and saves the ROM's
+  `ret` (0x4001df20). The C6 and P4 models do the same.
+- **The timestamps**: the board reaches `app_main` at 245 ms, the emulator at 34 ms. The ROM and the
+  bootloader run on the crystal on silicon (`I (21) boot:` against `I (4)`), and the board's app spends
+  about 110 ms printing 25 log lines, 1.4 KB at 115200 baud, which the emulator's UART sends at once (as
+  on every chip in the workspace).
+
+`espefuse summary` gave the three values that were guesses before the comparison: BLK_VERSION v0.3
+(the model said v0.0; now v0.3, so IDF takes the o-code from the efuses instead of calibrating it, as
+on the board: `esp_hw_support/port/esp32c5/ocode_init.c:82-93`), PKG_VERSION 0
+and XTAL_48M_SEL 1 with XTAL_48M_SEL_MODE 1 (now set too). TEMP, FLASH_CAP, FLASH_VENDOR, PSRAM_CAP and
+the wafer version agree. The per-chip calibration values (ACTIVE_HP/LP_DBIAS, the BLK2 trims) read 0
+in the model.
 
 ## The chip, from the headers
 
@@ -80,14 +100,17 @@ Written for the C5:
   bit (the ROM polls PCR_UART0_CONF.UART0_READY after a reset pulse), BUS_CLK_UPDATE done at once.
 - **efuse**: the command register moved to 0x1d8 (0x1d4 is STATUS); BLK1 word 2 holds the wafer
   version v1.0, TEMP 1 ("H"), FLASH_CAP 1 ("F4"), FLASH_VENDOR 1 (XMC), PSRAM_CAP 0: what esptool
-  v5.x reads as "ESP32-C5HF4 (revision v1.0)"; BLK0's XTAL_48M_SEL says 48 MHz. The MAC is the
-  placeholder the other chips use (`10:20:30:40:50:60`).
-- **flash**: JEDEC 0x46 0x40 0x16 (XMC, 4 MB) and the AXI FIFO status the ROM's `SPI_init` waits on,
+  v5.x reads as "ESP32-C5HF4 (revision v1.0)", and BLK_VERSION v0.3, as the board's; BLK0's
+  XTAL_48M_SEL and XTAL_48M_SEL_MODE say 48 MHz. The MAC is the placeholder the other chips use
+  (`10:20:30:40:50:60`).
+- **flash**: JEDEC 0x46 0x40 0x16 (XMC, 4 MB; `SPI_FLASH_XMC_2` in `spi_flash/include/spi_flash/spi_flash_defs.h:84`,
+  and what the board's `esptool flash_id` reads) and the AXI FIFO status the ROM's `SPI_init` waits on,
   which moved from 0x170 (C6) to SPI_SMEM_AXI_ADDR_CTRL (0x178).
 - **LP timer**: LP_TIMER_UPDATE.MAIN_TIMER_UPDATE is bit 27 here, bit 28 on the C6.
 - **cache**: the C5's own cache_reg.h: freeze, lock, sync, preload and autoload finish at once.
 - **regi2c**: the analog master answers the o-code calibration's done flags (I2C_ULP register 3,
-  O_DONE bit 0 and BG_O_DONE bit 3), which IDF runs when the efuse block version is below v0.2.
+  O_DONE bit 0 and BG_O_DONE bit 3), which IDF runs when the efuse block version is below v0.2: not
+  on this board (v0.3), but on parts with older calibration.
 
 ### What the bring-up found
 
@@ -115,7 +138,12 @@ Each was a hang or a warning on the console until modelled:
 - **Register RAM** behind everything else hello_world touches: PMU, the LP analog and I2C blocks,
   HP_SYSTEM, the APMs and TEE, KEYMNG, APB_SARADC, MODEM blocks. They read back what was written.
 - **Watchdogs** (TIMG, LP_WDT) never fire; **deep sleep** is not wired (the C6's model would need the
-  C5's PMU offsets checked first).
+  C5's PMU offsets checked first). The timer groups share the C6's offsets but not all fields: the
+  watchdog interrupt is bit 2 here (bit 1 on the C6), and the USE_XTAL and RTC_CALI_CLK_SEL clock
+  selects moved to PCR (`timer_group_reg.h`), so a watchdog model needs its own arm.
+- **Reset values** not modelled: the IO_MUX pads start at zero (the C6 model seeds its TRM table, so
+  the native U0RXD pad is found only once firmware sets FUN_IE), SPI_MEM_MMU_POWER_CTRL reads 0, and the
+  LP blocks' DATE registers read the C6's values.
 - **No radio** — WiFi 6, BLE and 802.15.4 are not modelled; no GDMA, LEDC, I2C, SPI2, I2S, ADC.
   The RMT transmitter is the C6's (`RmtCompact`: `rmt_reg.h` has the C6's offsets), on source 55.
 - **`--boot app`** maps the image and jumps to it without the bootloader's system setup; ROM boot is
@@ -130,8 +158,6 @@ Each was a hang or a warning on the console until modelled:
 
 ## Next steps
 
-- Capture the board's console (below) and compare; take the efuse summary for the block version,
-  PKG_VERSION and XTAL_48M_SEL.
 - WiFi: the blob drives the MAC and PHY in MODEM0/MODEM1 (0x600A0000/0x600AC000, reg_base.h), with
   no register header for them, as on the C6; start as the C6 did, from the PHY's regi2c and baseband polls, then `StationLink`.
   Dual band means the 5 GHz channel plan in the beacons.
@@ -160,6 +186,8 @@ I (1037) example: Turning the LED ON!
 that; `an_rmt_frame_on_gpio27_lights_led1` checks the same path with register writes alone.
 
 ## Capturing the board's console
+
+How the comparison above was taken.
 
 With the MINI-KIT on USB (USB-Serial/JTAG; the port name differs):
 

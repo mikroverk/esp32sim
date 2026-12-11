@@ -162,7 +162,9 @@ impl esp_soc::SocBus for SocBus {
         if let Some(ev) = &mut self.gpio_events { ev.push((self.cycles, pin, level)); }
     }
     /// The C5HF4's in-package flash is an XMC part (esptool v5.6.0 targets/esp32c5.py FLASH_VENDOR 1),
-    /// JEDEC manufacturer 0x46, device 0x40 and the capacity byte (0x16 for 4 MB).
+    /// JEDEC manufacturer 0x46 (IDF v5.5.4 spi_flash/include/spi_flash/spi_flash_defs.h:84
+    /// SPI_FLASH_XMC_2), device 0x40 and the capacity byte (0x16 for 4 MB): the board's `esptool
+    /// flash_id` reads manufacturer 46, device 4016.
     fn set_flash_size(&mut self, bytes: usize) {
         self.flash = vec![0xff; bytes];
         self.invalidate_flash_code();

@@ -2,7 +2,7 @@
 //!
 //! Addresses are IDF v5.5.4 components/soc/esp32c5/register/soc/reg_base.h. The data-path IP the
 //! C6 also has keeps its register offsets (UART, USB-Serial/JTAG, systimer, timer groups, SPI
-//! flash controller, SHA/AES/RSA, the LP blocks: their `*_reg.h` match the C6's), so those models
+//! flash controller, SHA, RSA, the LP blocks: their `*_reg.h` match the C6's), so those models
 //! are the shared `esp-periph` ones and the C6 crate's LP blocks. Written here: the interrupt
 //! matrix (84 sources onto CLIC IDs), the CLIC, the GPIO matrix's new register layout, the L1 cache
 //! controller, PCR's clock-tree fields and the efuse controller's moved command register.
@@ -23,7 +23,8 @@ pub const CLIC_BASE: u32 = 0x2080_0000;
 pub const CLIC_END: u32 = 0x2080_2000;
 
 /// Interrupt sources: `soc/interrupts.h` (IDF v5.5.4 components/soc/esp32c5/include/soc/interrupts.h),
-/// which is also the order of the `INTERRUPT_CORE0_*_MAP_REG` registers. Only those a model raises.
+/// which is also the order of the `INTERRUPT_CORE0_*_MAP_REG` registers: the ones a model raises
+/// (FROM_CPU0, GPIO, UART0/1, USB_SERIAL_JTAG, RMT, TG0_T0, TG1_T0, SYSTIMER_T0-2, RSA) and a few named for later.
 pub mod src {
     pub const LP_TIMER: usize = 7; pub const PMU: usize = 13; pub const EFUSE: usize = 14;
     pub const LP_RTC_TIMER: usize = 15; pub const LP_WDT: usize = 18;
@@ -87,14 +88,13 @@ impl Device for IntPri {
 /// the P4's, which the shared model follows, has them in 4:1 and 6:5), so that word is moved here.
 /// The control words are the P4's (clic_reg.h CLIC_INT_CTRL_REG, NLBITS 3).
 #[derive(Default)]
-pub struct Clic { pub core: ClicCore, log: bool }
+pub struct Clic { pub core: ClicCore }
 impl Clic {
     pub fn read(&self, off: u32) -> u32 {
         match off { 0x0 => (self.core.mnlbits >> 1) & 0xf, _ => self.core.read(off) }
     }
     /// A write of the byte lanes in `lanes` (bit n = byte n).
     pub fn write(&mut self, off: u32, v: u32, lanes: u32) {
-        if self.log { eprintln!("[clic] {:#06x} <- {:#010x} (lanes {:#x})", off, v, lanes); }
         match off { 0x0 => self.core.write(0, (v & 0xf) << 1, lanes & 1), _ => self.core.write(off, v, lanes) }
     }
 }
@@ -217,10 +217,12 @@ impl Device for Pcr {
 
 /// The C5's efuse controller: the shared model with the command register at 0x1d8 instead of
 /// 0x1d4 (STATUS moved to 0x1d4; IDF v5.5.4 components/soc/esp32c5/register/soc/efuse_reg.h,
-/// EFUSE_STATUS_REG and EFUSE_CMD_REG). A read or program command is done at once, so CMD reads 0.
+/// EFUSE_STATUS_REG and EFUSE_CMD_REG). A read or program command is done at once, so CMD reads 0
+/// and STATUS.STATE (3:0) reads IDLE, 1, which the sleep exit waits for (hal/esp32c5/include/hal/efuse_ll.h:23-24,
+/// esp_hw_support/port/esp32c5/pmu_sleep.c:406).
 pub struct EfuseC5(pub Efuse);
 impl Device for EfuseC5 {
-    fn read(&mut self, off: u32) -> u32 { match off { 0x1d4 | 0x1d8 => 0, _ => self.0.read(off) } }
+    fn read(&mut self, off: u32) -> u32 { match off { 0x1d4 => 1, 0x1d8 => 0, _ => self.0.read(off) } }
     fn write(&mut self, off: u32, v: u32) -> WriteEffect { if off != 0x1d8 && off != 0x1d4 { self.0.ram.write(off, v); } WriteEffect::NONE }
 }
 
@@ -231,14 +233,16 @@ impl Device for EfuseC5 {
 /// components/efuse/esp32c5/esp_efuse_table.csv, BLK1 bits 64-92). esptool 5.x names the chip from
 /// TEMP (1 = "H"), FLASH_CAP (1 = "F4", 4 MB) and PSRAM_CAP (0 = none), FLASH_VENDOR 1 = XMC
 /// (esptool v5.6.0 esptool/targets/esp32c5.py). BLK0's XTAL_48M_SEL (bits 169-171, an odd count of
-/// ones selects 48 MHz; RD_REPEAT_DATA4 at 0x40 bits 11:9) says 48 MHz when `xtal_mhz` is 48.
+/// ones selects 48 MHz; RD_REPEAT_DATA4 at 0x40 bits 11:9) and XTAL_48M_SEL_MODE (bit 172, bit 12
+/// there) say 48 MHz when `xtal_mhz` is 48. The board's `espefuse summary` reads BLK_VERSION v0.3,
+/// PKG_VERSION 0 and both XTAL fields 1.
 pub fn efuse_c5(mac: [u8; 6], rev: (u32, u32), blk: (u32, u32), xtal_mhz: u32) -> Efuse {
     let mut e = Efuse::new(mac);
     e.ram.write(0x48, (mac[0] as u32) << 8 | mac[1] as u32 | 0xfffe << 16);
     e.ram.write(0x4c, (rev.1 & 0xf) | (rev.0 & 3) << 4 | (blk.1 & 7) << 8 | (blk.0 & 3) << 11 | 1 << 13 | 1 << 16 | 1 << 24);
     e.ram.write(0x50, 0);
     e.ram.write(0x6c, 0);
-    e.ram.write(0x40, if xtal_mhz == 48 { 1 << 9 } else { 0 });
+    e.ram.write(0x40, if xtal_mhz == 48 { 1 << 9 | 1 << 12 } else { 0 });
     e
 }
 
@@ -250,7 +254,8 @@ pub use esp_periph::Rng;
 /// read back per (block, register). Never-written status registers read as silicon reports a
 /// finished operation: I2C_ULP (block 0x61) register 3 has O_DONE_FLAG (bit 0) and BG_O_DONE_FLAG
 /// (bit 3), which the o-code calibration waits for (IDF v5.5.4 soc/esp32c5/include/soc/regi2c_lp_bias.h:18,37-43;
-/// esp_hw_support/port/esp32c5/ocode_init.c:64-75, run when the efuse block version is below v0.2).
+/// esp_hw_support/port/esp32c5/ocode_init.c:64-75, run when the efuse block version is below v0.2;
+/// the board's is v0.3, so `hello_world` takes the o-code from the efuses instead).
 pub struct AnaMst { ram: RegRam, pub ana: esp_periph::Regi2c }
 impl Default for AnaMst { fn default() -> Self { AnaMst { ram: RegRam::new(), ana: Default::default() } } }
 impl Device for AnaMst {
@@ -384,8 +389,8 @@ impl Peripherals {
         let xtal = 48;
         Peripherals {
             uart: [Uart::new(UartLayout::C6), Uart::new(UartLayout::C6)], usb: UsbSerialJtag::new(CPU_HZ), systimer: Systimer::new(),
-            timg: [TimerGroup::new(), TimerGroup::new()], gpio: GpioC5::new(), io_mux: RegRam::new(),
-            efuse: EfuseC5(efuse_c5(mac, (1, 0), (0, 0), xtal)),
+            timg: [(); 2].map(|_| { let mut t = TimerGroup::new(); t.xtal_hz = xtal as u64 * 1_000_000; t }), gpio: GpioC5::new(), io_mux: RegRam::new(),
+            efuse: EfuseC5(efuse_c5(mac, (1, 0), (0, 3), xtal)),
             spi0: SpiMemC5({ let mut s = SpiMem::new(false); s.has_psram = false; s }),
             spi1: SpiMemC5({ let mut s = SpiMem::new(true); s.has_psram = false; s }),
             sha: Sha::new(), rsa: Rsa::new(), rmt: esp_periph::rmt_compact::RmtCompact::new(CPU_HZ),
@@ -414,9 +419,12 @@ impl Peripherals {
     }
 
     pub fn uart_route(&self, port: usize) -> esp_soc::uart::UartRoute {
-        // PCR_UARTn_SCLK_CONF at 0x4 + 0xc n (pcr_reg.h); RC_FAST is 17.5 MHz (include/soc/clk_tree_defs.h:45)
+        // PCR_UARTn_SCLK_CONF at 0x4 + 0xc n; SCLK_SEL (21:20) is 0 XTAL, 1 RC_FAST, 2 PLL_F80M, not the C6's
+        // numbering (IDF v5.5.4 register/soc/pcr_reg.h:65-70, hal/esp32c5/include/hal/uart_ll.h:372-381);
+        // RC_FAST is 17.5 MHz (include/soc/clk_tree_defs.h:45)
         let clock = self.pcr.read(4 + port as u32 * 12);
-        esp_soc::uart::UartPins::C5.route(port, &self.gpio.g, &self.io_mux, self.uart[port].baud(clock, 17_500_000))
+        let source = match clock >> 20 & 3 { 0 => Some(self.pcr.xtal_mhz as u64 * 1_000_000), 1 => Some(17_500_000), 2 => Some(80_000_000), _ => None };
+        esp_soc::uart::UartPins::C5.route(port, &self.gpio.g, &self.io_mux, source.and_then(|s| self.uart[port].baud_from(clock, s)))
     }
 
     pub fn read32(&mut self, addr: u32) -> u32 { mmio::read32(self, addr) }
@@ -479,6 +487,28 @@ mod tests {
         assert_eq!(src::COUNT as u32 * 4, 0x150);
     }
 
+    /// PCR_UARTn_SCLK_SEL numbers the sources 0 XTAL (48 MHz here), 1 RC_FAST, 2 PLL_F80M on the C5
+    /// (pcr_reg.h:65-70); UART_CLKDIV (0x14: integer 11:0, fraction 23:20) set for 115200 Bd from each.
+    #[test]
+    fn the_uart_baud_follows_the_c5_clock_source_numbering() {
+        let mut p = Peripherals::new([0; 6]);
+        for (sel, hz) in [(0u32, 48_000_000u32), (1, 17_500_000), (2, 80_000_000)] {
+            let div = (hz as u64 * 16 / 115_200) as u32;
+            p.write32(0x6000_0014, (div / 16) | ((div % 16) << 20));          // UART0 CLKDIV: integer, fraction
+            p.pcr.write(4, sel << 20 | 1 << 22);                            // PCR_UART0_SCLK_CONF: SEL, EN, divider 1
+            let baud = p.uart_route(0).baud.unwrap();
+            assert!(baud.abs_diff(115_200) < 200, "source {sel}: {baud} Bd");
+        }
+    }
+
+    /// RTCCALICFG1 counts crystal cycles: 48 MHz on this board, which is what IDF divides by.
+    #[test]
+    fn the_rtc_calibration_counts_a_48_mhz_crystal() {
+        let mut p = Peripherals::new([0; 6]);
+        p.timg[0].write(0x68, 1024 << 16);
+        assert_eq!(p.timg[0].read(0x6c) >> 7, (1024 * 48_000_000u64 / 150_000) as u32);
+    }
+
     /// CLIC_INT_CONFIG.MNLBITS is bits 3:0 on the C5.
     #[test]
     fn the_clic_config_word_has_the_c5_layout() {
@@ -508,10 +538,11 @@ mod tests {
     /// esptool's chip description bits: ESP32-C5HF4 v1.0, XMC flash, 48 MHz crystal.
     #[test]
     fn the_efuses_describe_a_c5hf4_v1_0() {
-        let e = efuse_c5([0x10, 0x20, 0x30, 0x40, 0x50, 0x60], (1, 0), (0, 0), 48);
+        let e = efuse_c5([0x10, 0x20, 0x30, 0x40, 0x50, 0x60], (1, 0), (0, 3), 48);
         let w = e.read(0x4c);
         assert_eq!((w >> 4 & 3, w & 0xf), (1, 0));
+        assert_eq!((w >> 11 & 3, w >> 8 & 7, w >> 26 & 7), (0, 3, 0));
         assert_eq!((w >> 24 & 3, w >> 13 & 7, w >> 19 & 7, w >> 16 & 7), (1, 1, 0, 1));
-        assert_eq!(e.read(0x40) >> 9 & 7, 1);
+        assert_eq!((e.read(0x40) >> 9 & 7, e.read(0x40) >> 12 & 1), (1, 1));
     }
 }

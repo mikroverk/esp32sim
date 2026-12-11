@@ -9,7 +9,7 @@ entry 0x4084bbaa
 I (4) boot: ESP-IDF v5.5.4 2nd stage bootloader
 I (4) boot: compile time Dec 10 2026 23:06:01
 I (4) boot: chip revision: v1.0
-I (4) boot: efuse block revision: v0.0
+I (4) boot: efuse block revision: v0.3
 I (4) boot.esp32c5: SPI Speed      : 80MHz
 I (5) boot.esp32c5: SPI Mode       : DIO
 I (5) boot.esp32c5: SPI Flash Size : 2MB
@@ -27,30 +27,30 @@ I (19) esp_image: segment 3: paddr=0002fadc vaddr=40809538 size=01fbch (  8124) 
 I (20) esp_image: segment 4: paddr=00031aa0 vaddr=4080b500 size=0197ch (  6524) load
 I (23) boot: Loaded app from partition at offset 0x10000
 I (23) boot: Disabling RNG early entropy source...
-I (24) MSPI Timing: Enter flash timing tuning
-I (25) cpu_start: Unicore app
-I (33) cpu_start: GPIO 12 and 11 are used as console UART I/O pins
-I (33) cpu_start: Pro cpu start user code
-I (33) cpu_start: cpu freq: 240000000 Hz
-I (33) app_init: Application information:
-I (33) app_init: Project name:     hello_world
-I (33) app_init: App version:      1
-I (33) app_init: Compile time:     Dec 10 2026 23:05:38
-I (33) app_init: ELF file SHA256:  b50c0d070...
-I (33) app_init: ESP-IDF:          v5.5.4
-I (33) efuse_init: Min chip rev:     v1.0
-I (33) efuse_init: Max chip rev:     v1.99 
-I (33) efuse_init: Chip rev:         v1.0
-I (33) heap_init: Initializing. RAM available for dynamic allocation:
+I (23) MSPI Timing: Enter flash timing tuning
+I (24) cpu_start: Unicore app
+I (32) cpu_start: GPIO 12 and 11 are used as console UART I/O pins
+I (32) cpu_start: Pro cpu start user code
+I (32) cpu_start: cpu freq: 240000000 Hz
+I (32) app_init: Application information:
+I (32) app_init: Project name:     hello_world
+I (32) app_init: App version:      1
+I (32) app_init: Compile time:     Dec 10 2026 23:05:38
+I (32) app_init: ELF file SHA256:  b50c0d070...
+I (32) app_init: ESP-IDF:          v5.5.4
+I (32) efuse_init: Min chip rev:     v1.0
+I (32) efuse_init: Max chip rev:     v1.99 
+I (32) efuse_init: Chip rev:         v1.0
+I (32) heap_init: Initializing. RAM available for dynamic allocation:
 I (33) heap_init: At 4080DD90 len 0004E810 (314 KiB): RAM
 I (33) heap_init: At 4085C5A0 len 00002F58 (11 KiB): RAM
 I (33) heap_init: At 50000000 len 00003FE8 (15 KiB): RTCRAM
-I (34) spi_flash: detected chip: generic
-I (34) spi_flash: flash io: dio
-W (34) spi_flash: Detected size(4096k) larger than the size in the binary image header(2048k). Using the size in the binary image header.
-W (34) spi_flash: CPU frequency is set to 240MHz. esp_flash_write_encrypted() will automatically limit CPU frequency to 80MHz during execution.
-I (34) sleep_gpio: Configure to isolate all GPIO pins in sleep state
-I (34) sleep_gpio: Enable automatic switching of GPIO sleep configuration
+I (33) spi_flash: detected chip: generic
+I (33) spi_flash: flash io: dio
+W (33) spi_flash: Detected size(4096k) larger than the size in the binary image header(2048k). Using the size in the binary image header.
+W (33) spi_flash: CPU frequency is set to 240MHz. esp_flash_write_encrypted() will automatically limit CPU frequency to 80MHz during execution.
+I (33) sleep_gpio: Configure to isolate all GPIO pins in sleep state
+I (33) sleep_gpio: Enable automatic switching of GPIO sleep configuration
 I (34) main_task: Started on CPU0
 I (34) main_task: Calling app_main()
 Hello world!
@@ -80,7 +80,7 @@ entry 0x4084bbaa
 I (4) boot: ESP-IDF v5.5.4 2nd stage bootloader
 I (4) boot: compile time Dec 10 2026 23:06:01
 I (4) boot: chip revision: v1.0
-I (4) boot: efuse block revision: v0.0
+I (4) boot: efuse block revision: v0.3
 I (5) boot.esp32c5: SPI Speed      : 80MHz
 I (5) boot.esp32c5: SPI Mode       : DIO
 I (5) boot.esp32c5: SPI Flash Size : 2MB

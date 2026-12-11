@@ -9,8 +9,8 @@ One binary for every chip; `esp32sim-c3` is `esp32sim --chip c3`, `esp32sim-c5` 
 `esp32sim --chip c5`, `esp32sim-c6` is `esp32sim --chip c6`, `esp32sim-p4` is `esp32sim --chip p4`, and `esp32sim-s31` is
 `esp32sim --chip s31`. The RISC-V chips' defaults differ
 where the chip does (`--boot rom`, `--console uart0`, `--flash-mb 4`) and they refuse the flags
-their chip has nothing behind: the C3 board, camera, PSRAM and register presets; the C5 also WiFi
-([esp32c5.md](esp32c5.md)); the C6, which has
+their chip has nothing behind: the C3 board, camera, PSRAM and register presets; the C5 WiFi, camera,
+PSRAM and register presets ([esp32c5.md](esp32c5.md)); the C6, which has
 a board and WiFi, only camera, PSRAM and register presets. The P4 boots from its ROM on UART0 by
 default too, with 16 MB of flash ([esp32p4.md](esp32p4.md)).
 

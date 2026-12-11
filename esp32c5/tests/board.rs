@@ -32,11 +32,17 @@ fn an_rmt_frame_on_gpio27_lights_led1() {
     let grb = 0x10_20_30u32;
     for i in 0..24 { b.write32(RMT + 0x400 + i * 4, symbol(grb >> (23 - i) & 1 != 0)).unwrap(); }
     b.write32(RMT + 0x400 + 24 * 4, 0).unwrap();
+    b.write32(RMT + 0x40, 1).unwrap();                            // INT_ENA: CH0_TX_END (rmt_reg.h:1067-1074)
+    b.write32(0x6001_0000 + 55 * 4, 20).unwrap();                 // matrix: source 55 (RMT, interrupts.h) -> CLIC ID 20
     b.write32(RMT + 0x10, 1 << 16 | 8 << 8 | 1).unwrap();         // CH0CONF0: one memory block, divider 8, TX_START
     m.run(200_000);
     let leds = m.bus.board_ref().leds().unwrap();
     assert_eq!((leds.0[0], leds.1), ([0x20, 0x10, 0x30], 1), "LED1 shows the frame, GRB on the wire");
     assert!(m.bus.periph.rmt.rmt.tx_count >= 1);
+    // the transmit-done interrupt the led_strip driver waits for: INT_RAW bit 0, matrix source 55, CLIC ID 20
+    assert_eq!(m.bus.read32(RMT + 0x38).unwrap() & 1, 1, "CH0_TX_END raw");
+    assert_eq!(m.bus.read32(0x6001_0154).unwrap() >> (55 - 32) & 1, 1, "INT_STATUS_1 has source 55");
+    assert!(m.bus.periph.clic.core.input & 1 << 20 != 0, "the CLIC sees ID 20");
 }
 
 #[test]
