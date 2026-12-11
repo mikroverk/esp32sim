@@ -103,7 +103,8 @@ unsafe fn text<'a>(ptr: *const u8, len: usize) -> &'a str {
 }
 
 /// `board` is a CLI board name (atech14, waveshare-cam, waveshare-lcd4b,
-/// waveshare-amoled18-v2, none) for the ESP32-S3, `esp32` (the bare esp32dev module) or a classic
+/// waveshare-amoled18-v2, none) for the ESP32-S3, `esp32` (the bare esp32dev module), `wroom32`
+/// (the bare ESP32-WROOM-32 module, no PSRAM) or a classic
 /// board such as `ttgo-tdisplay` for the classic ESP32, `esp32c6`, `waveshare-c6-lcd147` or
 /// `xiao-esp32c6` for the C6, `esp32c3` for the C3, or `esp32p4` (rev < 3) or `esp32p4-rev3` for the
 /// P4, with `+c6` for its C6 co-processor, which are console-only and take no board, or
@@ -157,7 +158,10 @@ pub unsafe extern "C" fn esp32sim_new(board: *const u8, board_len: usize, flash_
         m.bus.board = b;
         m.bus.attach_board_devices();
         m.bus.set_flash_size(flash_bytes);
-        let classic_psram_bytes = if matches!(psram_mb, 0 | 4) {
+        let classic_psram_bytes = if m.bus.board.name() == "wroom32" {
+            if psram_mb != 0 { log("[emu] ESP32-WROOM-32 has no PSRAM; starting without PSRAM"); }
+            0
+        } else if matches!(psram_mb, 0 | 4) {
             psram_bytes
         } else {
             log("[emu] classic ESP32 PSRAM is 0 or 4 MiB; starting without PSRAM");

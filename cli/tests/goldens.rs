@@ -561,6 +561,27 @@ fn external_awtrix_tc001() {
     assert!(n(" matrix frames") >= 100 && n(" of 256 LEDs lit") >= 40, "{tc}");
 }
 
+/// Espressif's factory ESP-AT v2.0.0.0 image for ESP32-WROOM-32 (built on ESP-IDF v3.3, not in
+/// this repository): `WROOM32_AT_FLASH` points at the 4 MiB `factory_WROOM-32.bin` image. Boots
+/// from the ECO3 mask ROM through the v3.3 bootloader into `ota_0` at `0x100000` (using legacy
+/// FRC2 for `esp_timer`), prints `ready` on UART1 (GPIO 17 TX / GPIO 16 RX), answers CRLF-terminated
+/// `AT` and `AT+GMR` (`--script-uart-crlf`), and joins the virtual access point via `AT+CWMODE=1` and `AT+CWJAP`.
+#[test] #[ignore = "set WROOM32_AT_FLASH=/path/to/factory_WROOM-32.bin (4 MB image); needs the ESP32 ECO3 mask ROM ELF"]
+fn external_wroom32_esp_at() {
+    let flash = std::env::var("WROOM32_AT_FLASH").expect("WROOM32_AT_FLASH=/path/to/factory_WROOM-32.bin is required for this test");
+    let rom = rom("esp32_rev300");
+    let script = tmp("wroom32-at.txt");
+    std::fs::write(&script, "1.0 uart1 AT\n1.3 uart1 AT+GMR\n1.6 uart1 AT+CWMODE=1\n2.0 uart1 AT+CWJAP=\"esp32sim\",\"esp32sim-pass\"\n7.5 uart1 AT+CIFSR\n8.0 stop\n").unwrap();
+    let r = run(BIN, &["--chip", "esp32", "--rom", rom.to_str().unwrap(), "--board", "wroom32", "--boot", "rom", "--no-dump",
+        "--console", "all", "--console-prefix", "--flash-image", &flash, "--wifi", "ssid=esp32sim,psk=esp32sim-pass", "--net", "none",
+        "--script", script.to_str().unwrap(), "--script-uart-crlf", "--max-seconds", "9"]);
+    for want in ["boot: ESP-IDF v3.3 2nd stage bootloader", "[uart0] 2.0.0", "[uart1] ready", "[uart1] Bin version:2.0.0(WROOM-32)",
+                 "[uart1] SDK version:v3.3", "[uart1] WIFI CONNECTED", "[uart1] WIFI GOT IP", "[uart1] +CIFSR:STAIP,\"10.0.2.15\""] {
+        assert!(r.stdout.contains(want), "missing {want:?} in:\n{}\n{}", r.stdout, r.stderr);
+    }
+    assert!(!r.stdout.contains("Guru Meditation") && !r.stdout.contains("abort()"), "{}\n{}", r.stdout, r.stderr);
+}
+
 /// The WiFi station (`examples/c6-wifi-station`, built with ESP-IDF 5.5.4 for each chip with the
 /// emulator's default network and no display, `sdkconfig.ci.defaults`): the unmodified WiFi
 /// library scans, finds the virtual access point, joins it through the WPA2 four-way handshake,

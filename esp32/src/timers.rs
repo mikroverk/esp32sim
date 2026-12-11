@@ -1,9 +1,12 @@
-//! Classic ESP32 timer-group layout: T0/T1 and LACT.
+//! Classic ESP32 timer-group layout (T0/T1 and LACT) and legacy FRC1/FRC2 timers.
 //! ESP-IDF v5.5.4 components/soc/esp32/register/soc/timer_group_reg.h:
 //! T0 edge/level bits 12/11 (42-53), LACT enable/direction/reload/divider (397-420),
-//! alarm enable bit 10 (433-438). Timing and reset completion are inferred.
+//! alarm enable bit 10 (433-438). Legacy FRC1/FRC2 at 0x3ff4_7000: ESP-IDF v3.3 and v4.4.7
+//! components/soc/esp32/include/soc/frc_timer_reg.h (removed in IDF v5.x after esp_timer moved
+//! to LACT; IDF v3.3 esp_timer uses FRC2 in components/esp32/esp_timer_esp32.c).
+//! Timing and reset completion are inferred.
 use emu_core::ClockDomain;
-use esp_periph::{Device, TimerGroup, WriteEffect};
+use esp_periph::{Device, RegRam, TimerGroup, WriteEffect};
 use esp_periph::timg::Timer;
 
 pub struct ClassicTimer {
@@ -97,6 +100,132 @@ impl Device for ClassicTimer {
     fn next_deadline(&self) -> Option<u64> {
         // Timer::deadline saturates; the 64-bit counters can overflow TimerGroup's 54-bit product.
         self.timer.t.iter().chain([&self.lact]).filter_map(Timer::deadline).min()
+    }
+}
+
+const FRC1_MASK: u32 = 0x007f_ffff;
+const FRC_ENABLE: u32 = 1 << 7;
+const FRC_AUTOLOAD: u32 = 1 << 6;
+const FRC_INT_STATUS: u32 = 1 << 8;
+
+#[derive(Default, Clone, Copy)]
+struct FrcCh { load: u32, count: u32, alarm: u32, ctrl: u32, prescale_acc: u64 }
+impl FrcCh {
+    fn div(&self) -> u64 { match (self.ctrl >> 2) & 3 { 1 => 16, 2 | 3 => 256, _ => 1 } }
+    fn step_frc1(&mut self, apb_ticks: u64) -> bool {
+        if self.ctrl & FRC_ENABLE == 0 { return false; }
+        let div = self.div();
+        self.prescale_acc += apb_ticks;
+        if self.prescale_acc < div { return false; }
+        let steps = self.prescale_acc / div;
+        self.prescale_acc %= div;
+        let first = u64::from(self.count) + 1;
+        if steps < first {
+            self.count -= steps as u32;
+            return false;
+        }
+        let rem = steps - first;
+        let (start, period) = if self.ctrl & FRC_AUTOLOAD != 0 { (self.load, u64::from(self.load) + 1) } else { (FRC1_MASK, 0x80_0000) };
+        self.count = start - (rem % period) as u32;
+        true
+    }
+    fn step_frc2(&mut self, apb_ticks: u64) -> bool {
+        if self.ctrl & FRC_ENABLE == 0 { return false; }
+        let div = self.div();
+        self.prescale_acc += apb_ticks;
+        if self.prescale_acc < div { return false; }
+        let steps = self.prescale_acc / div;
+        self.prescale_acc %= div;
+        // Firing on the tick that steps off `count == alarm` leaves COUNT_REG(1) > ALARM_OVERFLOW_VAL
+        // as IDF v3.3 timer_overflow_happened() requires (esp_timer_esp32.c:155,164-172).
+        let first = u64::from(self.alarm.wrapping_sub(self.count)) + 1;
+        if steps < first {
+            self.count = self.count.wrapping_add(steps as u32);
+            return false;
+        }
+        if self.ctrl & FRC_AUTOLOAD != 0 {
+            let period = u64::from(self.alarm.wrapping_sub(self.load)) + 1;
+            self.count = self.load.wrapping_add(((steps - first) % period) as u32);
+        } else {
+            self.count = self.count.wrapping_add(steps as u32);
+        }
+        true
+    }
+    fn deadline(&self, up: bool, pending: bool) -> Option<u64> {
+        if pending || self.ctrl & FRC_ENABLE == 0 { return None; }
+        let steps = if up { u64::from(self.alarm.wrapping_sub(self.count)) + 1 } else { u64::from(self.count) + 1 };
+        Some(steps.saturating_mul(self.div()).saturating_sub(self.prescale_acc))
+    }
+}
+
+/// Legacy FRC1 (23-bit down-counter, +0x00) and FRC2 (32-bit up-counter with alarm, +0x20) at
+/// `DR_REG_FRC_TIMER_BASE` (`0x3ff4_7000`, IDF v3.3 & v4.4.7 `soc/frc_timer_reg.h`).
+/// Driven by `Peripherals::tick` from the manually scaled APB clock (`Device::clock` stays `None`).
+pub struct ClassicFrc {
+    t: [FrcCh; 2],
+    int_bits: u8,
+    active: bool,
+    ram: Option<RegRam>,
+}
+impl Default for ClassicFrc { fn default() -> Self { Self::new() } }
+impl ClassicFrc {
+    pub fn new() -> Self { Self { t: [FrcCh::default(); 2], int_bits: 0, active: false, ram: None } }
+    #[inline(always)]
+    pub fn enabled(&self) -> bool { self.active }
+    #[cold]
+    pub fn tick_apb(&mut self, apb_ticks: u64) -> bool {
+        let before = self.int_bits;
+        self.tick(apb_ticks);
+        before != self.int_bits
+    }
+    #[cold]
+    pub fn apb_deadline_cycles(&self, apb_div: u64) -> Option<u64> {
+        self.next_deadline().map(|t| t.saturating_sub(1).saturating_mul(apb_div))
+    }
+}
+impl Device for ClassicFrc {
+    fn read(&mut self, off: u32) -> u32 {
+        match off {
+            0x00 => self.t[0].load,
+            0x04 => self.t[0].count & FRC1_MASK,
+            0x08 => (self.t[0].ctrl & 0xff) | if self.int_bits & 1 != 0 { FRC_INT_STATUS } else { 0 },
+            0x0c => 0,
+            0x20 => self.t[1].load,
+            0x24 => self.t[1].count,
+            0x28 => (self.t[1].ctrl & 0xff) | if self.int_bits & 2 != 0 { FRC_INT_STATUS } else { 0 },
+            0x2c => 0,
+            0x30 => self.t[1].alarm,
+            _ => self.ram.as_ref().map_or(0, |r| RegRam::read(r, off)),
+        }
+    }
+    fn write(&mut self, off: u32, v: u32) -> WriteEffect {
+        match off {
+            0x00 => { let v = v & FRC1_MASK; self.t[0].load = v; self.t[0].count = v; self.t[0].prescale_acc = 0; }
+            0x04 => {}
+            0x08 => { self.t[0].ctrl = v & 0xff; self.active = (self.t[0].ctrl | self.t[1].ctrl) & FRC_ENABLE != 0; }
+            0x0c => if v & 1 != 0 { self.int_bits &= !1; },
+            0x20 => { self.t[1].load = v; self.t[1].count = v; self.t[1].prescale_acc = 0; }
+            0x24 => {}
+            0x28 => { self.t[1].ctrl = v & 0xff; self.active = (self.t[0].ctrl | self.t[1].ctrl) & FRC_ENABLE != 0; }
+            0x2c => if v & 1 != 0 { self.int_bits &= !2; },
+            0x30 => self.t[1].alarm = v,
+            _ => RegRam::write(self.ram.get_or_insert_with(RegRam::new), off, v),
+        }
+        WriteEffect::NONE
+    }
+    #[inline(always)]
+    fn irq_sources(&self) -> u64 { u64::from(self.int_bits) }
+    fn tick(&mut self, apb_ticks: u64) {
+        if apb_ticks == 0 || !self.active { return; }
+        if self.t[0].step_frc1(apb_ticks) { self.int_bits |= 1; }
+        if self.t[1].step_frc2(apb_ticks) { self.int_bits |= 2; }
+    }
+    fn has_deadline(&self) -> bool { true }
+    fn next_deadline(&self) -> Option<u64> {
+        if !self.active { return None; }
+        let d0 = self.t[0].deadline(false, self.int_bits & 1 != 0);
+        let d1 = self.t[1].deadline(true, self.int_bits & 2 != 0);
+        d0.into_iter().chain(d1).min()
     }
 }
 
@@ -196,6 +325,97 @@ mod tests {
             t.write(config, (1 << 31) | (1 << 30) | (1 << 10));
             assert_eq!(t.next_deadline(), Some(u64::MAX), "timer at {base:#x}");
             t.write(config, 0);
+        }
+    }
+
+    #[test]
+    fn frc2_counts_up_loads_immediately_and_fires_past_alarm_onto_dport_source_57() {
+        // IDF v3.3 esp_timer_esp32.c:103,144-172: LOAD=0 zeroes COUNT, ALARM_OVERFLOW_VAL=0xefffffff,
+        // and the ISR requires COUNT_REG(1) > ALARM_OVERFLOW_VAL when the overflow alarm fires.
+        let mut p = crate::periph::Peripherals::new([0; 6]);
+        p.write32(0x3ff4_8070, 1 << 27); // PLL: 80 MHz APB (3 ref cycles/APB tick)
+        p.write32(0x3ff0_0104 + 4 * 57, 9); // route ETS_TIMER2_INTR_SOURCE (57) to CPU0 line 9
+        assert_eq!(p.frc.next_deadline(), None);
+        assert_eq!(p.cycles_until_timer(), u32::MAX);
+
+        let base = 0x3ff4_7000u32;
+        p.write32(base + 0x20, 0xefff_fffe);
+        assert_eq!(p.read32(base + 0x24), 0xefff_fffe, "LOAD_REG updates COUNT_REG immediately");
+        p.write32(base + 0x24, 0); // COUNT_REG is read-only
+        assert_eq!(p.read32(base + 0x24), 0xefff_fffe);
+        p.write32(base + 0x30, 0xefff_ffff);
+        p.write32(base + 0x28, FRC_ENABLE | 1); // prescaler /1, level int
+        assert_eq!(p.frc.next_deadline(), Some(2));
+        assert_eq!(p.cycles_until_timer(), 3); // (2 - 1) * 3
+
+        assert!(!p.tick(3)); // 1 APB tick: count reaches alarm (0xefffffff), not yet stepped off
+        assert_eq!(p.read32(base + 0x24), 0xefff_ffff);
+        assert_eq!(p.cpu_lines(0) & (1 << 9), 0);
+        assert!(p.tick(3)); // 2nd APB tick: steps off alarm to 0xf0000000 > ALARM_OVERFLOW_VAL
+        assert_eq!(p.read32(base + 0x24), 0xf000_0000);
+        assert_ne!(p.read32(base + 0x28) & FRC_INT_STATUS, 0);
+        assert_ne!(p.cpu_lines(0) & (1 << 9), 0);
+        assert_eq!(p.frc.next_deadline(), None, "pending alarm suppresses further deadlines");
+
+        // INT_STATUS (bit 8) is read-only on CTRL writes; INT_CLR (+0x2c bit 0) clears it.
+        p.write32(base + 0x28, FRC_ENABLE | FRC_AUTOLOAD | (1 << 2) | 1); // /16, autoload
+        assert_ne!(p.read32(base + 0x28) & FRC_INT_STATUS, 0);
+        p.write32(base + 0x2c, 1);
+        assert_eq!(p.read32(base + 0x28) & FRC_INT_STATUS, 0);
+        assert_eq!(p.cpu_lines(0) & (1 << 9), 0);
+
+        // Autoload with /16 prescaler: LOAD=10, ALARM=12 -> 3 prescaled steps = 48 APB ticks.
+        p.write32(base + 0x20, 10);
+        p.write32(base + 0x30, 12);
+        assert_eq!(p.frc.next_deadline(), Some(48));
+        p.frc.tick(47);
+        assert_eq!(p.frc.irq_sources(), 0);
+        p.frc.tick(1);
+        assert_eq!((p.read32(base + 0x24), p.frc.irq_sources()), (10, 2));
+
+        // /256 prescaler (both field values 2 and 3) and RegRam fallback on unmodelled offsets.
+        for sel in [2u32, 3] {
+            p.write32(base + 0x2c, 1);
+            p.write32(base + 0x28, FRC_ENABLE | (sel << 2));
+            p.write32(base + 0x20, 0);
+            p.write32(base + 0x30, 0);
+            assert_eq!(p.frc.next_deadline(), Some(256));
+        }
+        p.write32(base + 0x34, 0xdead_beef);
+        assert_eq!(p.read32(base + 0x34), 0xdead_beef);
+    }
+
+    #[test]
+    fn frc1_masks_23_bits_counts_down_and_matches_split_ticks() {
+        let mut p = crate::periph::Peripherals::new([0; 6]);
+        p.write32(0x3ff0_0104 + 4 * 56, 8); // route ETS_TIMER1_INTR_SOURCE (56) to CPU0 line 8
+        let base = 0x3ff4_7000u32;
+        p.write32(base, 0xffff_ff05);
+        assert_eq!(p.read32(base), 0x007f_ff05, "23-bit LOAD_VALUE mask");
+        assert_eq!(p.read32(base + 0x04), 0x007f_ff05);
+
+        p.write32(base, 2);
+        p.write32(base + 0x08, FRC_ENABLE | 1);
+        assert_eq!(p.frc.next_deadline(), Some(3));
+        p.tick(18); // XTAL default: 6 ref cycles/APB tick -> 3 APB ticks: 2 -> 1 -> 0 -> 0x7fffff
+        assert_eq!(p.read32(base + 0x04), FRC1_MASK);
+        assert_ne!(p.cpu_lines(0) & (1 << 8), 0);
+        p.write32(base + 0x0c, 1);
+        assert_eq!(p.cpu_lines(0) & (1 << 8), 0);
+
+        for auto in [false, true] {
+            for load in [0u32, 1, 5] {
+                let ctrl = FRC_ENABLE | if auto { FRC_AUTOLOAD } else { 0 };
+                for total in 1..=25u64 {
+                    let mut one = ClassicFrc::new();
+                    let mut step = ClassicFrc::new();
+                    for f in [&mut one, &mut step] { f.write(0x08, ctrl); f.write(0x00, load); }
+                    one.tick(total);
+                    for _ in 0..total { step.tick(1); }
+                    assert_eq!(one.read(0x04), step.read(0x04), "auto={auto} load={load} total={total}");
+                    assert_eq!(one.irq_sources(), step.irq_sources(), "auto={auto} load={load} total={total}");
+                }
+            }
         }
     }
 }
