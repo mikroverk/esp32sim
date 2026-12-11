@@ -220,15 +220,23 @@ fn static_symlinks_cannot_escape_root() {
 
 #[test]
 fn websocket_origin_accepts_matching_forwarded_loopback_host() {
-    for host in ["localhost:9000", "127.0.0.1:9000", "[::1]:9000", "localhost"] {
-        let request = format!("GET /ws HTTP/1.1\r\nHost: {host}\r\nOrigin: http://{host}\r\n\r\n");
-        assert!(local_origin(&request, 8080), "{host}");
+    for scheme in ["http", "https"] {
+        for host in ["localhost:9000", "127.0.0.1:9000", "[::1]:9000", "localhost"] {
+            let request = format!("GET /ws HTTP/1.1\r\nHost: {host}\r\nOrigin: {scheme}://{host}\r\n\r\n");
+            assert!(local_origin(&request, 8080), "{scheme}://{host}");
+        }
+        // A public tunnel's host stays refused: whoever reaches it could drive the emulator.
+        for host in ["localhost.evil:9000", "evil:9000", "127.0.0.1:9000@evil", "localhost:65536", "localhost:", "localhost:+80", "tunnel.example.com"] {
+            let request = format!("GET /ws HTTP/1.1\r\nHost: {host}\r\nOrigin: {scheme}://{host}\r\n\r\n");
+            assert!(!local_origin(&request, 8080), "{scheme}://{host}");
+        }
+        let request = format!("GET /ws HTTP/1.1\r\nHost: localhost:9000\r\nOrigin: {scheme}://localhost:9001\r\n\r\n");
+        assert!(!local_origin(&request, 8080), "{scheme}: another port");
     }
-    for host in ["localhost.evil:9000", "evil:9000", "127.0.0.1:9000@evil", "localhost:65536", "localhost:", "localhost:+80"] {
-        let request = format!("GET /ws HTTP/1.1\r\nHost: {host}\r\nOrigin: http://{host}\r\n\r\n");
-        assert!(!local_origin(&request, 8080), "{host}");
+    for origin in ["ws://localhost:9000", "wss://localhost:9000", "https://localhost:9000/", "HTTPS://localhost:9000"] {
+        let request = format!("GET /ws HTTP/1.1\r\nHost: localhost:9000\r\nOrigin: {origin}\r\n\r\n");
+        assert!(!local_origin(&request, 8080), "{origin}");
     }
-    assert!(!local_origin("GET /ws HTTP/1.1\r\nHost: localhost:9000\r\nOrigin: http://localhost:9001\r\n\r\n", 8080));
 }
 
 /// Raw ATT events must not be lost: `send_text_all` queues a message for every page or for none,

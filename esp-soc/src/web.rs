@@ -183,7 +183,8 @@ fn local_origin(head: &str, port: u16) -> bool {
         };
         let loopback = matches!(name, "localhost" | "127.0.0.1" | "[::1]");
         let valid_port = port_text.is_none_or(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()) && p.parse::<u16>().is_ok());
-        if loopback && valid_port && origin == format!("http://{host}") { return true; }
+        // A local proxy that passes Host through, plain or TLS (a page at https://localhost:8443).
+        if loopback && valid_port && (origin == format!("http://{host}") || origin == format!("https://{host}")) { return true; }
     }
     ["127.0.0.1", "localhost"].iter().any(|host| {
         origin == format!("http://{host}:{port}") || (port == 80 && origin == format!("http://{host}"))
