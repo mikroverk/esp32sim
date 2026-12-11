@@ -35,7 +35,15 @@ target/release/esp32sim --chip s3 --board waveshare-amoled175 --boot rom --flash
 ```
 
 The console prints `Arduino_GFX Hello World example` and no `gfx->begin() failed!`. The report
-line is `[amoled175] size=466x466 frames=135 pixels=217289 touch_contact_reports=0`. At 3 s the
+is two lines:
+
+```
+[amoled175] size=466x466 frames=135 pixels=217289 touch_contact_reports=0
+[amoled175] display_on=true sleeping=false brightness=128
+```
+
+The second is the panel's display state: Arduino_GFX wakes the CO5300 and turns it on, and the
+sketch calls `gfx->setBrightness(128)`. The picture is not dimmed by it. At 3 s the
 sketch has drawn a red `Hello World!` at (10, 10) on black, and has not yet started the random
 text of its loop (5 s). `hello.png` is 466×466 and `hello-gram.png` 932×932 (the same memory at 2×):
 
@@ -69,7 +77,7 @@ Touch points: 1
   Point 1: raw_x=65 raw_y=405
 ```
 
-The report line ends `touch_contact_reports=2`. Add `--vcd touch.vcd` to see `gpio11` fall at 2 s
+The report's first line ends `touch_contact_reports=2`. Add `--vcd touch.vcd` to see `gpio11` fall at 2 s
 and 3 s. At each lift, at 2.3 s and 3.3 s, it rises, falls again a cycle later for the release
 report and rises 1 ms after that. The sketch reads that report and prints nothing for it. With `--web 8766` in place of `--max-seconds`, click the panel
 at `http://127.0.0.1:8766/run.html`.
@@ -110,7 +118,7 @@ Touch points: 1
   Point 1: raw_x=165 raw_y=165
 ```
 
-The report line ends `touch_contact_reports=8`. In `pinch.vcd`, `gpio11` goes low ten times: for
+The report's first line ends `touch_contact_reports=8`. In `pinch.vcd`, `gpio11` goes low ten times: for
 the eight reports (2.0, 2.1, 2.2, 2.3, 2.4, 3.0, 3.1 and 3.2 s) and for the two release reports,
 when the last contact lifts (2.6 and 3.4 s). The first is the trace's first transition of that
 signal, from `x` to low; the other nine are from high to low, and all but the one at 3.0 s come
@@ -169,8 +177,9 @@ carry into the minute:
  Year :2024 Month:9 Day :24 Hour:11 Minute:10 Sec :1
 ```
 
-The report line is `[amoled175] size=466x466 frames=53 pixels=882196 touch_contact_reports=0`, and
-`clock.png` shows `11:10:01` over `24-09-2024`:
+The report is `[amoled175] size=466x466 frames=53 pixels=882196 touch_contact_reports=0` and
+`[amoled175] display_on=true sleeping=false brightness=255`, and `clock.png` shows `11:10:01` over
+`24-09-2024`:
 
 ```
 b454376129cf047b9548f492cb4760b3d3d2fcc6e64ddbc18616fac8c8899c8f  clock.png
