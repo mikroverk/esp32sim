@@ -559,17 +559,18 @@ impl SocBus {
         if a == PERIPH_BASE + 0x25_000 && v & (1 << 24) != 0 {
             self.spi3_dma_fault = None;
         }
-        // ESP-IDF v5.5.4 soc/esp32s3/register/soc/gdma_reg.h:600 (OUT_RST),
-        // 940 (OUTLINK_START), 934 (OUTLINK_RESTART).
-        // RESTART continues the queue; STOP only stops new fetches.
+        // ESP-IDF v5.5.4 soc/esp32s3/register/soc/gdma_reg.h:
+        // 563 (OUT_CONF0), 600 (OUT_RST); 924 (OUT_LINK), 934 (RESTART), 940 (START);
+        // 1037 (OUT_PERI_SEL), 1042 (PERI_OUT_SEL mask).
+        // ESP32-S3 TRM §30.5.6.2: linking a new TX buffer preserves queued bytes.
         if a >= PERIPH_BASE + 0x3f_000 && a < PERIPH_BASE + 0x3f_000 + crate::periph::GDMA_CH_STRIDE * crate::periph::GDMA_CHANNELS as u32 {
             let offset = a & 0xfff;
             let (channel, register) = ((offset / crate::periph::GDMA_CH_STRIDE) as usize, offset % crate::periph::GDMA_CH_STRIDE);
-            let restart = register == 0x80 && v & (1 << 22) != 0;
-            let replace = (register == 0x60 && v & 1 != 0) || (register == 0x80 && v & (1 << 21) != 0)
+            let link_start = register == 0x80 && v & ((1 << 21) | (1 << 22)) != 0;
+            let discard_fifo = (register == 0x60 && v & 1 != 0)
                 || (register == 0xa8 && v & 0x3f != self.periph.gdma.out[channel].peri_sel);
-            if replace { self.spi_tx_fifo[channel] = SpiTxFifo::default(); }
-            if (replace || restart) && self.spi2_scheduled.as_ref().is_some_and(|(_, c)| c.channel == channel) {
+            if discard_fifo { self.spi_tx_fifo[channel] = SpiTxFifo::default(); }
+            if (discard_fifo || link_start) && self.spi2_scheduled.as_ref().is_some_and(|(_, c)| c.channel == channel) {
                 if self.periph.spi2.log { eprintln!("[spi2] DMA source reset/rebound: aborting scheduled transfer"); }
                 self.spi2_scheduled = None;
                 self.periph.spi2.fail_dma_tx();

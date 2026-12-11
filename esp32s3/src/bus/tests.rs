@@ -671,6 +671,36 @@ fn spi2_dma_tx_fifo_is_discarded_on_out_reset_or_peripheral_rebind() {
 }
 
 #[test]
+fn spi2_dma_outlink_start_keeps_fifo_ahead_of_new_descriptor() {
+    const SECOND_DESC: u32 = FIRST_DESC + 32;
+    let mut bus = dma_bus();
+    let events = Arc::new(Mutex::new(Vec::new()));
+    bus.board = Box::new(ProbeBoard { events: events.clone() });
+    bus.write32(GDMA + 0x60, (1 << 3) | (1 << 2)).unwrap();
+    for (desc, word) in [(FIRST_DESC, 0x4433_2211), (SECOND_DESC, 0x8877_6655)] {
+        bus.write32(desc + 16, word).unwrap();
+        m2m_desc(&mut bus, desc, 4 | (4 << 12) | (1 << 30) | (1 << 31), desc + 16, 0);
+    }
+
+    start_dma(&mut bus, 16);
+    bus.write32(GDMA + 0x74, u32::MAX).unwrap();
+    bus.write32(GDMA + 0x80, (1 << 21) | (SECOND_DESC & 0xf_ffff)).unwrap();
+    start_dma(&mut bus, 16);
+
+    assert_eq!(*events.lock().unwrap(), ["spi:2:[11, 22]:0", "spi:2:[33, 44]:0"]);
+    assert_eq!(bus.read32(GDMA + 0x68).unwrap(), 0x0a);
+    assert_eq!(bus.read32(GDMA + 0x88).unwrap(), FIRST_DESC);
+    assert_eq!(bus.read32(SECOND_DESC).unwrap() >> 31, 1, "new descriptor has not been read");
+
+    bus.write32(GDMA + 0x74, u32::MAX).unwrap();
+    start_dma(&mut bus, 32);
+
+    assert_eq!(events.lock().unwrap().last().map(String::as_str), Some("spi:2:[55, 66, 77, 88]:0"));
+    assert_eq!(bus.read32(GDMA + 0x68).unwrap(), 0x0b);
+    assert_eq!(bus.read32(GDMA + 0x88).unwrap(), SECOND_DESC);
+}
+
+#[test]
 fn spi2_dma_tx_transfer_larger_than_fifo_preserves_byte_order() {
     const LEN: u32 = 400;
     let mut bus = dma_bus();
