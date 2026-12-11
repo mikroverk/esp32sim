@@ -32,6 +32,9 @@ impl SocBus {
         for i2s in &mut self.periph.i2s {
             i2s.clock_enabled = false;
         }
+        // The RTC watchdog keeps counting unless WDT_PAUSE_IN_SLP, but its CPU and system-reset stages
+        // reset nothing: two D0WDQ6 v1.0 boards sleep through them to the timer wake (EX276).
+        self.periph.rtc.0.deep_sleep = true;
         self.deep_sleep = true;
         self.ext0_wake();
         self.timer_wake();
@@ -167,6 +170,72 @@ mod tests {
         b.periph.rtc.0.slow_ticks = 100;
         b.tick(1);
         assert_eq!(b.read32(0x3ff4_8038).unwrap(), 1 << (11 + 3) | 1 << 3, "WAKEUP_ENA kept, WAKEUP_CAUSE timer");
+    }
+
+    /// RTC watchdog, WDTCONFIG0..4 at 0x8c..0x9c and WDTWPROTECT at 0xa4: IDF v5.5.5
+    /// soc/esp32/register/soc/rtc_cntl_reg.h:1615,1730,1746; stage actions RTC_WDT_STG_SEL_* :1700-1704.
+    fn arm_rwdt(b: &mut SocBus, stg0: u32, t0: u32, stg1: u32, t1: u32, pause_in_sleep: bool) {
+        b.write32(0x3ff4_80a4, 0x50d8_3aa1).unwrap();
+        b.write32(0x3ff4_8090, t0).unwrap();
+        b.write32(0x3ff4_8094, t1).unwrap();
+        b.write32(0x3ff4_808c, 1 << 31 | stg0 << 28 | stg1 << 25 | u32::from(pause_in_sleep) << 7).unwrap();
+    }
+
+    fn slow_ticks(b: &mut SocBus, n: u64) {
+        let end = b.periph.rtc.0.slow_ticks + n;
+        while b.periph.rtc.0.slow_ticks < end && !b.periph.rtc.0.sw_reset { b.tick(1600); }
+    }
+
+    #[test]
+    fn a_system_reset_stage_in_deep_sleep_resets_nothing_and_the_next_stage_runs() {
+        let mut b = SocBus::new(4 << 20, [0; 6]);
+        arm_rwdt(&mut b, 3, 100, 4, 200, false);
+        asleep_with_alarm_at(&mut b, 10_000);
+        slow_ticks(&mut b, 150);
+        assert!(!b.periph.rtc.0.sw_reset, "RESET_SYSTEM expired at 100 ticks without a reset");
+        slow_ticks(&mut b, 200);
+        assert!(b.periph.rtc.0.sw_reset, "stage 1 counted from stage 0's expiry");
+        assert_eq!(b.periph.rtc.0.reset_cause, esp_periph::RST_RTCWDT_RTC);
+        assert!((300..310).contains(&b.periph.rtc.0.slow_ticks), "{}", b.periph.rtc.0.slow_ticks);
+    }
+
+    #[test]
+    fn a_cpu_reset_stage_in_deep_sleep_resets_nothing() {
+        let mut b = SocBus::new(4 << 20, [0; 6]);
+        arm_rwdt(&mut b, 2, 100, 0, 0, false);
+        asleep_with_alarm_at(&mut b, 1_000);
+        slow_ticks(&mut b, 900);
+        assert!(!b.periph.rtc.0.sw_reset, "nine CPU-reset stages expired");
+        slow_ticks(&mut b, 200);
+        assert_eq!(b.periph.rtc.0.reset_cause, 5, "the timer wake, not RTCWDT_CPU_RESET");
+    }
+
+    #[test]
+    fn an_rtc_reset_stage_ends_deep_sleep() {
+        let mut b = SocBus::new(4 << 20, [0; 6]);
+        arm_rwdt(&mut b, 4, 100, 0, 0, false);
+        asleep_with_alarm_at(&mut b, 1_000);
+        slow_ticks(&mut b, 101);
+        assert!(b.periph.rtc.0.sw_reset);
+        assert_eq!(b.periph.rtc.0.reset_cause, esp_periph::RST_RTCWDT_RTC);
+    }
+
+    #[test]
+    fn pause_in_sleep_holds_the_rtc_watchdog_until_the_timer_wake() {
+        let mut b = SocBus::new(4 << 20, [0; 6]);
+        arm_rwdt(&mut b, 4, 100, 0, 0, true);
+        asleep_with_alarm_at(&mut b, 1_000);
+        slow_ticks(&mut b, 1_001);
+        assert_eq!(b.periph.rtc.0.reset_cause, 5);
+    }
+
+    #[test]
+    fn awake_the_rtc_watchdog_still_resets_the_system_with_pause_in_sleep_set() {
+        let mut b = SocBus::new(4 << 20, [0; 6]);
+        arm_rwdt(&mut b, 3, 100, 0, 0, true);
+        slow_ticks(&mut b, 101);
+        assert!(b.periph.rtc.0.sw_reset);
+        assert_eq!(b.periph.rtc.0.reset_cause, esp_periph::RST_RTCWDT_SYS);
     }
 
     #[test]
