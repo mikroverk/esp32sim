@@ -276,6 +276,37 @@ fn quiet_display_publication_remains_live_during_continuous_changes() {
     assert!(web.take_outbox().iter().any(|(kind, data)| *kind == 2 && data == &[1, 1, 0, 1, 0, 7, 0]));
 }
 
+/// DISPOFF draws nothing, yet the glass goes black. The panel's change counter moves with it, so
+/// the page gets the black frame at the next push instead of keeping the last picture, and gets
+/// frame memory back on DISPON.
+#[test]
+fn the_page_gets_the_glass_after_display_off_and_on_without_a_drawing() {
+    const PUSH: u64 = 240_000_000 / 50;
+    let mut m = machine();
+    m.bus.board = Box::new(esp32s3::board::WaveshareAmoled175::new());
+    m.cores[0].waiting = true;
+    m.cores[0].ps = 0;
+    let web = esp_soc::web::WebServer::queued();
+    m.web = Some(web.clone());
+    /// The QSPI transfers the firmware makes, the first pixel of each frame the page gets at the
+    /// next push, and why.
+    type Step = (&'static [&'static [u8]], &'static [u16], &'static str);
+    let steps: [Step; 4] = [
+        (&[&[0x02, 0, 0x11, 0], &[0x02, 0, 0x29, 0], &[0x02, 0, 0x2a, 0, 0, 6, 0, 6], &[0x02, 0, 0x2b, 0, 0, 0, 0, 0],
+           &[0x02, 0, 0x2c, 0, 0x12, 0x34]], &[0x1234], "a drawing on a panel that is on and awake"),
+        (&[&[0x02, 0, 0x51, 0, 0x80]], &[], "brightness is not drawn"),
+        (&[&[0x02, 0, 0x28, 0]], &[0], "display off: black, with nothing drawn"),
+        (&[&[0x02, 0, 0x29, 0]], &[0x1234], "display on: frame memory again"),
+    ];
+    for (i, (transfers, firsts, why)) in steps.into_iter().enumerate() {
+        for tx in transfers { m.bus.board.spi_transfer(2, tx, 0); }
+        m.run_until_cycle((i as u64 + 1) * PUSH);
+        let out = web.take_outbox();
+        let sent: Vec<u16> = out.iter().filter(|(kind, data)| *kind == 2 && data[0] == 1).map(|(_, data)| u16::from_le_bytes([data[5], data[6]])).collect();
+        assert_eq!(sent, firsts, "{why}");
+    }
+}
+
 /// Without `--wav` the capture keeps only its recent samples, so hours of audio cost no memory, and
 /// the page still gets every sample once, in order; with it (`keep_audio`) every sample stays.
 #[test]

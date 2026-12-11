@@ -379,7 +379,7 @@ fn mono_lock(ram: &MonoRam) -> std::sync::MutexGuard<'_, crate::devices::MonoPan
 fn mono_display(ram: &MonoRam) -> (u32, u32, Vec<u16>, u64) {
     let panel = mono_lock(ram);
     let (w, h, pixels) = panel.visible();
-    (w, h, pixels, panel.pixels_written)
+    (w, h, pixels, panel.pixels_written + panel.state_changes)
 }
 
 impl ConfigurableBoard {
@@ -502,17 +502,17 @@ impl ConfigurableBoard {
     fn slot_frame(&self, slot: PanelSlot, full: bool) -> Option<(u32, u32, Vec<u16>, u64)> {
         match slot {
             PanelSlot::Co5300 => self.panel.as_ref().map(|p| {
-                (p.width() as u32, p.height() as u32, if full { p.visible() } else { Vec::new() }, p.frames)
+                (p.width() as u32, p.height() as u32, if full { p.visible() } else { Vec::new() }, p.frames + p.state_changes())
             }),
             PanelSlot::Tft => self.tft.as_ref().map(|t| {
-                (t.cols as u32, t.rows as u32, if full { t.gram.clone() } else { Vec::new() }, t.pixels_written)
+                (t.cols as u32, t.rows as u32, if full { t.gram.clone() } else { Vec::new() }, t.pixels_written + t.state_changes)
             }),
             PanelSlot::Nt7534 | PanelSlot::Sh1106 => {
                 let ram = if slot == PanelSlot::Nt7534 { self.nt7534.as_ref() } else { self.sh1106.as_ref() }?;
                 let panel = mono_lock(ram);
                 let (w, h) = panel.size();
                 let pixels = if full { panel.visible().2 } else { Vec::new() };
-                Some((w, h, pixels, panel.pixels_written))
+                Some((w, h, pixels, panel.pixels_written + panel.state_changes))
             }
         }
     }
@@ -688,9 +688,9 @@ impl BoardModel for ConfigurableBoard {
 
     fn display(&self) -> Option<(u32, u32, Vec<u16>, u64)> {
         if let Some(panel) = &self.panel {
-            Some((panel.width() as u32, panel.height() as u32, panel.visible(), panel.frames))
+            Some((panel.width() as u32, panel.height() as u32, panel.visible(), panel.frames + panel.state_changes()))
         } else if let Some(tft) = &self.tft {
-            Some((tft.cols as u32, tft.rows as u32, tft.gram.clone(), tft.pixels_written))
+            Some((tft.cols as u32, tft.rows as u32, tft.gram.clone(), tft.pixels_written + tft.state_changes))
         } else if let Some(ram) = &self.nt7534 {
             Some(mono_display(ram))
         } else {
@@ -698,12 +698,14 @@ impl BoardModel for ConfigurableBoard {
         }
     }
     fn display_version(&self) -> u64 {
+        // what draws, plus the commands that change the picture without drawing (on/off, sleep…)
         if let Some(panel) = &self.panel {
-            panel.frames
+            panel.frames + panel.state_changes()
         } else if let Some(tft) = &self.tft {
-            tft.pixels_written
+            tft.pixels_written + tft.state_changes
         } else if let Some(ram) = self.nt7534.as_ref().or(self.sh1106.as_ref()) {
-            mono_lock(ram).pixels_written
+            let panel = mono_lock(ram);
+            panel.pixels_written + panel.state_changes
         } else {
             0
         }
@@ -1472,8 +1474,36 @@ mod configurable_tests {
         assert_eq!(board.display().unwrap().2[0], 0, "asleep, with the display off");
         for tx in [[0x02, 0, 0x11, 0], [0x02, 0, 0x29, 0]] { board.spi_transfer(2, &tx, 0); }
         assert_eq!(board.display().unwrap().2[0], 0x1234);
+        let version = board.display_version();
         board.spi_transfer(2, &[0x02, 0, 0x28, 0], 0);
         assert_eq!(board.display().unwrap().2[0], 0, "display off");
+        assert_ne!(board.display_version(), version, "the page's counter moves without a drawing");
+        assert_eq!(board.display().unwrap().3, board.display_version());
+    }
+
+    /// A TFT in the first slot and an SH1106 in the second: a command that changes the picture
+    /// without drawing moves the counter of the slot it reaches, so the page gets it.
+    #[test]
+    fn a_command_that_changes_the_picture_moves_its_slots_counter() {
+        let specs = vec![DeviceSpec::parse("2:1:41:40:ili9341").unwrap(), DeviceSpec::parse("0:0x3c:sh1106").unwrap()];
+        let mut board = ConfigurableBoard::new(specs, 1_000_000_000);
+        let clock = |board: &mut ConfigurableBoard, byte: u8| {
+            for bit in 0..8 { board.gpio_changes(&[(1, byte & (0x80 >> bit) != 0), (2, true), (2, false)]); }
+        };
+        board.gpio_changes(&[(41, false)]);
+        clock(&mut board, 0x11);
+        assert_eq!(board.display_version(), 0, "awake, but still off: nothing changed on the glass");
+        clock(&mut board, 0x29);
+        assert_eq!((board.display_version(), board.display().unwrap().3), (1, 1), "display on, no pixel written");
+
+        let (_, _, _, version) = board.extra_display(0, u64::MAX).expect("the OLED is slot 1");
+        let mut oled = board.i2c_devices().into_iter().find(|(_, addr, _)| *addr == 0x3c).expect("SH1106").2;
+        oled.start(false);
+        for byte in [0x00u8, 0xA7] { oled.write(byte); }
+        oled.stop();
+        let (_, _, pixels, now) = board.extra_display(0, version).expect("inversion is a new picture");
+        assert_ne!(now, version);
+        assert!(pixels.iter().all(|&p| p == 0xFFFF), "a blank RAM, inverted");
     }
 
     /// The board has to hand its shared motion to the sensor it wires. Constructing the BMM150
