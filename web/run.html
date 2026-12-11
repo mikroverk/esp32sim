@@ -122,7 +122,7 @@
       <div class="row" id="mosaicobuttons" style="display:none;margin-top:8px"><span class="boardbtn" data-pin="7">AI button (GPIO 7)</span><span class="boardbtn" data-pin="61">Boot key (GPIO 61)</span><span class="st">click = single press, hold = long press</span><span class="led" id="mosaicomotor" title="vibration motor (GPIO 8)"></span><span class="st">vibration motor</span></div>
       <div class="row" id="tdbuttons" style="display:none;margin-top:8px"><span class="boardbtn" data-pin="0">left (GPIO 0)</span><span class="boardbtn" data-pin="35">right (GPIO 35)</span><span class="st">the board's two buttons</span></div>
       <div class="row" id="tc001buttons" style="display:none;margin-top:8px"><span class="boardbtn" data-pin="26">left (GPIO 26)</span><span class="boardbtn" data-pin="27">select (GPIO 27)</span><span class="boardbtn" data-pin="14">right (GPIO 14)</span><span class="st">the clock's three buttons</span></div>
-      <div class="row" id="amoled175buttons" style="display:none;margin-top:8px"><span class="boardbtn" data-pin="0">BOOT (GPIO 0)</span></div>
+      <div class="row" id="amoled175buttons" style="display:none;margin-top:8px"><span class="boardbtn" data-pin="0">BOOT (GPIO 0)</span><span class="boardbtn" data-power="key">PWR</span><label class="st"><input type="checkbox" id="amoled175usb"> USB power</label><label class="st"><input type="checkbox" id="amoled175bat" checked> battery</label><label class="st"><input type="number" id="amoled175mv" value="3900" min="0" max="8191" style="width:5em"> mV</label><label class="st"><input type="number" id="amoled175pct" value="60" min="0" max="100" style="width:4em"> %</label></div>
       <div class="row" id="stopwatchbuttons" style="display:none;margin-top:8px"><span class="boardbtn" data-pin="2">A (GPIO 2)</span><span class="boardbtn" data-pin="1">B (GPIO 1)</span></div>
     </div>
     <div class="card" id="xiaocard" style="display:none">
@@ -453,9 +453,17 @@ function connect() {
   link = { send: (d) => { if (ws.readyState === 1) ws.send(d); } };
 }
 document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => { document.querySelectorAll('.tabs button').forEach(x => x.classList.remove('on')); b.classList.add('on'); view = b.dataset.src; $('#send').textContent = keySrc() === 'uart0' ? 'send to UART0' : 'send to USB‑CDC'; showTerm(view === 'term'); render(); });
+// AMOLED 1.75: USB power and the battery, as the words of the script's `power`. The fields show
+// what this tab last sent (the board's defaults at first), not the chip's state.
+const powerNumber = (id, max) => Math.min(max, Math.max(0, Math.round(+$(id).value) || 0));
+const sendBattery = () => send({t:'power', input: $('#amoled175bat').checked ? `battery ${powerNumber('#amoled175mv', 8191)} ${powerNumber('#amoled175pct', 100)}` : 'battery none'});
+$('#amoled175usb').onchange = () => send({t:'power', input:'usb ' + ($('#amoled175usb').checked ? 1 : 0)});
+['#amoled175bat', '#amoled175mv', '#amoled175pct'].forEach(id => { $(id).onchange = sendBattery; });
 document.querySelectorAll('.btn .cell, .boardbtn').forEach(el => {
   const pin = +el.dataset.pin; let downAt = 0;
-  const down = v => { el.classList.toggle('down', v); if (v) { downAt = performance.now(); send({t:'btn', pin, v:1}); } else { setTimeout(() => send({t:'btn', pin, v:0}), Math.max(0, 60 - (performance.now() - downAt))); } };
+  // a key on no GPIO (`data-power="key"`: a power management chip's key) is a `power` input
+  const message = v => el.dataset.power ? {t:'power', input:el.dataset.power + ' ' + v} : {t:'btn', pin, v};
+  const down = v => { el.classList.toggle('down', v); if (v) { downAt = performance.now(); send(message(1)); } else { setTimeout(() => send(message(0)), Math.max(0, 60 - (performance.now() - downAt))); } };
   el.onmousedown = () => down(true); el.onmouseup = el.onmouseleave = () => { if (el.classList.contains('down')) down(false); };
 });
 function turn(d) { knobAngle += d * 20; $('#mark').style.transform = `rotate(${knobAngle}deg)`; send({t:'knob', d}); }

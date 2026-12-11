@@ -1,11 +1,12 @@
-//! Waveshare ESP32-S3-Touch-AMOLED-1.75: the CO5300 466x466 panel on QSPI, two CST9217 contacts, QMI8658 IMU
-//! and PCF85063A clock.
-use esp_soc::board::{BoardEdge, BoardModel, VirtualCycle};
+//! Waveshare ESP32-S3-Touch-AMOLED-1.75: the CO5300 466x466 panel on QSPI, two CST9217 contacts, QMI8658 IMU,
+//! PCF85063A clock and AXP2101 power management.
+use esp_soc::board::{BoardEdge, BoardModel, PowerInput, VirtualCycle};
+use esp_soc::devices::axp2101::{Axp2101, Axp2101Shared, Axp2101State, AXP2101_ADDRESS};
 use esp_soc::devices::co5300::Co5300;
 use esp_soc::devices::cst92xx::{Cst92xx, Cst92xxContacts, TouchState, CST9217, CST92XX_ADDRESS};
 use esp_soc::devices::pcf85063::{Pcf85063, Pcf85063Shared, Pcf85063State, PCF85063_ADDRESS};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 // Pins from Waveshare's `examples/arduino/libraries/Mylibrary/pin_config.h`
 // (waveshareteam/ESP32-S3-Touch-AMOLED-1.75 at 54816190).
@@ -40,7 +41,14 @@ const RELEASE_PULSE_CYCLES: VirtualCycle = crate::periph::CPU_HZ / 1000;
 /// line falls again, and every 1 ms until the lift has been read: a driver that reads once per
 /// falling edge gets both. The QMI8658 is wired at 0x6B (`--imu-motion`).
 /// The PCF85063A at 0x51 powers on with the board (2000-01-01, OS set) and counts board time; its
-/// INT and CLKOUT pins are not wired. The PMIC, codecs (ES8311 at 0x18, ES7210 at 0x40) and expander
+/// INT and CLKOUT pins are not wired.
+///
+/// The AXP2101 at 0x34 has the battery, USB power and the PWR key as host inputs (`power_input`).
+/// The key and the chip's IRQ reach the SoC only through the TCA9554 (schematic
+/// `ESP32-S3-Touch-AMOLED-1.75-schematic.pdf`): the key pulls PWRON low and, inverted by T1, drives
+/// SYS_OUT on EXIO4 high while it is held; IRQ is EXIO5, low while an enabled interrupt is pending.
+/// The expander's own INT pin goes to no GPIO, so firmware polls either the expander or the
+/// AXP2101's status. Its other pins are register RAM; the codecs (ES8311 at 0x18, ES7210 at 0x40)
 /// are initialization stubs; the SD socket, the `-G` variant's LC76G GNSS and the panel's tear
 /// signal are not wired.
 pub struct WaveshareAmoled175 {
@@ -65,6 +73,11 @@ pub struct WaveshareAmoled175 {
     /// When the 1 ms of the lift's report is over: always later than the queued transitions.
     lift_report_end: Option<VirtualCycle>,
     edges: Vec<BoardEdge>,
+    /// The AXP2101: battery, USB power, the PWR key and the power-off request.
+    pub power: Axp2101Shared,
+    /// When the held PWR key becomes a long press: the chip's deadline, kept here so that
+    /// `next_deadline` takes no lock.
+    long_press_at: Option<VirtualCycle>,
 }
 
 impl WaveshareAmoled175 {
@@ -88,7 +101,17 @@ impl WaveshareAmoled175 {
             pending_touch_final: None,
             lift_report_end: None,
             edges: Vec::new(),
+            power: Arc::new(Mutex::new(Axp2101State::new(crate::periph::CPU_HZ / 1000))),
+            long_press_at: None,
         }
+    }
+
+    /// The TCA9554's pins as the board drives them: EXIO4 (SYS_OUT) high while the PWR key is
+    /// held, EXIO5 (AXP_IRQ) low while the AXP2101 has an enabled interrupt pending. The others
+    /// (EXIO3 RTC_INT, EXIO6 QMI_INT1 and the outputs) read high.
+    fn expander_pins(power: &Axp2101Shared) -> u8 {
+        let power = power.lock().unwrap_or_else(|e| e.into_inner());
+        0xcf | u8::from(power.key_down()) << 4 | u8::from(!power.irq_low()) << 5
     }
 
     /// Raw CST9217 coordinates of a touch at panel (x, y), clamped to the glass.
@@ -166,8 +189,8 @@ impl BoardModel for WaveshareAmoled175 {
         use crate::i2c::*;
         vec![
             (0, 0x18, Box::new(Reg8Device::new("es8311", &[(0xfd, 0x83), (0xfe, 0x11)]))),
-            (0, 0x20, Box::new(Tca9554::register_ram_stub())),
-            (0, 0x34, Box::new(Reg8Device::new("axp2101-pmic-initialization-stub", &[(0x03, 0x4a)]))),
+            (0, 0x20, Box::new(Tca9554::register_ram_stub().with_pin_levels({ let power = self.power.clone(); move || Self::expander_pins(&power) }))),
+            (0, AXP2101_ADDRESS, Box::new(Axp2101::new(self.power.clone()))),
             (0, 0x40, Box::new(Reg8Device::new("es7210", &[(0x3d, 0x72), (0x3e, 0x10)]))),
             (0, PCF85063_ADDRESS, Box::new(Pcf85063::new(self.rtc.clone()))),
             (0, CST92XX_ADDRESS, Box::new(Cst92xx::new(CST9217, Self::WIDTH as u16, Self::HEIGHT as u16, self.touch_state.clone()).with_contact_reports(self.contact_reports.clone()))),
@@ -188,9 +211,16 @@ impl BoardModel for WaveshareAmoled175 {
     fn touch(&mut self, x: u16, y: u16, down: bool) { self.queue_touch(self.cycle, 0, x, y, down); }
     fn touch_at(&mut self, cycle: VirtualCycle, x: u16, y: u16, down: bool) { self.queue_touch(cycle, 0, x, y, down); }
     fn touch_contact(&mut self, cycle: VirtualCycle, id: u8, x: u16, y: u16, down: bool) { self.queue_touch(cycle, id, x, y, down); }
-    fn next_deadline(&self) -> Option<VirtualCycle> { self.pending_touch_irq.map(|(cycle, _)| cycle).or(self.lift_report_end) }
+    fn next_deadline(&self) -> Option<VirtualCycle> {
+        let touch = self.pending_touch_irq.map(|(cycle, _)| cycle).or(self.lift_report_end);
+        match (touch, self.long_press_at) { (Some(touch), Some(key)) => Some(touch.min(key)), (touch, key) => touch.or(key) }
+    }
     fn advance_to(&mut self, cycle: VirtualCycle) {
         assert!(cycle >= self.cycle, "board time moved backwards from {} to {}", self.cycle, cycle);
+        if self.long_press_at.is_some_and(|at| at <= cycle) {
+            self.power.lock().unwrap_or_else(|e| e.into_inner()).advance_to(cycle);
+            self.long_press_at = None;
+        }
         loop {
             if let Some((deadline, level)) = self.pending_touch_irq.filter(|(deadline, _)| *deadline <= cycle) {
                 self.touch_irq_level = level;
@@ -222,8 +252,20 @@ impl BoardModel for WaveshareAmoled175 {
         }
     }
     fn report(&self) -> String {
-        format!("[amoled175] size={}x{} frames={} pixels={} touch_contact_reports={}", Self::WIDTH, Self::HEIGHT,
-            self.panel.frames, self.panel.pixels_written, self.contact_reports.load(Ordering::Relaxed))
+        // A second line, so that the first stays what it was. Power off is reported, not acted on.
+        format!("[amoled175] size={}x{} frames={} pixels={} touch_contact_reports={}\n[amoled175] power_off_requested={}", Self::WIDTH, Self::HEIGHT,
+            self.panel.frames, self.panel.pixels_written, self.contact_reports.load(Ordering::Relaxed),
+            self.power.lock().unwrap_or_else(|e| e.into_inner()).power_off_requested)
+    }
+    fn power_input(&mut self, cycle: VirtualCycle, input: PowerInput) -> bool {
+        let mut power = self.power.lock().unwrap_or_else(|e| e.into_inner());
+        match input {
+            PowerInput::Battery(battery) => power.set_battery(battery),
+            PowerInput::Usb(on) => power.set_usb(on),
+            PowerInput::Key(down) => power.key(cycle.max(self.cycle), down),
+        }
+        self.long_press_at = power.next_deadline();
+        true
     }
 }
 

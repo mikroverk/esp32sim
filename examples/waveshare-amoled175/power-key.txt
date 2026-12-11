@@ -1,0 +1,5 @@
+# a 1 ms press of the PWR key, after 05_LVGL_AXP2101_ADC_Data enabled the short-press interrupt
+# and before its first pass through loop(), the only one that reads the interrupt status
+0.5    waituart0 30 I am LVGL_Arduino
+0.501  power key 1
+0.502  power key 0

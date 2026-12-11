@@ -34,6 +34,7 @@ pub trait BoardModel {
     fn camera_frame(&mut self) -> Option<(u32, u32, Arc<Vec<u8>>)>   // YUYV at sensor size
     fn camera_preview(&self, w: u32, h: u32) -> Option<Vec<u8>>       // RGB for the UI
     fn guest_reset(&mut self, cycle: VirtualCycle, cause: u32) {}    // the guest left a chip reset
+    fn power_input(&mut self, cycle: VirtualCycle, input: PowerInput) -> bool // battery, USB power, power key; false without them
 }
 ```
 
@@ -188,9 +189,11 @@ at `54816190`).
 | CST9217 touch at 0x5A | I2C0: SCL 14, SDA 15; interrupt GPIO 11, active low; reset GPIO 40, active low | `Cst92xx` (`0x9217`): identity words and the report at `0xD000` (SensorLib's `TouchDrvCST92xx` and `esp_lcd_touch_cst9220`); two contacts, each with its number. On the first report after the last contact lifts, one release record is sent with event 0 (`count = 1`), then `count = 0` |
 | QMI8658 at 0x6B | I2C0 | Soft reset and the CTRL9 command handshake (every command is done at once and does nothing else). Mode 0 (default) provides initialization registers. Mode 1 (`--imu-motion 1` or `imu_motion: 1` in a web manifest) adds accelerometer and gyro samples from the shared 30 s handling script |
 | PCF85063A at 0x51 | I2C0 | `Pcf85063`: seconds to years in BCD with the oscillator-stop flag, 12- or 24-hour, counted in emulated time; Control_1 with STOP and the software reset, Control_2, Offset and RAM_byte. It powers on at 2000-01-01 00:00:00 with the flag set, the firmware sets it, and it keeps its time through a chip reset. The alarm and timer registers keep what is written |
-| TCA9554 at 0x20 | I2C0 | disconnected register-RAM initialization stub; the PWR key on EXIO4 is not modelled |
-| AXP2101 at 0x34, ES8311 at 0x18, ES7210 at 0x40 | I2C0 | initialization-compatible register stubs with their chip IDs, not behavioral models |
+| TCA9554 at 0x20 | I2C0; its INT pin goes to no GPIO | register RAM with two inputs driven by the board: EXIO4 (`SYS_OUT`) is high while the PWR key is held, EXIO5 (`AXP_IRQ`) is low while the AXP2101 has an enabled interrupt pending. The other pins read high as inputs, and no output does anything |
+| AXP2101 at 0x34 | I2C0; PWRON on the PWR key, IRQ on EXIO5 | `Axp2101`: chip ID, status, battery, VBUS and system voltage, die temperature, battery percentage, interrupt enable and write-one-to-clear status, soft power off as a report; every other register is storage. See [Power](#power-on-the-amoled-175) |
+| ES8311 at 0x18, ES7210 at 0x40 | I2C0 | initialization-compatible register stubs with their chip IDs, not behavioral models |
 | BOOT button | GPIO 0, active low | released-high input; script name `boot`; a button on the page |
+| PWR key | AXP2101 PWRON, and EXIO4 through T1 | host input: `power key <0\|1>` in a script; a button on the page |
 | microSD socket | SDMMC with one data line: CLK 2, CMD 1, D0 3 | `--sd` or `--sd-rw`: a card behind the S3's SD/MMC host ([peripherals.md](peripherals.md)). The pins are not checked: the card answers on the slot whose clock the firmware routes to a pin |
 
 The display, `--tft-png` (466×466) and `--gram-png` (932×932, the same memory at 2×) show the
@@ -238,7 +241,8 @@ Limits:
   `03_LVGL_PCF85063_simpleTime` (SensorLib's `SensorPCF85063`) sets the clock and reads it once a
   second ([the example](../examples/waveshare-amoled175/README.md#clock)).
 - The tear signal, brightness, sleep and the display rail are not modelled.
-  Battery, PWR key and audio are behind the stubs above.
+  Audio is behind the stubs above; the limits of the power model are in
+  [Power](#power-on-the-amoled-175).
 - The microSD card is `--sd`'s, as on every S3 board: commands and data take no bus time, and
   a card reached over SPI (CS on GPIO 41) is not modelled. Waveshare's `07_LVGL_SD_Test`
   (`SD_MMC` with one data line on these pins) mounts a card image and lists its root directory
@@ -246,7 +250,82 @@ Limits:
 - The `-G` variant's LC76G GNSS module (I2C 0x50/0x54, reset on EXIO7) is not modelled.
 - Nothing here was compared with a board. The directed tests are `esp32s3 --test waveshare_amoled175`.
 
-`examples/waveshare-amoled175/` runs four unmodified Waveshare sketches on it.
+`examples/waveshare-amoled175/` runs five unmodified Waveshare sketches on it.
+
+### Power on the AMOLED 1.75
+
+The AXP2101 is the shared `Axp2101` model (`esp-soc/src/devices/axp2101.rs`), written from X-Powers'
+"AXP2101 Datasheet V1.0" and from what XPowersLib 0.2.6 reads and writes (`XPowersAXP2101.tpp`, as
+bundled in Waveshare's repository). The wiring is Waveshare's
+`ESP32-S3-Touch-AMOLED-1.75-schematic.pdf` and the `HARDWARE_REFERENCE.md` of its repository: the
+PWR key pulls the chip's PWRON pin low and, inverted by T1, drives `SYS_OUT` on EXIO4, high while
+the key is held; the chip's IRQ pin is EXIO5; neither is on a GPIO, and the expander's own INT pin
+is not connected to the SoC, so firmware polls one of the two chips over I2C. Waveshare's AXP2101
+examples poll the interrupt status registers. Its `05_LVGL_AXP2101_ADC_Data` runs unmodified and
+writes what it reads from the chip on the panel
+([the example](../examples/waveshare-amoled175/README.md#power)).
+
+The battery, USB power and the PWR key are host inputs:
+
+| Script | Page | Effect |
+| --- | --- | --- |
+| `power battery <mV> <percent>` | the battery fields | a battery at that voltage (0 to 8191 mV) and charge (0 to 100 %) |
+| `power battery none` | the battery checkbox | no battery |
+| `power usb <0\|1>` | the USB power checkbox | USB power out or in |
+| `power key <0\|1>` | the PWR button | the PWR key released or held |
+
+The board starts with a battery of 3900 mV at 60 %, no USB power, the key released. A press of 150 ms
+is `1.0 power key 1` and `1.15 power key 0`. The page's fields show what that tab last sent, not
+what the chip holds.
+
+What the chip answers:
+- REG 03 reads `0x4A` (XPowersLib's chip ID; the datasheet does not list the register).
+- REG 00 has VBUS good (bit 5) and battery present (bit 3). REG 01 has the battery current direction
+  (bits 6:5), system on (bit 4, always set) and the charger state (bits 2:0).
+- REG 68 bit 0 enables battery detection (set at reset). With it clear the chip "considers that
+  battery is always present" (datasheet 6.7.3.5): REG 00 bit 3 reads 1 with or without a battery.
+- REG 34/35, 38/39 and 3A/3B are the battery, VBUS and system voltage in millivolts, REG 3C/3D the
+  die temperature, each 0 until its channel is enabled in REG 30 (reset `0x03`: battery and TS).
+  REG A4 is the battery percentage.
+- REG 40 to 42 enable interrupts (reset `0xFF`, `0xFC`, `0x5F`), REG 48 to 4A hold their status. An
+  event sets its status bit only while it is enabled, and only writing 1 to a status bit clears it.
+  The events are the key's short press, long press, falling and rising edge (REG 49 bits 3 to 0),
+  VBUS in and out (bits 7, 6), battery in and out (bits 5, 4), and charge start and done (REG 4A
+  bits 3, 4); each of the last three pairs clears its opposite.
+- REG 10 bit 0 (soft power off) is reported on the report's second line as
+  `[amoled175] power_off_requested=true`. It does not halt the CPU or switch anything off.
+- Every other register keeps what is written, from 0 at reset except REG 10 (`0x30`), 18 (`0x0A`),
+  27 (`0x14`) and 68 (`0x01`). The chip keeps its state across a chip reset.
+
+Synthetic values and rules, none of them measured:
+- The default battery: 3900 mV, 60 %.
+- VBUS reads 5000 mV while USB power is in. The system voltage reads 5000 mV with USB power and the
+  battery voltage without it.
+- The die temperature reads 7214, which XPowersLib converts to 25.0 °C.
+- An ADC channel that is not enabled reads 0, its register's reset value. Whether the chip keeps
+  its last conversion there is not in the datasheet. XPowersLib turns a die temperature of 0 into
+  385.7 °C.
+- With battery detection off, a battery put in or taken out raises no interrupt, and switching
+  detection raises none either. The voltage, the percentage and the charger stay those of the
+  host's battery: with none they read 0 and not charging.
+- With USB power, a battery and the charger enabled (REG 18 bit 1) the battery charges at constant
+  current below 100 % and is done at 100 %; without USB power it discharges. The voltage and the
+  percentage are the host's: nothing charges or drains them over time.
+- A key held for IRQLEVEL (REG 27 bits 5:4: 1, 1.5, 2 or 2.5 s, 1.5 s at reset) is a long press at
+  that moment, and one released earlier is a short press at its release. The datasheet names the
+  events and the setting, not how the chip tells them apart.
+- The rail enables and voltages (REG 80 and 90 onwards) reset to 0. On the chip they are set by its
+  EFUSE and are not in the datasheet.
+
+Limits:
+- No rail switches anything: a firmware that turns off the display rail still has a display.
+  Power off by holding the key (OFFLEVEL), the restart of REG 10 bit 1, the watchdog, sleep and
+  wake-up are not modelled, and no interrupt status is set at power-up.
+- The fuel gauge (the percentage is the host's whatever REG 18 and REG 30 hold), its warning
+  levels, pre-charge and constant voltage, the BATFET and input limit bits, the TS pin (its
+  reading is 0) and the power-on and power-off reasons (REG 20/21 read 0) are not modelled.
+  The interrupts not named above never fire.
+- EXIO3 (`RTC_INT`), EXIO6 (`QMI_INT1`) and EXIO7 read high; outputs on the expander do nothing.
 
 ## `stopwatch` — M5Stack StopWatch (ESP32-S3)
 

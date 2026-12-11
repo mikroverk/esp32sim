@@ -1,0 +1,3 @@
+# USB power in and a battery at 4100 mV and 87 %, before 05_LVGL_AXP2101_ADC_Data reads the AXP2101
+1.0  power usb 1
+1.0  power battery 4100 87

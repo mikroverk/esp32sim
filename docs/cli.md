@@ -248,8 +248,14 @@ One action per line, `<seconds> <cmd> [args]`; buttons/encoder are active low.
 4.0  serial {"action":"set_note","value":"5"}
 4.2  uart0 root              # a line into UART0's receive FIFO (also `uart1`): LF-terminated by default, CRLF with --script-uart-crlf
 4.5  touch 450 30 1        # touch panel press at (450,30); `touch x y 0` releases; a fourth field is the contact (`touch x y 1 1` on a board whose controller reports two, such as `waveshare-amoled175`; other boards ignore it)
+5.0  power key 1           # hold the power key (`power key 0` releases it); also `power usb <0|1>`,
+5.2  power battery 3700 40 #   `power battery <mV> <percent>` and `power battery none`
 5.5  stop
 ```
+
+`power` is for boards whose power management chip reports the battery, USB power and its key
+(`waveshare-amoled175`, [boards.md](boards.md#power-on-the-amoled-175)). On any other board the
+line is accepted and a message says that the board takes no such input when it is due.
 
 `hw/wsdrive.py [port] [seconds]` drives the same inputs over the UI's WebSocket and reports
 real-time keep-up (push gaps, lag, audio delivered); `hw/wsaudio.py [port] [seconds]` listens to the

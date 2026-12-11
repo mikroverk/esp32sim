@@ -22,6 +22,39 @@ pub struct SpiPins {
     pub cs: u64,
 }
 
+/// A change to what powers a board, from a script (`power ...`) or the page. `FromStr` reads the
+/// script's words: `battery <mV> <percent>`, `battery none`, `usb <0|1>`, `key <0|1>`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PowerInput {
+    /// A battery of this voltage (millivolts) and charge (percent, 0 to 100), or none.
+    Battery(Option<(u16, u8)>),
+    /// USB power is plugged in.
+    Usb(bool),
+    /// The power key is held down.
+    Key(bool),
+}
+
+impl std::str::FromStr for PowerInput {
+    type Err = String;
+    fn from_str(text: &str) -> Result<Self, String> {
+        let usage = || "power takes battery <mV> <percent>, battery none, usb <0|1> or key <0|1>".to_string();
+        let mut words = text.split_whitespace().take_while(|word| !word.starts_with('#'));
+        let switch = |word: Option<&str>| match word { Some("0") => Ok(false), Some("1") => Ok(true), _ => Err(usage()) };
+        let input = match (words.next(), words.next()) {
+            (Some("battery"), Some("none")) => Self::Battery(None),
+            (Some("battery"), Some(mv)) => {
+                let percent = words.next().and_then(|word| word.parse().ok()).filter(|percent| *percent <= 100).ok_or_else(usage)?;
+                Self::Battery(Some((mv.parse().map_err(|_| usage())?, percent)))
+            }
+            (Some("usb"), on) => Self::Usb(switch(on)?),
+            (Some("key"), down) => Self::Key(switch(down)?),
+            _ => return Err(usage()),
+        };
+        if words.next().is_some() { return Err(usage()); }
+        Ok(input)
+    }
+}
+
 /// What a board does with the SoC's pin-level activity.
 pub trait BoardModel {
     fn name(&self) -> &'static str;
@@ -173,6 +206,10 @@ pub trait BoardModel {
     /// with its own supply does. Not called at power-on.
     /// Appended to preserve the existing board vtable's hot-call offsets.
     fn guest_reset(&mut self, _cycle: VirtualCycle, _cause: u32) {}
+    /// A battery, USB power or power key change at `cycle`, for boards with a power management
+    /// chip that reports them. Returns false if the board has no such input.
+    /// Appended to preserve the existing board vtable's hot-call offsets.
+    fn power_input(&mut self, _cycle: VirtualCycle, _input: PowerInput) -> bool { false }
 }
 
 pub type Board = Box<dyn BoardModel>;

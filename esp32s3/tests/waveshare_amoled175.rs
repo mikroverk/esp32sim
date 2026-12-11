@@ -1,12 +1,15 @@
 //! Waveshare ESP32-S3-Touch-AMOLED-1.75 board: panel window, CST9217 over I2C0 as SensorLib 0.3.1
-//! reads it (two contacts), TP_INT on GPIO11, and the PCF85063A as SensorLib's `SensorPCF85063`
-//! starts, sets and reads it. GPIO addresses are ESP-IDF v5.5.4
+//! reads it (two contacts), TP_INT on GPIO11, the PCF85063A as SensorLib's `SensorPCF85063`
+//! starts, sets and reads it, and the AXP2101 as XPowersLib 0.2.6 reads it (`XPowersAXP2101.tpp`
+//! in waveshareteam/ESP32-S3-Touch-AMOLED-1.75 at 54816190), with the PWR key and the chip's IRQ
+//! on the TCA9554. GPIO addresses are ESP-IDF v5.5.4
 //! `components/soc/esp32s3/register/soc/gpio_reg.h` (GPIO_IN_REG 0x3c, GPIO_STATUS_REG 0x44,
 //! GPIO_STATUS_W1TC_REG 0x4c, GPIO_PIN11_REG 0x74 + 4 * 11) and `interrupt_core0_reg.h`
 //! (INTERRUPT_CORE0_GPIO_INTERRUPT_PRO_MAP_REG 0x40).
 use emu_core::Bus;
 use esp_periph::i2c::I2cDevice;
 use esp_soc::soc::SocBus as _;
+use esp_soc::board::PowerInput;
 use esp32s3::board::{make_board, BoardEdge, BoardModel, WaveshareAmoled175};
 
 type Devices = Vec<(u8, u8, Box<dyn I2cDevice>)>;
@@ -17,6 +20,9 @@ const TOUCH: u8 = 0x5a;
 const RTC: u8 = 0x51;
 const TP_INT: u8 = 11;
 const CPU_HZ: u64 = esp32s3::periph::CPU_HZ;
+const PMIC: u8 = 0x34;
+const EXPANDER: u8 = 0x20;
+const MS: u64 = esp32s3::periph::CPU_HZ / 1000;
 
 fn device(devices: &mut Devices, address: u8) -> &mut dyn I2cDevice {
     &mut *devices.iter_mut().find(|(bus, addr, _)| *bus == 0 && *addr == address).unwrap().2
@@ -75,6 +81,49 @@ fn read8(devices: &mut Devices, address: u8, reg: u8, count: usize) -> Vec<u8> {
     dev.stop();
     bytes
 }
+
+fn write8(devices: &mut Devices, address: u8, reg: u8, value: u8) {
+    let dev = device(devices, address);
+    assert!(dev.start(false));
+    assert!(dev.write(reg));
+    assert!(dev.write(value));
+    dev.stop();
+}
+
+/// `setRegisterBit` and `clrRegisterBit` of XPowersLib: read the register, write it back changed.
+fn pmic_bits(devices: &mut Devices, reg: u8, clear: u8, set: u8) {
+    let value = read8(devices, PMIC, reg, 1)[0];
+    write8(devices, PMIC, reg, value & !clear | set);
+}
+
+/// What XPowersLib's getters return, each from the single-byte reads the library makes.
+#[derive(Debug, PartialEq)]
+struct Power { battery: bool, vbus_in: bool, charging: bool, discharging: bool, charger: u8, battery_mv: u16, vbus_mv: u16, system_mv: u16, percent: i32 }
+
+fn xpowers(devices: &mut Devices) -> Power {
+    let reg = |devices: &mut Devices, reg: u8| read8(devices, PMIC, reg, 1)[0];
+    // `readRegisterH5L8` and `readRegisterH6L8`.
+    let high_low = |devices: &mut Devices, high: u8, mask: u8| u16::from(reg(devices, high) & mask) << 8 | u16::from(reg(devices, high + 1));
+    let battery = reg(devices, 0x00) & 0x08 != 0;                                  // isBatteryConnect
+    let vbus_in = reg(devices, 0x01) & 0x08 == 0 && reg(devices, 0x00) & 0x20 != 0; // isVbusIn: not in VINDPM, and isVbusGood
+    Power {
+        battery, vbus_in,
+        charging: reg(devices, 0x01) >> 5 == 1,                                    // isCharging
+        discharging: reg(devices, 0x01) >> 5 == 2,                                 // isDischarge
+        charger: reg(devices, 0x01) & 0x07,                                        // getChargerStatus
+        battery_mv: if battery { high_low(devices, 0x34, 0x1f) } else { 0 },       // getBattVoltage
+        vbus_mv: if vbus_in { high_low(devices, 0x38, 0x3f) } else { 0 },          // getVbusVoltage
+        system_mv: high_low(devices, 0x3a, 0x3f),                                  // getSystemVoltage
+        percent: if battery { i32::from(reg(devices, 0xa4)) } else { -1 },         // getBatteryPercent
+    }
+}
+
+/// `getIrqStatus` reads REG 48, 49 and 4A; the key and the supply events are in REG 49.
+fn irq_status(devices: &mut Devices) -> [u8; 3] { [0x48, 0x49, 0x4a].map(|reg| read8(devices, PMIC, reg, 1)[0]) }
+/// `clearIrqStatus` writes 0xFF to each of the three.
+fn clear_irq_status(devices: &mut Devices) { for reg in 0x48..=0x4a { write8(devices, PMIC, reg, 0xff); } }
+/// The TCA9554's input port: EXIO4 is SYS_OUT (the PWR key), EXIO5 the AXP2101's IRQ.
+fn exio(devices: &mut Devices) -> (bool, bool) { let port = read8(devices, EXPANDER, 0, 1)[0]; (port & 0x10 != 0, port & 0x20 != 0) }
 
 fn command(board: &mut dyn BoardModel, command: u8, data: &[u8]) {
     let mut tx = vec![0x02, 0, command, 0];
@@ -199,7 +248,7 @@ fn one_contact_is_reported_half_a_turn_from_the_panel_and_released() {
         assert_eq!(get_point(&mut devices), [], "event-0 release record decodes as 0 points");
         assert_eq!(read16(&mut devices, 0xd000, 7), [0, 0, 0, 0, 0, 0, 0xab], "followed by count 0");
     }
-    assert_eq!(board.report(), "[amoled175] size=466x466 frames=0 pixels=0 touch_contact_reports=10");
+    assert_eq!(board.report(), "[amoled175] size=466x466 frames=0 pixels=0 touch_contact_reports=10\n[amoled175] power_off_requested=false");
 }
 
 #[test]
@@ -394,7 +443,7 @@ fn two_contacts_are_reported_and_the_survivor_keeps_its_number() {
     assert_eq!(read16(&mut devices, 0xd000, 15), [0x10, 0x0a, 0x0a, 0x55, 0, 1, 0xab, 0, 0, 0, 0, 0, 0, 0, 0], "one-shot event-0 release record for contact 1");
     assert_eq!(read16(&mut devices, 0xd000, 15), [0, 0, 0, 0, 0, 0, 0xab, 0, 0, 0, 0, 0, 0, 0, 0], "no contact after release");
     assert_eq!(get_contacts(&mut devices), []);
-    assert_eq!(board.report(), "[amoled175] size=466x466 frames=0 pixels=0 touch_contact_reports=7");
+    assert_eq!(board.report(), "[amoled175] size=466x466 frames=0 pixels=0 touch_contact_reports=7\n[amoled175] power_off_requested=false");
 }
 
 #[test]
@@ -637,4 +686,199 @@ fn the_rtc_counts_bus_time_and_keeps_its_time_through_a_chip_reset() {
     let mut rtc = bus.periph.i2c[0].detach(RTC).expect("the reset attached the PCF85063A again");
     assert_eq!(get_date_time(&mut *rtc), ((2027, 1, 1, 0, 0, 2), 5));
     assert_eq!(rtc_read(&mut *rtc, 0x03, 2), [0xa5, 0x02], "RAM_byte is kept, and so is the clear OS flag");
+}
+
+#[test]
+fn xpowerslib_reads_the_default_battery_and_follows_the_battery_and_usb_inputs() {
+    let mut board = WaveshareAmoled175::new();
+    let mut devices = board.i2c_devices();
+    // `initImpl`: the chip ID, then `disableTSPinMeasure` clears REG 30 bit 1.
+    assert_eq!(read8(&mut devices, PMIC, 0x03, 1), [0x4a]);
+    pmic_bits(&mut devices, 0x30, 0x02, 0);
+    let on_battery = Power { battery: true, vbus_in: false, charging: false, discharging: true, charger: 5, battery_mv: 3900, vbus_mv: 0, system_mv: 0, percent: 60 };
+    assert_eq!(xpowers(&mut devices), on_battery, "3900 mV at 60 %, not charging; the system channel is off at reset");
+    // The Waveshare sketch's `enableVbusVoltageMeasure`, `enableSystemVoltageMeasure`: REG 30 bits 2, 3.
+    pmic_bits(&mut devices, 0x30, 0, 0x0c);
+    assert_eq!(xpowers(&mut devices), Power { system_mv: 3900, ..on_battery });
+
+    assert!(board.power_input(0, PowerInput::Usb(true)));
+    assert_eq!(xpowers(&mut devices), Power { battery: true, vbus_in: true, charging: true, discharging: false, charger: 2, battery_mv: 3900, vbus_mv: 5000, system_mv: 5000, percent: 60 });
+    assert!(board.power_input(0, PowerInput::Battery(Some((4180, 100)))));
+    assert_eq!(xpowers(&mut devices), Power { battery: true, vbus_in: true, charging: false, discharging: false, charger: 4, battery_mv: 4180, vbus_mv: 5000, system_mv: 5000, percent: 100 }, "full: charge done");
+    assert!(board.power_input(0, PowerInput::Battery(None)));
+    let no_battery = Power { battery: false, vbus_in: true, charging: false, discharging: false, charger: 5, battery_mv: 0, vbus_mv: 5000, system_mv: 5000, percent: -1 };
+    assert_eq!(xpowers(&mut devices), no_battery);
+    // `disableBattDetection` clears REG 68 bit 0: the chip takes the battery to be present, so
+    // the library reads the voltage and the percentage, of nothing. `enableBattDetection` sets it.
+    pmic_bits(&mut devices, 0x68, 0x01, 0);
+    assert_eq!(xpowers(&mut devices), Power { battery: true, percent: 0, ..no_battery });
+    pmic_bits(&mut devices, 0x68, 0, 0x01);
+    assert_eq!(xpowers(&mut devices), no_battery);
+    assert!(board.power_input(0, PowerInput::Battery(Some((3500, 12)))));
+    assert!(board.power_input(0, PowerInput::Usb(false)));
+    assert_eq!(xpowers(&mut devices), Power { battery_mv: 3500, system_mv: 3500, percent: 12, ..on_battery });
+    // The chip keeps its state across a chip reset: the devices a reboot attaches read the same.
+    assert_eq!(xpowers(&mut board.i2c_devices()), Power { battery_mv: 3500, system_mv: 3500, percent: 12, ..on_battery });
+    assert!(!esp32s3::board::NoBoard.power_input(0, PowerInput::Usb(true)), "a board without the chip takes no power input");
+}
+
+#[test]
+fn a_pwr_key_press_sets_interrupt_status_that_only_writing_one_clears() {
+    let mut board = WaveshareAmoled175::new();
+    let mut devices = board.i2c_devices();
+    // The Waveshare sketch: disableIRQ(ALL), clearIrqStatus, enableIRQ(PKEY_SHORT_IRQ) (REG 41 bit 3).
+    for reg in 0x40..=0x42 { write8(&mut devices, PMIC, reg, 0); }
+    clear_irq_status(&mut devices);
+    write8(&mut devices, PMIC, 0x41, 0x08);
+    assert_eq!((irq_status(&mut devices), exio(&mut devices)), ([0; 3], (false, true)), "SYS_OUT low, IRQ high");
+
+    assert!(board.power_input(10 * MS, PowerInput::Key(true)));
+    assert_eq!((irq_status(&mut devices), exio(&mut devices)), ([0; 3], (true, true)), "held: SYS_OUT high, and no event that is enabled");
+    board.advance_to(200 * MS);
+    assert!(board.power_input(200 * MS, PowerInput::Key(false)));
+    assert_eq!((irq_status(&mut devices), exio(&mut devices)), ([0, 0x08, 0], (false, false)), "isPekeyShortPressIrq; IRQ is low");
+    // Reading does not clear it, nor does writing 0 or a 1 to any other bit or register.
+    assert_eq!(irq_status(&mut devices), [0, 0x08, 0]);
+    for (reg, value) in [(0x49, 0x00), (0x49, 0xf7), (0x48, 0xff), (0x4a, 0xff)] {
+        write8(&mut devices, PMIC, reg, value);
+        assert_eq!((irq_status(&mut devices), exio(&mut devices).1), ([0, 0x08, 0], false), "REG {reg:#04x} = {value:#04x}");
+    }
+    write8(&mut devices, PMIC, 0x49, 0x08);
+    assert_eq!((irq_status(&mut devices), exio(&mut devices)), ([0; 3], (false, true)));
+    // The expander's inputs are the board's, whatever is written to its output latch.
+    write8(&mut devices, EXPANDER, 1, 0xff);
+    assert_eq!(exio(&mut devices), (false, true));
+}
+
+#[test]
+fn clearing_interrupts_never_produces_a_key_press() {
+    let mut board = WaveshareAmoled175::new();
+    let mut devices = board.i2c_devices();
+    // A firmware that enables the key's edges and short press (REG 41 = 0x0B), then polls REG 49
+    // and writes back what it enabled, for five seconds, with the key never touched.
+    write8(&mut devices, PMIC, 0x41, 0x0b);
+    write8(&mut devices, PMIC, 0x49, 0x0b);
+    for ms in (0..5000).step_by(20) {
+        board.advance_to(ms * MS);
+        assert_eq!((irq_status(&mut devices), exio(&mut devices)), ([0; 3], (false, true)), "at {ms} ms");
+        write8(&mut devices, PMIC, 0x49, 0x0b);
+        clear_irq_status(&mut devices);
+    }
+    assert_eq!(board.next_deadline(), None);
+    // One press is one of each event, and acknowledging them leaves nothing behind.
+    board.power_input(5000 * MS, PowerInput::Key(true));
+    assert_eq!(irq_status(&mut devices), [0, 0x02, 0], "falling edge of PWRON");
+    board.power_input(5100 * MS, PowerInput::Key(false));
+    assert_eq!(irq_status(&mut devices), [0, 0x0b, 0], "rising edge and short press");
+    write8(&mut devices, PMIC, 0x49, 0x0b);
+    for _ in 0..3 { assert_eq!(irq_status(&mut devices), [0; 3]); write8(&mut devices, PMIC, 0x49, 0x0b); }
+}
+
+#[test]
+fn a_held_pwr_key_becomes_a_long_press_at_the_boards_deadline() {
+    let mut board = WaveshareAmoled175::new();
+    let mut devices = board.i2c_devices();
+    write8(&mut devices, PMIC, 0x41, 0x0c);   // PKEY_LONG_IRQ | PKEY_SHORT_IRQ
+    board.advance_to(100 * MS);
+    board.power_input(100 * MS, PowerInput::Key(true));
+    assert_eq!(board.next_deadline(), Some(1600 * MS), "IRQLEVEL resets to 1.5 s (REG 27 = 0x14)");
+    // A touch report is due first, then the key again.
+    board.touch(10, 20, true);
+    assert_eq!(board.next_deadline(), Some(100 * MS + 1));
+    board.advance_to(1600 * MS - 1);
+    assert_eq!((board.next_deadline(), irq_status(&mut devices)), (Some(1600 * MS), [0; 3]));
+    board.advance_to(1600 * MS);
+    assert_eq!((board.next_deadline(), irq_status(&mut devices), exio(&mut devices)), (None, [0, 0x04, 0], (true, false)), "isPekeyLongPressIrq, key still held");
+    board.power_input(2000 * MS, PowerInput::Key(false));
+    assert_eq!(irq_status(&mut devices), [0, 0x04, 0], "the release of a long press is not a short press");
+    // setIrqLevelTime(XPOWERS_AXP2101_IRQ_TIME_2S5): REG 27 bits 5:4 = 3.
+    write8(&mut devices, PMIC, 0x27, 0x34);
+    board.advance_to(3000 * MS);
+    board.power_input(3000 * MS, PowerInput::Key(true));
+    assert_eq!(board.next_deadline(), Some(5500 * MS));
+    board.power_input(3200 * MS, PowerInput::Key(false));
+    assert_eq!((board.next_deadline(), irq_status(&mut devices)), (None, [0, 0x0c, 0]), "released early: a short press, and no deadline left");
+}
+
+#[test]
+fn soft_power_off_is_reported_and_runs_on() {
+    let mut board = WaveshareAmoled175::new();
+    let mut devices = board.i2c_devices();
+    assert!(board.report().ends_with("\n[amoled175] power_off_requested=false"));
+    // `shutdown`: setRegisterBit(REG 10, 0).
+    pmic_bits(&mut devices, 0x10, 0, 0x01);
+    assert!(board.report().ends_with("\n[amoled175] power_off_requested=true"));
+    assert_eq!(xpowers(&mut devices).battery_mv, 3900, "the chip still answers: nothing was switched off");
+}
+
+/// `waiti 0 ; j .` at the start of IRAM, with the board attached: an idle core, so that time
+/// passes at the bus's deadlines.
+fn idle_machine() -> (esp32s3::Machine, esp_soc::devices::Axp2101Shared) {
+    let mut m = esp32s3::machine([0; 6]);
+    m.console.capture = true;
+    let board = WaveshareAmoled175::new();
+    let power = board.power.clone();
+    m.bus.board = Box::new(board);
+    m.bus.attach_board_devices();
+    esp_soc::SocBus::load_bytes(&mut m.bus, 0x4037_0000, &[0x00, 0x70, 0x00, 0x06, 0xff, 0xff]).unwrap();
+    m.cores[0].pc = 0x4037_0000;
+    m.cores[0].ps = 0;
+    (m, power)
+}
+
+#[test]
+fn the_power_script_word_reaches_the_chip_on_the_bus_clock() {
+    let (mut m, power) = idle_machine();
+    let mut devices: Devices = vec![(0, PMIC, Box::new(esp_soc::devices::Axp2101::new(power.clone())))];
+    write8(&mut devices, PMIC, 0x41, 0xcc);   // VBUS in and out, key long and short
+    m.load_script("0.001 power usb 1\n0.002 power battery 4100 90  # nearly full\n0.003 power key 1\n0.004 power key 0\n0.010 power key 1\n").unwrap();
+    m.max_cycles = 5 * MS;
+    m.run(u64::MAX);
+    assert_eq!(xpowers(&mut devices), Power { battery: true, vbus_in: true, charging: true, discharging: false, charger: 2, battery_mv: 4100, vbus_mv: 0, system_mv: 0, percent: 90 }, "the VBUS and system channels are off at reset");
+    assert_eq!(irq_status(&mut devices), [0, 0x88, 0x08], "VBUS insert, a short press, and the charge start that reset enables (REG 42 = 0x5F)");
+    clear_irq_status(&mut devices);
+    // The second press is held: a long press 1.5 s of bus time after it, not before.
+    m.max_cycles = 11 * MS;
+    m.run(u64::MAX);
+    let deadline = power.lock().unwrap().next_deadline().unwrap();
+    assert!((1510 * MS..1511 * MS).contains(&deadline), "{deadline}");
+    m.max_cycles = deadline - 1;
+    m.run(u64::MAX);
+    assert_eq!(irq_status(&mut devices), [0; 3]);
+    // The bus read the board's deadline at a tick after the press and ticks the board at it, not
+    // at its next periodic tick (32768 cycles).
+    m.max_cycles = deadline + 64;
+    m.run(u64::MAX);
+    assert_eq!(irq_status(&mut devices), [0, 0x04, 0]);
+
+    for line in ["power", "power battery", "power battery 3900", "power battery 3900 101", "power battery lots 50", "power battery none 3", "power usb", "power usb 2", "power usb 1 0", "power key", "power key down", "power fuel 1"] {
+        assert!(m.load_script(&format!("0 {line}")).unwrap_err().starts_with("line 1: power takes"), "{line}");
+    }
+    assert_eq!("battery none # out".parse(), Ok(PowerInput::Battery(None)));
+    assert_eq!("battery 8191 0".parse(), Ok(PowerInput::Battery(Some((8191, 0)))));
+    // The example's scripts for Waveshare's 05_LVGL_AXP2101_ADC_Data load.
+    for script in [include_str!("../../examples/waveshare-amoled175/power.txt"), include_str!("../../examples/waveshare-amoled175/power-key.txt")] {
+        idle_machine().0.load_script(script).unwrap();
+    }
+    // A board without the chip: the line parses, and does nothing when it is due.
+    let mut bare = esp32s3::machine([0; 6]);
+    bare.bus.board = Box::new(esp32s3::board::NoBoard);
+    bare.load_script("0 power usb 1\n0 stop").unwrap();
+    assert!(!esp_soc::SocBus::power_input(&mut bare.bus, PowerInput::Usb(true)));
+}
+
+#[test]
+fn the_pages_power_message_carries_the_script_words() {
+    let (mut m, power) = idle_machine();
+    let mut devices: Devices = vec![(0, PMIC, Box::new(esp_soc::devices::Axp2101::new(power)))];
+    let web = esp_soc::web::WebServer::queued();
+    m.web = Some(web.clone());
+    for message in [r#"{"t":"power","input":"battery 3650 31"}"#, r#"{"t":"power","input":"key 1"}"#, r#"{"t":"power","input":"key 0"}"#,
+        r#"{"t":"power","input":"usb"}"#, r#"{"t":"power","input":"battery 1 999"}"#, r#"{"t":"power"}"#] {
+        web.push_incoming(message.into());
+    }
+    m.run(0);
+    let power = xpowers(&mut devices);
+    assert_eq!((power.battery_mv, power.percent, power.vbus_in), (3650, 31, false), "the malformed messages changed nothing");
+    assert_eq!(irq_status(&mut devices), [0, 0x08, 0], "the short press; its edges are not enabled at reset (REG 41 = 0xFC)");
 }
