@@ -13,6 +13,7 @@ use common::*;
 
 const BIN: &str = env!("CARGO_BIN_EXE_esp32sim");
 const BIN_C3: &str = env!("CARGO_BIN_EXE_esp32sim-c3");
+const BIN_C5: &str = env!("CARGO_BIN_EXE_esp32sim-c5");
 const BIN_C6: &str = env!("CARGO_BIN_EXE_esp32sim-c6");
 const BIN_P4: &str = env!("CARGO_BIN_EXE_esp32sim-p4");
 const BIN_S31: &str = env!("CARGO_BIN_EXE_esp32sim-s31");
@@ -202,6 +203,40 @@ fn hello_world_c6_reboot() {
     assert!(r.stdout.contains("rst:0xc (SW_CPU)") && r.stdout.contains("Saved PC:0x4001975a"), "the second boot banner differs from silicon:\n{}", r.stdout);
     expect_text("hello-c6-reboot.console.txt", &r.stdout);
     expect_u64("hello-c6-reboot.insns", r.insns);
+}
+
+fn c5_hello(bin: &str, extra: &[&str], seconds: &str) -> Run {
+    let rom = rom("esp32c5_rev100");
+    let mut args = vec!["--rom", rom.to_str().unwrap(), "--boot", "rom", "--flash-mb", "4", "--no-dump",
+        "--bootloader", "web/wasm/fw/public/c5-hello-bootloader.bin", "--ptable", "web/wasm/fw/public/c5-hello-ptable.bin", "--app", "web/wasm/fw/public/c5-hello_world.bin", "--max-seconds", seconds];
+    args.extend_from_slice(extra);
+    run(bin, &args)
+}
+
+/// IDF v5.5.4 hello_world, built for the ESP32-C5 with the defaults (`examples/hello_world-c5`), from the
+/// C5 ECO2 mask ROM (v1.0 silicon) through the bootloader into FreeRTOS: the CLIC takes the systimer tick
+/// and the FreeRTOS yield. The same run through the one binary, and the block interpreter (`--no-jit`).
+#[test] #[ignore = "needs the ESP32-C5 mask ROM ELF (esp32c5_rev100_rom.elf, tools/fetch-rom-elfs.sh)"]
+fn hello_world_c5() {
+    let r = c5_hello(BIN_C5, &[], "3");
+    assert!(r.stdout.contains("ESP-ROM:esp32c5-eco2-20250121") && r.stdout.contains("Hello world!"), "app_main never printed:\n{}", r.stdout);
+    expect_text("hello-c5.console.txt", &r.stdout);
+    expect_u64("hello-c5.insns", r.insns);
+    let r2 = c5_hello(BIN, &["--chip", "c5"], "3");
+    assert_eq!(r.stdout, r2.stdout); assert_eq!(r.insns, r2.insns);
+    let r3 = c5_hello(BIN_C5, &["--no-jit"], "3");
+    assert_eq!(r.stdout, r3.stdout); assert_eq!(r.insns, r3.insns);
+}
+
+/// The C5's esp_restart(): a software CPU reset through LP_AON, back through the ROM with the reset
+/// cause and the ROM's `Saved PC` line, and a second hello_world.
+#[test] #[ignore = "needs the ESP32-C5 mask ROM ELF (esp32c5_rev100_rom.elf, tools/fetch-rom-elfs.sh)"]
+fn hello_world_c5_reboot() {
+    let r = c5_hello(BIN_C5, &[], "12");
+    assert!(r.stderr.contains("[emu] chip reset at t="), "no reset seen:\n{}", r.stderr);
+    assert!(r.stdout.matches("Hello world!").count() >= 2 && r.stdout.contains("rst:0xc (SW_CPU)"), "the app did not come back after the reset:\n{}", r.stdout);
+    expect_text("hello-c5-reboot.console.txt", &r.stdout);
+    expect_u64("hello-c5-reboot.insns", r.insns);
 }
 
 fn p4_hello(seconds: &str) -> (Vec<String>, Run) { p4_run("p4-hello", seconds) }

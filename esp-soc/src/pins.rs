@@ -11,6 +11,9 @@ pub struct ChipPins {
 impl ChipPins {
     pub const C3: Self = Self { valid: (1 << 22) - 1, input_select: 0x40, output_mask: 0x1ff };
     pub const C6: Self = Self { valid: (1 << 31) - 1, input_select: 0x80, output_mask: 0x1ff };
+    /// 29 pins; FUNCn_IN_SEL bit 8 routes through the matrix, FUNCn_OUT_SEL bits 8:0 and OUT_INV bit 9
+    /// (IDF v5.5.4 components/soc/esp32c5/register/soc/gpio_reg.h:2788-2820,6142-6161).
+    pub const C5: Self = Self { valid: (1 << 29) - 1, input_select: 0x100, output_mask: 0x3ff };
     pub const S3: Self = Self { valid: ((1u64 << 49) - 1) & !(15 << 22), input_select: 0x80, output_mask: 0x3ff };
     /// Classic ESP32 routes read the linear, S3-numbered pad copy kept by its GPIO adapter.
     pub const ESP32: Self = Self { valid: ((1u64 << 40) - 1) & !((1 << 20) | (1 << 24) | (15 << 28)), input_select: 0x80, output_mask: 0x3ff };

@@ -73,3 +73,6 @@ esp32s31/firmware/*.bin
 !esp32s31/firmware/s31-mosaico-board.bin
 # and the SoftAP the S31 --wifi-sta test boots (examples/wifi-softap, IDF v6.1)
 !esp32s31/firmware/s31-wifi_softap.bin
+examples/hello_world-c5/build/
+examples/hello_world-c5/sdkconfig*
+examples/hello_world-c5/managed_components/
