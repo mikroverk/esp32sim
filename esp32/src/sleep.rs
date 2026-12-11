@@ -33,7 +33,7 @@ impl SocBus {
             i2s.clock_enabled = false;
         }
         // The RTC watchdog keeps counting unless WDT_PAUSE_IN_SLP, but its CPU and system-reset stages
-        // reset nothing: two D0WDQ6 v1.0 boards sleep through them to the timer wake (EX275).
+        // reset nothing: two D0WDQ6 v1.0 boards sleep through them to the timer wake (EX276).
         self.periph.rtc.0.deep_sleep = true;
         self.deep_sleep = true;
         self.ext0_wake();

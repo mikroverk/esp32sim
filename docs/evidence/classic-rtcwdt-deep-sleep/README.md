@@ -1,4 +1,4 @@
-# The RTC watchdog during classic ESP32 deep sleep (EX275)
+# The RTC watchdog during classic ESP32 deep sleep (EX276)
 
 What the classic ESP32's RTC watchdog (RWDT) does when a stage expires while the chip is in deep
 sleep, and what RTC_CNTL holds after each kind of reset. Two farm boards were measured, and the same
@@ -229,7 +229,10 @@ earlier variant that added a field to `RtcCntl` measured the same.
 - Light sleep is not modelled; neither is a watchdog interrupt waking the chip (none was seen: the
   `INT_RTC` stage 0 interrupt did not end the sleep on the boards).
 - SENS and RTC_IO are kept across every reset, cause 16 included. The TRM's system reset covers
-  them too, but they were not sampled after a cause-16 boot.
+  them too. RTC_IO (0x00–0xc8) was sampled at `app_main` on every boot (`RTCIODUMP APP`): all 60
+  dumps, on both boards, after power-on and causes 5, 9 and 16 alike, are identical. The probe writes
+  nothing to RTC_IO before a reset, so this does not show whether cause 16 resets it, and the lines
+  are not used (see Redactions). SENS was not sampled.
 - The S3 and C3 were not measured. Their model still resets at a RESET_SYSTEM or RESET_CPU stage in
   deep sleep and does not model their WDT_PAUSE_IN_SLP (bit 9), as before this change. IDF's
   `wdt_hal_init` sets that bit on every chip, so an RTC watchdog left armed into deep sleep resets an
@@ -246,7 +249,7 @@ earlier variant that added a field to `RtcCntl` measured the same.
 The committed logs (`board-A.log`, `board-B.log`, `emu-main.log`, `emu-branch.log`) keep the
 `rst:`, `RTCDUMP`, `PROBE` and `[emu] chip reset` lines of each run, with their timestamps. Left
 out: the rest of the console (ROM, bootloader and IDF banners), the `RTCIODUMP APP` lines (RTC_IO at
-`app_main`; no conclusion uses them, and they took the files past 50 KB), the farm's board
+`app_main`, identical in all 60 boots; no conclusion uses them, and they took the files past 50 KB), the farm's board
 identifiers (A is the first board measured, B the second) and the capture JSON's farm metadata. No
 console line held a MAC address. Original capture JSON SHA-256 (not committed):
 

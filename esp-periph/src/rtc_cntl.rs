@@ -53,7 +53,7 @@ impl RtcCntl {
                 1 => { self.ram.write(0x44, self.ram.read(0x44) | (1 << 3)); }   // INT_RAW.WDT
                 // Classic deep sleep: nothing powered to reset; the next stage starts counting. IDF v5.5.5
                 // soc/esp32/register/soc/rtc_cntl_reg.h:1702-1703, v4.4.8 soc/esp32/include/soc/rtc_cntl_reg.h:
-                // 1719-1720; two ESP32-D0WDQ6 v1.0 boards (EX275). `deep_sleep_regs` is `None` only on the
+                // 1719-1720; two ESP32-D0WDQ6 v1.0 boards (EX276). `deep_sleep_regs` is `None` only on the
                 // classic chip; the S3 and C3 model still resets here (their silicon was not measured).
                 2 | 3 if self.deep_sleep && self.deep_sleep_regs.is_none() => {}
                 2 => self.request_reset(RST_RTCWDT_CPU),
@@ -67,6 +67,9 @@ impl RtcCntl {
     }
     pub fn new() -> Self { let mut r = Self::with_wdt_base(0x98); r.sens_adc = true; r.deep_sleep_regs = Some(DeepSleepRegs { dig_pwc: 0x90, wakeup_cause: 0x130 }); r }
     pub fn new_c3() -> Self { let mut r = Self::with_wdt_base(0x90); r.deep_sleep_regs = Some(DeepSleepRegs { dig_pwc: 0x88, wakeup_cause: 0xf8 }); r }
+    /// Without `DeepSleepRegs`: the classic chip, which models its own deep sleep. `wdt_tick` reads
+    /// `deep_sleep_regs.is_none()` as "classic" and gives its measured deep-sleep stage actions
+    /// (EX276); a new chip built through here must set `deep_sleep_regs` or check those semantics.
     pub fn with_wdt_base(wdt_base: u32) -> Self {
         let mut r = RtcCntl { ram: RegRam::new(), slow_ticks: 0, time_latch: 0, sw_reset: false, reset_cause: RST_POWERON, wdt_base, wdt_count: 0, wdt_stage: 0, wdt_unlocked: false,
                               sens_adc: false, analog: crate::analog::AnalogInputs::new(240_000_000), now_cycles: 0, deep_sleep_regs: None, deep_sleep: false };
@@ -177,7 +180,7 @@ mod tests {
     use super::*;
 
     /// In deep sleep the S3 and C3 RTC watchdog still resets the system and ignores WDT_PAUSE_IN_SLP, as
-    /// before the classic change (EX275), which pauses it in `ClassicRtc`. This pins the model only:
+    /// before the classic change (EX276), which pauses it in `ClassicRtc`. This pins the model only:
     /// neither chip was measured on silicon. WDT_PAUSE_IN_SLP is WDTCONFIG0 bit 9 on both, IDF v5.5.5
     /// soc/esp32s3/register/soc/rtc_cntl_reg.h:2052, soc/esp32c3/register/soc/rtc_cntl_reg.h:1642 (v4.4.8
     /// soc/esp32{s3,c3}/include/soc/rtc_cntl_reg.h:2058, :1666). Bits 7:0 there are WDT_CHIP_RESET_WIDTH

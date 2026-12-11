@@ -184,7 +184,7 @@ impl esp_soc::SocBus for SocBus {
         // esp_rom/include/esp32/rom/rtc.h:100) is a system reset (ESP32 TRM v5.9 7.1.1, table 7.1-1):
         // RTC_CNTL, its STORE registers and the slow-clock counter come back as at power-on. Two D0WDQ6
         // v1.0 boards read the same block before the bootloader after cause 16 as after power-on, bar
-        // RESET_STATE and the ROM's STORE5 (EX275). RTC memory is not in this block and is kept.
+        // RESET_STATE and the ROM's STORE5 (EX276). RTC memory is not in this block and is kept.
         if cause != esp_periph::RST_RTCWDT_RTC {
             self.periph.rtc.0.ram = old.rtc.0.ram;
             self.periph.rtc.0.slow_ticks = old.rtc.0.slow_ticks;

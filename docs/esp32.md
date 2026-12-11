@@ -137,7 +137,7 @@ registers across that reset, DG_WRAP_PD_EN included. See [EX233](experiments.md#
 The RTC watchdog keeps counting in deep sleep unless WDTCONFIG0.WDT_PAUSE_IN_SLP
 (bit 7) is set; IDF's `wdt_hal_init` sets it, so a firmware has to clear it to
 watch a sleep. Its stage actions there, as measured on two ESP32-D0WDQ6 v1.0
-boards ([EX275](experiments.md#ex275)):
+boards ([EX276](experiments.md#ex276)):
 
 | Stage action (WDT_STGn) | Awake | In deep sleep |
 | --- | --- | --- |
@@ -151,8 +151,8 @@ their power-on values, so SLEEP_EN and DG_WRAP_PD_EN read 0 afterwards. RTC slow
 and fast memory are kept. Every other reset (3, 5, 9, 12 and 13 among them) keeps RTC_CNTL. The model's
 power-on values themselves still differ from silicon in about twenty registers
 (STATE0 reads `0x20300000` on silicon and 0 here); the receipt has the table.
-SENS and RTC_IO are kept across every reset, cause 16 included; silicon was not
-sampled for them.
+SENS and RTC_IO are kept across every reset, cause 16 included; whether cause 16
+resets them on silicon was not measured.
 
 ## The camera: `--board ai-thinker-cam`
 
