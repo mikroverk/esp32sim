@@ -207,6 +207,7 @@ impl BoardModel for Mosaico {
     }
     fn display_version(&self) -> u64 { self.panel.pixels_written }
     fn display_frames(&self) -> u64 { self.panel.frames }
+    fn display_state(&self) -> Option<(bool, bool, u8)> { Some((self.panel.display_on(), self.panel.sleeping(), self.panel.brightness())) }
     fn report(&self) -> String {
         let n = self.nand.stats;
         format!("[emu] mosaico: CO5300 {} RAMWR, {} pixels, display {}, {}, brightness {}; power {}, reset {}; {} transactions dropped; gpio events {}; speaker amp {}\n[emu] mosaico: NAND {} page reads, {} programs, {} erases, {} refused\n[emu] mosaico: motor {}, {} starts, {} ms on; PWR_SW {}",
@@ -256,6 +257,7 @@ mod tests {
         let wake: [&[u8]; 4] = [&[0x02, 0, 0x11, 0], &[0x02, 0, 0x29, 0], &[0x02, 0, 0x51, 0], &[0xff]];
         for tx in wake { b.spi_transfer(2, tx, 0); }
         assert!(b.report().contains("0 pixels, display on, awake, brightness 255; power on, reset released"), "{}", b.report());
+        assert_eq!(b.display_state(), Some((true, false, 255)), "(display on, asleep, brightness)");
         // Cutting the panel's supply puts it back in its power-on state.
         b.gpio_changes(&[(PIN_LCD_POWER_N, true)]);
         assert!(b.report().contains("0 pixels, display off, asleep, brightness 0; power off"), "{}", b.report());

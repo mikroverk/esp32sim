@@ -112,7 +112,7 @@
 
   <section class="right">
     <div class="card" id="lcdpanel" style="display:none">
-      <div class="row"><strong>Panel</strong><span class="st" id="lcdstat">ST7701S 480×480 over the RGB bus — click/drag to touch</span><span style="flex:1"></span><label class="st">rotate <select id="lcdrot"><option value="0">0°</option><option value="90">90°</option><option value="180">180°</option><option value="270">270°</option></select></label></div>
+      <div class="row"><strong>Panel</strong><span class="st" id="lcdstat">ST7701S 480×480 over the RGB bus — click/drag to touch</span><span class="st" id="lcdstate"></span><span style="flex:1"></span><label class="st">rotate <select id="lcdrot"><option value="0">0°</option><option value="90">90°</option><option value="180">180°</option><option value="270">270°</option></select></label></div>
       <div class="lcdrow" id="lcdrow">
         <div class="lslot"><div class="lcap" id="lcdcap0"></div>
           <canvas id="lcd" width="480" height="480" style="margin-top:0;border-radius:12px;background:#000;cursor:crosshair;touch-action:none"></canvas>
@@ -383,6 +383,22 @@ function syncTitle() {
   const demo = window.EmuLink && window.EmuLink.demoTitle;
   document.title = demo ? demo + ' · esp32sim' : document.querySelector('h1').textContent;
 }
+// The CO5300's display state, which every `stat` carries as [on, sleeping, brightness] (no field
+// for other panels): a caption in the panel's header, and the picture dimmed by the 0x51 value.
+// Frames are already black while the display is off or the panel asleep (from the next drawing
+// on, as for every panel); the dimming is the page's alone, so frames and --tft-png stay
+// undimmed. 0x53 is not modeled: a firmware that never writes 0x51 keeps its reset value, 0, and
+// shows black here.
+let panelStateText = null;
+function panelState(state) {
+  const known = Array.isArray(state) && state.length === 3;
+  const text = known ? `display ${state[0] ? 'on' : 'off'} · ${state[1] ? 'asleep' : 'awake'} · brightness ${state[2]}` : '';
+  if (text === panelStateText) return;
+  panelStateText = text;
+  $('#lcdstate').textContent = text;
+  const brightness = known ? Math.min(Math.max(+state[2] || 0, 0), 255) : 255;
+  $('#lcd').style.filter = brightness < 255 ? `brightness(${+(brightness / 255).toFixed(3)})` : '';
+}
 function handleMessage(data) {
     if (data instanceof ArrayBuffer) { const t = new Uint8Array(data)[0]; if (t === 1) drawFrame(data); else if (t === 2) playAudio(data); else if (t === 4) drawCamPreview(data); else if (t === 6) drawIndexedFrame(data); else if (t === 5 && window.NetMon) window.NetMon.frame(data); return; }
     const m = JSON.parse(data);
@@ -438,7 +454,7 @@ function handleMessage(data) {
     else if (m.t === 'ring') { ringLeds = m.leds; drawRing(); if (m.leds.length === 1) { const [r, g, b] = m.leds[0]; paintLed(boardName === 'xiao-esp32c6' ? $('#xiaoled') : boardName === 'mosaico' ? $('#mosaicomotor') : $('#lcdled'), r, g, b); } }
     else if (m.t === 'gpio_trace' || m.t === 'gpio_trace_vcd' || m.t === 'gpio_trace_error') { if (window.GpioTrace) window.GpioTrace.message(m); }
     else if (m.t === 'camera-error') { stopWebcam(); $('#campanel').style.display = ''; $('#camstat').textContent = m.message; }
-    else if (m.t === 'stat') { if (window.GpioTrace) window.GpioTrace.stat(m.gpio_trace); $('#stat').textContent = `t = ${m.time.toFixed(2)} s · ${(m.insns/1e6).toFixed(1)} M insns · ${m.frames} frames` + (m.speed == null ? '' : m.speed < 0.95 ? ` · ⚠ ${Math.floor(m.speed * 100)}% of real time` : ' · real time') + (m.resyncs ? ` · ${m.resyncs} resync` : '') + (m.cam ? ` · ${m.cam} camera frames` : ''); $('#stat').style.color = m.speed != null && m.speed < 0.95 ? '#f66' : ''; }
+    else if (m.t === 'stat') { panelState(m.display); if (window.GpioTrace) window.GpioTrace.stat(m.gpio_trace); $('#stat').textContent = `t = ${m.time.toFixed(2)} s · ${(m.insns/1e6).toFixed(1)} M insns · ${m.frames} frames` + (m.speed == null ? '' : m.speed < 0.95 ? ` · ⚠ ${Math.floor(m.speed * 100)}% of real time` : ' · real time') + (m.resyncs ? ` · ${m.resyncs} resync` : '') + (m.cam ? ` · ${m.cam} camera frames` : ''); $('#stat').style.color = m.speed != null && m.speed < 0.95 ? '#f66' : ''; }
 }
 function setEmulatorStatus(status) {
   $('#status').textContent = status;

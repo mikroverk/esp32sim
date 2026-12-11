@@ -112,6 +112,7 @@ impl BoardModel for WaveshareAmoled18V2 {
     }
     fn display_version(&self) -> u64 { self.panel.pixels_written }
     fn display_frames(&self) -> u64 { self.panel.frames }
+    fn display_state(&self) -> Option<(bool, bool, u8)> { Some((self.panel.display_on(), self.panel.sleeping(), self.panel.brightness())) }
     fn display_quiet_push(&self) -> bool { !self.smooth_display }
     fn display_push_hz(&self) -> u64 { if self.smooth_display { 120 } else { 50 } }
     fn set_smooth_display(&mut self, on: bool) -> bool { self.smooth_display = on; true }
@@ -192,6 +193,7 @@ mod amoled_tests {
         assert_eq!(board.display().unwrap().2[0], 0x1234);
         board.spi_transfer(2, &[0x02, 0, 0x28, 0], 0);
         assert_eq!(board.display().unwrap().2[0], 0, "display off");
+        assert_eq!(board.display_state(), Some((false, false, 0)), "(display on, asleep, brightness)");
     }
 
     #[test]

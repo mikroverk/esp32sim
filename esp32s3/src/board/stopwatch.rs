@@ -123,6 +123,10 @@ impl BoardModel for StopWatch {
     }
     fn display_version(&self) -> u64 { self.wiring.panel.lock().expect("StopWatch panel mutex poisoned").version }
     fn display_frames(&self) -> u64 { self.wiring.panel.lock().expect("StopWatch panel mutex poisoned").panel.frames }
+    fn display_state(&self) -> Option<(bool, bool, u8)> {
+        let state = self.wiring.panel.lock().expect("StopWatch panel mutex poisoned");
+        Some((state.panel.display_on(), state.panel.sleeping(), state.panel.brightness()))
+    }
     fn input_levels(&self) -> Vec<(u8, bool)> {
         let state = self.wiring.panel.lock().expect("StopWatch panel mutex poisoned");
         vec![state.panel.tear_input().expect("StopWatch scan must be configured"),
