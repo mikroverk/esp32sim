@@ -38,7 +38,10 @@ impl SocBus {
     }
 
     /// Called only on entry and from the tick while asleep. RTC_TIMER_TRIG_EN is bit 3 of the cause:
-    /// ESP-IDF v5.5.4 esp_hw_support/port/esp32/include/soc/rtc.h:587.
+    /// ESP-IDF v5.5.4 esp_hw_support/port/esp32/include/soc/rtc.h:587. The sleep timer is not in
+    /// `next_deadline`: the wake lands within one idle step of its tick only because
+    /// `idle_skip_limit` keeps `IDLE_CHUNK` while `deep_sleep` is set (EX274). Dropping that guard
+    /// needs the timer in `next_deadline` first.
     pub(crate) fn timer_wake(&mut self) {
         if self.deep_sleep && self.periph.rtc.sleep_ticks_left() == Some(0) { self.wake(1 << 3); }
     }

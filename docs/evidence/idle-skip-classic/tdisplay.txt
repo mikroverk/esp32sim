@@ -1,0 +1,5 @@
+2.0 press 35 150
+3.3 press 35 150
+4.1 press 0 200
+6.5 press 0 200
+9.0 press 35 150
