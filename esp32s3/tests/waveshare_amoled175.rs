@@ -199,7 +199,44 @@ fn one_contact_is_reported_half_a_turn_from_the_panel_and_released() {
         assert_eq!(get_point(&mut devices), [], "event-0 release record decodes as 0 points");
         assert_eq!(read16(&mut devices, 0xd000, 7), [0, 0, 0, 0, 0, 0, 0xab], "followed by count 0");
     }
-    assert_eq!(board.report(), "[amoled175] size=466x466 frames=0 pixels=0 touch_contact_reports=10");
+    assert_eq!(board.report(), "[amoled175] size=466x466 frames=0 pixels=0 touch_contact_reports=10\n[amoled175] display_on=false sleeping=true brightness=0");
+}
+
+/// The report's second line follows the CO5300's display state. Arduino_CO5300's `setBrightness()`
+/// (`0x51`) and `displayOff()` (`0x28`, then `0x10`) change it and leave the picture alone, and
+/// LCD reset (GPIO 39 low) returns it to the chip's power-on state.
+#[test]
+fn the_report_follows_the_panel_display_state_and_lcd_reset_returns_it_to_power_on() {
+    let state = |board: &WaveshareAmoled175| board.report().lines().nth(1).unwrap().to_string();
+    let send = |board: &mut WaveshareAmoled175, command: u8, data: &[u8]| {
+        let mut tx = vec![0x02, 0, command, 0];
+        tx.extend_from_slice(data);
+        board.spi_transfer(2, &tx, 0);
+    };
+    let mut board = WaveshareAmoled175::new();
+    assert_eq!(state(&board), "[amoled175] display_on=false sleeping=true brightness=0");
+    send(&mut board, 0x11, &[]);
+    send(&mut board, 0x29, &[]);
+    send(&mut board, 0x51, &[0x80]);
+    send(&mut board, 0x2c, &[0x12, 0x34]);
+    assert_eq!(state(&board), "[amoled175] display_on=true sleeping=false brightness=128");
+    assert_eq!(board.display().unwrap().2[0], 0x1234, "brightness is not drawn");
+
+    send(&mut board, 0x51, &[0]);
+    send(&mut board, 0x28, &[]);
+    send(&mut board, 0x10, &[]);
+    assert_eq!(state(&board), "[amoled175] display_on=false sleeping=true brightness=0");
+    let (_, _, frame, version) = board.display().unwrap();
+    assert_eq!((frame[0], version, board.gram().unwrap().0[0]), (0, 1, 0x1234), "black on the glass, kept in frame memory");
+    assert!(board.report().starts_with("[amoled175] size=466x466 frames=1 pixels=1 touch_contact_reports=0\n"), "{}", board.report());
+
+    send(&mut board, 0x29, &[]);
+    send(&mut board, 0x11, &[]);
+    send(&mut board, 0x51, &[0xff]);
+    assert_eq!(state(&board), "[amoled175] display_on=true sleeping=false brightness=255");
+    board.gpio_changes(&[(39, false)]);
+    assert_eq!(state(&board), "[amoled175] display_on=false sleeping=true brightness=0");
+    assert_eq!(board.gram().unwrap().0[0], 0, "reset low clears frame memory, as before");
 }
 
 #[test]
@@ -394,7 +431,7 @@ fn two_contacts_are_reported_and_the_survivor_keeps_its_number() {
     assert_eq!(read16(&mut devices, 0xd000, 15), [0x10, 0x0a, 0x0a, 0x55, 0, 1, 0xab, 0, 0, 0, 0, 0, 0, 0, 0], "one-shot event-0 release record for contact 1");
     assert_eq!(read16(&mut devices, 0xd000, 15), [0, 0, 0, 0, 0, 0, 0xab, 0, 0, 0, 0, 0, 0, 0, 0], "no contact after release");
     assert_eq!(get_contacts(&mut devices), []);
-    assert_eq!(board.report(), "[amoled175] size=466x466 frames=0 pixels=0 touch_contact_reports=7");
+    assert_eq!(board.report().lines().next(), Some("[amoled175] size=466x466 frames=0 pixels=0 touch_contact_reports=7"));
 }
 
 #[test]
