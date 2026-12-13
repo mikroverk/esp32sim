@@ -1,0 +1,56 @@
+1 classic main 0.60|Halted — core0 16634667 + core1 4500635 insns
+1 classic branch 0.19|Halted — core0 16634667 + core1 4500635 insns
+1 s3 main 0.36|Halted — core0 11925252 + core1 6774203 insns
+1 s3 branch 0.36|Halted — core0 11925252 + core1 6774203 insns
+1 c3 main 4.19|Halted — 4800000000 insns
+1 c3 branch 4.22|Halted — 4800000000 insns
+1 c6 main 2.51|Halted — 4800000000 insns
+1 c6 branch 2.55|Halted — 4800000000 insns
+2 classic branch 0.19|Halted — core0 16634667 + core1 4500635 insns
+2 classic main 0.60|Halted — core0 16634667 + core1 4500635 insns
+2 s3 branch 0.36|Halted — core0 11925252 + core1 6774203 insns
+2 s3 main 0.36|Halted — core0 11925252 + core1 6774203 insns
+2 c3 branch 4.20|Halted — 4800000000 insns
+2 c3 main 4.19|Halted — 4800000000 insns
+2 c6 branch 2.50|Halted — 4800000000 insns
+2 c6 main 2.51|Halted — 4800000000 insns
+3 classic main 0.61|Halted — core0 16634667 + core1 4500635 insns
+3 classic branch 0.19|Halted — core0 16634667 + core1 4500635 insns
+3 s3 main 0.36|Halted — core0 11925252 + core1 6774203 insns
+3 s3 branch 0.35|Halted — core0 11925252 + core1 6774203 insns
+3 c3 main 4.19|Halted — 4800000000 insns
+3 c3 branch 4.19|Halted — 4800000000 insns
+3 c6 main 2.50|Halted — 4800000000 insns
+3 c6 branch 2.51|Halted — 4800000000 insns
+4 classic branch 0.19|Halted — core0 16634667 + core1 4500635 insns
+4 classic main 0.60|Halted — core0 16634667 + core1 4500635 insns
+4 s3 branch 0.36|Halted — core0 11925252 + core1 6774203 insns
+4 s3 main 0.35|Halted — core0 11925252 + core1 6774203 insns
+4 c3 branch 4.21|Halted — 4800000000 insns
+4 c3 main 4.22|Halted — 4800000000 insns
+4 c6 branch 2.51|Halted — 4800000000 insns
+4 c6 main 2.51|Halted — 4800000000 insns
+5 classic main 0.60|Halted — core0 16634667 + core1 4500635 insns
+5 classic branch 0.19|Halted — core0 16634667 + core1 4500635 insns
+5 s3 main 0.35|Halted — core0 11925252 + core1 6774203 insns
+5 s3 branch 0.36|Halted — core0 11925252 + core1 6774203 insns
+5 c3 main 4.21|Halted — 4800000000 insns
+5 c3 branch 4.19|Halted — 4800000000 insns
+5 c6 main 2.52|Halted — 4800000000 insns
+5 c6 branch 2.50|Halted — 4800000000 insns
+6 classic branch 0.19|Halted — core0 16634667 + core1 4500635 insns
+6 classic main 0.60|Halted — core0 16634667 + core1 4500635 insns
+6 s3 branch 0.36|Halted — core0 11925252 + core1 6774203 insns
+6 s3 main 0.35|Halted — core0 11925252 + core1 6774203 insns
+6 c3 branch 4.20|Halted — 4800000000 insns
+6 c3 main 4.19|Halted — 4800000000 insns
+6 c6 branch 2.50|Halted — 4800000000 insns
+6 c6 main 2.50|Halted — 4800000000 insns
+7 classic main 0.62|Halted — core0 16634667 + core1 4500635 insns
+7 classic branch 0.19|Halted — core0 16634667 + core1 4500635 insns
+7 s3 main 0.36|Halted — core0 11925252 + core1 6774203 insns
+7 s3 branch 0.36|Halted — core0 11925252 + core1 6774203 insns
+7 c3 main 4.19|Halted — 4800000000 insns
+7 c3 branch 4.19|Halted — 4800000000 insns
+7 c6 main 2.50|Halted — 4800000000 insns
+7 c6 branch 2.60|Halted — 4800000000 insns

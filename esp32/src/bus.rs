@@ -916,6 +916,46 @@ mod tests {
         assert_eq!(b.read32(0x3ff4_80b8), Ok(hint));
         assert_eq!(b.read32(0x3ff4_8034), Ok(12 | (12 << 6)));
     }
+    fn slept_with_rtc_state(b: &mut SocBus, cause: u32) {
+        b.periph.rtc.0.ram.write(0xc8, 0x8006_0006); // STORE6, the reset hint (0xb8, see ClassicRtc::off)
+        b.write32(0x3ff4_804c, 0x1234_5678).unwrap(); // STORE0
+        b.write32(0x3ff4_8084, 1 << 31).unwrap(); // DIG_PWC.DG_WRAP_PD_EN
+        b.write32(0x3ff4_8018, 1 << 31 | 1 << 23).unwrap(); // STATE0.SLEEP_EN, TOUCH_SLP_TIMER_EN
+        b.rtc_slow[0] = 0x5a;
+        b.periph.rtc.0.slow_ticks = 123_456;
+        b.periph.rtc.0.reset_cause = cause;
+    }
+
+    #[test]
+    fn an_rtc_watchdog_reset_returns_rtc_cntl_to_power_on() {
+        let mut b = SocBus::new(4 << 20, [0; 6]);
+        let fresh: Vec<u32> = (0..0xd8).step_by(4).map(|off| b.read32(0x3ff4_8000 + off).unwrap()).collect();
+        slept_with_rtc_state(&mut b, esp_periph::RST_RTCWDT_RTC);
+        assert_eq!(esp_soc::SocBus::reboot(&mut b, [0; 6]), 16);
+        for (i, &v) in fresh.iter().enumerate() {
+            let off = i as u32 * 4;
+            let want = if off == 0x34 { 16 | 16 << 6 } else { v }; // RESET_STATE
+            assert_eq!(b.read32(0x3ff4_8000 + off).unwrap(), want, "RTC_CNTL +{off:#x}");
+        }
+        assert_eq!(b.read32(0x3ff4_8038).unwrap(), 12 << 11, "WAKEUP_ENA reset value");
+        assert_eq!(b.periph.rtc.0.slow_ticks, 0);
+        assert!(!b.periph.adc.touch_timer);
+        assert_eq!(b.rtc_slow[0], 0x5a, "RTC memory is kept");
+    }
+
+    #[test]
+    fn core_resets_keep_rtc_cntl() {
+        for cause in [esp_periph::RST_DEEPSLEEP, esp_periph::RST_RTCWDT_SYS] {
+            let mut b = SocBus::new(4 << 20, [0; 6]);
+            slept_with_rtc_state(&mut b, cause);
+            esp_soc::SocBus::reboot(&mut b, [0; 6]);
+            assert_eq!(b.read32(0x3ff4_80b8), Ok(0x8006_0006));
+            assert_eq!(b.read32(0x3ff4_804c), Ok(0x1234_5678));
+            assert_eq!(b.read32(0x3ff4_8084).unwrap() >> 31, 1);
+            assert_eq!(b.periph.rtc.0.slow_ticks, 123_456);
+            assert_eq!(b.rtc_slow[0], 0x5a);
+        }
+    }
     #[test]
     fn reboot_reapplies_debug_areas() {
         let mut b = SocBus::new(4 << 20, [0; 6]);
