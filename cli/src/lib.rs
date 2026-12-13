@@ -43,6 +43,7 @@ fn help(chip: &str, code: i32) -> ! {
     eprintln!("  --console usb|uart0|both|none   which consoles to print (uart0 shows the ROM and bootloader)");
     eprintln!("  --imu-motion N        scripted sensor motion: 0 at rest, 1 the 30 s tilt/flip/shake script");
     eprintln!("                        (amoled18-v2, amoled175, mosaico; on --board custom it drives lsm6ds3 and mpu6500/mpu6886/mpu9250 and drifts aht20)");
+    eprintln!("  --rtc-epoch S         start the board's RTC set to S (Unix seconds, UTC, 2000-2099), as a board that kept its battery (amoled175)");
     eprintln!("  --wifi ssid=…,psk=…   a virtual access point with DHCP, DNS, NTP and NAT to the host network");
     eprintln!("  --wifi-sta ssid=…,psk=…   a virtual station that joins the guest's own access point (not the P4;");
     eprintln!("                        with --wifi too the guest is both, AP+STA)");
@@ -50,6 +51,7 @@ fn help(chip: &str, code: i32) -> ! {
     eprintln!("  --hostfwd tcp|udp:H:HP-G:GP  publish a guest TCP or UDP port on the host (repeatable; needs --wifi or --wifi-sta;");
     eprintln!("                        with --wifi-sta, through it to the guest's access point)");
     eprintln!("  --script F            host actions at emulated times (button presses, touches, serial input, stop)");
+    eprintln!("  --script-uart-crlf    append CRLF instead of LF to script uart0/uart1 commands");
     eprintln!("  --exit-on TEXT        end the run, status 0, once the console prints TEXT (status 1 if it never does)");
     eprintln!("  --timeout DUR         end the run after DUR of wall-clock time (5s, 500ms), status 124");
     eprintln!("  --inject DATA, --inject-on TEXT   DATA (\\n, \\r escapes) into UART0, at the start or once UART0 printed TEXT");
@@ -191,6 +193,8 @@ fn console_mask(name: &str) -> u32 {
     })
 }
 
+fn script_uart_eol(crlf: bool) -> &'static str { if crlf { "\r\n" } else { "\n" } }
+
 /// Everything the command line can say, chip-agnostic; `None` means "the chip's default".
 #[derive(Default)]
 pub struct Opts {
@@ -220,7 +224,9 @@ pub struct Opts {
     pub spi2_timing: bool, pub measured_te: bool,
     /// `--imu-motion N`: scripted IMU motion mode for boards with an IMU model (0 at rest, 1 the 30 s handling script)
     pub imu_motion: Option<u32>,
-    pub max_insns: u64, pub max_seconds: Option<f64>, pub script: Option<String>, pub serial: Option<String>,
+    /// `--rtc-epoch S`: the board's real-time clock starts set to S, Unix seconds (UTC) in 2000 through 2099
+    pub rtc_epoch: Option<u64>,
+    pub max_insns: u64, pub max_seconds: Option<f64>, pub script: Option<String>, pub script_uart_crlf: bool, pub serial: Option<String>,
     /// `--exit-on TEXT`, `--timeout DURATION` (wall clock), `--inject DATA` / `--inject-on TEXT` (paired by position)
     pub exit_on: Option<String>, pub timeout: Option<std::time::Duration>, pub injects: Vec<String>, pub inject_ons: Vec<String>,
     /// `--uart-tcp HOST:PORT`, `--uart1-tcp HOST:PORT`: UART0 / UART1 bytes over a TCP socket (esptool's `socket://`)
@@ -280,6 +286,8 @@ pub fn parse(args: &[String], default_chip: &str) -> Opts {
             "--spi2-timing" => o.spi2_timing = true,
             "--measured-te" => o.measured_te = true,
             "--imu-motion" => o.imu_motion = Some(next().parse().unwrap_or_else(|_| usage_error("--imu-motion: expected a mode number (0 rest, 1 handling script)"))),
+            "--rtc-epoch" => o.rtc_epoch = Some(next().parse().ok().filter(|s| (RTC_EPOCH_MIN..=RTC_EPOCH_MAX).contains(s))
+                .unwrap_or_else(|| usage_error(&format!("--rtc-epoch: expected Unix seconds in 2000 through 2099 ({RTC_EPOCH_MIN} to {RTC_EPOCH_MAX})")))),
             "--wifi" => o.wifi.push(next()),
             "--hostfwd" => o.hostfwd.push(next()),
             "--wifi-nearby" => o.wifi_nearby.push(next()),
@@ -299,6 +307,7 @@ pub fn parse(args: &[String], default_chip: &str) -> Opts {
             "--max-insns" => o.max_insns = next().replace('_', "").parse().expect("max-insns"),
             "--max-seconds" => o.max_seconds = Some(next().parse().expect("seconds")),
             "--script" => o.script = Some(next()),
+            "--script-uart-crlf" => o.script_uart_crlf = true,
             "--serial" => o.serial = Some(next()),
             "--exit-on" => o.exit_on = Some(next()),
             "--timeout" => o.timeout = Some(duration(&next()).unwrap_or_else(|e| usage_error(&format!("--timeout: {e}")))),
@@ -363,6 +372,7 @@ pub fn parse(args: &[String], default_chip: &str) -> Opts {
         }
         i += 1;
     }
+    if o.script_uart_crlf && o.script.is_none() { usage_error("--script-uart-crlf requires --script"); }
     if !o.hostfwd.is_empty() && o.wifi.is_empty() && o.wifi_sta.is_none() { usage_error("--hostfwd requires --wifi or --wifi-sta"); }
     if o.pcap.is_some() && o.wifi.is_empty() && o.wifi_sta.is_none() { usage_error("--pcap requires --wifi or --wifi-sta"); }
     if let Some(spec) = &o.wifi_sta {
@@ -388,10 +398,11 @@ pub fn parse(args: &[String], default_chip: &str) -> Opts {
         if !matches!(o.chip.as_str(), "esp32" | "s3" | "esp32s3" | "c6" | "esp32c6") { usage_error("--board socket:/tcp: the classic ESP32, the S3 and the C6 so far (--chip esp32, s3 or c6)"); }
         if o.cooja { usage_error("--board socket:/tcp: not with --cooja"); }
         // flags for a board model in the emulator: refused before the peer gets its `hello`
-        for (flag, on) in [("--cam-image", o.cam_image.is_some()), ("--imu-motion", o.imu_motion.is_some()), ("--measured-te", o.measured_te)] {
+        for (flag, on) in [("--cam-image", o.cam_image.is_some()), ("--imu-motion", o.imu_motion.is_some()), ("--rtc-epoch", o.rtc_epoch.is_some()), ("--measured-te", o.measured_te)] {
             if on { usage_error(&format!("{flag}: needs a board model in the emulator, not --board socket:/tcp:")); }
         }
     }
+    if o.rtc_epoch.is_some() && !matches!(o.chip.as_str(), "s3" | "esp32s3") { usage_error("--rtc-epoch: the board with a clock model is on the S3 (--board waveshare-amoled175)"); }
     if (o.ble_observe || o.ble_scan) && !o.ble_full { usage_error("BLE central/observer use requires --ble full"); }
     if o.ble_full && o.ble { usage_error("--ble full and --ble are mutually exclusive"); }
     if !o.ble_nearby.is_empty() {
@@ -640,6 +651,7 @@ fn setup_s3(o: &Opts) -> esp32s3::Machine {
     attach_nearby_networks(&mut m.bus.periph.wifi.link, o);
     set_camera_image(&mut m.bus.board, o.cam_image.as_deref());
     set_imu_motion(m.bus.board.as_mut(), o);
+    set_rtc_epoch(m.bus.board.as_mut(), o);
     m.bus.periph.lcd_cam.frame_cycles = (esp32s3::periph::CPU_HZ as f64 / o.cam_fps) as u64;
     let stopwatch = m.bus.board.name() == "stopwatch";
     let flash_mb = o.flash_mb.unwrap_or(if stopwatch { 16 } else { 8 });
@@ -913,6 +925,7 @@ fn setup_s31(o: &Opts) -> esp32s31::Machine {
     let net_log = m.bus.debug.has("net");
     if !o.wifi.is_empty() { attach_wifi(&mut m.bus, o, net_log); }
     attach_wifi_station(&mut m.bus, o, net_log);
+    attach_nearby_networks(&mut m.bus.inner.wifi_mac.link, o);
     for (flag, on) in [
         ("--board", o.board != "atech14" && o.board != "none" && o.board != "mosaico"),
         ("--cam-image", o.cam_image.is_some()),
@@ -938,6 +951,16 @@ fn set_imu_motion(board: &mut dyn esp_soc::BoardModel, o: &Opts) {
     let Some(mode) = o.imu_motion else { return };
     if mode > 1 { usage_error("--imu-motion: modes are 0 (at rest) and 1 (the 30 s handling script)"); }
     if !board.set_imu_motion(mode) { usage_error(&format!("--imu-motion: board '{}' has no sensor model (waveshare-amoled18-v2, waveshare-amoled175 and custom on the S3, mosaico on the S31)", board.name())); }
+}
+
+/// 2000-01-01T00:00:00Z and 2099-12-31T23:59:59Z: the calendar the modelled RTCs hold.
+const RTC_EPOCH_MIN: u64 = 946_684_800;
+const RTC_EPOCH_MAX: u64 = 4_102_444_799;
+
+/// `--rtc-epoch`: start the board's clock set, or refuse on a board without a clock model.
+fn set_rtc_epoch(board: &mut dyn esp_soc::BoardModel, o: &Opts) {
+    let Some(seconds) = o.rtc_epoch else { return };
+    if !board.set_rtc_epoch(seconds) { usage_error(&format!("--rtc-epoch: board '{}' has no clock model it can set (waveshare-amoled175 on the S3)", board.name())); }
 }
 
 /// Everything after the chip is set up: images, boot, observers, the run, the reports.
@@ -1128,6 +1151,12 @@ fn attach_net_tap<S: Soc>(m: &mut Machine<S>, o: &Opts) {
     m.net_tap = Some(tap);
 }
 
+fn load_action_script<S: Soc>(m: &mut Machine<S>, o: &Opts) -> Result<(), String> {
+    let Some(path) = &o.script else { return Ok(()) };
+    let text = std::fs::read_to_string(path).map_err(|e| format!("script: {e}"))?;
+    m.load_script_with_uart_eol(&text, script_uart_eol(o.script_uart_crlf)).map_err(|e| format!("script: {e}"))
+}
+
 fn prepare<S: Soc>(m: &mut Machine<S>, o: &Opts) -> String {
     let rom_boot = S::ROM_BOOT_DEFAULT;
     let boot = o.boot.clone().unwrap_or_else(|| if rom_boot { "rom".into() } else { "app".into() });
@@ -1198,7 +1227,7 @@ fn prepare<S: Soc>(m: &mut Machine<S>, o: &Opts) -> String {
         }
         m.bus.ble_nearby(list).unwrap_or_else(|e| usage_error(&format!("--ble-nearby: {e}")));
     }
-    if let Some(p) = &o.script { m.load_script(&std::fs::read_to_string(p).unwrap_or_else(|e| usage_error(&format!("script: {e}")))).unwrap_or_else(|e| usage_error(&format!("script: {e}"))); }
+    load_action_script(m, o).unwrap_or_else(|e| usage_error(&e));
     if let Some(s) = &o.serial { m.bus.serial_input(s.as_bytes()); }
     if !o.injects.is_empty() { m.add_injections(&inject_plan(o)); }
     m.host.exit_on = o.exit_on.clone().map(String::into_bytes);

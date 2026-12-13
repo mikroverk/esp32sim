@@ -615,6 +615,19 @@ fn analog_scripts_reach_classic_adc_and_touch_registers() {
 }
 
 #[test]
+fn rtc_epoch_is_parsed_and_the_amoled175_takes_it() {
+    let args = |seconds: &str| -> Vec<String> { ["esp32sim", "--board", "waveshare-amoled175", "--rtc-epoch", seconds].map(String::from).to_vec() };
+    // 2000-01-01T00:00:00Z and 2099-12-31T23:59:59Z, the ends of the calendar.
+    for seconds in [946_684_800u64, 1_727_176_181, 4_102_444_799] {
+        let o = parse(&args(&seconds.to_string()), "esp32s3");
+        assert_eq!(o.rtc_epoch, Some(seconds));
+        // `setup_s3` exits with a usage error if the board refuses the time.
+        assert_eq!(setup_s3(&o).bus.board.name(), "waveshare-amoled175");
+    }
+    assert_eq!(parse(&["esp32sim".to_string()], "esp32s3").rtc_epoch, None, "no flag, no clock set");
+}
+
+#[test]
 fn imu_motion_reaches_the_s3_and_s31_imu_boards() {
     let args = |board: &str| -> Vec<String> { ["esp32sim", "--board", board, "--imu-motion", "1"].map(String::from).to_vec() };
     for board in ["waveshare-amoled18-v2", "waveshare-amoled175", "amoled175"] {
@@ -640,6 +653,26 @@ fn timeout_durations_and_inject_escapes_parse_as_documented() {
     assert_eq!(unescape(r"ot state\r\n").unwrap(), "ot state\r\n");
     assert_eq!(unescape(r"a\tb\\c\x41\q").unwrap(), "a\tb\\cA\\q");
     assert!(unescape(r"\x80").is_err() && unescape(r"\x4").is_err() && unescape(r"\x+1").is_err());
+}
+
+#[test]
+fn script_uart_line_endings_follow_the_cli_flag() {
+    use esp_soc::ScriptAction::{Serial, Uart};
+
+    let path = std::env::temp_dir().join(format!("esp32sim-script-uart-{}.txt", std::process::id()));
+    std::fs::write(&path, "0 uart0 login\n0 uart1 ping\n0 serial unchanged").unwrap();
+    for (extra, expected0, expected1) in [
+        (vec![], "login\n", "ping\n"),
+        (vec!["--script-uart-crlf"], "login\r\n", "ping\r\n"),
+    ] {
+        let mut args = vec!["esp32sim".into(), "--script".into(), path.to_string_lossy().into_owned()];
+        args.extend(extra.into_iter().map(String::from));
+        let o = parse(&args, "c3");
+        let mut m = esp32c3::machine([0; 6], 4 << 20);
+        load_action_script(&mut m, &o).unwrap();
+        assert!(matches!(&m.script.events[..], [(0, Uart(0, a)), (0, Uart(1, b)), (0, Serial(s))] if a == expected0 && b == expected1 && s == "unchanged\n"), "{:?}", m.script.events);
+    }
+    std::fs::remove_file(path).unwrap();
 }
 
 #[test]

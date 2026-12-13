@@ -11,6 +11,16 @@ pub struct Co5300Scan {
 }
 
 /// CO5300 QSPI command decoder and board-sized RGB565 frame memory.
+///
+/// Besides the window, memory-write and tear commands it keeps the display state a firmware sets:
+/// sleep (`0x10`/`0x11`), display on/off (`0x28`/`0x29`) and the brightness value (`0x51`), in the
+/// power-on state CO5300 Datasheet V0.01 (Chipone, 24 Jul 2023) gives: asleep (§7.5.11 SLPIN),
+/// display off (§7.5.19 DISPOFF) and brightness 0 (§7.5.38 WRDISBV). Those five are user
+/// commands: `0xFE` selects the command page by its high nibble (§7.5.61), and on a manufacturer
+/// page the same numbers are other registers.
+/// `visible()` is what the glass shows: black while the display is off or the panel asleep.
+/// Frame memory takes writes and keeps its picture whatever the state. Brightness is reported,
+/// not drawn.
 pub struct Co5300 {
     width: usize,
     height: usize,
@@ -30,6 +40,11 @@ pub struct Co5300 {
     pixel_hi: Option<u8>,
     tear_row: u16,
     tear_enabled: bool,
+    /// `0xFE`'s high nibble: 0 is the user command page.
+    page: u8,
+    sleeping: bool,
+    display_on: bool,
+    brightness: u8,
     scan: Option<Co5300Scan>,
     cycle: VirtualCycle,
     next_rise: Option<VirtualCycle>,
@@ -61,6 +76,10 @@ impl Co5300 {
             pixel_hi: None,
             tear_row: 0,
             tear_enabled: false,
+            page: 0,
+            sleeping: true,
+            display_on: false,
+            brightness: 0,
             scan: None,
             cycle: 0,
             next_rise: None,
@@ -84,9 +103,21 @@ impl Co5300 {
     pub fn height(&self) -> usize { self.height }
     pub fn tear_row(&self) -> u16 { self.tear_row }
     pub fn tear_enabled(&self) -> bool { self.tear_enabled }
+    /// Asleep until `0x11`, and again after `0x10` or a reset.
+    pub fn sleeping(&self) -> bool { self.sleeping }
+    /// Off until `0x29`, and again after `0x28` or a reset.
+    pub fn display_on(&self) -> bool { self.display_on }
+    /// The last `0x51` value: 0 is the lowest and the reset value, 255 the highest.
+    pub fn brightness(&self) -> u8 { self.brightness }
+    /// What the glass shows: frame memory while the display is on and the panel awake, black
+    /// otherwise. DISPOFF replaces frame memory's output with a blank page (§7.5.19) and Sleep In
+    /// stops panel scanning (§7.5.11). Brightness is not applied.
+    pub fn visible(&self) -> Vec<u16> {
+        if self.display_on && !self.sleeping { self.frame.clone() } else { vec![0; self.frame.len()] }
+    }
     pub fn tear_input(&self) -> Option<(u8, bool)> { self.scan.map(|scan| (scan.pin, self.tear_level)) }
 
-    /// Reset command state and RAM, retaining board geometry, scan parameters and phase.
+    /// Reset command state, display state and RAM, retaining board geometry, scan parameters and phase.
     pub fn reset(&mut self) {
         self.disable_tear();
         let mut reset = Self::new(self.width, self.height, self.column_offset);
@@ -164,11 +195,18 @@ impl Co5300 {
             if command == 0x35 { self.tear_enabled = true; self.schedule_rise(); }
             if command == 0x34 { self.disable_tear(); }
             if command == 0x2c { self.x = self.x0; self.y = self.y0; self.frames += 1; }
+            if self.page == 0 {
+                match command {
+                    0x10 | 0x11 => self.sleeping = command == 0x10,
+                    0x28 | 0x29 => self.display_on = command == 0x29,
+                    _ => {}
+                }
+            }
             &tx[4..]
         } else { tx };
         match self.pending {
-            Some(command @ (0x2a | 0x2b | 0x44)) => {
-                let needed = if command == 0x44 { 2 } else { 4 };
+            Some(command @ (0x2a | 0x2b | 0x44 | 0x51 | 0xfe)) => {
+                let needed = match command { 0x51 | 0xfe => 1, 0x44 => 2, _ => 4 };
                 let n = data.len().min(needed - self.arg_count);
                 self.args[self.arg_count..self.arg_count + n].copy_from_slice(&data[..n]);
                 self.arg_count += n;
@@ -178,7 +216,9 @@ impl Co5300 {
                     match command {
                         0x2a => { self.x0 = start; self.x1 = end; self.x = start; }
                         0x2b => { self.y0 = start; self.y1 = end; self.y = start; }
-                        _ => { self.tear_row = start; self.schedule_rise(); }
+                        0x44 => { self.tear_row = start; self.schedule_rise(); }
+                        0x51 => { if self.page == 0 { self.brightness = self.args[0]; } }
+                        _ => self.page = self.args[0] >> 4,
                     }
                     self.pending = None;
                 }
@@ -589,6 +629,207 @@ mod tests {
         panel.transaction(&[0x02, 0, 0x2b, 0]);
         panel.transaction(&[0x32, 0x91, 0x01, 0x2e]);
         assert_eq!((panel.y0, panel.y1, panel.frames, panel.pixels_written), (0x3291, 0x012e, 1, 2));
+    }
+
+    fn display_state(panel: &Co5300) -> (bool, bool, u8) { (panel.sleeping(), panel.display_on(), panel.brightness()) }
+
+    #[test]
+    fn power_on_state_is_asleep_display_off_and_dark() {
+        let panel = panel();
+        assert_eq!(display_state(&panel), (true, false, 0));
+        assert_eq!(panel.page, 0);
+    }
+
+    #[test]
+    fn arduino_gfx_init_wakes_turns_on_and_sets_brightness() {
+        // The panel transfers of Waveshare's 01_HelloWorld for the 1.75 (Arduino_GFX 1.6.4,
+        // Arduino_CO5300): each command and its parameter in one transfer.
+        let mut panel = Co5300::new(466, 466, 6);
+        command(&mut panel, 0x11, &[]);
+        assert_eq!(display_state(&panel), (false, false, 0));
+        command(&mut panel, 0xfe, &[0x00]);
+        command(&mut panel, 0xc4, &[0x80]);
+        command(&mut panel, 0x3a, &[0x55]);
+        command(&mut panel, 0x53, &[0x20]);
+        command(&mut panel, 0x63, &[0xff]);
+        assert_eq!(display_state(&panel), (false, false, 0), "0x63 is the high brightness mode value, not 0x51");
+        command(&mut panel, 0x29, &[]);
+        assert_eq!(display_state(&panel), (false, true, 0));
+        command(&mut panel, 0x51, &[0xd0]);
+        assert_eq!(display_state(&panel), (false, true, 208));
+        command(&mut panel, 0x58, &[0x00]);
+        command(&mut panel, 0x20, &[]);
+        command(&mut panel, 0x36, &[0x00]);
+        assert_eq!(display_state(&panel), (false, true, 208));
+        command(&mut panel, 0x51, &[0x80]);
+        assert_eq!(display_state(&panel), (false, true, 128));
+        assert_eq!((panel.frames, panel.pixels_written, panel.pending), (0, 0, None));
+    }
+
+    #[test]
+    fn esp_lcd_split_parameters_reach_brightness_and_page() {
+        // esp_lcd's SPI panel IO sends the header and the parameter as two transfers.
+        let mut panel = panel();
+        panel.transaction(&[0x02, 0, 0x11, 0]);
+        panel.transaction(&[0x02, 0, 0x29, 0]);
+        panel.transaction(&[0x02, 0, 0x51, 0]);
+        assert_eq!(display_state(&panel), (false, true, 0), "the value has not arrived yet");
+        panel.transaction(&[0xff]);
+        assert_eq!(display_state(&panel), (false, true, 255));
+        panel.transaction(&[0x40]);
+        assert_eq!(panel.brightness(), 255, "0x51 takes one byte");
+        panel.transaction(&[0x02, 0, 0xfe, 0]);
+        assert_eq!(panel.page, 0);
+        panel.transaction(&[0x20]);
+        assert_eq!(panel.page, 2);
+        panel.transaction(&[0x02, 0, 0xfe, 0]);
+        panel.transaction(&[0x00]);
+        assert_eq!(panel.page, 0);
+    }
+
+    #[test]
+    fn display_off_and_sleep_in_keep_frame_memory_and_counters() {
+        let mut panel = panel();
+        command(&mut panel, 0x11, &[]);
+        command(&mut panel, 0x29, &[]);
+        command(&mut panel, 0x51, &[0xff]);
+        set_window(&mut panel, X_OFFSET, X_OFFSET + 1, 0, 0);
+        command(&mut panel, 0x2c, &[0xf8, 0x00, 0x07, 0xe0]);
+        let (frame, frames, pixels) = (panel.frame.clone(), panel.frames, panel.pixels_written);
+        assert_eq!((&frame[..2], frames, pixels), (&[0xf800, 0x07e0][..], 1, 2));
+
+        // Arduino_CO5300::displayOff() after a fade to 0: display off, then sleep in.
+        command(&mut panel, 0x51, &[0x00]);
+        assert_eq!(display_state(&panel), (false, true, 0));
+        command(&mut panel, 0x28, &[]);
+        assert_eq!(display_state(&panel), (false, false, 0));
+        command(&mut panel, 0x10, &[]);
+        assert_eq!(display_state(&panel), (true, false, 0));
+        assert!(panel.frame == frame);
+        assert_eq!((panel.frames, panel.pixels_written), (frames, pixels));
+
+        // Frame memory still takes a write while the panel is asleep with the display off.
+        command(&mut panel, 0x2c, &[0x00, 0x1f]);
+        assert_eq!((panel.frame[0], panel.frame[1], panel.frames, panel.pixels_written), (0x001f, 0x07e0, 2, 3));
+        assert_eq!(display_state(&panel), (true, false, 0));
+
+        // displayOn(): display on, then sleep out. Brightness stays what was last written.
+        command(&mut panel, 0x29, &[]);
+        assert_eq!(display_state(&panel), (true, true, 0));
+        command(&mut panel, 0x11, &[]);
+        assert_eq!(display_state(&panel), (false, true, 0));
+        assert_eq!((panel.frame[0], panel.frame[1], panel.frames, panel.pixels_written), (0x001f, 0x07e0, 2, 3));
+    }
+
+    #[test]
+    fn display_off_and_sleep_in_each_blank_the_glass_and_keep_frame_memory() {
+        let mut panel = panel();
+        set_window(&mut panel, X_OFFSET, X_OFFSET + 1, 0, 0);
+        command(&mut panel, 0x2c, &[0xf8, 0x00, 0x07, 0xe0]);
+        let black = vec![0; panel.frame.len()];
+        assert!(panel.visible() == black, "after power-on the panel is asleep with the display off");
+        command(&mut panel, 0x11, &[]);
+        assert!(panel.visible() == black, "awake, with the display still off");
+        command(&mut panel, 0x29, &[]);
+        assert_eq!(panel.visible()[..2], [0xf800, 0x07e0]);
+        assert!(panel.visible() == panel.frame);
+        for (off, on) in [(0x28, 0x29), (0x10, 0x11)] {
+            command(&mut panel, off, &[]);
+            assert!(panel.visible() == black, "{off:#04x}");
+            assert_eq!(panel.frame[..2], [0xf800, 0x07e0], "{off:#04x} keeps frame memory");
+            command(&mut panel, on, &[]);
+            assert!(panel.visible() == panel.frame, "{on:#04x}");
+        }
+        command(&mut panel, 0x51, &[0x00]);
+        assert!(panel.visible() == panel.frame, "brightness is not drawn");
+    }
+
+    #[test]
+    fn manufacturer_page_registers_do_not_change_display_state() {
+        for split in [false, true] {
+            let mut panel = panel();
+            command(&mut panel, 0x11, &[]);
+            command(&mut panel, 0x29, &[]);
+            command(&mut panel, 0x51, &[0xd0]);
+            if split { command(&mut panel, 0xfe, &[]); panel.transaction(&[0x20]); } else { command(&mut panel, 0xfe, &[0x20]); }
+            assert_eq!(panel.page, 2);
+            // On a manufacturer page 0x10, 0x11, 0x28, 0x29 and 0x51 are other registers.
+            command(&mut panel, 0x10, &[0x01]);
+            command(&mut panel, 0x28, &[0x01]);
+            command(&mut panel, 0x51, &[0x12]);
+            assert_eq!(display_state(&panel), (false, true, 208), "split={split}");
+            // Window and memory-write decoding does not follow the page.
+            set_window(&mut panel, X_OFFSET, X_OFFSET, 0, 0);
+            command(&mut panel, 0x2c, &[0x12, 0x34]);
+            assert_eq!((panel.frame[0], panel.frames, panel.pixels_written), (0x1234, 1, 1));
+            command(&mut panel, 0xfe, &[0x00]);
+            command(&mut panel, 0x28, &[]);
+            command(&mut panel, 0x10, &[]);
+            command(&mut panel, 0xfe, &[0x20]);
+            command(&mut panel, 0x11, &[0x01]);
+            command(&mut panel, 0x29, &[0x01]);
+            assert_eq!(display_state(&panel), (true, false, 208), "split={split}");
+            // The page is the high nibble: 0x0f is still the user page.
+            command(&mut panel, 0xfe, &[0x0f]);
+            assert_eq!(panel.page, 0);
+            command(&mut panel, 0x29, &[]);
+            command(&mut panel, 0x11, &[]);
+            command(&mut panel, 0x51, &[0x12]);
+            assert_eq!(display_state(&panel), (false, true, 18), "split={split}");
+        }
+    }
+
+    #[test]
+    fn pixel_bytes_that_start_like_a_header_do_not_change_display_state() {
+        // Waveshare's 06_LVGL_Widgets sends its pixels in 2048-byte transfers without a header,
+        // and some start with 0x02 or 0x32 (`02 4f 02 6f 08 c4 01 a9`, `32 2b 32 2b 32 2a 32 2a`).
+        // Here the third byte is one of the state's commands, and each transfer is three pixels.
+        let mut panel = Co5300::new(466, 466, 6);
+        command(&mut panel, 0x11, &[]);
+        command(&mut panel, 0x29, &[]);
+        command(&mut panel, 0x51, &[0xc8]);
+        for chunk in [[0x02, 0x4f, 0x10, 0x6f, 0x08, 0xc4], [0x32, 0x2b, 0x28, 0x2b, 0x32, 0x2a], [0x02, 0x4f, 0x51, 0x6f, 0x12, 0x34],
+                      [0x32, 0x2b, 0xfe, 0x2b, 0x20, 0x20], [0x02, 0x00, 0x10, 0x6f, 0x08, 0xc4], [0x32, 0x2b, 0x28, 0x00, 0x32, 0x2a],
+                      [0x02, 0x00, 0x51, 0x6f, 0x12, 0x34], [0x32, 0x2b, 0xfe, 0x00, 0x20, 0x20]] {
+            command(&mut panel, 0x2c, &[]);
+            panel.transaction(&chunk);
+            assert_eq!((display_state(&panel), panel.page, panel.pending), ((false, true, 200), 0, Some(0x2c)), "{chunk:02x?}");
+            panel.transaction(&[0x20, 0x55]);
+            assert_eq!((display_state(&panel), panel.page), ((false, true, 200), 0), "{chunk:02x?}");
+            assert_eq!(panel.frame[..4], [u16::from_be_bytes([chunk[0], chunk[1]]), u16::from_be_bytes([chunk[2], chunk[3]]),
+                                          u16::from_be_bytes([chunk[4], chunk[5]]), 0x2055], "{chunk:02x?}");
+        }
+        // Four pixel bytes shaped exactly like a header are still that command.
+        command(&mut panel, 0x2c, &[]);
+        panel.transaction(&[0x02, 0x00, 0x28, 0x00]);
+        assert_eq!(display_state(&panel), (false, false, 200));
+    }
+
+    #[test]
+    fn reset_returns_display_state_and_page_to_power_on() {
+        for software in [true, false] {
+            let mut panel = panel();
+            command(&mut panel, 0x11, &[]);
+            command(&mut panel, 0x29, &[]);
+            command(&mut panel, 0x51, &[0xff]);
+            command(&mut panel, 0xfe, &[0x20]);
+            assert_eq!((display_state(&panel), panel.page), ((false, true, 255), 2));
+            // 0x01 is taken on any page, as it was before pages were kept.
+            if software { command(&mut panel, 0x01, &[]); } else { panel.reset(); }
+            assert_eq!((display_state(&panel), panel.page), ((true, false, 0), 0), "software={software}");
+        }
+    }
+
+    #[test]
+    fn a_brightness_write_between_ramwr_and_ramwrc_keeps_the_pixel_walk() {
+        let mut panel = panel();
+        set_window(&mut panel, X_OFFSET, X_OFFSET + 3, 0, 0);
+        command(&mut panel, 0x2c, &[0x00, 0x01, 0x00, 0x02]);
+        panel.transaction(&[0x02, 0, 0x51, 0]);
+        panel.transaction(&[0x80]);
+        command(&mut panel, 0x3c, &[0x00, 0x03, 0x00, 0x04]);
+        assert_eq!(&panel.frame[..4], &[1, 2, 3, 4]);
+        assert_eq!((panel.frames, panel.pixels_written, panel.brightness()), (1, 4, 128));
     }
 
 }

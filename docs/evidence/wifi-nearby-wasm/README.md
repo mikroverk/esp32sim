@@ -89,6 +89,10 @@ the CLI option calls.
   `StationLink::set_beacons`, and the test checks the list reaches each of their access points.
 - The S31 keeps the default (an error): it is not in the browser build, and the CLI's
   `--wifi-nearby` does not reach it either.
+  Follow-up (December 10): both halves are out of date. The S31 is in the browser build, and
+  since #484 it takes the list on the CLI and the page: `SocBus::wifi_nearby` sets its
+  station link's beacons, `setup_s31` attaches `--wifi-nearby`, and
+  `cli/tests/wifi_nearby_option.rs` and the WASM test check that the list reaches it.
 - With several access points (a further `--wifi`, CLI only; the page's `esp32sim_wifi` puts up
   one) the networks around are the first one's, and one with any access point's SSID or BSSID is
   left out, as `StationLink::set_beacons` has it.

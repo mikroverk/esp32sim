@@ -45,7 +45,7 @@ pub use regram::RegRam;
 pub use uart::{Uart, UartLayout};
 pub use usb_serial_jtag::UsbSerialJtag;
 pub use systimer::Systimer;
-pub use timg::{Timer, TimerGroup};
+pub use timg::{ClockRatio, Timer, TimerGroup};
 pub use gpio::Gpio;
 pub use analog::{AdcObservation, AnalogInputs, AnalogSource};
 pub use ledc::{Ledc, LedcLayout};
