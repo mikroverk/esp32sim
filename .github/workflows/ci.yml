@@ -95,8 +95,8 @@ jobs:
         run: |
           . ./tools/wasm-rustflags.sh
           cargo build --release --target wasm32-unknown-unknown -p esp32sim-wasm --features jit-profile,cpu-profile
-  # The native JIT is compiled only for AArch64, so the test job above (x86) compares the
-  # interpreter with itself in the JIT-vs-interpreter goldens. Here they run with the JIT in.
+  # The test job above (x86-64) runs the goldens with the Xtensa JIT's x86-64 backend; the RV32
+  # JIT and the AArch64 backends are compiled only here, so they run with the JIT in here.
   native-aarch64:
     runs-on: ubuntu-24.04-arm
     steps:
@@ -111,7 +111,7 @@ jobs:
         run: tools/fetch-rom-elfs.sh roms
       - name: Fetch the ESP32-P4 example images
         run: tools/fetch-p4-firmware.sh
-      - name: Clippy (the AArch64-only JIT code)
+      - name: Clippy (the AArch64 JIT code)
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Native AArch64 core, JIT memory and encoder tests
         run: cargo test --release -p xtensa-lx7 -p emu-core -p riscv-rv32

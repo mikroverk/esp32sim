@@ -329,18 +329,22 @@ mod tests {
 
     /// Assemble the reference text with clang and compare instruction by instruction with our encoder.
     #[test]
-    #[ignore = "needs Apple's clang and llvm-objdump; regenerates the fixture with UPDATE_FIXTURE=1"]
+    #[ignore = "needs clang and llvm-objdump (Apple's Command Line Tools, or set CLANG and LLVM_OBJDUMP); regenerates the fixture with UPDATE_FIXTURE=1"]
     fn external_encodings_match_clang() {
-        let clang = "/Library/Developer/CommandLineTools/usr/bin/clang";
-        let objdump = "/Library/Developer/CommandLineTools/usr/bin/llvm-objdump";
-        assert!(std::path::Path::new(clang).exists(), "{} not found", clang);
+        // Apple's Command Line Tools when present, else whatever CLANG / LLVM_OBJDUMP or PATH name
+        let tool = |var: &str, name: &str| std::env::var(var).unwrap_or_else(|_| {
+            let clt = format!("/Library/Developer/CommandLineTools/usr/bin/{name}");
+            if std::path::Path::new(&clt).exists() { clt } else { name.to_string() }
+        });
+        let (clang, objdump) = (tool("CLANG", "clang"), tool("LLVM_OBJDUMP", "llvm-objdump"));
         let (text, ours, ranges) = program();
         let dir = std::env::temp_dir().join(format!("x64enc-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("t.s"), format!(".intel_syntax noprefix\n{}\n", text.join("\n"))).unwrap();
-        let st = std::process::Command::new(clang).args(["-c", "-arch", "x86_64", "-x", "assembler", "-o"]).arg(dir.join("t.o")).arg(dir.join("t.s")).status().unwrap();
+        let st = std::process::Command::new(&clang).args(["-c", "--target=x86_64-unknown-linux-gnu", "-x", "assembler", "-o"]).arg(dir.join("t.o")).arg(dir.join("t.s")).status()
+            .unwrap_or_else(|e| panic!("{clang} not runnable ({e}); set CLANG"));
         assert!(st.success(), "clang failed");
-        let out = std::process::Command::new(objdump).arg("-d").arg(dir.join("t.o")).output().unwrap();
+        let out = std::process::Command::new(&objdump).arg("-d").arg(dir.join("t.o")).output().unwrap_or_else(|e| panic!("{objdump} not runnable ({e}); set LLVM_OBJDUMP"));
         let _ = std::fs::remove_dir_all(&dir);
         // "       a: 42 c7 84 9b 80 00 00 00 07 00 00 00  \tmovl\t..." -> the bytes before the tab
         let mut theirs = Vec::new();

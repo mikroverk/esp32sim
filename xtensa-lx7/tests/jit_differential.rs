@@ -190,7 +190,7 @@ fn native_code_matches_the_interpreter_on_edge_operands() {
     let mut rng = Rng(0x2545_f491_4f6c_dd1d);
     let pool = pool(&mut rng);
     let data: Vec<u8> = (0..DATA_LEN).map(|_| rng.next() as u8).collect();
-    let mut checked = 0u32;
+    let (mut checked, mut jitted) = (0u32, 0u64);
     for words in &pool {
         for &w in words.iter().take(2) {
             let mut code = vec![0u8; CODE_LEN];
@@ -213,7 +213,8 @@ fn native_code_matches_the_interpreter_on_edge_operands() {
                     c.set_ar(i.t, vt); c.set_ar(i.s, vs);
                     for mode in [Mode::Tlb, Mode::NoTlb] {
                         let (want, want_trap, _) = run(c.clone(), DiffBus::new(&code, &data, mode), false, 1);
-                        let (got, got_trap, _) = run(c.clone(), DiffBus::new(&code, &data, mode), true, 1);
+                        let (got, got_trap, n) = run(c.clone(), DiffBus::new(&code, &data, mode), true, 1);
+                        jitted += n;
                         let what = format!("{:?} {w:06x} s={vs:#x} t={vt:#x} sar={sar} {mode:?}", i.op);
                         assert_eq!(got_trap, want_trap, "{what}: traps");
                         assert_eq!((got.0, got.1, got.3), (want.0, want.1, want.3), "{what}: registers");
@@ -227,4 +228,6 @@ fn native_code_matches_the_interpreter_on_edge_operands() {
         }
     }
     assert!(checked > 20_000, "only {checked} runs");
+    // a single instruction a block: most runs reach native code (traps and fetch faults do not)
+    assert!(jitted * 2 > checked as u64, "native code ran in only {jitted} of {checked} runs");
 }

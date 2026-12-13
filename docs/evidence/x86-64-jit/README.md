@@ -8,7 +8,7 @@ into `jit/host.rs`.
 
 ## Correctness
 
-- **Encoder:** every encoding was compared with clang's assembler (Apple clang, `-arch x86_64`,
+- **Encoder:** every encoding was compared with clang's assembler (Apple clang, `--target=x86_64-unknown-linux-gnu`,
   Intel syntax). `external_encodings_match_clang` regenerates the fixture;
   `encodings_match_fixture` checks it on every run: 244 instructions, all identical.
 - **Differential tests** (`xtensa-lx7/tests/jit_differential.rs`), native code against the block

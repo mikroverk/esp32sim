@@ -28,9 +28,8 @@ unsafe impl Sync for CodeCache {}
 
 impl CodeCache {
     pub fn new(size: usize) -> Option<CodeCache> {
-        #[cfg(all(target_os = "macos", target_arch = "aarch64"))] let flags = 0x0002 | 0x1000 | 0x0800;   // PRIVATE | ANON | JIT
-        // x86-64 macOS needs MAP_JIT only under the hardened runtime, which a test binary lacks
-        #[cfg(all(target_os = "macos", target_arch = "x86_64"))] let flags = 0x0002 | 0x1000;            // PRIVATE | ANON
+        // x86-64 needs MAP_JIT only under the hardened runtime, but accepts it without one
+        #[cfg(target_os = "macos")] let flags = 0x0002 | 0x1000 | 0x0800;   // PRIVATE | ANON | JIT
         #[cfg(target_os = "linux")] let flags = 0x0002 | 0x0020;            // PRIVATE | ANONYMOUS
         // SAFETY: A null address lets the operating system select the mapping. The length and
         // integer flags borrow no memory, and failure is checked before the pointer is stored.
