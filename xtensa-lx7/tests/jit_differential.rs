@@ -1,5 +1,5 @@
 //! Native code against the block interpreter on random programs: every instruction the native
-//! emitters compile (and a few they hand back to the interpreter), on random registers, window
+//! emitters compile (and two they hand back to the interpreter), on random registers, window
 //! state, shift amounts, loop registers and memory, with the software TLB mapped, unmapped and
 //! with the bus ending every block. After the same instructions both must leave the same state,
 //! the same trap and the same memory. The instructions come from random words the decoder
@@ -73,7 +73,8 @@ impl Rng {
     }
 }
 
-/// Instructions the native emitters compile, plus RSR/WSR/RETW which they hand to the interpreter
+/// Instructions the native emitters compile (RETW too: its slow path calls the interpreter), plus
+/// RSR and WSR, which they hand to the interpreter
 /// (`Op::Mov` is absent: the decoder reports `mov` as the `or` it encodes).
 const WANTED: &[Op] = { use Op::*; &[Nop, NopN, Memw, Extw, Movi, MoviN, MovN, Add, AddN, Sub, Addi, Addmi, AddiN, Addx2, Addx4, Addx8, Subx2, Subx4, Subx8
        , And, Or, Xor, Neg, Abs, Extui, Sext, Slli, Srai, Srli, Ssr, Ssl, Ssa8l, Ssa8b, Ssai, Sll, Srl, Sra, Src, Nsau
