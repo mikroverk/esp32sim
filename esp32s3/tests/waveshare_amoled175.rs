@@ -574,6 +574,21 @@ fn get_date_time(rtc: &mut dyn I2cDevice) -> ((u16, u8, u8, u8, u8, u8), u8) {
 }
 
 #[test]
+fn rtc_epoch_starts_the_clock_set_with_the_oscillator_stop_flag_clear() {
+    let mut board = WaveshareAmoled175::new();
+    // 2024-09-24 11:09:41 UTC, a Tuesday (2).
+    assert!(board.set_rtc_epoch(1_727_176_181));
+    let mut devices = board.i2c_devices();
+    let rtc = device(&mut devices, RTC);
+    assert_eq!(rtc_read(rtc, 0x04, 1)[0] & 0x80, 0, "OS clear, as on a board that kept its battery");
+    assert_eq!(get_date_time(rtc), ((2024, 9, 24, 11, 9, 41), 2));
+    board.advance_to(CPU_HZ);
+    assert_eq!(get_date_time(rtc), ((2024, 9, 24, 11, 9, 42), 2), "the first second takes a second");
+    assert!(!board.set_rtc_epoch(946_684_799), "1999 is outside the calendar");
+    assert_eq!(get_date_time(rtc), ((2024, 9, 24, 11, 9, 42), 2), "a refused time changes nothing");
+}
+
+#[test]
 fn sensorlib_starts_sets_and_reads_a_clock_that_runs_on_board_time() {
     let mut board = WaveshareAmoled175::new();
     let mut devices = board.i2c_devices();

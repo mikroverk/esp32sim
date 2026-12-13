@@ -176,4 +176,8 @@ The report line is `[amoled175] size=466x466 frames=53 pixels=882196 touch_conta
 b454376129cf047b9548f492cb4760b3d3d2fcc6e64ddbc18616fac8c8899c8f  clock.png
 ```
 
-The time is the board's, never the host's: two runs print the same lines and write the same file.
+The time is the board's, never the host's: two runs print the same lines and write the same file. A firmware
+that keeps the time the board already has, rather than setting it, starts from 2000-01-01 with the
+oscillator-stop flag set, as a board without a battery does; `--rtc-epoch S` starts the clock set to S
+(Unix seconds, UTC) instead. This sketch sets its own time, so it prints the same lines with or
+without it.
