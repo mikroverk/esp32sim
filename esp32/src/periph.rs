@@ -767,6 +767,9 @@ impl Device for ClassicRtc {
         Device::clock(&self.0)
     }
     fn tick(&mut self, ticks: u64) {
+        // WDTCONFIG0.WDT_PAUSE_IN_SLP (bit 7; IDF v5.5.5 soc/esp32/register/soc/rtc_cntl_reg.h:1694, v4.4.8
+        // soc/esp32/include/soc/rtc_cntl_reg.h:1711) holds the RTC watchdog in deep sleep (EX276).
+        if self.0.deep_sleep && self.0.ram.read(0x8c) & (1 << 7) != 0 { self.0.slow_ticks += ticks; return; }
         Device::tick(&mut self.0, ticks);
     }
 }
