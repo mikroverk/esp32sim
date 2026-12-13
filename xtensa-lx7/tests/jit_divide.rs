@@ -1,6 +1,6 @@
 //! Native code divides (QUOU, QUOS, REMU, REMS) without the interpreter, with the interpreter's
 //! result: quotients and remainders, i32::MIN / -1, the zero-divisor exception and the loop back-edge.
-#![cfg(all(target_arch = "aarch64", any(target_os = "macos", target_os = "linux")))]
+#![cfg(all(any(target_arch = "aarch64", target_arch = "x86_64"), any(target_os = "macos", target_os = "linux")))]
 
 use xtensa_lx7::block::run_block;
 use xtensa_lx7::state::exc;
