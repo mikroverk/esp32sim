@@ -59,6 +59,13 @@ fn command(board: &mut dyn BoardModel, command: u8, data: &[u8]) {
     assert_eq!(board.spi_transfer(2, &tx, 1), [0xff]);
 }
 
+/// Sleep out and display on, which a firmware sends after every reset before the glass shows
+/// frame memory.
+fn wake(board: &mut dyn BoardModel) {
+    command(board, 0x11, &[]);
+    command(board, 0x29, &[]);
+}
+
 fn pixel(board: &mut dyn BoardModel, value: u16) {
     command(board, 0x2a, &[0, 6, 0, 6]);
     command(board, 0x2b, &[0, 0, 0, 0]);
@@ -89,6 +96,7 @@ fn firmware_power_sequence_gates_spi_and_preserves_full_window_stride() {
     assert_eq!(board.display_version(), 0);
     assert!(board.display().unwrap().2.iter().all(|&p| p == 0));
     power_up(&mut devices);
+    wake(&mut board);
     command(&mut board, 0x2a, &[0, 6, 1, 0xd9]);
     command(&mut board, 0x2b, &[0, 0, 1, 0xd1]);
     command(&mut board, 0x2c, &[0xf8]);
@@ -109,6 +117,8 @@ fn firmware_power_sequence_gates_spi_and_preserves_full_window_stride() {
     command(&mut board, 0x2b, &[1, 0xd1, 1, 0xd1]);
     command(&mut board, 0x2c, &[0xff, 0xff]);
     assert_eq!(board.display().unwrap().2[468 * 466 - 1], 0xffff);
+    command(&mut board, 0x28, &[]);
+    assert_eq!(board.display().unwrap().2[468 * 466 - 1], 0, "display off");
 }
 
 #[test]
@@ -116,6 +126,7 @@ fn reset_pulse_between_board_callbacks_clears_pixels_and_tear_state() {
     let mut board = StopWatch::new();
     let mut devices = board.i2c_devices();
     power_up(&mut devices);
+    wake(&mut board);
     pixel(&mut board, 0xffff);
     command(&mut board, 0x35, &[0]);
     let us = esp32s3::periph::CPU_HZ / 1_000_000;
@@ -126,6 +137,7 @@ fn reset_pulse_between_board_callbacks_clears_pixels_and_tear_state() {
     update(&mut devices, 0x4f, 0x05, 0x18, 0);
     assert_eq!(board.take_edges(), [BoardEdge { cycle: 15_000 * us, pin: 38, level: false }]);
     assert_eq!(board.next_deadline(), None);
+    wake(&mut board);
     assert!(board.display().unwrap().2.iter().all(|&p| p == 0));
     assert!(board.display_version() > before);
     board.spi_transfer(2, &[0xff, 0xff], 0);
@@ -139,11 +151,14 @@ fn rail_off_and_latched_pmic_shutdown_disable_panel_without_halting_cpu() {
     let mut board = StopWatch::new();
     let mut devices = board.i2c_devices();
     power_up(&mut devices);
+    wake(&mut board);
     pixel(&mut board, 0xffff);
     update(&mut devices, 0x4f, 0x05, 0, 0x80);
     pixel(&mut board, 0xffff);
     assert_eq!(board.display().unwrap().2[0], 0);
     update(&mut devices, 0x4f, 0x05, 0x80, 0);
+    wake(&mut board);
+    assert_eq!(board.display().unwrap().2[0], 0, "the rail took frame memory with it");
     pixel(&mut board, 0x1234);
     update(&mut devices, 0x6e, 0x06, 0, 0x10);
     write(&mut devices, 0x6e, 0x07, 0);

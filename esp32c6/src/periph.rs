@@ -10,7 +10,7 @@ use crate::radio::Ieee802154;
 use crate::wifi::{ModemBb, WifiMac};
 use emu_core::{ClockDomain, ClockTree};
 use esp_periph::{device_set, mmio, Device, DeviceSet, Dispatch, Misc, RegRam, WriteEffect, NO_SOURCE};
-use esp_periph::{Aes, Efuse, Gpio, GpSpi, Ledc, LedcLayout, Mcpwm, Rsa, Sha, SpiMem, Systimer, TimerGroup, Uart, UartLayout, UsbSerialJtag};
+use esp_periph::{Aes, Efuse, Gpio, GpSpi, Ledc, LedcLayout, Mcpwm, Rsa, Sha, SpiMem, Systimer, ClockRatio, TimerGroup, Uart, UartLayout, UsbSerialJtag};
 use esp_periph::{RST_DEEPSLEEP, RST_POWERON, RST_SW_CPU, RST_SW_SYS};
 
 pub const CPU_HZ: u64 = 160_000_000;
@@ -303,6 +303,7 @@ impl Pcr {
         let mut p = Pcr { ram: RegRam::new() };
         p.ram.write(0x11c, 0x300);          // AHB_FREQ_CONF: AHB_HS_DIV_NUM = 3
         p.ram.write(0x128, 0x1f);           // PLL_DIV_CLK_EN: every PLL-derived clock on
+        for off in [0x40, 0x4c] { p.ram.write(off, 1 << 22); }   // TIMERGROUPn_TIMER_CLK_CONF: TGn_TIMER_CLK_EN, XTAL
         p
     }
     pub fn read(&self, off: u32) -> u32 {
@@ -488,7 +489,7 @@ impl Peripherals {
         Peripherals {
             adc: esp_periph::sar_adc::SarAdc::new(true, CPU_HZ),
             uart: [Uart::new(UartLayout::C6), Uart::new(UartLayout::C6)], usb: UsbSerialJtag::new(CPU_HZ), systimer: Systimer::new(),
-            timg: [TimerGroup::new(), TimerGroup::new()], gpio: { let mut g = Gpio::new().with_reset_pads(&IO_MUX_RESET); g.func_out_sel.fill(128); g }, io_mux: esp_periph::gpio::io_mux_at_reset(PIN_CTRL_RESET, &IO_MUX_RESET), i2c: esp_periph::i2c::I2c::new(), ledc: Ledc::new(LedcLayout::C6), mcpwm: Mcpwm::new(87, 8), pcnt: esp_periph::Pcnt::new(esp_periph::PcntLayout::C6),
+            timg: [TimerGroup::with_clock(ClockRatio::XTAL), TimerGroup::with_clock(ClockRatio::XTAL)], gpio: { let mut g = Gpio::new().with_reset_pads(&IO_MUX_RESET); g.func_out_sel.fill(128); g }, io_mux: esp_periph::gpio::io_mux_at_reset(PIN_CTRL_RESET, &IO_MUX_RESET), i2c: esp_periph::i2c::I2c::new(), ledc: Ledc::new(LedcLayout::C6), mcpwm: Mcpwm::new(87, 8), pcnt: esp_periph::Pcnt::new(esp_periph::PcntLayout::C6),
             efuse: efuse_c6(mac, 0, 1, 1, 0, 3),
             spi0: SpiMemC6({ let mut s = SpiMem::new(false); s.has_psram = false; s }),
             spi1: SpiMemC6({ let mut s = SpiMem::new(true); s.has_psram = false; s }),   // no PSRAM on the C6
@@ -555,6 +556,14 @@ impl Peripherals {
             let conf = self.pcr.read(0x34); let clock = self.pcr.read(0x38);
             self.ledc.external_clock_hz = if conf & 3 != 1 || clock & (1 << 22) == 0 { 0 } else { match (clock >> 20) & 3 { 1 => 80_000_000, 2 => 17_500_000, 3 => 40_000_000, _ => 0 } };
             self.refresh_optional(0x07);
+        }
+        // PCR_TIMERGROUP0_TIMER_CLK_CONF (0x40) and TIMERGROUP1's (0x4c): TGn_TIMER_CLK_SEL 21:20, "0(default): XTAL, 1:
+        // 80MHz, 2: FOSC, 3: reserved", and TGn_TIMER_CLK_EN 22, reset 1 (IDF v5.5.1 components/soc/esp32c6/register/soc/pcr_reg.h;
+        // IDF's timer_ll_set_clock_source and esp-hal 1.2.3's configure_function_clock_impl write the same numbers).
+        if addr == PERIPH_BASE + 0x96040 || addr == PERIPH_BASE + 0x9604c {
+            let clock = self.pcr.read(addr - PERIPH_BASE - 0x96000);
+            let hz = if clock & (1 << 22) == 0 { 0 } else { match (clock >> 20) & 3 { 0 => 40_000_000, 1 => 80_000_000, 2 => 17_500_000, _ => 0 } };
+            self.timg[usize::from(addr == PERIPH_BASE + 0x9604c)].set_clock(ClockRatio::of_hz(hz));
         }
         if addr == PERIPH_BASE + 0x9609c || addr == PERIPH_BASE + 0x960a0 {
             let conf = self.pcr.read(0x9c); let clock = self.pcr.read(0xa0);
@@ -660,5 +669,28 @@ mod intmtx_status_tests {
         assert!(p.refresh_lines());
         assert_eq!(p.read32(0x6001_0134), 0);
         assert_eq!(p.intc.lines.level, 0);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// PCR's TIMERGROUPn_TIMER_CLK_CONF picks what each group's timers count: XTAL at reset, then whatever IDF's
+    /// timer_ll_set_clock_source or esp-hal writes, and nothing while TGn_TIMER_CLK_EN is clear.
+    #[test]
+    fn pcr_selects_each_timer_groups_clock() {
+        let mut p = Peripherals::new([0; 6]);
+        let clocks = |p: &Peripherals| [p.timg[0].t[0].source(), p.timg[1].t[1].source()];
+        assert_eq!(clocks(&p), [ClockRatio::XTAL; 2], "XTAL at reset");
+        assert_eq!(p.read32(PERIPH_BASE + 0x96040), 1 << 22, "the reset value reads back");
+        for (sel, clock) in [(1, ClockRatio::APB), (2, ClockRatio::of_hz(17_500_000)), (3, ClockRatio::OFF), (0, ClockRatio::XTAL)] {
+            p.write32(PERIPH_BASE + 0x96040, 1 << 22 | sel << 20);
+            assert_eq!(clocks(&p), [clock, ClockRatio::XTAL], "TG0 selects {sel}, TG1 keeps XTAL");
+        }
+        p.write32(PERIPH_BASE + 0x9604c, 1 << 20);
+        assert_eq!(clocks(&p), [ClockRatio::XTAL, ClockRatio::OFF], "TG1's clock gated");
+        p.write32(PERIPH_BASE + 0x9604c, 1 << 22 | 1 << 20);
+        assert_eq!(clocks(&p), [ClockRatio::XTAL, ClockRatio::APB]);
     }
 }

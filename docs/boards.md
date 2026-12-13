@@ -141,8 +141,28 @@ is followed by a falling edge `pulse_width` cycles later. Changing STE during a
 high pulse preserves that falling deadline; crossings while already high do not
 extend the pulse. TE off immediately drives a high signal low and cancels future
 edges. Reset clears RAM and command state, disables TE and retains the board's
-geometry, scan parameters and absolute phase. Sleep, display power, analog rails,
-porches and progressive scanout are not modeled.
+geometry, scan parameters and absolute phase.
+
+The model keeps sleep (`0x10`/`0x11`), display on/off (`0x28`/`0x29`) and the
+brightness value (`0x51`, 0 to 255), from commands on the user page (`0xFE` with a
+high nibble of 0). After a reset (`0x01`, the reset pin, a board's power gate) the
+panel is asleep, the display is off and brightness is 0, as CO5300 Datasheet V0.01
+(Chipone, 24 Jul 2023) gives them: SLPIN §7.5.11, DISPOFF §7.5.19, WRDISBV §7.5.38 and
+the page register `0xFE` §7.5.61. While the display is off or the panel asleep,
+`display()` is black, and so are `--tft-png` and the page: DISPOFF inserts a blank
+page and Sleep In stops panel scanning. Frame memory keeps the last picture written
+and takes writes in any state; `--gram-png` (on `waveshare-amoled175`) shows it.
+Brightness is reported, not drawn. The page gets a new picture only when the firmware
+draws, as for the other panels, so after `0x28` or `0x10` alone it keeps the last one
+until the next drawing. `mosaico` and a `custom` board's `co5300` print the state;
+`waveshare-amoled18-v2`, `waveshare-amoled175` and `stopwatch` keep it and do not
+print it. Not modeled: brightness control enable and dimming (`0x53`), high brightness
+mode (`0x63`, `0x66`), sunlight enhancement (`0x58`), inversion, all pixels off/on,
+idle and partial modes, deep standby (`0x4F`: the panel reads as asleep and keeps
+taking commands, where the chip needs a reset pulse), every read, the 120 ms settling
+times, analog rails, porches and progressive scanout. Window, memory-write and tear
+commands are decoded on any page. The header limit above holds here too: a pixel
+transfer that begins `02 00 28 00` turns the display off.
 
 The directed tests choose 500 lines, a 15,000-cycle period and a 120-cycle pulse.
 Treating a test cycle as one microsecond, alternating STE 0 and 320 gives gaps of
@@ -167,8 +187,9 @@ at `54816190`).
 | CO5300 466×466 round panel | SPI2 QSPI: SIO0-SIO3 4/5/6/7, SCLK 38, CS 12; reset GPIO 39, active low | `Co5300::new(466, 466, 6)`: CASET 6..471, RASET 0..465, RGB565 frame memory; reset low clears it. The pins are not decoded: every SPI2 transfer goes to the panel |
 | CST9217 touch at 0x5A | I2C0: SCL 14, SDA 15; interrupt GPIO 11, active low; reset GPIO 40, active low | `Cst92xx` (`0x9217`): identity words and the report at `0xD000` (SensorLib's `TouchDrvCST92xx` and `esp_lcd_touch_cst9220`); two contacts, each with its number. On the first report after the last contact lifts, one release record is sent with event 0 (`count = 1`), then `count = 0` |
 | QMI8658 at 0x6B | I2C0 | Soft reset and the CTRL9 command handshake (every command is done at once and does nothing else). Mode 0 (default) provides initialization registers. Mode 1 (`--imu-motion 1` or `imu_motion: 1` in a web manifest) adds accelerometer and gyro samples from the shared 30 s handling script |
+| PCF85063A at 0x51 | I2C0 | `Pcf85063`: seconds to years in BCD with the oscillator-stop flag, 12- or 24-hour, counted in emulated time; Control_1 with STOP and the software reset, Control_2, Offset and RAM_byte. It powers on at 2000-01-01 00:00:00 with the flag set, the firmware sets it, and it keeps its time through a chip reset. The alarm and timer registers keep what is written |
 | TCA9554 at 0x20 | I2C0 | disconnected register-RAM initialization stub; the PWR key on EXIO4 is not modelled |
-| AXP2101 at 0x34, PCF85063A at 0x51, ES8311 at 0x18, ES7210 at 0x40 | I2C0 | initialization-compatible register stubs (chip IDs on AXP2101, ES8311 and ES7210), not behavioral models |
+| AXP2101 at 0x34, ES8311 at 0x18, ES7210 at 0x40 | I2C0 | initialization-compatible register stubs with their chip IDs, not behavioral models |
 | BOOT button | GPIO 0, active low | released-high input; script name `boot`; a button on the page |
 | microSD socket | SDMMC with one data line: CLK 2, CMD 1, D0 3 | `--sd` or `--sd-rw`: a card behind the S3's SD/MMC host ([peripherals.md](peripherals.md)). The pins are not checked: the card answers on the slot whose clock the firmware routes to a pin |
 
@@ -206,8 +227,19 @@ Limits:
 - Mode commands other than `0xD11E` (probe) and `0xD105` / `0xD109` (sleep / wake) are accepted
   and ignored. The check code's lower half, the project ID (`0x6854`), the firmware version and
   its checksum are synthetic; the boot loader at 0x1A is absent.
+- The PCF85063A counts emulated time, never the host's clock, so a run reads the same time every
+  time. Every run starts as a board without a battery does: 2000-01-01 00:00:00 with the
+  oscillator-stop flag set, until the firmware sets the clock. `--rtc-epoch S` starts it as a board that kept its battery
+  does: set to S (Unix seconds, UTC, 2000 through 2099) with the flag clear, the first increment
+  a second in. The alarm, the
+  countdown timer, the minute and half minute interrupts, INT, CLKOUT, the offset correction and
+  the external clock test mode are not modelled: their registers keep what is written, and AF
+  and TF stay 0. A written time that is not BCD or not a date is refused, and a written weekday
+  of 7 is 0, where the data sheet leaves the result open; the PCF8523 does the same. After 2099 the calendar starts over at 2000. Waveshare's
+  `03_LVGL_PCF85063_simpleTime` (SensorLib's `SensorPCF85063`) sets the clock and reads it once a
+  second ([the example](../examples/waveshare-amoled175/README.md#clock)).
 - The tear signal, brightness, sleep and the display rail are not modelled.
-  Battery, PWR key, clock and audio are behind the stubs above.
+  Battery, PWR key and audio are behind the stubs above.
 - The microSD card is `--sd`'s, as on every S3 board: commands and data take no bus time, and
   a card reached over SPI (CS on GPIO 41) is not modelled. Waveshare's `07_LVGL_SD_Test`
   (`SD_MMC` with one data line on these pins) mounts a card image and lists its root directory
@@ -215,7 +247,7 @@ Limits:
 - The `-G` variant's LC76G GNSS module (I2C 0x50/0x54, reset on EXIO7) is not modelled.
 - Nothing here was compared with a board. The directed tests are `esp32s3 --test waveshare_amoled175`.
 
-`examples/waveshare-amoled175/` runs two unmodified Waveshare sketches on it.
+`examples/waveshare-amoled175/` runs four unmodified Waveshare sketches on it.
 
 ## `stopwatch` — M5Stack StopWatch (ESP32-S3)
 
@@ -486,7 +518,7 @@ Models, and where they answer:
 | `st7735` / `ili9341` | three output pins + D/C | 160×80 / 240×320 panel |
 | `ili9486` / `ili9488` | three output pins + D/C | 320×480 panel; SPI uses three-byte RGB666 even if COLMOD 0x55 is requested (ILI9486_SPEC_V001 §7.7.2; ILI9488_IDT_V100_20121128 §4.7.2.2); SPI-to-16-bit front ends are not modelled |
 | `nt7534` | three output pins + RS | 128×64 monochrome LCD; the glass shows GDDRAM columns 1..128 |
-| `co5300` | GP-SPI host | QSPI panel with its geometry |
+| `co5300` | GP-SPI host | QSPI panel with its geometry; the report prints sleep, display on/off and brightness |
 
 Two rules the CLI enforces, because the board has one slot for each: no two devices may share a
 (bus, address), and no second panel of a kind (a second `st7735`, `ili9341`, `ili9486`, `ili9488`, `nt7534`, `sh1106` or
