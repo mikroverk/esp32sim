@@ -52,6 +52,8 @@ const IDX: Reg = R11; const FLAG: Reg = R10;
 const FRAME: i32 = 40; const BUDGET_SLOT: i32 = 0;
 /// The seventh argument, above the frame, the six pushes and the return address.
 const PVER_ARG: i32 = FRAME + 6 * 8 + 8;
+/// Whole runs of a block before it is compiled (`XTENSA_JIT_HOT` overrides); see EX277.
+pub const HOT: u16 = 0;
 /// Most code one block can need, with slack; the cache is flushed when less than this is free.
 pub const MAX_BLOCK_CODE: usize = 24 * 1024;
 

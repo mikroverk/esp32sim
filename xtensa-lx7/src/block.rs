@@ -130,11 +130,26 @@ pub struct BlockCache {
     #[cfg(target_arch = "wasm32")]
     code: Option<Box<crate::jit::CodeCache>>,
     pub jit_enabled: bool,
+    /// EX277: whole runs of a block before native code compiles it (`XTENSA_JIT_HOT`); 0 compiles
+    /// every block as it is decoded
+    #[cfg(not(target_arch = "wasm32"))]
+    pub hot: u16,
+    /// runs of each entry's block not yet compiled, up to `hot`
+    #[cfg(not(target_arch = "wasm32"))]
+    runs: Vec<u16>,
     /// A machine observer requires one callback for each individual block execution.
     pub observed: bool,
     pub compiled: u64,
     /// Instructions retired through compiled blocks (including their interpreter helpers).
     pub jit_instructions: u64,
+}
+
+/// `XTENSA_JIT_HOT`, read once (docs/cli.md): the whole runs of a block before native code
+/// compiles it, the backend's `jit::HOT` when unset.
+#[cfg(not(target_arch = "wasm32"))]
+fn jit_hot() -> u16 {
+    static HOT: std::sync::OnceLock<u16> = std::sync::OnceLock::new();
+    *HOT.get_or_init(|| std::env::var("XTENSA_JIT_HOT").ok().and_then(|v| v.parse().ok()).unwrap_or(crate::jit::HOT))
 }
 
 impl BlockCache {
@@ -158,6 +173,10 @@ impl BlockCache {
                      alias_hits: 0,
                      #[cfg(all(target_arch = "wasm32", feature = "wasm-jit-profile"))]
                      profile_entry: 0,
+                     #[cfg(not(target_arch = "wasm32"))]
+                     hot: jit_hot(),
+                     #[cfg(not(target_arch = "wasm32"))]
+                     runs: vec![0; if jit_hot() != 0 { ENTRIES } else { 0 }],
                      code, jit_enabled: crate::jit::AVAILABLE, observed: false, compiled: 0, jit_instructions: 0 }
     }
     pub fn flush(&mut self) {
@@ -371,7 +390,13 @@ fn decode_block<B: Bus>(cpu: &mut Cpu, bus: &mut B, pc0: u32) -> Option<(u32, u3
     let ei = BlockCache::index(pc0);
     let mut code = crate::jit::NONE;
     let fast = bus.fast_mem().is_some();
-    if cpu.blocks.jit_active() {
+    #[cfg(not(target_arch = "wasm32"))]
+    let eager = cpu.blocks.hot == 0;
+    #[cfg(target_arch = "wasm32")]
+    let eager = true;
+    #[cfg(not(target_arch = "wasm32"))]
+    if !eager { cpu.blocks.runs[ei] = 0; }
+    if eager && cpu.blocks.jit_active() {
         let b = &mut cpu.blocks;
         let (s, e) = (start as usize, start as usize + n as usize);
         if let Some(c) = crate::jit::compile(b.code.as_mut().unwrap(), &mut b.arena[s..e], pc0, fast) { code = c; b.compiled += 1; }
@@ -676,6 +701,23 @@ fn retire<B: Bus>(cpu: &mut Cpu, bus: &mut B, r: u32, ei: u32, k: u32, end: u32)
     }
 }
 
+/// EX277: count a run of a block without native code; compile it at the `hot`-th. Results do not
+/// depend on when a block is compiled: native code and the interpreter agree bit for bit.
+#[cfg(not(target_arch = "wasm32"))]
+#[inline(always)]
+fn warm<B: Bus>(cpu: &mut Cpu, bus: &mut B, ei: u32) {
+    let b = &mut cpu.blocks;
+    let runs = b.runs[ei as usize].saturating_add(1);
+    b.runs[ei as usize] = runs;
+    if runs < b.hot { return; }
+    let e = b.entries[ei as usize];
+    let (s, n) = (e.start as usize, e.n as usize);
+    match crate::jit::compile(b.code.as_mut().unwrap(), &mut b.arena[s..s + n], e.pc, bus.fast_mem().is_some()) {
+        Some(c) => { b.entries[ei as usize].code = c; b.compiled += 1; }
+        None => b.runs[ei as usize] = 0,   // the cache is short until the next flush: count again
+    }
+}
+
 /// One block (or WASM wrapper chain). WASM also returns the next block to continue with.
 #[inline(always)]
 fn run_decoded_once<B: Bus>(cpu: &mut Cpu, bus: &mut B, budget: u32, ei: u32, mut k: u32, end: u32) -> DecodedResult {
@@ -686,6 +728,8 @@ fn run_decoded_once<B: Bus>(cpu: &mut Cpu, bus: &mut B, budget: u32, ei: u32, mu
     #[cfg(target_arch = "wasm32")]
     let mut limit = timer_limit(cpu, budget.min(0xffff));
 
+    #[cfg(not(target_arch = "wasm32"))]
+    if cpu.blocks.hot != 0 && cpu.blocks.entries[ei as usize].code == crate::jit::NONE && cpu.blocks.jit_active() { warm(cpu, bus, ei); }
     let code = cpu.blocks.entries[ei as usize].code;
     // Native code has no price collector or deferred-access guard. Keep its default
     // fast path, but execute opt-in pricing and deferred quanta in the interpreter.

@@ -74,6 +74,8 @@ mod native {
     const IDX: Reg = 17;
     /// Most code one block can need, with slack; the cache is flushed when less than this is free.
     pub const MAX_BLOCK_CODE: usize = 24 * 1024;
+    /// Whole runs of a block before it is compiled (`XTENSA_JIT_HOT` overrides): every block at once.
+    pub const HOT: u16 = 0;
 
     type Stub<'a> = Box<dyn FnOnce(&mut Asm) + 'a>;
 
@@ -450,6 +452,7 @@ mod native {
     pub const AVAILABLE: bool = false;
     pub const NONE: u32 = u32::MAX;
     pub const MAX_BLOCK_CODE: usize = 0;
+    pub const HOT: u16 = 0;
     pub struct CodeCache;
     impl CodeCache { pub fn entry_point(&self, _: u32) -> *const u8 { std::ptr::null() } pub fn new(_: usize) -> Option<CodeCache> { None } pub fn remaining(&self) -> usize { 0 } pub fn used(&self) -> usize { 0 } pub fn reset(&mut self) {} }
     pub struct Helpers;
