@@ -46,6 +46,12 @@ impl Entry { const EMPTY: Entry = Entry { pc: 1, start: 0, n: 0, chain: false, #
 
 #[cfg(not(target_arch = "wasm32"))] const ENTRIES: usize = 1 << 17;
 #[cfg(target_arch = "wasm32")] const ENTRIES: usize = 1 << 15;
+/// Victim slots after the `ENTRIES` direct-mapped ones: a valid block that a build at its slot
+/// displaces moves here, under a second hash, and a miss looks here before decoding again. Two hot
+/// blocks that share a slot otherwise rebuild each other on every pass (EX278). Native only: the
+/// WASM build is unmeasured and keeps the direct-mapped table alone.
+const VICTIM_BITS: u32 = 14;
+const VICTIMS: usize = if cfg!(target_arch = "wasm32") { 0 } else { 1 << VICTIM_BITS };
 /// Instructions per block. At most 3 bytes each, so a block spans at most two version pages.
 pub const MAX_LEN: usize = 32;
 /// EX172: interior alias slots (16 bytes each).
@@ -179,7 +185,7 @@ impl BlockCache {
                      bridged: 0,
                      #[cfg(target_arch = "wasm32")]
                      memo: (1, 0, 0, 0, 1),
-                     entries: vec![Entry::EMPTY; ENTRIES], arena: Vec::with_capacity(ARENA_MAX + MAX_LEN), extras: Vec::new(), resume: (0, 0, 1), alias_pc: 1, alias_head: (1, 1), aliases: vec![(1, 0, 0, 0); if ALIAS { ALIASES } else { 0 }], builds: 0, flushes: 0,
+                     entries: vec![Entry::EMPTY; ENTRIES + VICTIMS], arena: Vec::with_capacity(ARENA_MAX + MAX_LEN), extras: Vec::new(), resume: (0, 0, 1), alias_pc: 1, alias_head: (1, 1), aliases: vec![(1, 0, 0, 0); if ALIAS { ALIASES } else { 0 }], builds: 0, flushes: 0,
                      #[cfg(feature = "wasm-jit-tests")]
                      alias_hits: 0,
                      #[cfg(all(target_arch = "wasm32", feature = "wasm-jit-profile"))]
@@ -267,6 +273,10 @@ impl BlockCache {
     pub fn jit_hot(&self) -> u16 { self.hot }
     #[inline(always)]
     fn index(pc: u32) -> usize { ((pc >> 1) ^ (pc >> 16)) as usize & (ENTRIES - 1) }
+    /// A hash unrelated to `index`, so blocks that share a slot there rarely share one here. Only
+    /// valid when `VICTIMS != 0` (not on WASM).
+    #[inline(always)]
+    fn victim(pc: u32) -> usize { ENTRIES + (pc.wrapping_mul(0x9e37_79b1) >> (32 - VICTIM_BITS)) as usize }
     #[inline(always)]
     fn valid(e: &Entry, pv: &[u32]) -> bool {
         pv.get(e.vidx[0] as usize).copied().unwrap_or(0) == e.ver[0] && pv.get(e.vidx[1] as usize).copied().unwrap_or(0) == e.ver[1]
@@ -414,6 +424,10 @@ fn decode_block<B: Bus>(cpu: &mut Cpu, bus: &mut B, pc0: u32) -> Option<(u32, u3
     let pv = bus.page_versions();
     let ver = [pv.get(vidx0 as usize).copied().unwrap_or(0), pv.get(vidx1 as usize).copied().unwrap_or(0)];
     let ei = BlockCache::index(pc0);
+    // A valid block of another head in this slot moves to its victim slot, with its arena range
+    // and code (a flush above has left the slot empty).
+    let old = cpu.blocks.entries[ei];
+    if VICTIMS != 0 && old.pc != pc0 && old.pc != 1 && BlockCache::valid(&old, pv) { cpu.blocks.entries[BlockCache::victim(old.pc)] = old; }
     let mut code = crate::jit::NONE;
     let fast = bus.fast_mem().is_some();
     #[cfg(not(target_arch = "wasm32"))]
@@ -579,6 +593,16 @@ fn head_lookup<B: Bus>(cpu: &mut Cpu, bus: &mut B, pc: u32) -> Option<(u32, u32,
     None
 }
 
+/// A block displaced from its slot by another one (`decode_block`), still valid. Out of line, so
+/// that `find_block`'s hit path stays as it was.
+#[cold]
+#[inline(never)]
+fn victim_lookup(cpu: &Cpu, pv: &[u32], pc: u32) -> Option<(u32, u32, u32)> {
+    let vi = BlockCache::victim(pc);
+    let e = &cpu.blocks.entries[vi];
+    (e.pc == pc && BlockCache::valid(e, pv)).then_some((vi as u32, e.start, e.start + e.n as u32))
+}
+
 #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
 fn find_block<B: Bus>(cpu: &mut Cpu, bus: &mut B) -> Result<(u32, u32, u32), Trap> {
     let pc = cpu.pc;
@@ -594,6 +618,7 @@ fn find_block<B: Bus>(cpu: &mut Cpu, bus: &mut B) -> Result<(u32, u32, u32), Tra
             let ei = BlockCache::index(pc);
             let e = &cpu.blocks.entries[ei];
             if e.pc == pc && BlockCache::valid(e, bus.page_versions()) { (ei as u32, e.start, e.start + e.n as u32) }
+            else if let Some(hit) = (VICTIMS != 0).then(|| victim_lookup(cpu, bus.page_versions(), pc)).flatten() { hit }
             else if let Some(hit) = (ALIAS && cpu.blocks.alias_pc == pc && !cpu.price_control && !cpu.blocks.observed
                 && cpu.boundary_bloom & pc_bit(pc) == 0).then(|| alias_lookup(cpu, bus.page_versions(), pc).or_else(|| head_lookup(cpu, bus, pc))).flatten() { hit }
             else { let (ei, s, n) = build(cpu, bus, pc)?; (ei, s, s + n as u32) }
@@ -941,5 +966,39 @@ pub(crate) mod ownership_tests {
         cpu.pc = first.0.base;
         assert_eq!(run_block(&mut cpu, &mut first, 1), (1, None));
         assert_eq!(cpu.get_ar(3), 11);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::FlatRam;
+
+    /// Two blocks whose heads share an entry slot, run in turn: the displaced one waits in the
+    /// victim slots instead of being decoded again on every pass, and still sees code changes.
+    #[test]
+    fn blocks_sharing_a_slot_are_decoded_once() {
+        const BASE: u32 = 0x4008_0000;
+        let mut ram = FlatRam::new(BASE, 1 << 20);
+        let a = BASE;
+        let b = (a + 2..BASE + (1 << 20) - 5).step_by(2)
+            .find(|&pc| BlockCache::index(pc) == BlockCache::index(a) && BlockCache::victim(pc) != BlockCache::victim(a))
+            .expect("a head sharing the slot");
+        // j self
+        for pc in [a, b] { let o = (pc - BASE) as usize; ram.mem[o..o + 3].copy_from_slice(&[0x06, 0xff, 0xff]); }
+        let mut cpu = Cpu::new(0);
+        cpu.ps = 0;
+        for _ in 0..10 {
+            for pc in [a, b] { cpu.pc = pc; assert_eq!(run_block(&mut cpu, &mut ram, 1), (1, None)); assert_eq!(cpu.pc, pc); }
+        }
+        assert_eq!(cpu.blocks.builds, 2, "each head decoded once");
+        // a now waits in the victim slots; a store into its code is seen there too.
+        // l32i.n a3, a4, 0; j self
+        cpu.set_ar(4, b + 0x100);
+        let o = (b + 0x100 - BASE) as usize; ram.mem[o..o + 4].copy_from_slice(&0x1234_5678u32.to_le_bytes());
+        for (i, v) in [0x38, 0x04, 0x06, 0xff, 0xff].into_iter().enumerate() { ram.write8(a + i as u32, v).unwrap(); }
+        cpu.pc = a;
+        assert_eq!(run_block(&mut cpu, &mut ram, 1), (1, None));
+        assert_eq!((cpu.get_ar(3), cpu.blocks.builds), (0x1234_5678, 3), "the changed code is decoded again");
     }
 }
