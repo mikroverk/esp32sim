@@ -133,10 +133,13 @@ pub struct BlockCache {
     /// EX277: whole runs of a block before native code compiles it (`XTENSA_JIT_HOT`); 0 compiles
     /// every block as it is decoded
     #[cfg(not(target_arch = "wasm32"))]
-    pub hot: u16,
-    /// runs of each entry's block not yet compiled, up to `hot`
+    hot: u16,
+    /// runs of each entry's block not yet compiled, up to `hot`; empty while `hot` is 0
     #[cfg(not(target_arch = "wasm32"))]
     runs: Vec<u16>,
+    /// a lazy compile found the code cache short: flush before the next block (not mid-block)
+    #[cfg(not(target_arch = "wasm32"))]
+    short: bool,
     /// A machine observer requires one callback for each individual block execution.
     pub observed: bool,
     pub compiled: u64,
@@ -177,6 +180,8 @@ impl BlockCache {
                      hot: jit_hot(),
                      #[cfg(not(target_arch = "wasm32"))]
                      runs: vec![0; if jit_hot() != 0 { ENTRIES } else { 0 }],
+                     #[cfg(not(target_arch = "wasm32"))]
+                     short: false,
                      code, jit_enabled: crate::jit::AVAILABLE, observed: false, compiled: 0, jit_instructions: 0 }
     }
     pub fn flush(&mut self) {
@@ -241,6 +246,15 @@ impl BlockCache {
     #[cfg(all(target_arch = "wasm32", feature = "wasm-jit-tests"))]
     pub(crate) fn test_code(&self) -> &crate::jit::CodeCache { self.code.as_ref().unwrap() }
     pub fn jit_active(&self) -> bool { self.jit_enabled && self.code.is_some() }
+    /// EX277: compile a block after `runs` whole runs of it (0: as it is decoded); overrides
+    /// `XTENSA_JIT_HOT`. Takes effect for blocks decoded from now on.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn set_jit_hot(&mut self, runs: u16) {
+        self.hot = runs;
+        if runs != 0 && self.runs.is_empty() { self.runs = vec![0; ENTRIES]; }
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn jit_hot(&self) -> u16 { self.hot }
     #[inline(always)]
     fn index(pc: u32) -> usize { ((pc >> 1) ^ (pc >> 16)) as usize & (ENTRIES - 1) }
     #[inline(always)]
@@ -251,7 +265,9 @@ impl BlockCache {
 
 impl Default for BlockCache { fn default() -> Self { Self::new() } }
 /// A clone of a CPU starts with an empty cache; compiled code is tied to the original's arena.
-impl Clone for BlockCache { fn clone(&self) -> Self { let mut b = Self::new(); b.jit_enabled = self.jit_enabled; b.observed = self.observed; b } }
+impl Clone for BlockCache { fn clone(&self) -> Self { let mut b = Self::new(); b.jit_enabled = self.jit_enabled; b.observed = self.observed;
+    #[cfg(not(target_arch = "wasm32"))] b.set_jit_hot(self.hot);
+    b } }
 
 /// The instruction ends a block: control transfer, or a change to interrupt/timer/window state
 /// that the per-block checks depend on.
@@ -448,6 +464,9 @@ fn run_block_inner<B: Bus>(cpu: &mut Cpu, bus: &mut B, budget: u32) -> (u32, Opt
     // memo-s2: the common no-interrupt case without the call and its returned Option
     if cpu.check_interrupts_pending() != 0 { if let Some(t) = cpu.check_interrupts() { return (1, Some(t)); } }
     if cpu.waiting { cpu.advance_ccount(cpu.approximate_cpi); return (1, None); }
+    // EX277: a lazy compile found the cache short; between blocks no arena index is in use
+    #[cfg(not(target_arch = "wasm32"))]
+    if cpu.blocks.short { cpu.blocks.short = false; cpu.blocks.flush(); }
     #[cfg(target_arch = "wasm32")]
     {
         if cpu.blocks.memo.0 == cpu.pc {
@@ -714,7 +733,7 @@ fn warm<B: Bus>(cpu: &mut Cpu, bus: &mut B, ei: u32) {
     let (s, n) = (e.start as usize, e.n as usize);
     match crate::jit::compile(b.code.as_mut().unwrap(), &mut b.arena[s..s + n], e.pc, bus.fast_mem().is_some()) {
         Some(c) => { b.entries[ei as usize].code = c; b.compiled += 1; }
-        None => b.runs[ei as usize] = 0,   // the cache is short until the next flush: count again
+        None => { b.runs[ei as usize] = 0; b.short = true; }   // count again after the flush
     }
 }
 

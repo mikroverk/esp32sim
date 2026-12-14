@@ -121,6 +121,7 @@ fn program(rng: &mut Rng, pool: &[Vec<u32>]) -> (Vec<u8>, Vec<u32>) {
 
 fn cpu(rng: &mut Rng, starts: &[u32]) -> Cpu {
     let mut c = Cpu::new(0);
+    c.blocks.set_jit_hot(0); // compile at decode, whatever XTENSA_JIT_HOT says
     c.lx6 = rng.below(2) == 0;
     for r in c.ar.iter_mut() { *r = rng.value(); }
     c.windowbase = rng.below(16);
@@ -208,6 +209,7 @@ fn native_code_matches_the_interpreter_on_edge_operands() {
                 let shifts = matches!(i.op, Op::Sll | Op::Srl | Op::Sra | Op::Src);
                 for sar in [0, 1, 31, 32, 33, 63] {
                     let mut c = Cpu::new(0);
+                    c.blocks.set_jit_hot(0); // compile at decode, whatever XTENSA_JIT_HOT says
                     c.ps = ps::WOE; c.vecbase = VECBASE; c.windowbase = 0; c.windowstart = 1; c.sar = sar; c.br = 0x5555;
                     c.lbeg = CODE; c.lend = CODE + 0x100; c.lcount = 0; c.pc = CODE;
                     c.set_ar(i.t, vt); c.set_ar(i.s, vs);
@@ -230,4 +232,36 @@ fn native_code_matches_the_interpreter_on_edge_operands() {
     assert!(checked > 20_000, "only {checked} runs");
     // a single instruction a block: most runs reach native code (traps and fetch faults do not)
     assert!(jitted * 2 > checked as u64, "native code ran in only {jitted} of {checked} runs");
+}
+
+/// EX277: blocks compiled only after a few whole runs (`set_jit_hot`), on random programs run in
+/// slices of 1 to 7 instructions, so budget cuts resume mid-block both before and after a block
+/// is compiled. Same comparison as above.
+#[test]
+fn late_compiled_native_code_matches_the_interpreter() {
+    let mut rng = Rng(0x6a09_e667_f3bc_c908);
+    let pool = pool(&mut rng);
+    let (mut late, mut jitted) = (0u64, 0u64);
+    for case in 0..150 {
+        let (code, starts) = program(&mut rng, &pool);
+        let data: Vec<u8> = (0..DATA_LEN).map(|_| rng.next() as u8).collect();
+        let c = cpu(&mut rng, &starts);
+        let slices: Vec<u32> = (0..400).map(|_| 1 + rng.below(7)).collect();
+        let mut results = Vec::new();
+        for jit in [false, true] {
+            let (mut c, mut b) = (c.clone(), DiffBus::new(&code, &data, Mode::Tlb));
+            c.blocks.jit_enabled = jit;
+            c.blocks.set_jit_hot(3);
+            let mut traps = Vec::new();
+            for &n in &slices { let (_, t) = run_block(&mut c, &mut b, n); if let Some(t) = t { traps.push((c.insn_count, t)); } }
+            if jit { late += c.blocks.compiled; jitted += c.blocks.jit_instructions; }
+            results.push((state(&c, &b), traps));
+        }
+        let (want, got) = (&results[0], &results[1]);
+        assert_eq!(got.1, want.1, "case {case}: traps");
+        assert_eq!((&got.0 .0, &got.0 .1, got.0 .3), (&want.0 .0, &want.0 .1, want.0 .3), "case {case}: registers");
+        assert!(got.0 .4 == want.0 .4, "case {case}: data memory");
+        assert_eq!(got.0 .5, want.0 .5, "case {case}: page write versions");
+    }
+    assert!(late > 100 && jitted > 10_000, "only {late} blocks compiled late, {jitted} instructions natively");
 }

@@ -59,6 +59,7 @@ fn compiled_access(opcode: u8, op: Op) -> (Cpu, MemoryBus) {
     }
     .with_span();
     let mut cpu = Cpu::new(0);
+    cpu.blocks.set_jit_hot(0); // compile at decode, whatever XTENSA_JIT_HOT says
     cpu.ps = 0;
     cpu.set_ar(4, DATA + 32);
     cpu.set_ar(3, VALUE);
