@@ -143,8 +143,8 @@ instructions and console: [aarch64-neutral-hot.txt](aarch64-neutral-hot.txt). po
 `waveshare-amoled18-v2`, 16 MB flash, 8 MB PSRAM; a flash image of the committed bootloader at 0x0,
 partition table at 0x8000, app at 0x10000 and `tools/fetch-pocket-tank.sh`'s model, SHA-256
 b200bf87c78dc85c4d727f68941ac0b83cced9827037cc169cd2122d71002c2a, at 0x290000; 10 emulated
-seconds, five alternating rounds, load average about 3) took 15.00 s on main and 14.91 s on the
-branch, with identical instructions and console in 10/10 runs:
+seconds, five alternating rounds, load average about 3) took 15.00 s on main `09d66784` and 14.91 s
+on the branch at `29fd421b` (AArch64 code identical up to `b4a57a16`), with identical instructions and console in 10/10 runs:
 [aarch64-pocket-tank.txt](aarch64-pocket-tank.txt). A threshold of 32
 there measured −1% to −8% in one noisy local run. It is not adopted here.
 
