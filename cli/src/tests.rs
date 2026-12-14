@@ -615,6 +615,19 @@ fn analog_scripts_reach_classic_adc_and_touch_registers() {
 }
 
 #[test]
+fn rtc_epoch_is_parsed_and_the_amoled175_takes_it() {
+    let args = |seconds: &str| -> Vec<String> { ["esp32sim", "--board", "waveshare-amoled175", "--rtc-epoch", seconds].map(String::from).to_vec() };
+    // 2000-01-01T00:00:00Z and 2099-12-31T23:59:59Z, the ends of the calendar.
+    for seconds in [946_684_800u64, 1_727_176_181, 4_102_444_799] {
+        let o = parse(&args(&seconds.to_string()), "esp32s3");
+        assert_eq!(o.rtc_epoch, Some(seconds));
+        // `setup_s3` exits with a usage error if the board refuses the time.
+        assert_eq!(setup_s3(&o).bus.board.name(), "waveshare-amoled175");
+    }
+    assert_eq!(parse(&["esp32sim".to_string()], "esp32s3").rtc_epoch, None, "no flag, no clock set");
+}
+
+#[test]
 fn imu_motion_reaches_the_s3_and_s31_imu_boards() {
     let args = |board: &str| -> Vec<String> { ["esp32sim", "--board", board, "--imu-motion", "1"].map(String::from).to_vec() };
     for board in ["waveshare-amoled18-v2", "waveshare-amoled175", "amoled175"] {

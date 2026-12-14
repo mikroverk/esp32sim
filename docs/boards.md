@@ -157,8 +157,8 @@ page captions the state and dims what it shows by the `0x51` value. It gets a ne
 picture only when the firmware draws, as for the other panels, so after `0x28` or
 `0x10` alone it keeps the last one until the next drawing. `0x53` is not modeled, so a
 firmware that never writes `0x51` shows black on the page, at the reset value 0.
-`mosaico` and a `custom` board's `co5300` print the state; `waveshare-amoled18-v2`,
-`waveshare-amoled175` and `stopwatch` keep it and do not print it. Not modeled:
+`mosaico`, `waveshare-amoled175` and a `custom` board's `co5300` print the state;
+`waveshare-amoled18-v2` and `stopwatch` keep it and do not print it. Not modeled:
 brightness control enable and dimming (`0x53`), high brightness mode (`0x63`, `0x66`),
 sunlight enhancement (`0x58`), inversion, all pixels off/on, idle and partial modes,
 deep standby (`0x4F`: the panel reads as asleep and keeps taking commands, where the
@@ -232,15 +232,20 @@ Limits:
   its checksum are synthetic; the boot loader at 0x1A is absent.
 - The PCF85063A counts emulated time, never the host's clock, so a run reads the same time every
   time. Every run starts as a board without a battery does: 2000-01-01 00:00:00 with the
-  oscillator-stop flag set, until the firmware sets the clock. No option sets it from outside
-  (`Pcf85063State::set_epoch` is there for a host that builds the board itself). The alarm, the
+  oscillator-stop flag set, until the firmware sets the clock. `--rtc-epoch S` starts it as a board that kept its battery
+  does: set to S (Unix seconds, UTC, 2000 through 2099) with the flag clear, the first increment
+  a second in. The alarm, the
   countdown timer, the minute and half minute interrupts, INT, CLKOUT, the offset correction and
   the external clock test mode are not modelled: their registers keep what is written, and AF
-  and TF stay 0. A written time that is not BCD or not a date is refused, where the data sheet
-  leaves the result open. After 2099 the calendar starts over at 2000. Waveshare's
+  and TF stay 0. A written time that is not BCD or not a date is refused, and a written weekday
+  of 7 is 0, where the data sheet leaves the result open; the PCF8523 does the same. After 2099 the calendar starts over at 2000. Waveshare's
   `03_LVGL_PCF85063_simpleTime` (SensorLib's `SensorPCF85063`) sets the clock and reads it once a
   second ([the example](../examples/waveshare-amoled175/README.md#clock)).
-- The tear signal, brightness, sleep and the display rail are not modelled.
+- Sleep, display on/off and the brightness value are on the report's second line
+  (`[amoled175] display_on=true sleeping=false brightness=128`), as
+  [the shared panel](#reusing-the-co5300-panel) keeps them. `display()` and `--tft-png` are black
+  while the display is off or the panel asleep, and are not dimmed (the page is); `--gram-png`
+  shows frame memory whatever the state. The tear signal and the display rail are not modelled.
   Battery, PWR key and audio are behind the stubs above.
 - The microSD card is `--sd`'s, as on every S3 board: commands and data take no bus time, and
   a card reached over SPI (CS on GPIO 41) is not modelled. Waveshare's `07_LVGL_SD_Test`
