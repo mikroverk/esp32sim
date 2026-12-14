@@ -48,17 +48,72 @@ All 15 runs of each workload give the same instruction counts and the same conso
 Every run is in [results.txt](results.txt). The JIT compiles every block it decodes (16,432 to
 43,712 blocks, 13 to 32 MB of code). Compile time is included in the JIT column.
 
-Inputs (SHA-256): `esp32_rev300_rom.elf` 920b7063…cca31, `esp32s3_rev0_rom.elf` c0ce0f33…34cfd,
-`ESP32_GENERIC-20260824-v1.29.0.bin` e67ad601…bd95f6, `public/tdisplay-vfs.bin` d31b0910…d22278,
-`public/classic-hello_world.bin` fa4307fe…cc0cdd, `public/classic-wifi_softap.bin` af19a316…438af8,
-`public/hello_world.bin` d9142e72…9040c9 (all from `tools/fetch-demo-assets.sh --no-linux` or
-committed). The original workflow log, which these lines come from, has SHA-256 4f371970…d5054a.
+Inputs, from `tools/fetch-demo-assets.sh --no-linux` or committed under `web/wasm/fw/` (SHA-256):
+
+| file | SHA-256 |
+|---|---|
+| `esp32_rev300_rom.elf` | 920b70635440517866aab2230964a570d2cf2b676658d93c52fbac108c1cca31 |
+| `esp32s3_rev0_rom.elf` | c0ce0f338d1de1bdc6efbef1591779a2a42c1ab7d759d3c6ae8ae63a7dd34cfd |
+| `ESP32_GENERIC-20260824-v1.29.0.bin` | e67ad6015a0a504c1fec9aa9bbf589d0432ed28e62546f4f8dd8a147f8bd95f6 |
+| `public/tdisplay-vfs.bin` | d31b091077b6ce8082a401da6d14e3ea0f70ad735e4d359773959ecdd7d22278 |
+| `public/classic-hello-bootloader.bin` | faa4ac0961a9ec6c02d865c874c82bfe0a01225491b89d54fe4b7393f712be2a |
+| `public/classic-hello-ptable.bin` | 7f00b6c042a89b15b0cac534f82ed988caf29278ff5700b0c511eb1b5bb7c820 |
+| `public/classic-hello_world.bin` | fa4307fe9545e6599155ac38ad61205946b3f56e92890ad10a69c1592e120cdd |
+| `public/classic-softap-bootloader.bin` | 9e63604f9601cfd49fbeed2deb5da27a9f6a96459d31d601b493bb108b28df93 |
+| `public/classic-softap-ptable.bin` | 7f00b6c042a89b15b0cac534f82ed988caf29278ff5700b0c511eb1b5bb7c820 |
+| `public/classic-wifi_softap.bin` | af19a316afca45afda4a9f6acde35beb516fee1b751101e04c86448bc5638af8 |
+| `public/hello-bootloader.bin` | 7efecb4df4463ece11ab286068a505ecd174f66fd4aacc53d887fcb9c18f0579 |
+| `public/hello-ptable.bin` | 7f00b6c042a89b15b0cac534f82ed988caf29278ff5700b0c511eb1b5bb7c820 |
+| `public/hello_world.bin` | d9142e72453e8b71f6903f4dd869a4ee09c34d94cfafcb4f4309f8d2bf9040c9 |
+
+`results.txt` is the 60 result lines of one GitHub Actions run on the contributor's fork, whose
+workflow ran the loop now in `bench.sh` inline (before the `rc=` column was added). That log is
+not part of this repository; its SHA-256 is
+4f371970454c260085b9448cca645dbafe4b799c8dce10b254607c81d6d5054a.
+
+## A second runner: Intel, and slower on classic hello
+
+A later run of the same kind on another `ubuntu-latest` runner, an Intel Xeon 6975P-C with
+4 vCPUs, measured only the classic hello_world, at 3 and 30 emulated seconds. It used branch
+commit `292c6c0a` against main `09d66784`, with five alternating rounds. User CPU seconds, median:
+
+| workload | main | `--no-jit` | JIT | JIT vs main |
+|---|---|---|---|---|
+| classic hello_world, 3 s | 0.06 | 0.06 | 0.06 | below the 10 ms resolution |
+| classic hello_world, 30 s | 0.25 | 0.25 | 0.27 | **+8%** |
+
+On this host the JIT is slower on the one workload with a long run: 0.27–0.28 s against 0.25 s in
+all five rounds. The instruction counts and console are identical in all 30 runs; they are in
+[intel-hello.txt](intel-hello.txt), from a log with SHA-256
+10b32fe36b7bbd27359963aa17c16ff0e7f261a8633c77da8816160c3baa86f1. Most of this image's 16,432
+blocks are boot code that runs once, and the JIT compiles every block it decodes, so compile time
+is the likely cause. That is a hypothesis: it was not profiled. The T-Display, softAP and S3
+workloads were not run on this host. GitHub assigns either CPU to `ubuntu-latest`, so a CI run may
+get either result.
+
+## AArch64 unchanged
+
+The AArch64 backend's helpers, code cache and `run` moved into `host.rs`. To check that the move
+cost nothing, main `09d66784` was compared with this branch (`292c6c0a`) on an Apple M-series Mac
+(macOS, AArch64 native, JIT on). The runs were alternated, five rounds each, with load average
+2.7–3.3; the workloads were `bench.sh`'s, with the classic softAP left out. User CPU seconds,
+median:
+
+| workload | main | branch |
+|---|---|---|
+| classic hello_world, 30 s | 0.19 | 0.19 |
+| classic T-Display MicroPython, 8 s | 1.25 | 1.25 |
+| S3 hello_world, 30 s | 0.36 | 0.36 |
+
+The instruction counts and the console SHA-256 are identical in all 30 runs. Every run is in
+[aarch64-neutral.txt](aarch64-neutral.txt). pocket-tank was not measured.
 
 ## Limits
 
-- **One runner, one run.** Within an arm, max − min is 0–7% of the median (see results.txt).
-  Shared cloud vCPUs are noisy. The only A/A comparison is main against `--no-jit`, whose medians
-  differ by 0–4%.
+- **Two runners, one run each.** On the AMD runner, max − min within an arm is 0–7% of the
+  median (see results.txt). Shared cloud vCPUs are noisy. The only A/A comparison is main against
+  `--no-jit`, whose medians differ by −2.4% to +3.7%; S3 hello `--no-jit` was slower than main in
+  5/5 rounds. On the Intel runner only classic hello was measured, and the JIT lost there.
 - **Rosetta 2 is not a measurement host for this backend.** On an Apple M-series Mac the
   x86_64-apple-darwin build was 2.5x slower with the JIT (T-Display 6.1–7.1 s against 2.4–2.7 s with
   `--no-jit`), because Rosetta translates every block of generated x86 code again. The native

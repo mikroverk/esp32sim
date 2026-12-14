@@ -1,7 +1,7 @@
 #!/bin/sh
 # EX277: CPU time of main, this branch with --no-jit and this branch with the JIT, alternating, on
 # four classic ESP32 / S3 workloads. Prints one line per run (workload, round, arm, user seconds,
-# instruction counts, SHA-256 prefix of the console, JIT block and code counts).
+# exit status, instruction counts, SHA-256 prefix of the console, JIT block and code counts).
 #   docs/evidence/x86-64-jit/bench.sh MAIN_BIN BRANCH_BIN [ROUNDS]
 # Run from the repository root after tools/fetch-demo-assets.sh --no-linux; needs GNU time.
 set -e
@@ -24,8 +24,8 @@ for w in hello tdisp softap s3hello; do
     for arm in main nojit jit; do
       case $arm in main) bin=$main; extra="";; nojit) bin=$branch; extra="--no-jit";; jit) bin=$branch; extra="";; esac
       # shellcheck disable=SC2086
-      /usr/bin/time -f %U -o "$tmp/t" "$bin" $args $extra > "$tmp/out" 2> "$tmp/err" || true
-      echo "$w $round $arm user=$(cat "$tmp/t") $(grep -o 'core0 [0-9]* + core1 [0-9]*' "$tmp/err") out=$(sha256sum "$tmp/out" | cut -c1-12) $(grep -o 'jit: [0-9]* compiled, [0-9]* KB code' "$tmp/err")"
+      rc=0; /usr/bin/time -f %U -o "$tmp/t" "$bin" $args $extra > "$tmp/out" 2> "$tmp/err" || rc=$?
+      echo "$w $round $arm user=$(tail -1 "$tmp/t") rc=$rc $(grep -o 'core0 [0-9]* + core1 [0-9]*' "$tmp/err") out=$(sha256sum "$tmp/out" | cut -c1-12) $(grep -o 'jit: [0-9]* compiled, [0-9]* KB code' "$tmp/err")"
     done
   done
 done
