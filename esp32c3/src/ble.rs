@@ -241,6 +241,49 @@ mod tests {
         assert!(!bus.ble.hooks.is_empty());
     }
     #[test]
+    fn host_writes_under_the_trampoline_survive_a_reboot_and_enable_puts_the_code_back() {
+        use esp_soc::SocBus as _;
+        let (mut bus, symbols) = fixture();
+        let init = crate::bus::IBUS_LOW;
+        let moved = |at: u32| -> HashMap<String, u32> {
+            symbols.iter().map(|(name, &address)| (name.clone(), if address >= BASE { address - BASE + at } else { address })).collect()
+        };
+        let mut elf = esp_soc::elf::Elf { by_name: moved(init), ..Default::default() };
+        elf.symbol_sizes.insert("esp_bt_controller_init".into(), 0x400);
+        bus.enable_ble(&elf).unwrap();
+        bus.mmu[0] = 0;
+        let mut code: Vec<u8> = (0..0x200 + INIT as usize + CODE.len() + 8).map(|i| i as u8).collect();
+        for at in [0, 0x200] { code[at..at + 2].copy_from_slice(&[0x82, 0x80]); }
+        bus.write_flash(0, &code).unwrap();
+        let mut guest = bus.flash.to_vec();
+        install(&mut bus).unwrap();
+        let (off, len) = bus.flash_patch().map(|(off, bytes)| (off, bytes.len())).unwrap();
+        let patch = bus.flash[off..off + len].to_vec();
+        assert_ne!(&patch[..], &guest[off..off + len]);
+        let written = vec![0x5a; len + 2];
+        bus.write_flash(off - 1, &written).unwrap();
+        guest[off - 1..off + len + 1].fill(0x5a);
+        assert_eq!(&bus.flash[off..off + len], &patch[..], "the hooks are live: the trampoline stays");
+        assert_eq!((bus.flash[off - 1], bus.flash[off + len]), (0x5a, 0x5a));
+        assert_eq!(bus.flash_patch(), Some((off, &written[1..1 + len])));
+        assert_eq!(bus.ble.original_flash.as_ref().map(|(_, bytes)| &bytes[..]), Some(&written[1..1 + len]), "the public field is the same copy");
+        bus.reboot([0; 6]);
+        assert_eq!(&bus.flash[..], &guest[..], "a reset puts the host's bytes under the trampoline in");
+        bus.mmu[0] = 0;
+        install(&mut bus).unwrap();
+        assert_eq!(bus.flash_patch(), Some((off, &written[1..1 + len])));
+        // Another app, its controller init a page further on: the old trampoline goes first.
+        let mut elf = esp_soc::elf::Elf { by_name: moved(init + 0x200), ..Default::default() };
+        elf.symbol_sizes.insert("esp_bt_controller_init".into(), 0x400);
+        bus.enable_ble(&elf).unwrap();
+        assert_eq!(&bus.flash[..], &guest[..], "no trampoline is left");
+        assert_eq!(bus.flash_patch(), None);
+        install(&mut bus).unwrap();
+        assert_eq!(bus.flash_patch().map(|(at, bytes)| (at, bytes.to_vec())), Some((off + 0x200, guest[off + 0x200..off + 0x200 + len].to_vec())));
+        bus.restore_flash_patch();
+        assert_eq!(&bus.flash[..], &guest[..]);
+    }
+    #[test]
     fn vhci_send_cap_rejects_readable_oversized_packet() {
         let (mut bus, symbols) = fixture();
         bus.ble.status = 2;

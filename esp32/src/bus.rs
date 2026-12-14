@@ -183,7 +183,7 @@ impl SocBus {
         let first = if addr & 255 < emu_core::bus::PREV_PAGE_BYTES { first.saturating_sub(1) } else { first };
         for version in &mut self.page_ver[first..=last] { *version = version.wrapping_add(1); }
     }
-    fn flash_written(&mut self, off: usize, len: usize) {
+    pub(crate) fn flash_written(&mut self, off: usize, len: usize) {
         if len == 0 { return; }
         for slot in 0..128 {
             let entry = self.mmu[0][slot];
@@ -610,12 +610,9 @@ impl SocBus {
         }
     }
     pub fn write_flash(&mut self, offset: usize, data: &[u8]) -> Result<(), String> {
-        let target = self
-            .flash
-            .get_mut(offset..)
-            .and_then(|d| d.get_mut(..data.len()))
-            .ok_or("flash image too large")?;
-        target.copy_from_slice(data);
+        // Bytes under the BLE trampoline go into its copy of the guest's code (`SocBus::write_flash`).
+        self.flash.get(offset..).and_then(|d| d.get(..data.len())).ok_or("flash image too large")?;
+        esp_soc::ble::write_around_patch(&mut self.ble.original_flash, &mut self.flash, offset, data);
         self.flash_written(offset, data.len());
         Ok(())
     }

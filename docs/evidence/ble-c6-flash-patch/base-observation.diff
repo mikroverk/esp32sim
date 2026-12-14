@@ -1,0 +1,45 @@
+diff --git a/esp32c6/tests/ble_flash_patch.rs b/esp32c6/tests/ble_flash_patch.rs
+index 8ec5e7a9..9e39791f 100644
+--- a/esp32c6/tests/ble_flash_patch.rs
++++ b/esp32c6/tests/ble_flash_patch.rs
+@@ -110,33 +110,13 @@ fn external_c6_gatt_server_boots_an_image_written_over_its_ble_trampoline() {
+     let written: Vec<u8> = (0..guest.len()).map(|i| 0xa5 ^ i as u8).collect();
+     let update = replace_in_image(&image, off - APP, &written);
+     m.write_flash(APP, &update).unwrap();
+-    assert_eq!(m.read_flash(off, written.len()), Some(&trampoline[..]), "the hooks are live: the trampoline stays");
+-    assert_eq!(m.bus.flash_patch(), Some((off, &written[..])));
+-    assert_eq!(&m.flash_image().unwrap()[APP..APP + update.len()], &update[..], "a saved image is the new one");
+-    m.bus.ble_command("connect").unwrap();
+-    m.bus.ble_command("read 0x002a").unwrap();
+-    lines.clear();
+-    run_until(&mut m, &mut lines, |l| l.contains(READ));
+-    println!("served a read after the write at t={:.6}s", m.seconds());
+-    m.bus.ble_command("disconnect").unwrap();
+-    lines.clear();
+-    run_until(&mut m, &mut lines, |l| l.contains(ADVERTISING));
+-
+-    m.bus.request_reset(0x3);
+-    let stop = m.run(1_000_000);
+-    assert!(matches!(stop, esp_soc::Stop::SwReset), "{stop:?}");
++    let stop = m.run(100_000_000);
++    println!("base: after the write the run stopped at t={:.6}s: {stop:?}", m.seconds());
+     m.reboot();
+-    assert_eq!(m.read_flash(APP, update.len()), Some(&update[..]), "a reset puts the new image's bytes in");
+-    assert_eq!(m.bus.flash_patch(), None);
+-    lines.clear();
+-    run_until(&mut m, &mut lines, |l| l.contains(ADVERTISING));
+-    assert_eq!(m.read_flash(off, written.len()), Some(&trampoline[..]), "the next boot patches it again");
+-    assert_eq!(m.bus.flash_patch(), Some((off, &written[..])), "over the new image's bytes");
+-    m.bus.ble_command("connect").unwrap();
+-    m.bus.ble_command("read 0x002a").unwrap();
+-    lines.clear();
+-    run_until(&mut m, &mut lines, |l| l.contains(READ));
+-    println!("advertising and served a read after the reset at t={:.6}s", m.seconds());
++    println!("after the reset: flash under the trampoline == new image: {}, == old image: {}", m.read_flash(off, written.len()) == Some(&written[..]), m.read_flash(off, written.len()) == Some(&guest[..]));
++    let stop = m.run(100_000_000);
+     let console = String::from_utf8_lossy(&m.console.all);
+-    assert!(!console.contains("Checksum failed") && !console.contains("not bootable"), "{console}");
++    println!("base: after the reset the run stopped at t={:.6}s: {stop:?}; instruction access fault: {}; checksum failed: {}; no bootable app: {}; IDF advertising lines: {}",
++        m.seconds(), console.contains("Instruction access fault"), console.contains("Checksum failed"), console.contains("No bootable app partitions"),
++        console.matches("Advertising start successfully").count());
+ }
