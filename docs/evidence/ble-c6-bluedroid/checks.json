@@ -1,0 +1,406 @@
+{
+ "produced_by": "run.py: idf_v5.5.4 and idf_v5.5.5 are its output, one run each (commands in README.md). workspace_tests and fork_ci are recorded by hand. Rerun after the #492 review fixes; every result but the emulator hash is unchanged (earlier_emulator_sha256 is the one before).",
+ "idf_v5.5.4": {
+  "emulator_sha256": "e634c2347adc2ead20d101b80cfbf877300bc368d6e1a6caa81047824afa2096",
+  "roms": {
+   "c6": "788e1d38724aeb8fd974fa10c4a7b089c02627d35342ce84b9e0b12b239f3551",
+   "s3": "c0ce0f338d1de1bdc6efbef1591779a2a42c1ab7d759d3c6ae8ae63a7dd34cfd"
+  },
+  "runs": [
+   {
+    "name": "c6-gatt_server",
+    "exit_code": 0,
+    "checks": {
+     "advertising name=\"ESP_GATTS_DEMO\" service=00ee service=00ff": true,
+     "connected handle=0x0001 guest=peripheral": true,
+     "service start=0x0028 end=0x002b uuid=00ff": true,
+     "discovery complete": true,
+     "read handle=0x002a value=deedbeef": true,
+     "notification handle=0x002a value=000102030405060708090a0b0c0d0e": true,
+     "write complete handle=0x002b": true,
+     "write complete handle=0x002a": true,
+     "disconnected": true,
+     "advertising name=\"ESP_GATTS_DEMO\"": true,
+     "GATTS_DEMO: Advertising start successfully": true,
+     "GATTS_DEMO: Connected, conn_id 0, remote 02:53:49:00:00:02": true,
+     "GATTS_DEMO: Notification enable": true,
+     "GATTS_DEMO: 68 65 6c 6c 6f": true,
+     "GATTS_DEMO: Disconnected, remote 02:53:49:00:00:02, reason 0x13": true
+    },
+    "passed": true,
+    "inputs": {
+     "gatt_server_demos.elf": "9eee4c36b7adfc17e70fcf263ff883c3811c50901045b8d13723c10076f574b2",
+     "gatt_server_demos.bin": "5530171ad5c7172083fcd279de1d719df567139dd90c3025f53bd7e849ad7c89"
+    },
+    "first_advertising_s": 0.276966,
+    "stop": "[emu] stop: Halted \u2014 352000000 insns in WALL; emulated 2.200s (352000000 cycles); 0 exceptions, 713 interrupts"
+   },
+   {
+    "name": "c6-gatt_server-reboot",
+    "exit_code": 0,
+    "checks": {
+     "advertising name=\"ESP_GATTS_DEMO\"": true,
+     "connected handle=0x0001": true,
+     "read handle=0x002a value=deedbeef": true,
+     "GATTS_DEMO: Advertising start successfully": true,
+     "rst:0x3 (LP_SW_HPSYS)": true,
+     "GATTS_DEMO: Connected": true
+    },
+    "passed": true,
+    "inputs": {
+     "gatt_server_demos.elf": "9eee4c36b7adfc17e70fcf263ff883c3811c50901045b8d13723c10076f574b2",
+     "gatt_server_demos.bin": "5530171ad5c7172083fcd279de1d719df567139dd90c3025f53bd7e849ad7c89"
+    },
+    "first_advertising_s": 0.276966,
+    "stop": "[emu] stop: Halted \u2014 288000000 insns in WALL; emulated 1.800s (288000000 cycles); 0 exceptions, 653 interrupts"
+   },
+   {
+    "name": "c6-gatt_client",
+    "exit_code": 0,
+    "checks": {
+     "scan report name=esp32sim service=180f": true,
+     "scan report addr=fe:fc:18:d0:af:fe rssi=-60 name=\"ESP_GATTS_DEMO\"": true,
+     "[ble] rx [04, 0f, 04, 12, 01, 0d, 20]": true,
+     "GATTC_DEMO: Scanning start successfully": true,
+     "GATTC_DEMO: Device found ESP_GATTS_DEMO": true,
+     "BT_HCI: opcode=0x200d, status= 12: Invalid Param": true,
+     "GATTC_DEMO: Open failed, status 133": true
+    },
+    "passed": true,
+    "inputs": {
+     "gatt_client_demo.elf": "ccf94148b86ecee02658b6702905d1d54ab8a063c0ed1709ca50a1cb765eeeb6",
+     "gatt_client_demo.bin": "d936fac9758fdbf8134e7b18e9e59021f0041f3c110797395f127d1ba3aa3427"
+    },
+    "first_advertising_s": null,
+    "stop": "[emu] stop: Halted \u2014 480000000 insns in WALL; emulated 3.000s (480000000 cycles); 0 exceptions, 745 interrupts"
+   },
+   {
+    "name": "c6-gatt_security_server",
+    "exit_code": 0,
+    "checks": {
+     "[ble] tx [01, 06, 20, 0f, 00, 01, 00, 01, 00, 02,": true,
+     "advertising service=0d18 name=\"ESP_BLE_SECURITY\"": true,
+     "connected handle=0x0001": true,
+     "discovery complete": true,
+     "read handle=0x002a value=": true,
+     "SEC_GATTS_DEMO: Local privacy config successfully": true,
+     "SEC_GATTS_DEMO: Advertising start successfully": true,
+     "SEC_GATTS_DEMO: Connected": true,
+     "SEC_GATTS_DEMO: Pairing failed, reason 0x52": true,
+     "SEC_GATTS_DEMO: Bonded devices number zero": true
+    },
+    "passed": true,
+    "inputs": {
+     "sec_gatts_demo.elf": "c9d9c1e72edc32fc52e04eb36a3d4003b6795661182e1e046cccfc67db7f7205",
+     "sec_gatts_demo.bin": "a2117ea57347e6b65dfc9079a016e1db7a94c5abf23ae72a04d483036a9249ef"
+    },
+    "first_advertising_s": 0.30664,
+    "stop": "[emu] stop: Halted \u2014 400000000 insns in WALL; emulated 2.500s (400000000 cycles); 0 exceptions, 752 interrupts"
+   },
+   {
+    "name": "s3-gatt_client",
+    "exit_code": 0,
+    "checks": {
+     "[ble] rx [04, 0f, 04, 12, 01, 0d, 20]": true,
+     "GATTC_DEMO: Device found ESP_GATTS_DEMO": true,
+     "GATTC_DEMO: Open failed, status 133": true
+    },
+    "passed": true,
+    "inputs": {
+     "gatt_client_demo.elf": "c535431b0017bac1657fe1aa0112c0b20ed003063ca5a131a104f2fee9a83028",
+     "gatt_client_demo.bin": "82d05c3035765179ae27109a4db0a4be637616e45a85104dead3da5ba1a37d9e"
+    },
+    "first_advertising_s": null,
+    "stop": "[emu] stop: Halted \u2014 core0 11333493 + core1 2213341 insns in WALL; emulated 3.000s (720000000 cycles); 20530 exceptions, 1304 interrupts"
+   },
+   {
+    "name": "s3-gatt_security_server",
+    "exit_code": 0,
+    "checks": {
+     "[ble] tx [01, 06, 20, 0f, 00, 01, 00, 01, 00, 02,": true,
+     "advertising service=0d18 name=\"ESP_BLE_SECURITY\"": true,
+     "SEC_GATTS_DEMO: Pairing failed, reason 0x52": true
+    },
+    "passed": true,
+    "inputs": {
+     "sec_gatts_demo.elf": "4c398158b0aa53e4952e6dfc2d4d965484077efd70fc16038c3f13e5d28bc2f0",
+     "sec_gatts_demo.bin": "c8df1599ccd50cfcc6c91f82817e4e839483fa706d42852553244cef5a4e8698"
+    },
+    "first_advertising_s": 0.287001,
+    "stop": "[emu] stop: Halted \u2014 core0 12131459 + core1 2136392 insns in WALL; emulated 2.500s (600000000 cycles); 25124 exceptions, 1262 interrupts"
+   }
+  ],
+  "base": {
+   "emulator_sha256": "d21e1b1c2843196bc5cfce821c03bb184342f4b1f80cbaeb6701782383345fc6",
+   "c6_bluedroid": {
+    "gatt_server": {
+     "exit_code": 2,
+     "error": "--ble: BLE requires ELF symbol ble_transport_to_ll_cmd_impl"
+    },
+    "gatt_client": {
+     "exit_code": 2,
+     "error": "--ble: BLE requires ELF symbol ble_transport_to_ll_cmd_impl"
+    },
+    "gatt_security_server": {
+     "exit_code": 2,
+     "error": "--ble: BLE requires ELF symbol ble_transport_to_ll_cmd_impl"
+    }
+   },
+   "nimble_bleprph_c6": [
+    {
+     "bleprph.elf": "f54e7320e89ebb2de75a15e8ba4872f83886c47033f2afda4e5f0d4e5dcc3892",
+     "bleprph.bin": "159df04a162fc52f15996b0a09f6c0deb5987cb362ae3a1647c75b3238b4adb3",
+     "output_sha256": [
+      "3bccbe0299fff1f903e1a53dde7301cf2dcb1cb22771194587aae85f2cecd4cf",
+      "3bccbe0299fff1f903e1a53dde7301cf2dcb1cb22771194587aae85f2cecd4cf"
+     ],
+     "lines": 149,
+     "identical": true
+    },
+    {
+     "bleprph.elf": "33fadbd40cef925a859957d2820b4fe8b1feb0d668136752f2618a7d3314835c",
+     "bleprph.bin": "2e63f7887dad56d631802e946787dadc9b5c2e2cba227dd403345ea38089fca5",
+     "output_sha256": [
+      "29507671f24f64a036df520bbbe02b4ba470e6dea5f7a22cc8d28be96ddd6b6c",
+      "29507671f24f64a036df520bbbe02b4ba470e6dea5f7a22cc8d28be96ddd6b6c"
+     ],
+     "lines": 128,
+     "identical": true
+    }
+   ]
+  },
+  "hci_gatt_client": {
+   "s3_packets": 56,
+   "c6_packets": 56,
+   "differing": [
+    [
+     "[ble] tx [01, 0d, 20, 19, 60, 00, 30, 00, 00, 01, fe, af, d0, 18, fc, fe, 00, 0a, 00, 14, 00, 00, 00, 58, 02, 05, 00, 05, 00]",
+     "[ble] tx [01, 0d, 20, 19, 60, 00, 30, 00, 00, 01, fe, af, d0, 18, fc, fe, 00, 0a, 00, 14, 00, 00, 00, 58, 02, 00, 00, 00, 00]"
+    ]
+   ]
+  },
+  "hci_gatt_security_server": {
+   "s3_packets": 105,
+   "c6_packets": 105,
+   "differing": []
+  }
+ },
+ "idf_v5.5.5": {
+  "emulator_sha256": "e634c2347adc2ead20d101b80cfbf877300bc368d6e1a6caa81047824afa2096",
+  "roms": {
+   "c6": "788e1d38724aeb8fd974fa10c4a7b089c02627d35342ce84b9e0b12b239f3551",
+   "s3": "c0ce0f338d1de1bdc6efbef1591779a2a42c1ab7d759d3c6ae8ae63a7dd34cfd"
+  },
+  "runs": [
+   {
+    "name": "c6-gatt_server",
+    "exit_code": 0,
+    "checks": {
+     "advertising name=\"ESP_GATTS_DEMO\" service=00ee service=00ff": true,
+     "connected handle=0x0001 guest=peripheral": true,
+     "service start=0x0028 end=0x002b uuid=00ff": true,
+     "discovery complete": true,
+     "read handle=0x002a value=deedbeef": true,
+     "notification handle=0x002a value=000102030405060708090a0b0c0d0e": true,
+     "write complete handle=0x002b": true,
+     "write complete handle=0x002a": true,
+     "disconnected": true,
+     "advertising name=\"ESP_GATTS_DEMO\"": true,
+     "GATTS_DEMO: Advertising start successfully": true,
+     "GATTS_DEMO: Connected, conn_id 0, remote 02:53:49:00:00:02": true,
+     "GATTS_DEMO: Notification enable": true,
+     "GATTS_DEMO: 68 65 6c 6c 6f": true,
+     "GATTS_DEMO: Disconnected, remote 02:53:49:00:00:02, reason 0x13": true
+    },
+    "passed": true,
+    "inputs": {
+     "gatt_server_demos.elf": "94227e1dc4e836dd59d8efa661bf27c4336bc0f8b1bfdbd5c717ebde91a9e5d3",
+     "gatt_server_demos.bin": "f8cb7e11805eee9d42c8616ca5fe26a43e1cc6bc432b2f177e00208f8562da45"
+    },
+    "first_advertising_s": 0.219844,
+    "stop": "[emu] stop: Halted \u2014 352000000 insns in WALL; emulated 2.200s (352000000 cycles); 0 exceptions, 685 interrupts"
+   },
+   {
+    "name": "c6-gatt_server-reboot",
+    "exit_code": 0,
+    "checks": {
+     "advertising name=\"ESP_GATTS_DEMO\"": true,
+     "connected handle=0x0001": true,
+     "read handle=0x002a value=deedbeef": true,
+     "GATTS_DEMO: Advertising start successfully": true,
+     "rst:0x3 (LP_SW_HPSYS)": true,
+     "GATTS_DEMO: Connected": true
+    },
+    "passed": true,
+    "inputs": {
+     "gatt_server_demos.elf": "94227e1dc4e836dd59d8efa661bf27c4336bc0f8b1bfdbd5c717ebde91a9e5d3",
+     "gatt_server_demos.bin": "f8cb7e11805eee9d42c8616ca5fe26a43e1cc6bc432b2f177e00208f8562da45"
+    },
+    "first_advertising_s": 0.219844,
+    "stop": "[emu] stop: Halted \u2014 288000000 insns in WALL; emulated 1.800s (288000000 cycles); 0 exceptions, 613 interrupts"
+   },
+   {
+    "name": "c6-gatt_client",
+    "exit_code": 0,
+    "checks": {
+     "scan report name=esp32sim service=180f": true,
+     "scan report addr=fe:fc:18:d0:af:fe rssi=-60 name=\"ESP_GATTS_DEMO\"": true,
+     "[ble] rx [04, 0f, 04, 12, 01, 0d, 20]": true,
+     "GATTC_DEMO: Scanning start successfully": true,
+     "GATTC_DEMO: Device found ESP_GATTS_DEMO": true,
+     "BT_HCI: opcode=0x200d, status= 12: Invalid Param": true,
+     "GATTC_DEMO: Open failed, status 133": true
+    },
+    "passed": true,
+    "inputs": {
+     "gatt_client_demo.elf": "0c081859d04bfd2e4b987f47d4b532901341dd5d8315114aab2ae7de62db4da9",
+     "gatt_client_demo.bin": "94d01f602df11d7db79185b5f3604565672cbfba209a4dff66586a67195af1a4"
+    },
+    "first_advertising_s": null,
+    "stop": "[emu] stop: Halted \u2014 480000000 insns in WALL; emulated 3.000s (480000000 cycles); 0 exceptions, 722 interrupts"
+   },
+   {
+    "name": "c6-gatt_security_server",
+    "exit_code": 0,
+    "checks": {
+     "[ble] tx [01, 06, 20, 0f, 00, 01, 00, 01, 00, 02,": true,
+     "advertising service=0d18 name=\"ESP_BLE_SECURITY\"": true,
+     "connected handle=0x0001": true,
+     "discovery complete": true,
+     "read handle=0x002a value=": true,
+     "SEC_GATTS_DEMO: Local privacy config successfully": true,
+     "SEC_GATTS_DEMO: Advertising start successfully": true,
+     "SEC_GATTS_DEMO: Connected": true,
+     "SEC_GATTS_DEMO: Pairing failed, reason 0x52": true,
+     "SEC_GATTS_DEMO: Bonded devices number zero": true
+    },
+    "passed": true,
+    "inputs": {
+     "sec_gatts_demo.elf": "53ece0ee68e730992e57a7236f9ae8c22ec30d8227f0ca99461cbc2cd348c507",
+     "sec_gatts_demo.bin": "f3ec64fb9b3f3ba24ae8299a07b6f5d412c09cdcf8a9ab0ffad46086fae854d6"
+    },
+    "first_advertising_s": 0.293534,
+    "stop": "[emu] stop: Halted \u2014 400000000 insns in WALL; emulated 2.500s (400000000 cycles); 0 exceptions, 748 interrupts"
+   },
+   {
+    "name": "s3-gatt_client",
+    "exit_code": 0,
+    "checks": {
+     "[ble] rx [04, 0f, 04, 12, 01, 0d, 20]": true,
+     "GATTC_DEMO: Device found ESP_GATTS_DEMO": true,
+     "GATTC_DEMO: Open failed, status 133": true
+    },
+    "passed": true,
+    "inputs": {
+     "gatt_client_demo.elf": "80f4b5dcd6c285fdb3276933656d795d5e8583e2390e68edc8ef3df0f638f9be",
+     "gatt_client_demo.bin": "99ba22b4d2ab4728113808899a21e345fa7252411e6311473c2063fae62ce757"
+    },
+    "first_advertising_s": null,
+    "stop": "[emu] stop: Halted \u2014 core0 7232152 + core1 1741239 insns in WALL; emulated 3.000s (720000000 cycles); 13652 exceptions, 1134 interrupts"
+   },
+   {
+    "name": "s3-gatt_security_server",
+    "exit_code": 0,
+    "checks": {
+     "[ble] tx [01, 06, 20, 0f, 00, 01, 00, 01, 00, 02,": true,
+     "advertising service=0d18 name=\"ESP_BLE_SECURITY\"": true,
+     "SEC_GATTS_DEMO: Pairing failed, reason 0x52": true
+    },
+    "passed": true,
+    "inputs": {
+     "sec_gatts_demo.elf": "6c3ce00fb838288b86a108acff3dd8883accdc163dd803ac54d9b51a6795a87f",
+     "sec_gatts_demo.bin": "889bcf53925ef87e1e75e395148ee935f5f0657a787f4eaa947b8546e33d5b6a"
+    },
+    "first_advertising_s": 0.267164,
+    "stop": "[emu] stop: Halted \u2014 core0 9740111 + core1 2137151 insns in WALL; emulated 2.500s (600000000 cycles); 24740 exceptions, 1260 interrupts"
+   }
+  ],
+  "base": {
+   "emulator_sha256": "d21e1b1c2843196bc5cfce821c03bb184342f4b1f80cbaeb6701782383345fc6",
+   "c6_bluedroid": {
+    "gatt_server": {
+     "exit_code": 2,
+     "error": "--ble: BLE requires ELF symbol ble_transport_to_ll_cmd_impl"
+    },
+    "gatt_client": {
+     "exit_code": 2,
+     "error": "--ble: BLE requires ELF symbol ble_transport_to_ll_cmd_impl"
+    },
+    "gatt_security_server": {
+     "exit_code": 2,
+     "error": "--ble: BLE requires ELF symbol ble_transport_to_ll_cmd_impl"
+    }
+   },
+   "nimble_bleprph_c6": []
+  },
+  "hci_gatt_client": {
+   "s3_packets": 42,
+   "c6_packets": 42,
+   "differing": [
+    [
+     "[ble] tx [01, 0d, 20, 19, 60, 00, 30, 00, 00, 01, fe, af, d0, 18, fc, fe, 00, 0a, 00, 14, 00, 00, 00, 58, 02, 05, 00, 05, 00]",
+     "[ble] tx [01, 0d, 20, 19, 60, 00, 30, 00, 00, 01, fe, af, d0, 18, fc, fe, 00, 0a, 00, 14, 00, 00, 00, 58, 02, 00, 00, 00, 00]"
+    ]
+   ]
+  },
+  "hci_gatt_security_server": {
+   "s3_packets": 103,
+   "c6_packets": 103,
+   "differing": []
+  }
+ },
+ "workspace_tests": {
+  "command": "ESP32SIM_ROM_DIR=<esp-rom-elfs> cargo test --release --workspace --no-fail-fast -- --include-ignored --skip external_ --skip idf61_hello_world_prints_from_mask_rom_spi_boot --test-threads=2",
+  "passed": 2456,
+  "failed": 33,
+  "failed_reason": "all P4/S31: esp32s31_rev0_rom.elf and esp32p4_rev300_rom.elf absent from the local ROM directory, and the P4/C6-hosted images tools/fetch-p4-firmware.sh fetches not fetched",
+  "esp32c6_ble_unit_tests": 15,
+  "skipped_after_a_first_run": "idf61_hello_world_prints_from_mask_rom_spi_boot: no esp32s31_rev0_rom.elf; cargo stopped the first run there",
+  "source": "4d33b87b (the change before the review follow-up, which changes no Rust file but esp32c6/src/ble.rs)",
+  "rustc": "1.100.1",
+  "esp32c6_ble_unit_tests_at_head": 17
+ },
+ "fork_ci": [
+  {
+   "run": 48560937395,
+   "commit": "4d33b87b",
+   "result": "success"
+  },
+  {
+   "run": 48604155177,
+   "commit": "167af8fd",
+   "result": "success"
+  },
+  {
+   "run": 48615596913,
+   "commit": "279e1838",
+   "result": "success"
+  },
+  {
+   "run": 48640326267,
+   "commit": "f151ba0e",
+   "result": "success"
+  },
+  {
+   "note": "runs on commits after f151ba0e, including the one adding this entry, are listed in the pull request"
+  }
+ ],
+ "earlier_hand_capture_167af8fd": {
+  "bleprph_legacy": {
+   "lines": 159,
+   "output_sha256_prefix": "c47a88fda34c9d64"
+  },
+  "bleprph_default": {
+   "lines": 128,
+   "output_sha256_prefix": "6eefde3dac3e21ae"
+  },
+  "actual_script": "0.5 ble connect / 0.6 ble discover / 1.0 ble read 0x002a / 1.1 ble subscribe 0x002b / 1.3 ble write 0x002a 68656c6c6f / 1.5 ble disconnect",
+  "capture": "stderr merged into stdout (2>&1), wall-clock figures in the stop line replaced",
+  "recorded_as": "the three-line script, in error",
+  "rerun_after_279e1838": {
+   "bleprph_legacy": "base and change: 159 lines, c47a88fda34c9d64",
+   "bleprph_default": "base and change: 128 lines, 6eefde3dac3e21ae"
+  }
+ },
+ "earlier_emulator_sha256": "b8fdfc4689c35ba4030fb1cbb75f89739ba9b8dee3036b753c663b6bd31b7b07"
+}

@@ -182,6 +182,7 @@ impl BoardModel for WaveshareAmoled175 {
     fn display_frames(&self) -> u64 { self.panel.frames }
     fn set_imu_motion(&mut self, mode: u32) -> bool { self.imu.mode.store(mode, Ordering::Relaxed); true }
     fn imu_motion(&self) -> u32 { self.imu.mode.load(Ordering::Relaxed) }
+    fn set_rtc_epoch(&mut self, seconds: u64) -> bool { self.rtc.lock().expect("PCF85063A state mutex poisoned").set_epoch(seconds) }
     fn input_levels(&self) -> Vec<(u8, bool)> {
         vec![(PIN_AMOLED175_BOOT, true), (PIN_AMOLED175_TOUCH_INT, self.touch_irq_level)]
     }
@@ -222,8 +223,10 @@ impl BoardModel for WaveshareAmoled175 {
         }
     }
     fn report(&self) -> String {
-        format!("[amoled175] size={}x{} frames={} pixels={} touch_contact_reports={}", Self::WIDTH, Self::HEIGHT,
-            self.panel.frames, self.panel.pixels_written, self.contact_reports.load(Ordering::Relaxed))
+        // The panel's display state is a second line, so that the first stays what it was.
+        format!("[amoled175] size={}x{} frames={} pixels={} touch_contact_reports={}\n[amoled175] display_on={} sleeping={} brightness={}", Self::WIDTH, Self::HEIGHT,
+            self.panel.frames, self.panel.pixels_written, self.contact_reports.load(Ordering::Relaxed),
+            self.panel.display_on(), self.panel.sleeping(), self.panel.brightness())
     }
 }
 

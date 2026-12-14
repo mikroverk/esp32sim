@@ -1,0 +1,18 @@
+menu "RTC watchdog sleep probe"
+choice PROBE_SCENARIO
+    prompt "RWDT stages armed for the 10 s deep sleep of boot 1"
+    default PROBE_SYS
+    config PROBE_SYS
+        bool "stage 0 RESET_SYSTEM at 150,000 ticks"
+    config PROBE_RTC
+        bool "stage 0 RESET_RTC at 150,000 ticks"
+    config PROBE_CPU
+        bool "stage 0 RESET_CPU at 150,000 ticks"
+    config PROBE_SYS_RTC
+        bool "stage 0 RESET_SYSTEM at 150,000 ticks, then stage 1 RESET_RTC 300,000 ticks later"
+    config PROBE_INT_RTC
+        bool "stage 0 INTERRUPT at 150,000 ticks, then stage 1 RESET_RTC 300,000 ticks later"
+    config PROBE_RTC_PAUSED
+        bool "stage 0 RESET_RTC at 150,000 ticks, WDT_PAUSE_IN_SLP left set"
+endchoice
+endmenu
