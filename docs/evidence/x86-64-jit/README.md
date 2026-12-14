@@ -1,7 +1,7 @@
 # EX277: the Xtensa JIT on x86-64
 
 **In short:** with the default threshold of 32 runs (below), x86-64 runs the classic ESP32 and S3
-workloads 4–29% faster than main on five GitHub runner CPUs, with identical results.
+workloads with 4–29% less CPU than main on five GitHub runner CPUs, with identical results.
 
 Before this change the Xtensa block compiler (`xtensa-lx7/src/jit`) had AArch64 and WebAssembly
 backends; on x86-64 hosts, which include GitHub's `ubuntu-latest` runners, the classic ESP32 and
@@ -121,18 +121,31 @@ SHA-256 are below.
 | Intel Xeon 6973P-C (1) | **+16%** / −4% | −6% / −9% | −15% / −20% | −2% / −7% |
 | Intel Xeon 6975P-C (1) | **+8%** / −4% | −9% / −12% | −15% / −20% | −2% / −7% |
 
-With 32, the JIT beats main on every workload and CPU (−4% to −29%), and it compiles 4–7 times
-fewer blocks (classic hello: 2,848 instead of 16,432). This confirms the hypothesis about the
+With 32, the JIT is at least as fast as main on every workload and CPU, −4% to −29%. On the Intel
+hosts' classic hello the margin is one 10 ms timer tick (0.24 against 0.25 s), but it holds in every
+round. The JIT also compiles 4–7 times fewer blocks (classic hello: 2,848 instead of 16,432). This confirms the hypothesis about the
 Intel loss above: compiling every block at once costs more there than it gains on boot code that
 runs once.
 
 `--no-jit` on x86-64 is 0–4% slower than main in run B (one +12%, S3 hello on the 9V45). On main
 the x86-64 build compiled the JIT out, and now `--no-jit` checks it at run time, which is what
-AArch64 already pays.
+AArch64 already pays. In both runs the main and `--no-jit` arms ran with `XTENSA_JIT_HOT=0`. With
+the default of 32, `--no-jit` also evaluates `code == NONE && jit_active()` once per block run and
+allocates the 256 KiB run counters per core; that was not measured.
+
+The lazy path is covered by `late_compiled_native_code_matches_the_interpreter`, but no test fills
+the code cache, so the flush after a short cache (`warm` → `short` → `run_block_inner`) is not
+executed by any test.
 
 On AArch64 (Apple M-series, load average about 4) main and `29fd421b` (threshold 0) took 0.20 /
 0.20 s (classic hello), 1.26 / 1.27 s (T-Display) and 0.37 / 0.37 s (S3 hello), with identical
-instructions and console: [aarch64-neutral-hot.txt](aarch64-neutral-hot.txt). A threshold of 32
+instructions and console: [aarch64-neutral-hot.txt](aarch64-neutral-hot.txt). pocket-tank (S3,
+`waveshare-amoled18-v2`, 16 MB flash, 8 MB PSRAM; a flash image of the committed bootloader at 0x0,
+partition table at 0x8000, app at 0x10000 and `tools/fetch-pocket-tank.sh`'s model, SHA-256
+b200bf87c78dc85c4d727f68941ac0b83cced9827037cc169cd2122d71002c2a, at 0x290000; 10 emulated
+seconds, five alternating rounds, load average about 3) took 15.00 s on main and 14.91 s on the
+branch, with identical instructions and console in 10/10 runs:
+[aarch64-pocket-tank.txt](aarch64-pocket-tank.txt). A threshold of 32
 there measured −1% to −8% in one noisy local run. It is not adopted here.
 
 Log SHA-256, run A (four jobs): 2b72455606a21d02057d122bcdbb8140e360de91ce5175e486c9c32473636da1,
