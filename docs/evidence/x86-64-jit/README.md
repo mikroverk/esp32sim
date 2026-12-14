@@ -83,7 +83,9 @@ commit `292c6c0a` against main `09d66784`, with five alternating rounds. User CP
 | classic hello_world, 30 s | 0.25 | 0.25 | 0.27 | **+8%** |
 
 On this host the JIT is slower on the one workload with a long run: 0.27–0.28 s against 0.25 s in
-all five rounds. The instruction counts and console are identical in all 30 runs; they are in
+all five rounds. The instruction counts are identical in all 30 runs. That workflow's loop differed from
+`bench.sh`: it ran only `hello3` and `hello30` and recorded neither a console hash (`out=`) nor
+the exit status (`rc=`), so the console was not compared on this host. The runs are in
 [intel-hello.txt](intel-hello.txt), from a log with SHA-256
 10b32fe36b7bbd27359963aa17c16ff0e7f261a8633c77da8816160c3baa86f1. Most of this image's 16,432
 blocks are boot code that runs once, and the JIT compiles every block it decodes, so compile time
