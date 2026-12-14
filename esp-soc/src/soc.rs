@@ -119,6 +119,9 @@ pub trait SocBus: Bus {
     /// Install the virtual controller's hooks over `elf`'s symbols (`--ble`). A patch the previous
     /// hooks left in the flash is put back first ([`restore_flash_patch`](Self::restore_flash_patch)):
     /// a new app's trampoline may sit elsewhere, and its hooks keep no copy of the old one's code.
+    /// So call it before a boot or between a reset and the next one, not while a guest runs the old
+    /// hooks: the trampoline also holds their controller task's code. If enable fails after the restore
+    /// (a missing symbol), the old hooks stay and patch the flash again when the guest reaches them.
     fn enable_ble(&mut self, _elf: &crate::elf::Elf) -> Result<(), String> { Err("BLE is unsupported on this chip".into()) }
     fn enable_ble_full(&mut self, _observe: bool) -> Result<(), String> { Err("full BLE requires C3".into()) }
     fn ble_enabled(&self) -> bool { false }

@@ -611,8 +611,7 @@ impl SocBus {
     }
     pub fn write_flash(&mut self, offset: usize, data: &[u8]) -> Result<(), String> {
         // Bytes under the BLE trampoline go into its copy of the guest's code (`SocBus::write_flash`).
-        self.flash.get(offset..).and_then(|d| d.get(..data.len())).ok_or("flash image too large")?;
-        esp_soc::ble::write_around_patch(&mut self.ble.original_flash, &mut self.flash, offset, data);
+        esp_soc::ble::write_around_patch(&mut self.ble.original_flash, &mut self.flash, offset, data)?;
         self.flash_written(offset, data.len());
         Ok(())
     }

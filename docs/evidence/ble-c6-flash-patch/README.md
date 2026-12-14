@@ -52,8 +52,9 @@ runs no differently. The test then connects and reads 0x002a, disconnects, reset
 | Outcome | test passes | test fails at "the hooks are live: the trampoline stays" |
 
 The base column's later rows come from the same test with the assertions after the write replaced by
-prints, [base-observation.diff](base-observation.diff) (`git apply` it to this branch's test file,
-then run it on the base).
+prints, [base-observation.diff](base-observation.diff): `git apply` it on this branch, copy the
+patched `esp32c6/tests/ble_flash_patch.rs` into a checkout of `09d66784` (which has no such file),
+and run the command above there.
 
 Single runs. Unchanged by the change, compared on the same machine with release builds of both
 trees: `--ble` with this example and EX275's reboot script (0.6 s reset, 1.2 s connect, 1.3 s read;
@@ -69,3 +70,5 @@ and the same console output.
   trampoline matter to the change; the rest of a write goes into the flash as before.
 - The guest's own flash writes (SPI1 erase and program) under the trampoline are not covered: a reset
   still puts the copy back over them.
+- The guest reading its own flash under the trampoline (through the cache or SPI1, as a check of the
+  running partition's SHA-256 would) still reads the trampoline, as before this change.

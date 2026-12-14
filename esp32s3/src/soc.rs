@@ -141,9 +141,8 @@ impl esp_soc::SocBus for SocBus {
     fn misc(&mut self) -> &mut Misc { &mut self.periph.misc }
     fn load_bytes(&mut self, addr: u32, data: &[u8]) -> Result<(), String> { SocBus::load_bytes(self, addr, data) }
     fn write_flash(&mut self, offset: usize, data: &[u8]) -> Result<(), String> {
-        self.flash.get(offset..).and_then(|tail| tail.get(..data.len())).ok_or("flash image too large")?;
         // Bytes under the BLE trampoline go into its copy of the guest's code.
-        esp_soc::ble::write_around_patch(&mut self.ble.original_flash, &mut self.flash, offset, data);
+        esp_soc::ble::write_around_patch(&mut self.ble.original_flash, &mut self.flash, offset, data)?;
         self.note_written(SRC_FLASH, offset, data.len());
         Ok(())
     }

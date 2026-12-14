@@ -252,8 +252,11 @@ mod tests {
         elf.symbol_sizes.insert("esp_bt_controller_init".into(), 0x400);
         bus.enable_ble(&elf).unwrap();
         bus.mmu[0] = 0;
-        let mut code: Vec<u8> = (0..0x200 + INIT as usize + CODE.len() + 8).map(|i| i as u8).collect();
-        for at in [0, 0x200] { code[at..at + 2].copy_from_slice(&[0x82, 0x80]); }
+        // A second app's controller init past this one's trampoline.
+        const NEXT: usize = 0x800;
+        let mut code: Vec<u8> = (0..NEXT + INIT as usize + CODE.len() + 8).map(|i| i as u8).collect();
+        for at in [0, NEXT] { code[at..at + 2].copy_from_slice(&[0x82, 0x80]); }
+        let version = |bus: &mut SocBus, pc: u32| { let page = emu_core::Bus::code_page(bus, pc) as usize; emu_core::Bus::page_versions(bus)[page] };
         bus.write_flash(0, &code).unwrap();
         let mut guest = bus.flash.to_vec();
         install(&mut bus).unwrap();
@@ -261,7 +264,9 @@ mod tests {
         let patch = bus.flash[off..off + len].to_vec();
         assert_ne!(&patch[..], &guest[off..off + len]);
         let written = vec![0x5a; len + 2];
+        let before = version(&mut bus, init);
         bus.write_flash(off - 1, &written).unwrap();
+        assert_ne!(version(&mut bus, init), before, "the bytes around the trampoline are decoded again");
         guest[off - 1..off + len + 1].fill(0x5a);
         assert_eq!(&bus.flash[off..off + len], &patch[..], "the hooks are live: the trampoline stays");
         assert_eq!((bus.flash[off - 1], bus.flash[off + len]), (0x5a, 0x5a));
@@ -272,16 +277,22 @@ mod tests {
         bus.mmu[0] = 0;
         install(&mut bus).unwrap();
         assert_eq!(bus.flash_patch(), Some((off, &written[1..1 + len])));
-        // Another app, its controller init a page further on: the old trampoline goes first.
-        let mut elf = esp_soc::elf::Elf { by_name: moved(init + 0x200), ..Default::default() };
+        // Another app, its controller init past the trampoline: the old trampoline goes first.
+        let mut elf = esp_soc::elf::Elf { by_name: moved(init + NEXT as u32), ..Default::default() };
         elf.symbol_sizes.insert("esp_bt_controller_init".into(), 0x400);
         bus.enable_ble(&elf).unwrap();
         assert_eq!(&bus.flash[..], &guest[..], "no trampoline is left");
         assert_eq!(bus.flash_patch(), None);
         install(&mut bus).unwrap();
-        assert_eq!(bus.flash_patch().map(|(at, bytes)| (at, bytes.to_vec())), Some((off + 0x200, guest[off + 0x200..off + 0x200 + len].to_vec())));
+        assert_eq!(bus.flash_patch().map(|(at, bytes)| (at, bytes.to_vec())), Some((off + NEXT, guest[off + NEXT..off + NEXT + len].to_vec())));
+        let next = init + NEXT as u32 + 4;
+        let before = version(&mut bus, next);
         bus.restore_flash_patch();
         assert_eq!(&bus.flash[..], &guest[..]);
+        assert_ne!(version(&mut bus, next), before, "the guest's code is decoded again");
+        let before = version(&mut bus, next);
+        bus.restore_flash_patch();
+        assert_eq!(version(&mut bus, next), before, "nothing to put back, nothing to decode again");
     }
     #[test]
     fn vhci_send_cap_rejects_readable_oversized_packet() {
