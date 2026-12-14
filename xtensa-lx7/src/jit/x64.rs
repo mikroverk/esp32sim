@@ -52,8 +52,10 @@ const IDX: Reg = R11; const FLAG: Reg = R10;
 const FRAME: i32 = 40; const BUDGET_SLOT: i32 = 0;
 /// The seventh argument, above the frame, the six pushes and the return address.
 const PVER_ARG: i32 = FRAME + 6 * 8 + 8;
-/// Whole runs of a block before it is compiled (`XTENSA_JIT_HOT` overrides); see EX277.
-pub const HOT: u16 = 0;
+/// Whole runs of a block before it is compiled (`XTENSA_JIT_HOT` overrides). EX277: compiling
+/// every block as it is decoded lost up to 16% on Intel runners (boot code runs once); 32, the
+/// RV32 JIT's value, won on every workload on five runner CPUs.
+pub const HOT: u16 = 32;
 /// Most code one block can need, with slack; the cache is flushed when less than this is free.
 pub const MAX_BLOCK_CODE: usize = 24 * 1024;
 

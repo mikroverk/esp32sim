@@ -1,5 +1,8 @@
 # EX277: the Xtensa JIT on x86-64
 
+**In short:** with the default threshold of 32 runs (below), x86-64 runs the classic ESP32 and S3
+workloads 4–29% faster than main on five GitHub runner CPUs, with identical results.
+
 Before this change the Xtensa block compiler (`xtensa-lx7/src/jit`) had AArch64 and WebAssembly
 backends; on x86-64 hosts, which include GitHub's `ubuntu-latest` runners, the classic ESP32 and
 the S3 ran the block interpreter only. This adds an x86-64 emitter (`jit/x64.rs`) that mirrors the
@@ -92,6 +95,51 @@ blocks are boot code that runs once, and the JIT compiles every block it decodes
 is the likely cause. That is a hypothesis: it was not profiled. The T-Display, softAP and S3
 workloads were not run on this host. GitHub assigns either CPU to `ubuntu-latest`, so a CI run may
 get either result.
+
+## Compile after 32 runs on x86-64 (`XTENSA_JIT_HOT`)
+
+The results above compile every block as it is decoded. Branch commits `e26d6e48` and
+`29fd421b` add `XTENSA_JIT_HOT=N`, which compiles a block after N whole runs, as the RV32 JIT
+does with `RV32_JIT_HOT`. The default is 32 on x86-64 and 0 on AArch64, which stays unchanged.
+Two GitHub Actions runs on the contributor's fork measured it against main `09d66784`. Both gave
+the same instruction counts and console in every run (800 runs in B, all with `rc=0`). The values
+are in [hot-thresholds.txt](hot-thresholds.txt). The logs are not in this repository; their
+SHA-256 are below.
+
+- **Run A:** four jobs, all on AMD EPYC 7763. Thresholds 0, 8, 32 and 128 against main and
+  `--no-jit` on `bench.sh`'s workloads plus the classic hello at 3 s (10 runs per value), and the
+  goldens test's wall time. 8, 32 and 128 are within 2% of each other and all beat 0. The goldens
+  took about 163 s (main), 162 s (h0) and 160 s (h32): their time is spent elsewhere.
+- **Run B:** ten jobs on five CPUs, threshold 0 and 32 against main and `--no-jit`. User CPU
+  seconds, median, change against main:
+
+| CPU (jobs) | classic hello 30 s, h0 / h32 | T-Display 8 s | softAP 6 s | S3 hello 30 s |
+|---|---|---|---|---|
+| AMD EPYC 7763 (4) | −7% / −14% | −7% / −10% | −24% / −27% | −8% / −11% |
+| AMD EPYC 9V45 (2) | −9% / −18% | −9% / −11% | −19% / −24% | −3% / −4% |
+| AMD EPYC 9V74 (2) | −12% / −22% | −14% / −17% | −27% / −29% | −7% / −11% |
+| Intel Xeon 6973P-C (1) | **+16%** / −4% | −6% / −9% | −15% / −20% | −2% / −7% |
+| Intel Xeon 6975P-C (1) | **+8%** / −4% | −9% / −12% | −15% / −20% | −2% / −7% |
+
+With 32, the JIT beats main on every workload and CPU (−4% to −29%), and it compiles 4–7 times
+fewer blocks (classic hello: 2,848 instead of 16,432). This confirms the hypothesis about the
+Intel loss above: compiling every block at once costs more there than it gains on boot code that
+runs once.
+
+`--no-jit` on x86-64 is 0–4% slower than main in run B (one +12%, S3 hello on the 9V45). On main
+the x86-64 build compiled the JIT out, and now `--no-jit` checks it at run time, which is what
+AArch64 already pays.
+
+On AArch64 (Apple M-series, load average about 4) main and `29fd421b` (threshold 0) took 0.20 /
+0.20 s (classic hello), 1.26 / 1.27 s (T-Display) and 0.37 / 0.37 s (S3 hello), with identical
+instructions and console: [aarch64-neutral-hot.txt](aarch64-neutral-hot.txt). A threshold of 32
+there measured −1% to −8% in one noisy local run. It is not adopted here.
+
+Log SHA-256, run A (four jobs): 2b72455606a21d02057d122bcdbb8140e360de91ce5175e486c9c32473636da1,
+07e7f9020971f697ba34b742367944a8f36a6cb88418651d83e6b0c923f4b04e,
+c019550a6981c25b4488222e42ef3b184738524fbc88ac1f6f8880d8da62222e,
+a0ad8118b161a2f5a6b74b4c1c725a6583ea73f3ebc2cd48da0be4a0dcaf3352; run B:
+3993ddfcb4894e92d2e40643b16a6f0340caba3e5e5ca5592d91153b34e93c37.
 
 ## AArch64 unchanged
 
