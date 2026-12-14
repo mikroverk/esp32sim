@@ -28,13 +28,23 @@ macro_rules! st {
 pub fn step<B: Bus>(cpu: &mut Cpu, bus: &mut B) -> Result<(), Trap> { step_outcome(cpu, bus).result() }
 
 /// A CLIC candidate as the SoC presents it (`Cpu::clic`): the CPU line (CLIC ID - 16) in bits
-/// 4:0, the 8-bit level in bits 15:8, the SHV (hardware-vectored) attribute in bit 16. On the
-/// P4 rev < 3 the SoC has applied the threshold; the core applies its own level and, with the
-/// specification's CLIC (`Cpu::clic_std`), `mintthresh`.
+/// 4:0, the 8-bit level in bits 15:8, the SHV (hardware-vectored) attribute in bit 16. With
+/// `CLIC_IRQ_LOCAL` set, bits 3:0 hold one of the local IDs 0-15 instead, such as the CLINT's
+/// machine software interrupt (ID 3). On the P4 rev < 3 the SoC has applied the threshold; the
+/// core applies its own level and, with the specification's CLIC (`Cpu::clic_std`), `mintthresh`.
 pub const CLIC_IRQ_LEVEL_SHIFT: u32 = 8;
 pub const CLIC_IRQ_SHV: u32 = 1 << 16;
+/// The candidate is a local CLIC ID (0-15), which no CPU line carries. The trap it causes is
+/// `Trap::Interrupt(CLIC_IRQ_LOCAL | id)`, outside the lines 0-31.
+pub const CLIC_IRQ_LOCAL: u32 = 1 << 17;
 /// IDF's CPU lines 0-31 are CLIC IDs 16-47 (ESP-IDF v5.5.3 riscv/include/esp_private/interrupt_clic.h:40-41).
 pub const CLIC_EXT_OFFSET: u32 = 16;
+
+/// The CLIC ID of a candidate, and what its trap reports: the CPU line, or `CLIC_IRQ_LOCAL | id`.
+#[inline]
+fn clic_id(irq: u32) -> (u32, u32) {
+    if irq & CLIC_IRQ_LOCAL != 0 { (CLIC_IRQ_LOCAL | (irq & 0xf), irq & 0xf) } else { (irq & 0x1f, (irq & 0x1f) + CLIC_EXT_OFFSET) }
+}
 
 /// Take a CLIC interrupt (CLIC specification, "CLIC Interrupt Operation"), once the caller has
 /// seen it is strictly above the current level with MIE set and `mtvec` in mode 3. mcause gets
@@ -48,7 +58,7 @@ pub const CLIC_EXT_OFFSET: u32 = 16;
 fn clic_take<B: Bus>(cpu: &mut Cpu, bus: &mut B, irq: u32, pc: u32) -> StepOutcome {
     use crate::state::{mcause, mstatus};
     let level = (irq >> CLIC_IRQ_LEVEL_SHIFT) & 0xff;
-    let (line, id) = (irq & 0x1f, (irq & 0x1f) + CLIC_EXT_OFFSET);
+    let (line, id) = clic_id(irq);
     cpu.insn_count += 1; cpu.cycle_count += 1;
     cpu.mepc = pc;
     cpu.mtval = 0;
@@ -93,9 +103,9 @@ pub fn step_outcome<B: Bus>(cpu: &mut Cpu, bus: &mut B) -> StepOutcome {
                 // the previous one in hidden state for `mret`. mcause stays the plain ID software expects.
                 let level = (line >> CLIC_IRQ_LEVEL_SHIFT) & 0xff;
                 if cpu.mie_enabled() && level > cpu.mil.max(cpu.mintthresh) {
-                    let line = line & 0x1f;
+                    let (line, id) = clic_id(line);
                     cpu.insn_count += 1; cpu.cycle_count += 1;
-                    cpu.trap(0x8000_0000 | (line + CLIC_EXT_OFFSET), 0, pc);   // the CLIC ID: _global_interrupt_handler subtracts 16
+                    cpu.trap(0x8000_0000 | id, 0, pc);   // the CLIC ID: _global_interrupt_handler subtracts 16
                     cpu.mil = level;
                     cpu.pc = cpu.mtvec & !3;
                     return StepOutcome { pc, next_pc: cpu.pc, bytes: None, length: 0, kind: StepKind::TrapBefore(Trap::Interrupt(line)), control: None };

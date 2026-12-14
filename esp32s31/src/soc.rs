@@ -11,7 +11,6 @@ use emu_core::{Bus, Fault};
 use esp_periph::clic::CLIC_EXT_OFFSET;
 use esp_periph::Misc;
 use esp_soc::{BoardModel, CoreState, GpioState, NoBoard, Soc};
-use riscv_rv32::exec::{CLIC_IRQ_LEVEL_SHIFT, CLIC_IRQ_SHV};
 use riscv_rv32::Cpu;
 
 /// Mask ROM reset / cold-boot vector (IDF v6.1 `SOC_IROM_MASK_LOW` for S31).
@@ -536,12 +535,7 @@ impl SocBus {
     fn core_irqs(&self) -> [Option<u32>; 2] {
         std::array::from_fn(|core| {
             if !self.inner.cores.clic_on(core) { return None; }
-            let c = &self.inner.interrupts.clic[core];
-            c.candidate().filter(|&(id, _)| id >= CLIC_EXT_OFFSET as usize).map(|(id, level)| {
-                (id as u32 - CLIC_EXT_OFFSET)
-                    | level << CLIC_IRQ_LEVEL_SHIFT
-                    | if c.vectored(id) { CLIC_IRQ_SHV } else { 0 }
-            })
+            crate::interrupts::present(&self.inner.interrupts.clic[core])
         })
     }
 

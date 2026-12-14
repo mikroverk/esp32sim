@@ -21,6 +21,7 @@ use crate::pms::Permissions;
 use crate::apm::Apm;
 use crate::reset::ResetControl;
 use crate::core_control::CoreControl;
+use crate::clint::Clint;
 use crate::rtc_timer::RtcTimer;
 
 // ESP-IDF v6.1 (fff9895c82d744c7237be8847347bdd1b07c6643),
@@ -162,6 +163,8 @@ pub struct S31Bus {
     pub apm: Apm,
     pub reset: ResetControl,
     pub cores: CoreControl,
+    /// both cores' CLINTs, reached through the core-local and the other-core window
+    pub clint: Clint,
     hart: usize, reservations: [Option<u32>; 2],
     pub rtc_calibration: crate::rtc_calibration::Calibration,
     pub rtc_timer: RtcTimer,
@@ -258,7 +261,7 @@ impl S31Bus {
         // against S31 headers. This reuses FIFO behavior, not C6's address map/clock tree.
         let epoch = CODE_EPOCH.fetch_add(1 << 20, std::sync::atomic::Ordering::Relaxed);
         Self { sram: vec![0; SRAM_SIZE], lp: vec![0; LP_SIZE], rom: vec![0; ROM_SIZE], lp_store: [0; 16], code_ver: vec![epoch; CODE_PAGES], psram_fetch: false,
-            periph: Peripherals::new(), interrupts: Interrupts::default(), trng: Trng::default(), rtc_wdt: RtcWdt::default(), cache: Cache::default(), pads: Pads::default(), clocks: Clocks::default(), startup_clocks: StartupClocks::default(), bus_monitor: BusMonitor::default(), mspi: Mspi::default(), mspi_pads: MspiPads::default(), psram_controller: PsramController::default(), sha: ShaEngine::default(), key_manager: crate::key_manager::KeyManager::default(), analog: Analog::default(), modem_bb: Default::default(), wifi_mac: Default::default(), power: Power::default(), permissions: Permissions::default(), apm: Apm::default(), reset: ResetControl::default(), cores: CoreControl::default(), hart: 0, reservations: [None; 2], rtc_timer: RtcTimer::default(), rtc_calibration: crate::rtc_calibration::Calibration::default(), pc: 0, first_fault: None, unmodelled: Default::default(), refused: Default::default(),
+            periph: Peripherals::new(), interrupts: Interrupts::default(), trng: Trng::default(), rtc_wdt: RtcWdt::default(), cache: Cache::default(), pads: Pads::default(), clocks: Clocks::default(), startup_clocks: StartupClocks::default(), bus_monitor: BusMonitor::default(), mspi: Mspi::default(), mspi_pads: MspiPads::default(), psram_controller: PsramController::default(), sha: ShaEngine::default(), key_manager: crate::key_manager::KeyManager::default(), analog: Analog::default(), modem_bb: Default::default(), wifi_mac: Default::default(), power: Power::default(), permissions: Permissions::default(), apm: Apm::default(), reset: ResetControl::default(), cores: CoreControl::default(), clint: Clint::default(), hart: 0, reservations: [None; 2], rtc_timer: RtcTimer::default(), rtc_calibration: crate::rtc_calibration::Calibration::default(), pc: 0, first_fault: None, unmodelled: Default::default(), refused: Default::default(),
             // Same HS UTMI DWC2 instance as the P4 (esp_hal_usb/esp32s31/usb_dwc_periph.c); its
             // GHWCFG words are assumed equal to the P4's until read from an S31.
             usb_otg: esp_periph::usb_otg::Dwc2::new(esp_periph::usb_otg::Dwc2Config::esp32p4_hs(crate::periph::CPU_HZ)),
@@ -548,14 +551,17 @@ impl S31Bus {
         let mut dma = UsbDma { sram: &mut self.sram, lp: &mut self.lp, ver: &mut self.code_ver };
         self.usb_otg.run(&mut dma);
     }
-    pub(crate) fn peripheral_irqs(&self) -> crate::interrupts::Irqs { crate::interrupts::Irqs { uart: self.uart_irq(), wdt: self.rtc_wdt.irq(), efuse: self.periph.efuse.irq(), usb: self.periph.usb.irq(), monitor: self.bus_monitor.irq(), cache: self.cache.irq(), mwdt: [self.periph.timg[0].irq_wdt(), self.periph.timg[1].irq_wdt()], timers: self.periph.timg[0].irq_timers() | self.periph.timg[1].irq_timers() << 2, systimer: self.periph.systimer.irqs(), psram: self.psram_controller.irq(), brownout: self.power.mode0.irq(), from_cpu: self.cores.from_cpu_irqs(), usb_otg: self.usb_otg.irq(), spi2: self.spi2.irq(), spi3: self.spi3.irq(), i2c: [self.i2c[0].irq(), self.i2c[1].irq()], gpio: self.pads.irq_lines(), axi_dma: esp_periph::Device::irq_sources(&self.axi_dma), aes: self.periph.aes.irq(), sha: self.sha.irq(), dma2d: self.dma2d.irq_bits() as u8, ppa: self.ppa.irq(), wifi_mac: self.wifi_mac.irq(), ahb_dma: esp_periph::Device::irq_sources(&self.ahb_dma), i2s: [self.i2s[0].irq(), self.i2s[1].irq()], ledc: self.ledc.irqs() } }
+    pub(crate) fn peripheral_irqs(&self) -> crate::interrupts::Irqs { crate::interrupts::Irqs { uart: self.uart_irq(), wdt: self.rtc_wdt.irq(), efuse: self.periph.efuse.irq(), usb: self.periph.usb.irq(), monitor: self.bus_monitor.irq(), cache: self.cache.irq(), mwdt: [self.periph.timg[0].irq_wdt(), self.periph.timg[1].irq_wdt()], timers: self.periph.timg[0].irq_timers() | self.periph.timg[1].irq_timers() << 2, systimer: self.periph.systimer.irqs(), psram: self.psram_controller.irq(), brownout: self.power.mode0.irq(), from_cpu: self.cores.from_cpu_irqs(), usb_otg: self.usb_otg.irq(), spi2: self.spi2.irq(), spi3: self.spi3.irq(), i2c: [self.i2c[0].irq(), self.i2c[1].irq()], gpio: self.pads.irq_lines(), axi_dma: esp_periph::Device::irq_sources(&self.axi_dma), aes: self.periph.aes.irq(), sha: self.sha.irq(), dma2d: self.dma2d.irq_bits() as u8, ppa: self.ppa.irq(), wifi_mac: self.wifi_mac.irq(), ahb_dma: esp_periph::Device::irq_sources(&self.ahb_dma), i2s: [self.i2s[0].irq(), self.i2s[1].irq()], ledc: self.ledc.irqs(), msip: self.clint.msip() } }
     pub(crate) fn set_hart(&mut self, hart: usize) { self.hart = hart; }
     pub(crate) fn reset_hart(&mut self, hart: usize) { self.reservations[hart] = None; self.interrupts.clic[hart] = Default::default(); }
     pub fn refresh_irq(&mut self, threshold: u32) -> Option<u32> {
         if !self.cores.clic_on(self.hart) { return None; }
         self.interrupts.refresh_core(self.hart, self.peripheral_irqs(), threshold)
     }
-    pub fn interrupt_taken(&mut self, line: u32) { if line < 32 { self.interrupts.clic[self.hart].taken(line as usize + 16); } }
+    pub fn interrupt_taken(&mut self, line: u32) {
+        if line < 32 { self.interrupts.clic[self.hart].taken(line as usize + 16); }
+        else if line & riscv_rv32::exec::CLIC_IRQ_LOCAL != 0 { self.interrupts.clic[self.hart].taken((line & 0xf) as usize); }
+    }
     fn clic_offset(&self, address: u32, bytes: usize) -> Option<(usize, u32)> {
         // Fixed S31 clic_reg.h names only 0x10800000. The actual ROM uses this
         // same address on both harts. No public evidence for a +64KiB remote alias.
@@ -920,6 +926,11 @@ impl S31Bus {
             if let Some(value) = self.interrupts.matrix_read(off >> 11, (off & 0x7ff) as u32, self.peripheral_irqs()) { return Ok(value); }
             return self.fault(address, bytes, false, false, Fault::Unmapped);
         }
+        if let Some((core, off)) = Clint::decode(address, bytes, self.hart) {
+            if !address.is_multiple_of(bytes as u32) { return self.fault(address, bytes, false, false, Fault::Misaligned); }
+            let Some(word) = self.clint.read(core, off & !3) else { return self.fault(address, bytes, false, false, Fault::Unmapped) };
+            return Ok((word >> ((off & 3) * 8)) & ((1u64 << (bytes * 8)) - 1) as u32);
+        }
         if let Some((core, off)) = self.clic_offset(address, bytes) {
             if !self.cores.clic_on(core) { return self.fault(address, bytes, false, false, Fault::Prohibited); }
             if !address.is_multiple_of(bytes as u32) { return self.fault(address, bytes, false, false, Fault::Misaligned); }
@@ -1200,6 +1211,12 @@ impl S31Bus {
         if let Some(off) = offset(address, MATRIX_BASE, bytes, 0x1000) {
             if bytes != 4 || off & 3 != 0 { return self.fault(address, bytes, true, false, Fault::Misaligned); }
             if self.interrupts.matrix_write(off >> 11, (off & 0x7ff) as u32, value) { return Ok(()); }
+            return self.fault(address, bytes, true, false, Fault::Unmapped);
+        }
+        if let Some((core, off)) = Clint::decode(address, bytes, self.hart) {
+            if !address.is_multiple_of(bytes as u32) { return self.fault(address, bytes, true, false, Fault::Misaligned); }
+            let (lane, mask) = (off & 3, ((1u64 << (bytes * 8)) - 1) as u32);
+            if self.clint.write(core, off & !3, value << (lane * 8), mask << (lane * 8)) { return Ok(()); }
             return self.fault(address, bytes, true, false, Fault::Unmapped);
         }
         if let Some((core, off)) = self.clic_offset(address, bytes) {
@@ -1765,7 +1782,7 @@ mod tests {
         assert_eq!(b.unmodelled.get(&reg), Some(&0xbeef_5678)); assert!(b.unmodelled.contains_key(&(reg + 4)));
         assert!(b.first_fault.is_none()); assert!(b.refused.is_empty());
         // Outside peripheral space an unclaimed address still faults.
-        assert_eq!(b.read32(0x1000_0000), Err(Fault::Unmapped));
+        assert_eq!(b.read32(0x1002_0000), Err(Fault::Unmapped));
     }
     #[test]
     fn refused_peripheral_writes_are_dropped_and_counted_but_permission_faults_stay() {
@@ -1993,6 +2010,22 @@ mod tests {
         assert!(!moves(&mut b, FLASH_VADDR, &mut |b| b.write32(CACHE_BASE + 0xa0, 1).unwrap()), "cache maintenance");
         assert!(!moves(&mut b, FLASH_VADDR, &mut |b| b.write32(pc, 1).unwrap()), "an SRAM store");
         assert_eq!(b.code_page(0x1000_0000), u32::MAX, "no version outside code memory");
+    }
+    #[test]
+    fn clint_msip_reaches_its_core_through_both_windows() {
+        use crate::clint::{CLINT_BASE, CLINT_OTHER_BASE};
+        let mut b = S31Bus::new();
+        b.write32(CLINT_BASE, 1).unwrap(); assert_eq!(b.peripheral_irqs().msip, [true, false]);
+        b.set_hart(1); assert_eq!((b.read32(CLINT_BASE), b.read32(CLINT_OTHER_BASE)), (Ok(0), Ok(1)));
+        b.write8(CLINT_OTHER_BASE, 0).unwrap(); assert_eq!(b.peripheral_irqs().msip, [false, false]);
+        b.set_hart(0); b.write32(CLINT_OTHER_BASE, 1).unwrap(); assert_eq!(b.peripheral_irqs().msip, [false, true]);
+        b.write32(CLINT_BASE + 0x4010, 0x1234_5678).unwrap(); b.write16(CLINT_BASE + 0x4012, 0xbeef).unwrap();
+        assert_eq!(b.read32(CLINT_BASE + 0x4010), Ok(0xbeef_5678)); assert_eq!(b.read8(CLINT_BASE + 0x4011), Ok(0x56));
+        assert_eq!(b.read32(CLINT_OTHER_BASE + 0x4010), Ok(0), "each core has its own timer registers");
+        assert_eq!(b.read32(CLINT_BASE + 2), Err(Fault::Misaligned));
+        assert_eq!(b.read32(CLINT_BASE + 4), Err(Fault::Unmapped)); assert_eq!(b.write32(CLINT_BASE + 0x4014, 1), Err(Fault::Unmapped));
+        assert_eq!(b.read32(CLINT_BASE + 0xc000), Err(Fault::Unmapped));
+        b.interrupt_taken(riscv_rv32::exec::CLIC_IRQ_LOCAL | 3); assert_eq!(b.peripheral_irqs().msip, [false, true], "software clears MSIP, not the take");
     }
     #[test]
     fn uart_uses_s31_fifo_and_reset_fields() {
