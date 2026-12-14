@@ -34,8 +34,18 @@ target/release/esp32sim --chip s3 --board waveshare-amoled175 --boot rom --flash
   --max-seconds 3 --no-dump --tft-png hello.png --gram-png hello-gram.png
 ```
 
-The console prints `Arduino_GFX Hello World example` and no `gfx->begin() failed!`. The report's
-first line is `[amoled175] size=466x466 frames=135 pixels=217289 touch_contact_reports=0`. At 3 s the
+The console prints `Arduino_GFX Hello World example` and no `gfx->begin() failed!`. The report
+is three lines:
+
+```
+[amoled175] size=466x466 frames=135 pixels=217289 touch_contact_reports=0
+[amoled175] display_on=true sleeping=false brightness=128
+[amoled175] power_off_requested=false
+```
+
+The second is the panel's display state: Arduino_GFX wakes the CO5300 and turns it on, and the
+sketch calls `gfx->setBrightness(128)`. The picture is not dimmed by it. The third is the
+power chip's: no sketch here asks the AXP2101 to switch off ([Power](#power)). At 3 s the
 sketch has drawn a red `Hello World!` at (10, 10) on black, and has not yet started the random
 text of its loop (5 s). `hello.png` is 466×466 and `hello-gram.png` 932×932 (the same memory at 2×):
 
@@ -169,8 +179,9 @@ carry into the minute:
  Year :2024 Month:9 Day :24 Hour:11 Minute:10 Sec :1
 ```
 
-The report's first line is `[amoled175] size=466x466 frames=53 pixels=882196 touch_contact_reports=0`, and
-`clock.png` shows `11:10:01` over `24-09-2024`:
+The report is `[amoled175] size=466x466 frames=53 pixels=882196 touch_contact_reports=0`,
+`[amoled175] display_on=true sleeping=false brightness=255` and
+`[amoled175] power_off_requested=false`, and `clock.png` shows `11:10:01` over `24-09-2024`:
 
 ```
 b454376129cf047b9548f492cb4760b3d3d2fcc6e64ddbc18616fac8c8899c8f  clock.png

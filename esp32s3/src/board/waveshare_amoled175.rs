@@ -253,9 +253,11 @@ impl BoardModel for WaveshareAmoled175 {
         }
     }
     fn report(&self) -> String {
-        // A second line, so that the first stays what it was. Power off is reported, not acted on.
-        format!("[amoled175] size={}x{} frames={} pixels={} touch_contact_reports={}\n[amoled175] power_off_requested={}", Self::WIDTH, Self::HEIGHT,
+        // The panel's display state is a second line, so that the first stays what it was.
+        // The third is the AXP2101's: power off is reported, not acted on.
+        format!("[amoled175] size={}x{} frames={} pixels={} touch_contact_reports={}\n[amoled175] display_on={} sleeping={} brightness={}\n[amoled175] power_off_requested={}", Self::WIDTH, Self::HEIGHT,
             self.panel.frames, self.panel.pixels_written, self.contact_reports.load(Ordering::Relaxed),
+            self.panel.display_on(), self.panel.sleeping(), self.panel.brightness(),
             self.power.lock().unwrap_or_else(|e| e.into_inner()).power_off_requested)
     }
     fn power_input(&mut self, cycle: VirtualCycle, input: PowerInput) -> bool {
