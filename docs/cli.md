@@ -421,17 +421,10 @@ and its storage stay allocated until reboot. C6 initializes the guest NPL suppor
 and a heap-backed mbuf pool; it uses no controller BSS reservation. Cost-model execution
 does not support function substitutions; reported cycle time is not radio timing.
 
-The trampoline over `esp_bt_controller_init` is put in the flash array when the guest first calls it,
-on every chip whose controller init sits in mapped flash, and stays there while the hooks are live; a
-reset puts the guest's code back and the next call patches it again. A host that writes flash through
-the library (`SocBus::write_flash`, the browser's `esp32sim_load_at`) writes the guest's flash: bytes
-that fall under the trampoline go into the emulator's copy of the code there, not the array. The code
-running now keeps the trampoline (`read_flash` shows it); saved images (`--flash-file`, `--flash-out`)
-and `SocBus::flash_patch` have the written bytes, and the next boot runs them. `SocBus::restore_flash_patch`
-puts the guest's code back without a reset, for a host that starts another app; `SocBus::enable_ble`
-does it before it installs new hooks, so no trampoline outlives the hooks that put it there. A run
-with ESP-IDF v5.5.4's `gatt_server` on the C6, a new app image written over the running one, is in
-[evidence/ble-c6-flash-patch](evidence/ble-c6-flash-patch/README.md).
+With `--ble`, the trampoline over `esp_bt_controller_init` is in the flash only while the hooks are
+live: a reset puts the guest's code back, and saved images (`--flash-file`, `--flash-out`) hold the
+guest's code. What a library host's flash writes do there is in `SocBus::write_flash` and
+[decisions.md](decisions.md) ("BLE controller substitution").
 
 #### Raw ATT for an external client
 

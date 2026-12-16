@@ -1128,6 +1128,19 @@ mod tests {
         // Another app: its controller init 0x100 further on.
         let entry = ENTRY + 0x100;
         symbols.insert("esp_bt_controller_init".into(), entry);
+        // Refused first, for a missing symbol and for another IDF release: that changes nothing.
+        let state = |bus: &mut SocBus| {
+            let page = emu_core::Bus::code_page(bus, crate::bus::FLASH_LOW) as usize;
+            (bus.flash.to_vec(), bus.flash_patch().map(|(at, bytes)| (at, bytes.to_vec())), bus.ble.hooks.clone(), emu_core::Bus::page_versions(bus)[page])
+        };
+        let before = state(&mut bus);
+        let mut missing = elf(&symbols);
+        missing.by_name.remove("vTaskDelay");
+        assert!(bus.enable_ble(&missing).unwrap_err().contains("vTaskDelay"));
+        let mut other_idf = elf(&symbols);
+        other_idf.sections[0].data[112..118].copy_from_slice(b"v5.4.0");
+        assert!(bus.enable_ble(&other_idf).unwrap_err().contains("v5.5.x"));
+        assert!(state(&mut bus) == before, "a refused ELF leaves the trampoline, its copy, the hooks and the decoded code");
         bus.enable_ble(&elf(&symbols)).unwrap();
         assert_eq!(&bus.flash[..], &guest[..], "the old trampoline is gone, with the host's bytes under it");
         assert_eq!(bus.flash_patch(), None);

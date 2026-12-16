@@ -424,7 +424,9 @@ The trampoline every adapter puts over the controller init is the emulator's, no
 copy of the code under it (`SocBus::flash_patch`) is the guest's flash there. A host write
 (`SocBus::write_flash`) that falls under it goes into that copy, so a reset, which puts the copy back,
 keeps what the host wrote, and the trampoline stays in the array while the hooks that run it are live.
-A new `enable_ble` puts the copy back (`SocBus::restore_flash_patch`) before it installs new hooks
-rather than carrying it over: another app's controller init may sit elsewhere, and one saved range
-cannot describe two trampolines. Behaviour sits behind the trait, the same on the C6 and the VHCI
-chips, instead of each host editing the adapter's fields.
+A new `enable_ble`, once it accepts the ELF, puts the copy back (`SocBus::restore_flash_patch`)
+rather than carrying it over to the new hooks: another app's controller init may sit elsewhere, and
+one saved range cannot describe two trampolines. An ELF it refuses changes nothing. Behaviour sits
+behind the trait, the same on the C6 and the VHCI chips, instead of each host editing the adapter's
+fields. A C6 run, a new app image written over the running one, is in
+[evidence/ble-c6-flash-patch](evidence/ble-c6-flash-patch/README.md).

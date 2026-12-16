@@ -383,6 +383,13 @@ mod tests {
         // Another app, its controller init past the trampoline: the old trampoline goes first.
         let mut elf = esp_soc::elf::Elf { by_name: moved(init + NEXT as u32), ..Default::default() };
         elf.symbol_sizes.insert("esp_bt_controller_init".into(), 0x400);
+        // Refused first (a missing symbol): that changes nothing.
+        let state = |bus: &mut SocBus| (bus.flash.to_vec(), bus.flash_patch().map(|(at, bytes)| (at, bytes.to_vec())), bus.ble.hooks.clone(), version(bus, init));
+        let before = state(&mut bus);
+        let mut refused = esp_soc::elf::Elf { by_name: elf.by_name.clone(), symbol_sizes: elf.symbol_sizes.clone(), ..Default::default() };
+        refused.by_name.remove("vTaskDelay");
+        assert!(bus.enable_ble(&refused).unwrap_err().contains("vTaskDelay"));
+        assert!(state(&mut bus) == before, "a refused ELF leaves the trampoline, its copy, the hooks and the decoded code");
         bus.enable_ble(&elf).unwrap();
         assert_eq!(&bus.flash[..], &guest[..], "no trampoline is left");
         assert_eq!(bus.flash_patch(), None);
