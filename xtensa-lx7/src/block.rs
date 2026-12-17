@@ -130,8 +130,8 @@ pub struct BlockCache {
     #[cfg(target_arch = "wasm32")]
     code: Option<Box<crate::jit::CodeCache>>,
     pub jit_enabled: bool,
-    /// EX277: whole runs of a block before native code compiles it (`XTENSA_JIT_HOT`); 0 compiles
-    /// every block as it is decoded
+    /// EX277: entries into a block before native code compiles it (`XTENSA_JIT_HOT`); 0 compiles
+    /// every block as it is decoded. Always 0 where the backend's `jit::HOT` is (see `LAZY`)
     #[cfg(not(target_arch = "wasm32"))]
     hot: u16,
     /// runs of each entry's block not yet compiled, up to `hot`; empty while `hot` is 0
@@ -147,10 +147,18 @@ pub struct BlockCache {
     pub jit_instructions: u64,
 }
 
-/// `XTENSA_JIT_HOT`, read once (docs/cli.md): the whole runs of a block before native code
-/// compiles it, the backend's `jit::HOT` when unset.
+/// EX277: the lazy path (count entries, compile at the `hot`-th) is compiled in only where the
+/// backend compiles lazily by default (x86-64). Elsewhere (AArch64) it is out of the build, so a
+/// block run pays no check for it: the two per-block tests cost about 3% on S3 hello there.
+#[cfg(not(target_arch = "wasm32"))]
+const LAZY: bool = crate::jit::HOT != 0;
+
+/// `XTENSA_JIT_HOT`, read once (docs/cli.md): the entries into a block before native code
+/// compiles it, the backend's `jit::HOT` when unset or not a number from 0 to 65535. Ignored
+/// where `LAZY` is false.
 #[cfg(not(target_arch = "wasm32"))]
 fn jit_hot() -> u16 {
+    if !LAZY { return 0; }
     static HOT: std::sync::OnceLock<u16> = std::sync::OnceLock::new();
     *HOT.get_or_init(|| std::env::var("XTENSA_JIT_HOT").ok().and_then(|v| v.parse().ok()).unwrap_or(crate::jit::HOT))
 }
@@ -246,10 +254,12 @@ impl BlockCache {
     #[cfg(all(target_arch = "wasm32", feature = "wasm-jit-tests"))]
     pub(crate) fn test_code(&self) -> &crate::jit::CodeCache { self.code.as_ref().unwrap() }
     pub fn jit_active(&self) -> bool { self.jit_enabled && self.code.is_some() }
-    /// EX277: compile a block after `runs` whole runs of it (0: as it is decoded); overrides
-    /// `XTENSA_JIT_HOT`. Takes effect for blocks decoded from now on.
+    /// EX277: compile a block at its `runs`-th entry (0: as it is decoded); overrides
+    /// `XTENSA_JIT_HOT`. Takes effect for blocks decoded from now on. No effect where the backend
+    /// compiles every block at once (`LAZY` false: AArch64), which keeps 0.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn set_jit_hot(&mut self, runs: u16) {
+        let runs = if LAZY { runs } else { 0 };
         self.hot = runs;
         if runs != 0 && self.runs.is_empty() { self.runs = vec![0; ENTRIES]; }
     }
@@ -407,7 +417,7 @@ fn decode_block<B: Bus>(cpu: &mut Cpu, bus: &mut B, pc0: u32) -> Option<(u32, u3
     let mut code = crate::jit::NONE;
     let fast = bus.fast_mem().is_some();
     #[cfg(not(target_arch = "wasm32"))]
-    let eager = cpu.blocks.hot == 0;
+    let eager = !LAZY || cpu.blocks.hot == 0;
     #[cfg(target_arch = "wasm32")]
     let eager = true;
     #[cfg(not(target_arch = "wasm32"))]
@@ -466,7 +476,7 @@ fn run_block_inner<B: Bus>(cpu: &mut Cpu, bus: &mut B, budget: u32) -> (u32, Opt
     if cpu.waiting { cpu.advance_ccount(cpu.approximate_cpi); return (1, None); }
     // EX277: a lazy compile found the cache short; between blocks no arena index is in use
     #[cfg(not(target_arch = "wasm32"))]
-    if cpu.blocks.short { cpu.blocks.short = false; cpu.blocks.flush(); }
+    if LAZY && cpu.blocks.short { cpu.blocks.short = false; cpu.blocks.flush(); }
     #[cfg(target_arch = "wasm32")]
     {
         if cpu.blocks.memo.0 == cpu.pc {
@@ -720,7 +730,8 @@ fn retire<B: Bus>(cpu: &mut Cpu, bus: &mut B, r: u32, ei: u32, k: u32, end: u32)
     }
 }
 
-/// EX277: count a run of a block without native code; compile it at the `hot`-th. Results do not
+/// EX277: count an entry into a block without native code (a resumed continuation after a budget
+/// cut counts too); compile it at the `hot`-th. Results do not
 /// depend on when a block is compiled: native code and the interpreter agree bit for bit.
 #[cfg(not(target_arch = "wasm32"))]
 #[inline(always)]
@@ -748,7 +759,7 @@ fn run_decoded_once<B: Bus>(cpu: &mut Cpu, bus: &mut B, budget: u32, ei: u32, mu
     let mut limit = timer_limit(cpu, budget.min(0xffff));
 
     #[cfg(not(target_arch = "wasm32"))]
-    if cpu.blocks.hot != 0 && cpu.blocks.entries[ei as usize].code == crate::jit::NONE && cpu.blocks.jit_active() { warm(cpu, bus, ei); }
+    if LAZY && cpu.blocks.hot != 0 && cpu.blocks.entries[ei as usize].code == crate::jit::NONE && cpu.blocks.jit_active() { warm(cpu, bus, ei); }
     let code = cpu.blocks.entries[ei as usize].code;
     // Native code has no price collector or deferred-access guard. Keep its default
     // fast path, but execute opt-in pricing and deferred quanta in the interpreter.

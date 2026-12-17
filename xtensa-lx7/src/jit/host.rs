@@ -13,6 +13,7 @@ pub(super) const EXIT_END: u32 = 0; pub(super) const EXIT_LEFT: u32 = 1; pub(sup
 // ------------------------------------------------------------------ executable memory
 extern "C" {
     fn mmap(addr: *mut c_void, len: usize, prot: c_int, flags: c_int, fd: c_int, off: i64) -> *mut c_void;
+    fn munmap(addr: *mut c_void, len: usize) -> c_int;
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))] fn pthread_jit_write_protect_np(enabled: c_int);
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))] fn sys_icache_invalidate(start: *mut c_void, len: usize);
     #[cfg(all(target_os = "linux", target_arch = "aarch64"))] fn __clear_cache(start: *mut c_void, end: *mut c_void);
@@ -25,6 +26,16 @@ unsafe impl Send for CodeCache {}
 // SAFETY: Shared access cannot mutate the mapping, and generated code is published only while
 // the cache is exclusively borrowed.
 unsafe impl Sync for CodeCache {}
+
+// Every `Cpu` owns one cache (`BlockCache::new`, its `Clone` too): unmap the reservation and the
+// pages it wrote, or a host that builds many machines (a test runner) keeps them all.
+impl Drop for CodeCache {
+    fn drop(&mut self) {
+        // SAFETY: `base` and `size` are the mapping `new` made, owned only by this cache; no
+        // generated code runs while it is dropped (`run` borrows the cache's owner).
+        unsafe { munmap(self.base as *mut c_void, self.size); }
+    }
+}
 
 impl CodeCache {
     pub fn new(size: usize) -> Option<CodeCache> {

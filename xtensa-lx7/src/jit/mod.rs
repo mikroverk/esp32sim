@@ -74,7 +74,8 @@ mod native {
     const IDX: Reg = 17;
     /// Most code one block can need, with slack; the cache is flushed when less than this is free.
     pub const MAX_BLOCK_CODE: usize = 24 * 1024;
-    /// Whole runs of a block before it is compiled (`XTENSA_JIT_HOT` overrides): every block at once.
+    /// Entries into a block before it is compiled: every block at once, and the lazy path is not
+    /// built (`block::LAZY`), so `XTENSA_JIT_HOT` has no effect here.
     pub const HOT: u16 = 0;
 
     type Stub<'a> = Box<dyn FnOnce(&mut Asm) + 'a>;

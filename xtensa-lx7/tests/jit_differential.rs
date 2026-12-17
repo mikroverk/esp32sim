@@ -18,21 +18,29 @@ const DATA_LEN: usize = 1024;
 const VECBASE: u32 = CODE + 0x800;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-enum Mode { Tlb, NoTlb, Breaks }
+enum Mode { Tlb, NoTlb, Breaks,
+    /// no TLB; an access to the first word of each 16 bytes of data asks the block to end, as a
+    /// device register does, until the next `run_block` call (the test clears `brk`)
+    Device }
 
-struct DiffBus { code: FlatRam, data: FlatRam, tlb: Box<[TlbEntry; TLB_ENTRIES]>, ver: Vec<u32>, mode: Mode }
+struct DiffBus { code: FlatRam, data: FlatRam, tlb: Box<[TlbEntry; TLB_ENTRIES]>, ver: Vec<u32>, mode: Mode, brk: bool }
 
 impl DiffBus {
     fn new(code: &[u8], data: &[u8], mode: Mode) -> DiffBus {
         let mut b = DiffBus { code: FlatRam::new(CODE, CODE_LEN), data: FlatRam::new(DATA, DATA_LEN), tlb: Box::new([TlbEntry::EMPTY; TLB_ENTRIES]),
-            ver: vec![0; 1 + (DATA_LEN >> VPAGE_SHIFT)], mode };
+            ver: vec![0; 1 + (DATA_LEN >> VPAGE_SHIFT)], mode, brk: false };
         b.code.mem.copy_from_slice(code);
         b.data.mem.copy_from_slice(data);
         // the data pages' versions follow the code page's (index 0)
         b.tlb[tlb_index(DATA)] = TlbEntry { lo: DATA, hi: DATA + DATA_LEN as u32, base: b.data.mem.as_mut_ptr(), vbase: 1, writable: 1, off: 0, src: 0, code: 1 }.with_span();
         b
     }
-    fn data(&self, a: u32) -> bool { a.wrapping_sub(DATA) < DATA_LEN as u32 }
+    /// A data access; in `Device` mode one to a device word raises the block break.
+    fn data(&mut self, a: u32) -> bool {
+        let hit = a.wrapping_sub(DATA) < DATA_LEN as u32;
+        if hit && self.mode == Mode::Device && (a - DATA) & 0xc == 0 { self.brk = true; }
+        hit
+    }
     /// What the chip buses do on a store: bump every page the bytes touch, and the previous
     /// page too within its last PREV_PAGE_BYTES (an instruction there may straddle in).
     fn bump(&mut self, a: u32, n: u32) {
@@ -51,7 +59,7 @@ impl Bus for DiffBus {
     fn write32(&mut self, a: u32, v: u32) -> Result<(), Fault> { if self.data(a) { self.data.write32(a, v)?; self.bump(a, 4); Ok(()) } else { Err(Fault::Unmapped) } }
     fn fetch(&mut self, pc: u32) -> Result<[u8; 4], Fault> { self.code.fetch(pc) }
     fn page_versions(&self) -> &[u32] { &self.ver }
-    fn block_break(&self) -> bool { self.mode == Mode::Breaks }
+    fn block_break(&self) -> bool { self.mode == Mode::Breaks || self.brk }
     fn fast_mem(&mut self) -> Option<FastMem> {
         if self.mode == Mode::Tlb { Some(FastMem { tlb: self.tlb.as_ptr(), page_ver: self.ver.as_mut_ptr() }) } else { None }
     }
@@ -74,7 +82,8 @@ impl Rng {
 }
 
 /// Instructions the native emitters compile (RETW too: its slow path calls the interpreter), plus
-/// RSR and WSR, which they hand to the interpreter
+/// RSR, WSR, LSI and SSI, which they hand to the interpreter (LSI and SSI reach the bus from
+/// inside `h_exec`, so a block break raised there is seen)
 /// (`Op::Mov` is absent: the decoder reports `mov` as the `or` it encodes).
 const WANTED: &[Op] = { use Op::*; &[Nop, NopN, Memw, Extw, Movi, MoviN, MovN, Add, AddN, Sub, Addi, Addmi, AddiN, Addx2, Addx4, Addx8, Subx2, Subx4, Subx8
        , And, Or, Xor, Neg, Abs, Extui, Sext, Slli, Srai, Srli, Ssr, Ssl, Ssa8l, Ssa8b, Ssai, Sll, Srl, Sra, Src, Nsau
@@ -83,7 +92,7 @@ const WANTED: &[Op] = { use Op::*; &[Nop, NopN, Memw, Extw, Movi, MoviN, MovN, A
        , L8ui, L16ui, L16si, L32i, L32iN, L32ai, L32r, S8i, S16i, S32i, S32iN, S32ri
        , J, Beqz, BeqzN, Bnez, BnezN, Bltz, Bgez, Beqi, Bnei, Blti, Bgei, Bltui, Bgeui
        , Bnone, Bany, Ball, Bnall, Beq, Bne, Blt, Bge, Bltu, Bgeu, Bbc, Bbs, Bbci, Bbsi, Bf, Bt
-       , Retw, RetwN, Rsr, Wsr] };
+       , Retw, RetwN, Rsr, Wsr, Lsi, Ssi] };
 fn wanted(op: Op) -> bool { WANTED.contains(&op) }
 
 /// Decoder-accepted words of the wanted instructions, up to 64 per instruction, so a program can
@@ -234,9 +243,10 @@ fn native_code_matches_the_interpreter_on_edge_operands() {
     assert!(jitted * 2 > checked as u64, "native code ran in only {jitted} of {checked} runs");
 }
 
-/// EX277: blocks compiled only after a few whole runs (`set_jit_hot`), on random programs run in
+/// EX277: blocks compiled only at their third entry (`set_jit_hot`), on random programs run in
 /// slices of 1 to 7 instructions, so budget cuts resume mid-block both before and after a block
-/// is compiled. Same comparison as above.
+/// is compiled. Same comparison as above. The lazy path exists only where the backend compiles
+/// lazily by default (x86-64); on AArch64 `set_jit_hot` is a no-op and this compiles at decode.
 #[test]
 fn late_compiled_native_code_matches_the_interpreter() {
     let mut rng = Rng(0x6a09_e667_f3bc_c908);
@@ -264,4 +274,43 @@ fn late_compiled_native_code_matches_the_interpreter() {
         assert_eq!(got.0 .5, want.0 .5, "case {case}: page write versions");
     }
     assert!(late > 100 && jitted > 10_000, "only {late} blocks compiled late, {jitted} instructions natively");
+}
+
+/// A device's request to end the block (`Bus::block_break`), raised by an access and cleared when
+/// the next block starts: native code must end the block where the interpreter does, after a
+/// load or store helper and after an interpreter call. `Mode::Breaks` cannot show this (the break
+/// is always on, and nothing depends on where a block ends), so this compares every
+/// `run_block` call's result and pc.
+#[test]
+fn native_code_ends_the_block_where_a_device_asks() {
+    let mut rng = Rng(0xbb67_ae85_84ca_a73b);
+    let pool = pool(&mut rng);
+    let (mut breaks, mut jitted) = (0u32, 0u64);
+    for case in 0..800 {
+        let (code, starts) = program(&mut rng, &pool);
+        let data: Vec<u8> = (0..DATA_LEN).map(|_| rng.next() as u8).collect();
+        let c = cpu(&mut rng, &starts);
+        let mut seqs = Vec::new();
+        for jit in [false, true] {
+            let (mut c, mut b) = (c.clone(), DiffBus::new(&code, &data, Mode::Device));
+            c.blocks.jit_enabled = jit;
+            c.blocks.set_jit_hot(0);
+            let mut seq = Vec::new();
+            for _ in 0..200 {
+                b.brk = false;
+                let (used, t) = run_block(&mut c, &mut b, 32);
+                if !jit && b.brk { breaks += 1; }
+                seq.push((used, c.pc, t));
+            }
+            if jit { jitted += c.blocks.jit_instructions; }
+            seqs.push((seq, state(&c, &b)));
+        }
+        let ((want, ws), (got, gs)) = (&seqs[0], &seqs[1]);
+        if let Some(i) = (0..want.len()).find(|&i| want[i] != got[i]) {
+            panic!("case {case}: call {i}: interpreter {:?}, native {:?}", want[i], got[i]);
+        }
+        assert_eq!((&gs.0, &gs.1, gs.3), (&ws.0, &ws.1, ws.3), "case {case}: registers");
+        assert!(gs.4 == ws.4, "case {case}: data memory");
+    }
+    assert!(breaks > 800 && jitted > 10_000, "only {breaks} device breaks, {jitted} instructions natively");
 }
