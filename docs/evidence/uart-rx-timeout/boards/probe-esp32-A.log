@@ -1,0 +1,169 @@
+ets Jun  8 2016 00:22:57
+
+rst:0x1 (POWERON_RESET),boot:0x13 (SPI_FAST_FLASH_BOOT)
+configsip: 0, SPIWP:0xee
+clk_drv:0x00,q_drv:0x00,d_drv:0x00,cs0_drv:0x00,hd_drv:0x00,wp_drv:0x00
+mode:DIO, clock div:2
+load:0x3fff0030,len:6280
+load:0x40078000,len:15836
+ho 0 tail 12 room 4
+load:0x40080400,len:3920
+entry 0x40080644
+I (28) boot: ESP-IDF v5.5.5 2nd stage bootloader
+I (28) boot: compile time Dec 17 2026 08:28:59
+I (29) boot: Multicore bootloader
+I (30) boot: chip revision: v1.0
+I (33) boot.esp32: SPI Speed      : 40MHz
+I (36) boot.esp32: SPI Mode       : DIO
+I (40) boot.esp32: SPI Flash Size : 2MB
+I (43) boot: Enabling RNG early entropy source...
+I (48) boot: Partition Table:
+I (51) boot: ## Label            Usage          Type ST Offset   Length
+I (57) boot:  0 nvs              WiFi data        01 02 00009000 00006000
+I (63) boot:  1 phy_init         RF data          01 01 0000f000 00001000
+I (70) boot:  2 factory          factory app      00 00 00010000 00100000
+I (76) boot: End of partition table
+I (80) esp_image: segment 0: paddr=00010020 vaddr=3f400020 size=08e98h ( 36504) map
+I (100) esp_image: segment 1: paddr=00018ec0 vaddr=3ffb0000 size=027e8h ( 10216) load
+I (104) esp_image: segment 2: paddr=0001b6b0 vaddr=40080000 size=04968h ( 18792) load
+I (112) esp_image: segment 3: paddr=00020020 vaddr=400d0020 size=0f744h ( 63300) map
+I (134) esp_image: segment 4: paddr=0002f76c vaddr=40084968 size=08374h ( 33652) load
+I (147) esp_image: segment 5: paddr=00037ae8 vaddr=50000000 size=00020h (    32) load
+I (154) boot: Loaded app from partition at offset 0x10000
+I (154) boot: Disabling RNG early entropy source...
+I (165) cpu_start: Multicore app
+I (174) cpu_start: GPIO 3 and 1 are used as console UART I/O pins
+I (174) cpu_start: Pro cpu start user code
+I (174) cpu_start: cpu freq: 160000000 Hz
+I (176) app_init: Application information:
+I (180) app_init: Project name:     uart_tout_probe
+I (184) app_init: App version:      v0.4.0-607-g150539ed
+I (189) app_init: Compile time:     Dec 17 2026 08:28:49
+I (194) app_init: ELF file SHA256:  492c5680d...
+I (199) app_init: ESP-IDF:          v5.5.5
+I (202) efuse_init: Min chip rev:     v0.0
+I (206) efuse_init: Max chip rev:     v3.99 
+I (210) efuse_init: Chip rev:         v1.0
+I (214) heap_init: Initializing. RAM available for dynamic allocation:
+I (221) heap_init: At 3FFAE6E0 len 00001920 (6 KiB): DRAM
+I (225) heap_init: At 3FFB3130 len 0002CED0 (179 KiB): DRAM
+I (231) heap_init: At 3FFE0440 len 00003AE0 (14 KiB): D/IRAM
+I (236) heap_init: At 3FFE4350 len 0001BCB0 (111 KiB): D/IRAM
+I (242) heap_init: At 4008CCDC len 00013324 (76 KiB): IRAM
+I (248) spi_flash: detected chip: generic
+I (251) spi_flash: flash io: dio
+W (254) spi_flash: Detected size(4096k) larger than the size in the binary image header(2048k). Using the size in the binary image header.
+I (266) main_task: Started on CPU0
+I (266) main_task: Calling app_main()
+PROBE uart_tout target=esp32 rev=100 cpu_hz=160000000 idf=v5.5.5
+R case=thr rep=0 baud=115201 thr=1 h3=0 en=1 n=5+0 gap=0 mode=clear rx=5 ntout=3282 nfull=0 rx_last-txdone=-55 tout@txdone=[-2799,-396,-384,-372,-360,-348,-336,-323] tout@lastrx=[-2744,-341,-329,-317,-305,-293,-281,-268] tout_fifo=[2,4,4,4,4,4,4,4] end_raw_tout=1 end_cnt=5
+R case=thr rep=0 baud=115201 thr=2 h3=0 en=1 n=5+0 gap=0 mode=clear rx=5 ntout=3211 nfull=0 rx_last-txdone=-55 tout@txdone=[1153,1165,1178,1190,1203,1215,1227,1240] tout@lastrx=[1208,1221,1233,1245,1258,1270,1282,1295] tout_fifo=[5,5,5,5,5,5,5,5] end_raw_tout=1 end_cnt=5
+R case=thr rep=0 baud=115201 thr=10 h3=0 en=1 n=5+0 gap=0 mode=clear rx=5 ntout=2664 nfull=0 rx_last-txdone=-55 tout@txdone=[7765,7778,7790,7802,7815,7827,7840,7852] tout@lastrx=[7820,7833,7845,7857,7870,7882,7895,7907] tout_fifo=[5,5,5,5,5,5,5,5] end_raw_tout=1 end_cnt=5
+R case=thr rep=0 baud=115201 thr=20 h3=0 en=1 n=5+0 gap=0 mode=clear rx=5 ntout=3705 nfull=0 rx_last-txdone=-55 tout@txdone=[15170,15183,15195,15208,15220,15232,15245,15257] tout@lastrx=[15226,15238,15250,15263,15275,15287,15300,15312] tout_fifo=[5,5,5,5,5,5,5,5] end_raw_tout=1 end_cnt=5
+R case=thr rep=0 baud=115201 thr=126 h3=0 en=1 n=5+0 gap=0 mode=clear rx=5 ntout=11553 nfull=0 rx_last-txdone=-55 tout@txdone=[100178,100191,100203,100215,100228,100240,100253,100265] tout@lastrx=[100233,100246,100258,100271,100283,100295,100308,100320] tout_fifo=[5,5,5,5,5,5,5,5] end_raw_tout=1 end_cnt=5
+R case=one rep=0 baud=115201 thr=10 h3=0 en=1 n=1+0 gap=0 mode=clear rx=1 ntout=2690 nfull=0 rx_last-txdone=-55 tout@txdone=[7452,7464,7476,7489,7501,7514,7526,7538] tout@lastrx=[7507,7519,7531,7544,7556,7569,7581,7593] tout_fifo=[1,1,1,1,1,1,1,1] end_raw_tout=1 end_cnt=1
+R case=baud9600 rep=0 baud=9600 thr=10 h3=0 en=1 n=5+0 gap=0 mode=clear rx=5 ntout=32350 nfull=0 rx_last-txdone=-49 tout@txdone=[7390,7391,7392,7393,7395,7396,7397,7398] tout@lastrx=[7440,7441,7442,7443,7444,7446,7447,7448] tout_fifo=[5,5,5,5,5,5,5,5] end_raw_tout=1 end_cnt=5
+R case=baud9600 rep=0 baud=9600 thr=2 h3=0 en=1 n=5+0 gap=0 mode=clear rx=5 ntout=38705 nfull=0 rx_last-txdone=-49 tout@txdone=[984,985,986,987,988,989,990,991] tout@lastrx=[1034,1035,1036,1037,1038,1039,1040,1041] tout_fifo=[5,5,5,5,5,5,5,5] end_raw_tout=1 end_cnt=5
+R case=en0 rep=0 baud=115201 thr=10 h3=0 en=0 n=5+0 gap=0 mode=clear rx=5 ntout=0 nfull=0 rx_last-txdone=-55 tout@txdone=[] tout@lastrx=[] tout_fifo=[] end_raw_tout=0 end_cnt=5
+R case=thr0 rep=0 baud=115201 thr=0 h3=0 en=1 n=5+0 gap=0 mode=clear rx=5 ntout=5381 nfull=0 rx_last-txdone=-47 tout@txdone=[-5002,-4990,-4978,-4965,-4953,-4941,-4929,-4917] tout@lastrx=[-4955,-4942,-4930,-4918,-4905,-4893,-4881,-4869] tout_fifo=[0,0,0,0,0,0,0,0] end_raw_tout=1 end_cnt=5
+R case=keep rep=0 baud=115201 thr=10 h3=0 en=1 n=5+0 gap=0 mode=keep rx=5 ntout=1 nfull=0 rx_last-txdone=-55 tout@txdone=[7885] tout@lastrx=[7940] tout_fifo=[5] end_raw_tout=1 end_cnt=5
+R case=read_all rep=0 baud=115201 thr=10 h3=0 en=1 n=5+0 gap=0 mode=read_all rx=5 ntout=1 nfull=0 rx_last-txdone=-55 tout@txdone=[7369] tout@lastrx=[7424] tout_fifo=[5] end_raw_tout=0 end_cnt=0
+R case=read_one rep=0 baud=115201 thr=10 h3=0 en=1 n=5+0 gap=0 mode=read_one rx=5 ntout=5 nfull=0 rx_last-txdone=-55 tout@txdone=[7682,7744,7759,7775,7791] tout@lastrx=[7737,7799,7814,7830,7846] tout_fifo=[5,4,3,2,1] end_raw_tout=0 end_cnt=0
+R case=read_noclr rep=0 baud=115201 thr=10 h3=0 en=1 n=5+0 gap=0 mode=read_noclr rx=5 ntout=1 nfull=0 rx_last-txdone=-55 tout@txdone=[7885] tout@lastrx=[7940] tout_fifo=[5] end_raw_tout=1 end_cnt=0
+R case=drain rep=0 baud=115201 thr=10 h3=0 en=1 n=5+0 gap=0 mode=drain rx=5 ntout=0 nfull=0 rx_last-txdone=-50 tout@txdone=[] tout@lastrx=[] tout_fifo=[] end_raw_tout=0 end_cnt=0
+R case=long rep=0 baud=115201 thr=10 h3=0 en=1 n=120+0 gap=0 mode=clear rx=120 ntout=3852 nfull=1 rx_last-txdone=-53 full@txdone1=-20060 tout@txdone=[7838,7851,7865,7879,7893,7907,7921,7934] tout@lastrx=[7891,7905,7918,7932,7946,7960,7974,7988] tout_fifo=[120,120,120,120,120,120,120,120] end_raw_tout=1 end_cnt=120
+R case=long_drain rep=0 baud=115201 thr=10 h3=0 en=1 n=120+0 gap=0 mode=drain rx=120 ntout=0 nfull=0 rx_last-txdone=-50 tout@txdone=[] tout@lastrx=[] tout_fifo=[] end_raw_tout=0 end_cnt=0
+R case=gap rep=0 baud=115201 thr=10 h3=0 en=1 n=5+5 gap=200 mode=clear rx=10 ntout=5301 nfull=0 rx_last-txdone=-55 tout@txdone=[-17828,-17815,-17802,-17789,-17775,-17762,-17749,-17736] tout@lastrx=[-17773,-17760,-17747,-17734,-17720,-17707,-17694,-17680] tout_fifo=[5,5,5,5,5,5,5,5] end_raw_tout=1 end_cnt=10
+R case=gap_short rep=0 baud=115201 thr=20 h3=0 en=1 n=5+5 gap=5 mode=clear rx=10 ntout=3682 nfull=0 rx_last-txdone=-45 tout@txdone=[15447,15459,15471,15484,15496,15509,15521,15533] tout@lastrx=[15493,15505,15517,15530,15542,15555,15567,15579] tout_fifo=[10,10,10,10,10,10,10,10] end_raw_tout=1 end_cnt=10
+R case=h3 rep=0 baud=115201 thr=2 h3=1 en=1 n=5+0 gap=0 mode=clear rx=5 ntout=11273 nfull=0 rx_last-txdone=-55 tout@txdone=[103572,103585,103597,103610,103622,103634,103647,103659] tout@lastrx=[103628,103640,103652,103665,103677,103689,103702,103714] tout_fifo=[5,5,5,5,5,5,5,5] end_raw_tout=1 end_cnt=5
+R case=reftick rep=0 baud=9603 thr=10 h3=0 en=1 n=5+0 gap=0 mode=clear rx=5 ntout=40228 nfull=0 rx_last-txdone=-49 tout@txdone=[-3801,-3800,-3401,-3400,-3399,-3398,-3397,-3396] tout@lastrx=[-3751,-3750,-3351,-3350,-3349,-3348,-3347,-3346] tout_fifo=[1,1,1,1,1,1,1,1] end_raw_tout=1 end_cnt=5
+R case=reftick rep=0 baud=9603 thr=80 h3=0 en=1 n=5+0 gap=0 mode=clear rx=5 ntout=38980 nfull=0 rx_last-txdone=-50 tout@txdone=[696,697,698,699,700,701,702,703] tout@lastrx=[746,747,748,749,750,751,753,754] tout_fifo=[5,5,5,5,5,5,5,5] end_raw_tout=1 end_cnt=5
+R case=thr rep=1 baud=115201 thr=1 h3=0 en=1 n=5+0 gap=0 mode=clear rx=5 ntout=3287 nfull=0 rx_last-txdone=-55 tout@txdone=[-1335,-1323,-1311,268,280,293,305,317] tout@lastrx=[-1280,-1268,-1256,323,335,348,360,372] tout_fifo=[3,3,3,5,5,5,5,5] end_raw_tout=1 end_cnt=5
+R case=thr rep=1 baud=115201 thr=2 h3=0 en=1 n=5+0 gap=0 mode=clear rx=5 ntout=3201 nfull=0 rx_last-txdone=-55 tout@txdone=[1273,1285,1298,1310,1323,1335,1347,1360] tout@lastrx=[1328,1340,1353,1365,1378,1390,1402,1415] tout_fifo=[5,5,5,5,5,5,5,5] end_raw_tout=1 end_cnt=5
+R case=thr rep=1 baud=115201 thr=10 h3=0 en=1 n=5+0 gap=0 mode=clear rx=5 ntout=2655 nfull=0 rx_last-txdone=-55 tout@txdone=[7885,7897,7910,7922,7935,7947,7959,7972] tout@lastrx=[7940,7953,7965,7977,7990,8002,8014,8027] tout_fifo=[5,5,5,5,5,5,5,5] end_raw_tout=1 end_cnt=5
+R case=thr rep=1 baud=115201 thr=20 h3=0 en=1 n=5+0 gap=0 mode=clear rx=5 ntout=3694 nfull=0 rx_last-txdone=-55 tout@txdone=[15300,15312,15324,15337,15349,15361,15374,15386] tout@lastrx=[15355,15367,15379,15392,15404,15417,15429,15441] tout_fifo=[5,5,5,5,5,5,5,5] end_raw_tout=1 end_cnt=5
+R case=thr rep=1 baud=115201 thr=126 h3=0 en=1 n=5+0 gap=0 mode=clear rx=5 ntout=11542 nfull=0 rx_last-txdone=-55 tout@txdone=[100308,100320,100333,100345,100358,100370,100382,100395] tout@lastrx=[100363,100375,100388,100400,100413,100425,100437,100450] tout_fifo=[5,5,5,5,5,5,5,5] end_raw_tout=1 end_cnt=5
+R case=one rep=1 baud=115201 thr=10 h3=0 en=1 n=1+0 gap=0 mode=clear rx=1 ntout=2680 nfull=0 rx_last-txdone=-55 tout@txdone=[7572,7584,7596,7609,7621,7634,7646,7658] tout@lastrx=[7627,7639,7651,7664,7676,7689,7701,7713] tout_fifo=[1,1,1,1,1,1,1,1] end_raw_tout=1 end_cnt=1
+R case=baud9600 rep=1 baud=9600 thr=10 h3=0 en=1 n=5+0 gap=0 mode=clear rx=5 ntout=32340 nfull=0 rx_last-txdone=-49 tout@txdone=[7401,7402,7403,7404,7405,7406,7407,7408] tout@lastrx=[7451,7452,7453,7454,7455,7456,7457,7458] tout_fifo=[5,5,5,5,5,5,5,5] end_raw_tout=1 end_cnt=5
+R case=baud9600 rep=1 baud=9600 thr=2 h3=0 en=1 n=5+0 gap=0 mode=clear rx=5 ntout=38695 nfull=0 rx_last-txdone=-49 tout@txdone=[995,996,997,998,999,1000,1001,1002] tout@lastrx=[1045,1046,1047,1048,1049,1050,1051,1052] tout_fifo=[5,5,5,5,5,5,5,5] end_raw_tout=1 end_cnt=5
+R case=en0 rep=1 baud=115201 thr=10 h3=0 en=0 n=5+0 gap=0 mode=clear rx=5 ntout=0 nfull=0 rx_last-txdone=-51 tout@txdone=[] tout@lastrx=[] tout_fifo=[] end_raw_tout=0 end_cnt=5
+R case=thr0 rep=1 baud=115201 thr=0 h3=0 en=1 n=5+0 gap=0 mode=clear rx=5 ntout=5381 nfull=0 rx_last-txdone=-47 tout@txdone=[-5002,-4990,-4978,-4965,-4953,-4941,-4929,-4917] tout@lastrx=[-4955,-4942,-4930,-4918,-4905,-4893,-4881,-4869] tout_fifo=[0,0,0,0,0,0,0,0] end_raw_tout=1 end_cnt=5
+R case=keep rep=1 baud=115201 thr=10 h3=0 en=1 n=5+0 gap=0 mode=keep rx=5 ntout=1 nfull=0 rx_last-txdone=-55 tout@txdone=[7212] tout@lastrx=[7267] tout_fifo=[5] end_raw_tout=1 end_cnt=5
+R case=read_all rep=1 baud=115201 thr=10 h3=0 en=1 n=5+0 gap=0 mode=read_all rx=5 ntout=1 nfull=0 rx_last-txdone=-55 tout@txdone=[7498] tout@lastrx=[7553] tout_fifo=[5] end_raw_tout=0 end_cnt=0
+R case=read_one rep=1 baud=115201 thr=10 h3=0 en=1 n=5+0 gap=0 mode=read_one rx=5 ntout=5 nfull=0 rx_last-txdone=-55 tout@txdone=[7802,7818,7834,7849,7865] tout@lastrx=[7857,7873,7889,7904,7920] tout_fifo=[5,4,3,2,1] end_raw_tout=0 end_cnt=0
+R case=read_noclr rep=1 baud=115201 thr=10 h3=0 en=1 n=5+0 gap=0 mode=read_noclr rx=5 ntout=1 nfull=0 rx_last-txdone=-55 tout@txdone=[7212] tout@lastrx=[7267] tout_fifo=[5] end_raw_tout=1 end_cnt=0
+R case=drain rep=1 baud=115201 thr=10 h3=0 en=1 n=5+0 gap=0 mode=drain rx=5 ntout=0 nfull=0 rx_last-txdone=-50 tout@txdone=[] tout@lastrx=[] tout_fifo=[] end_raw_tout=0 end_cnt=0
+R case=long rep=1 baud=115201 thr=10 h3=0 en=1 n=120+0 gap=0 mode=clear rx=120 ntout=3903 nfull=1 rx_last-txdone=-53 full@txdone1=-20060 tout@txdone=[7155,7169,7183,7197,7210,7224,7238,7252] tout@lastrx=[7208,7222,7236,7250,7264,7277,7291,7305] tout_fifo=[120,120,120,120,120,120,120,120] end_raw_tout=1 end_cnt=120
+R case=long_drain rep=1 baud=115201 thr=10 h3=0 en=1 n=120+0 gap=0 mode=drain rx=120 ntout=0 nfull=0 rx_last-txdone=-50 tout@txdone=[] tout@lastrx=[] tout_fifo=[] end_raw_tout=0 end_cnt=0
+R case=gap rep=1 baud=115201 thr=10 h3=0 en=1 n=5+5 gap=200 mode=clear rx=10 ntout=5344 nfull=0 rx_last-txdone=-55 tout@txdone=[-17653,-17640,-17626,-17613,-17600,-17587,-17573,-17560] tout@lastrx=[-17598,-17585,-17571,-17558,-17545,-17532,-17518,-17505] tout_fifo=[5,5,5,5,5,5,5,5] end_raw_tout=1 end_cnt=10
+R case=gap_short rep=1 baud=115201 thr=20 h3=0 en=1 n=5+5 gap=5 mode=clear rx=10 ntout=3672 nfull=0 rx_last-txdone=-45 tout@txdone=[15567,15579,15591,15604,15616,15629,15641,15653] tout@lastrx=[15613,15625,15637,15650,15662,15675,15687,15699] tout_fifo=[10,10,10,10,10,10,10,10] end_raw_tout=1 end_cnt=10
+R case=h3 rep=1 baud=115201 thr=2 h3=1 en=1 n=5+0 gap=0 mode=clear rx=5 ntout=11262 nfull=0 rx_last-txdone=-55 tout@txdone=[103701,103714,103726,103739,103751,103763,103776,103788] tout@lastrx=[103756,103769,103781,103794,103806,103818,103831,103843] tout_fifo=[5,5,5,5,5,5,5,5] end_raw_tout=1 end_cnt=5
+R case=reftick rep=1 baud=9603 thr=10 h3=0 en=1 n=5+0 gap=0 mode=clear rx=5 ntout=40228 nfull=0 rx_last-txdone=-49 tout@txdone=[-3801,-3800,-3401,-3400,-3399,-3398,-3397,-3396] tout@lastrx=[-3751,-3750,-3351,-3350,-3349,-3348,-3347,-3346] tout_fifo=[1,1,1,1,1,1,1,1] end_raw_tout=1 end_cnt=5
+R case=reftick rep=1 baud=9603 thr=80 h3=0 en=1 n=5+0 gap=0 mode=clear rx=5 ntout=38978 nfull=0 rx_last-txdone=-50 tout@txdone=[698,699,700,701,702,703,704,705] tout@lastrx=[749,750,751,752,753,754,755,756] tout_fifo=[5,5,5,5,5,5,5,5] end_raw_tout=1 end_cnt=5
+R case=thr rep=2 baud=115201 thr=1 h3=0 en=1 n=5+0 gap=0 mode=clear rx=5 ntout=3283 nfull=0 rx_last-txdone=-45 tout@txdone=[-1302,296,308,320,333,345,357,370] tout@lastrx=[-1256,342,354,366,379,391,403,416] tout_fifo=[3,5,5,5,5,5,5,5] end_raw_tout=1 end_cnt=5
+R case=thr rep=2 baud=115201 thr=2 h3=0 en=1 n=5+0 gap=0 mode=clear rx=5 ntout=3199 nfull=0 rx_last-txdone=-55 tout@txdone=[1301,1313,1325,1338,1350,1363,1375,1387] tout@lastrx=[1356,1368,1380,1393,1405,1418,1430,1442] tout_fifo=[5,5,5,5,5,5,5,5] end_raw_tout=1 end_cnt=5
+R case=thr rep=2 baud=115201 thr=10 h3=0 en=1 n=5+0 gap=0 mode=clear rx=5 ntout=2719 nfull=0 rx_last-txdone=-55 tout@txdone=[7111,7123,7135,7148,7160,7172,7185,7197] tout@lastrx=[7166,7178,7190,7203,7215,7227,7240,7252] tout_fifo=[5,5,5,5,5,5,5,5] end_raw_tout=1 end_cnt=5
+R case=thr rep=2 baud=115201 thr=20 h3=0 en=1 n=5+0 gap=0 mode=clear rx=5 ntout=3692 nfull=0 rx_last-txdone=-55 tout@txdone=[15327,15340,15352,15364,15377,15389,15402,15414] tout@lastrx=[15382,15395,15407,15419,15432,15444,15457,15469] tout_fifo=[5,5,5,5,5,5,5,5] end_raw_tout=1 end_cnt=5
+R case=thr rep=2 baud=115201 thr=126 h3=0 en=1 n=5+0 gap=0 mode=clear rx=5 ntout=11540 nfull=0 rx_last-txdone=-55 tout@txdone=[100335,100347,100360,100372,100385,100397,100409,100422] tout@lastrx=[100390,100403,100415,100427,100440,100452,100464,100477] tout_fifo=[5,5,5,5,5,5,5,5] end_raw_tout=1 end_cnt=5
+R case=one rep=2 baud=115201 thr=10 h3=0 en=1 n=1+0 gap=0 mode=clear rx=1 ntout=2678 nfull=0 rx_last-txdone=-55 tout@txdone=[7599,7612,7624,7636,7649,7661,7674,7686] tout@lastrx=[7654,7667,7679,7691,7704,7716,7729,7741] tout_fifo=[1,1,1,1,1,1,1,1] end_raw_tout=1 end_cnt=1
+R case=baud9600 rep=2 baud=9600 thr=10 h3=0 en=1 n=5+0 gap=0 mode=clear rx=5 ntout=32337 nfull=0 rx_last-txdone=-49 tout@txdone=[7403,7404,7406,7407,7408,7409,7410,7411] tout@lastrx=[7453,7454,7455,7457,7458,7459,7460,7461] tout_fifo=[5,5,5,5,5,5,5,5] end_raw_tout=1 end_cnt=5
+R case=baud9600 rep=2 baud=9600 thr=2 h3=0 en=1 n=5+0 gap=0 mode=clear rx=5 ntout=38692 nfull=0 rx_last-txdone=-49 tout@txdone=[997,998,999,1000,1001,1002,1003,1004] tout@lastrx=[1047,1048,1049,1050,1051,1052,1053,1054] tout_fifo=[5,5,5,5,5,5,5,5] end_raw_tout=1 end_cnt=5
+R case=en0 rep=2 baud=115201 thr=10 h3=0 en=0 n=5+0 gap=0 mode=clear rx=5 ntout=0 nfull=0 rx_last-txdone=-55 tout@txdone=[] tout@lastrx=[] tout_fifo=[] end_raw_tout=0 end_cnt=5
+R case=thr0 rep=2 baud=115201 thr=0 h3=0 en=1 n=5+0 gap=0 mode=clear rx=5 ntout=5381 nfull=0 rx_last-txdone=-47 tout@txdone=[-5002,-4990,-4978,-4965,-4953,-4941,-4929,-4917] tout@lastrx=[-4955,-4942,-4930,-4918,-4905,-4893,-4881,-4869] tout_fifo=[0,0,0,0,0,0,0,0] end_raw_tout=1 end_cnt=5
+R case=keep rep=2 baud=115201 thr=10 h3=0 en=1 n=5+0 gap=0 mode=keep rx=5 ntout=1 nfull=0 rx_last-txdone=-55 tout@txdone=[7240] tout@lastrx=[7295] tout_fifo=[5] end_raw_tout=1 end_cnt=5
+R case=read_all rep=2 baud=115201 thr=10 h3=0 en=1 n=5+0 gap=0 mode=read_all rx=5 ntout=1 nfull=0 rx_last-txdone=-55 tout@txdone=[7526] tout@lastrx=[7581] tout_fifo=[5] end_raw_tout=0 end_cnt=0
+R case=read_one rep=2 baud=115201 thr=10 h3=0 en=1 n=5+0 gap=0 mode=read_one rx=5 ntout=5 nfull=0 rx_last-txdone=-55 tout@txdone=[7830,7845,7861,7877,7893] tout@lastrx=[7885,7901,7916,7932,7948] tout_fifo=[5,4,3,2,1] end_raw_tout=0 end_cnt=0
+R case=read_noclr rep=2 baud=115201 thr=10 h3=0 en=1 n=5+0 gap=0 mode=read_noclr rx=5 ntout=1 nfull=0 rx_last-txdone=-55 tout@txdone=[7240] tout@lastrx=[7295] tout_fifo=[5] end_raw_tout=1 end_cnt=0
+R case=drain rep=2 baud=115201 thr=10 h3=0 en=1 n=5+0 gap=0 mode=drain rx=5 ntout=0 nfull=0 rx_last-txdone=-50 tout@txdone=[] tout@lastrx=[] tout_fifo=[] end_raw_tout=0 end_cnt=0
+R case=long rep=2 baud=115201 thr=10 h3=0 en=1 n=120+0 gap=0 mode=clear rx=120 ntout=3901 nfull=1 rx_last-txdone=-53 full@txdone1=-20060 tout@txdone=[7177,7190,7204,7218,7232,7246,7259,7273] tout@lastrx=[7230,7243,7257,7271,7285,7299,7313,7326] tout_fifo=[120,120,120,120,120,120,120,120] end_raw_tout=1 end_cnt=120
+R case=long_drain rep=2 baud=115201 thr=10 h3=0 en=1 n=120+0 gap=0 mode=drain rx=120 ntout=0 nfull=0 rx_last-txdone=-50 tout@txdone=[] tout@lastrx=[] tout_fifo=[] end_raw_tout=0 end_cnt=0
+R case=gap rep=2 baud=115201 thr=10 h3=0 en=1 n=5+5 gap=200 mode=clear rx=10 ntout=5339 nfull=0 rx_last-txdone=-55 tout@txdone=[-17627,-17614,-17601,-17587,-17574,-17561,-17547,-17534] tout@lastrx=[-17572,-17559,-17545,-17532,-17519,-17506,-17492,-17479] tout_fifo=[5,5,5,5,5,5,5,5] end_raw_tout=1 end_cnt=10
+R case=gap_short rep=2 baud=115201 thr=20 h3=0 en=1 n=5+5 gap=5 mode=clear rx=10 ntout=3670 nfull=0 rx_last-txdone=-45 tout@txdone=[15594,15607,15619,15631,15644,15656,15669,15681] tout@lastrx=[15640,15653,15665,15677,15690,15702,15715,15727] tout_fifo=[10,10,10,10,10,10,10,10] end_raw_tout=1 end_cnt=10
+R case=h3 rep=2 baud=115201 thr=2 h3=1 en=1 n=5+0 gap=0 mode=clear rx=5 ntout=10281 nfull=0 rx_last-txdone=-51 tout@txdone=[103727,103740,103754,103768,103781,103795,103808,103822] tout@lastrx=[103779,103792,103806,103819,103833,103846,103860,103873] tout_fifo=[5,5,5,5,5,5,5,5] end_raw_tout=1 end_cnt=5
+R case=reftick rep=2 baud=9603 thr=10 h3=0 en=1 n=5+0 gap=0 mode=clear rx=5 ntout=40228 nfull=0 rx_last-txdone=-49 tout@txdone=[-3801,-3800,-3401,-3400,-3399,-3398,-3397,-3396] tout@lastrx=[-3751,-3750,-3351,-3350,-3349,-3348,-3347,-3346] tout_fifo=[1,1,1,1,1,1,1,1] end_raw_tout=1 end_cnt=5
+R case=reftick rep=2 baud=9603 thr=80 h3=0 en=1 n=5+0 gap=0 mode=clear rx=5 ntout=38978 nfull=0 rx_last-txdone=-50 tout@txdone=[698,699,700,701,702,703,704,705] tout@lastrx=[749,750,751,752,753,754,755,756] tout_fifo=[5,5,5,5,5,5,5,5] end_raw_tout=1 end_cnt=5
+R case=thr rep=3 baud=115201 thr=1 h3=0 en=1 n=5+0 gap=0 mode=clear rx=5 ntout=3283 nfull=0 rx_last-txdone=-45 tout@txdone=[-1302,296,308,320,333,345,357,370] tout@lastrx=[-1256,342,354,366,379,391,403,416] tout_fifo=[3,5,5,5,5,5,5,5] end_raw_tout=1 end_cnt=5
+R case=thr rep=3 baud=115201 thr=2 h3=0 en=1 n=5+0 gap=0 mode=clear rx=5 ntout=3199 nfull=0 rx_last-txdone=-55 tout@txdone=[1301,1313,1325,1338,1350,1363,1375,1387] tout@lastrx=[1356,1368,1380,1393,1405,1418,1430,1442] tout_fifo=[5,5,5,5,5,5,5,5] end_raw_tout=1 end_cnt=5
+R case=thr rep=3 baud=115201 thr=10 h3=0 en=1 n=5+0 gap=0 mode=clear rx=5 ntout=2719 nfull=0 rx_last-txdone=-55 tout@txdone=[7111,7123,7135,7148,7160,7172,7185,7197] tout@lastrx=[7166,7178,7190,7203,7215,7227,7240,7252] tout_fifo=[5,5,5,5,5,5,5,5] end_raw_tout=1 end_cnt=5
+R case=thr rep=3 baud=115201 thr=20 h3=0 en=1 n=5+0 gap=0 mode=clear rx=5 ntout=3692 nfull=0 rx_last-txdone=-55 tout@txdone=[15327,15340,15352,15364,15377,15389,15402,15414] tout@lastrx=[15382,15395,15407,15419,15432,15444,15457,15469] tout_fifo=[5,5,5,5,5,5,5,5] end_raw_tout=1 end_cnt=5
+R case=thr rep=3 baud=115201 thr=126 h3=0 en=1 n=5+0 gap=0 mode=clear rx=5 ntout=11540 nfull=0 rx_last-txdone=-55 tout@txdone=[100336,100348,100360,100373,100385,100398,100410,100422] tout@lastrx=[100391,100403,100415,100428,100440,100453,100465,100477] tout_fifo=[5,5,5,5,5,5,5,5] end_raw_tout=1 end_cnt=5
+R case=one rep=3 baud=115201 thr=10 h3=0 en=1 n=1+0 gap=0 mode=clear rx=1 ntout=2678 nfull=0 rx_last-txdone=-55 tout@txdone=[7599,7612,7624,7636,7649,7661,7674,7686] tout@lastrx=[7654,7667,7679,7691,7704,7716,7729,7741] tout_fifo=[1,1,1,1,1,1,1,1] end_raw_tout=1 end_cnt=1
+R case=baud9600 rep=3 baud=9600 thr=10 h3=0 en=1 n=5+0 gap=0 mode=clear rx=5 ntout=32337 nfull=0 rx_last-txdone=-49 tout@txdone=[7403,7404,7406,7407,7408,7409,7410,7411] tout@lastrx=[7453,7454,7455,7456,7458,7459,7460,7461] tout_fifo=[5,5,5,5,5,5,5,5] end_raw_tout=1 end_cnt=5
+R case=baud9600 rep=3 baud=9600 thr=2 h3=0 en=1 n=5+0 gap=0 mode=clear rx=5 ntout=38692 nfull=0 rx_last-txdone=-49 tout@txdone=[997,998,999,1000,1001,1002,1003,1004] tout@lastrx=[1047,1048,1049,1050,1051,1052,1053,1054] tout_fifo=[5,5,5,5,5,5,5,5] end_raw_tout=1 end_cnt=5
+R case=en0 rep=3 baud=115201 thr=10 h3=0 en=0 n=5+0 gap=0 mode=clear rx=5 ntout=0 nfull=0 rx_last-txdone=-55 tout@txdone=[] tout@lastrx=[] tout_fifo=[] end_raw_tout=0 end_cnt=5
+R case=thr0 rep=3 baud=115201 thr=0 h3=0 en=1 n=5+0 gap=0 mode=clear rx=5 ntout=5381 nfull=0 rx_last-txdone=-47 tout@txdone=[-5002,-4990,-4978,-4965,-4953,-4941,-4929,-4917] tout@lastrx=[-4955,-4942,-4930,-4918,-4905,-4893,-4881,-4869] tout_fifo=[0,0,0,0,0,0,0,0] end_raw_tout=1 end_cnt=5
+R case=keep rep=3 baud=115201 thr=10 h3=0 en=1 n=5+0 gap=0 mode=keep rx=5 ntout=1 nfull=0 rx_last-txdone=-55 tout@txdone=[7240] tout@lastrx=[7295] tout_fifo=[5] end_raw_tout=1 end_cnt=5
+R case=read_all rep=3 baud=115201 thr=10 h3=0 en=1 n=5+0 gap=0 mode=read_all rx=5 ntout=1 nfull=0 rx_last-txdone=-55 tout@txdone=[7526] tout@lastrx=[7581] tout_fifo=[5] end_raw_tout=0 end_cnt=0
+R case=read_one rep=3 baud=115201 thr=10 h3=0 en=1 n=5+0 gap=0 mode=read_one rx=5 ntout=5 nfull=0 rx_last-txdone=-55 tout@txdone=[7830,7845,7861,7877,7893] tout@lastrx=[7885,7901,7916,7932,7948] tout_fifo=[5,4,3,2,1] end_raw_tout=0 end_cnt=0
+R case=read_noclr rep=3 baud=115201 thr=10 h3=0 en=1 n=5+0 gap=0 mode=read_noclr rx=5 ntout=1 nfull=0 rx_last-txdone=-55 tout@txdone=[7240] tout@lastrx=[7295] tout_fifo=[5] end_raw_tout=1 end_cnt=0
+R case=drain rep=3 baud=115201 thr=10 h3=0 en=1 n=5+0 gap=0 mode=drain rx=5 ntout=0 nfull=0 rx_last-txdone=-50 tout@txdone=[] tout@lastrx=[] tout_fifo=[] end_raw_tout=0 end_cnt=0
+R case=long rep=3 baud=115201 thr=10 h3=0 en=1 n=120+0 gap=0 mode=clear rx=120 ntout=3900 nfull=1 rx_last-txdone=-42 full@txdone1=-20060 tout@txdone=[7187,7201,7215,7229,7242,7256,7270,7284] tout@lastrx=[7230,7244,7257,7271,7285,7299,7313,7327] tout_fifo=[120,120,120,120,120,120,120,120] end_raw_tout=1 end_cnt=120
+R case=long_drain rep=3 baud=115201 thr=10 h3=0 en=1 n=120+0 gap=0 mode=drain rx=120 ntout=0 nfull=0 rx_last-txdone=-50 tout@txdone=[] tout@lastrx=[] tout_fifo=[] end_raw_tout=0 end_cnt=0
+R case=gap rep=3 baud=115201 thr=10 h3=0 en=1 n=5+5 gap=200 mode=clear rx=10 ntout=5339 nfull=0 rx_last-txdone=-55 tout@txdone=[-17627,-17614,-17601,-17587,-17574,-17561,-17547,-17534] tout@lastrx=[-17572,-17559,-17545,-17532,-17519,-17506,-17492,-17479] tout_fifo=[5,5,5,5,5,5,5,5] end_raw_tout=1 end_cnt=10
+R case=gap_short rep=3 baud=115201 thr=20 h3=0 en=1 n=5+5 gap=5 mode=clear rx=10 ntout=3669 nfull=0 rx_last-txdone=-45 tout@txdone=[15604,15616,15628,15641,15653,15665,15678,15690] tout@lastrx=[15650,15662,15674,15687,15699,15711,15724,15736] tout_fifo=[10,10,10,10,10,10,10,10] end_raw_tout=1 end_cnt=10
+R case=h3 rep=3 baud=115201 thr=2 h3=1 en=1 n=5+0 gap=0 mode=clear rx=5 ntout=11260 nfull=0 rx_last-txdone=-55 tout@txdone=[103729,103742,103754,103766,103779,103791,103804,103816] tout@lastrx=[103784,103797,103809,103821,103834,103846,103859,103871] tout_fifo=[5,5,5,5,5,5,5,5] end_raw_tout=1 end_cnt=5
+R case=reftick rep=3 baud=9603 thr=10 h3=0 en=1 n=5+0 gap=0 mode=clear rx=5 ntout=40228 nfull=0 rx_last-txdone=-49 tout@txdone=[-3801,-3800,-3401,-3400,-3399,-3398,-3397,-3396] tout@lastrx=[-3751,-3750,-3351,-3350,-3349,-3348,-3347,-3346] tout_fifo=[1,1,1,1,1,1,1,1] end_raw_tout=1 end_cnt=5
+R case=reftick rep=3 baud=9603 thr=80 h3=0 en=1 n=5+0 gap=0 mode=clear rx=5 ntout=38978 nfull=0 rx_last-txdone=-50 tout@txdone=[698,699,700,701,702,703,704,705] tout@lastrx=[749,750,751,752,753,754,755,756] tout_fifo=[5,5,5,5,5,5,5,5] end_raw_tout=1 end_cnt=5
+R case=thr rep=4 baud=115201 thr=1 h3=0 en=1 n=5+0 gap=0 mode=clear rx=5 ntout=3282 nfull=0 rx_last-txdone=-45 tout@txdone=[-1302,305,317,329,342,354,367,379] tout@lastrx=[-1256,351,363,375,388,400,413,425] tout_fifo=[3,5,5,5,5,5,5,5] end_raw_tout=1 end_cnt=5
+R case=thr rep=4 baud=115201 thr=2 h3=0 en=1 n=5+0 gap=0 mode=clear rx=5 ntout=3199 nfull=0 rx_last-txdone=-55 tout@txdone=[1301,1313,1325,1338,1350,1363,1375,1387] tout@lastrx=[1356,1368,1380,1393,1405,1418,1430,1442] tout_fifo=[5,5,5,5,5,5,5,5] end_raw_tout=1 end_cnt=5
+R case=thr rep=4 baud=115201 thr=10 h3=0 en=1 n=5+0 gap=0 mode=clear rx=5 ntout=2719 nfull=0 rx_last-txdone=-55 tout@txdone=[7111,7123,7135,7148,7160,7172,7185,7197] tout@lastrx=[7166,7178,7190,7203,7215,7227,7240,7252] tout_fifo=[5,5,5,5,5,5,5,5] end_raw_tout=1 end_cnt=5
+R case=thr rep=4 baud=115201 thr=20 h3=0 en=1 n=5+0 gap=0 mode=clear rx=5 ntout=3692 nfull=0 rx_last-txdone=-55 tout@txdone=[15327,15340,15352,15364,15377,15389,15402,15414] tout@lastrx=[15382,15395,15407,15419,15432,15444,15457,15469] tout_fifo=[5,5,5,5,5,5,5,5] end_raw_tout=1 end_cnt=5
+R case=thr rep=4 baud=115201 thr=126 h3=0 en=1 n=5+0 gap=0 mode=clear rx=5 ntout=10537 nfull=0 rx_last-txdone=-51 tout@txdone=[100335,100348,100362,100376,100389,100403,100416,100430] tout@lastrx=[100387,100400,100414,100427,100441,100454,100468,100481] tout_fifo=[5,5,5,5,5,5,5,5] end_raw_tout=1 end_cnt=5
+R case=one rep=4 baud=115201 thr=10 h3=0 en=1 n=1+0 gap=0 mode=clear rx=1 ntout=2678 nfull=0 rx_last-txdone=-55 tout@txdone=[7599,7612,7624,7636,7649,7661,7674,7686] tout@lastrx=[7654,7667,7679,7691,7704,7716,7729,7741] tout_fifo=[1,1,1,1,1,1,1,1] end_raw_tout=1 end_cnt=1
+R case=baud9600 rep=4 baud=9600 thr=10 h3=0 en=1 n=5+0 gap=0 mode=clear rx=5 ntout=32337 nfull=0 rx_last-txdone=-49 tout@txdone=[7403,7404,7405,7407,7408,7409,7410,7411] tout@lastrx=[7453,7454,7455,7456,7457,7459,7460,7461] tout_fifo=[5,5,5,5,5,5,5,5] end_raw_tout=1 end_cnt=5
+R case=baud9600 rep=4 baud=9600 thr=2 h3=0 en=1 n=5+0 gap=0 mode=clear rx=5 ntout=38692 nfull=0 rx_last-txdone=-49 tout@txdone=[997,998,999,1000,1001,1002,1003,1004] tout@lastrx=[1047,1048,1049,1050,1051,1052,1053,1054] tout_fifo=[5,5,5,5,5,5,5,5] end_raw_tout=1 end_cnt=5
+R case=en0 rep=4 baud=115201 thr=10 h3=0 en=0 n=5+0 gap=0 mode=clear rx=5 ntout=0 nfull=0 rx_last-txdone=-55 tout@txdone=[] tout@lastrx=[] tout_fifo=[] end_raw_tout=0 end_cnt=5
+R case=thr0 rep=4 baud=115201 thr=0 h3=0 en=1 n=5+0 gap=0 mode=clear rx=5 ntout=5381 nfull=0 rx_last-txdone=-47 tout@txdone=[-5002,-4990,-4978,-4965,-4953,-4941,-4929,-4917] tout@lastrx=[-4955,-4942,-4930,-4918,-4905,-4893,-4881,-4869] tout_fifo=[0,0,0,0,0,0,0,0] end_raw_tout=1 end_cnt=5
+R case=keep rep=4 baud=115201 thr=10 h3=0 en=1 n=5+0 gap=0 mode=keep rx=5 ntout=1 nfull=0 rx_last-txdone=-55 tout@txdone=[7240] tout@lastrx=[7295] tout_fifo=[5] end_raw_tout=1 end_cnt=5
+R case=read_all rep=4 baud=115201 thr=10 h3=0 en=1 n=5+0 gap=0 mode=read_all rx=5 ntout=1 nfull=0 rx_last-txdone=-55 tout@txdone=[7526] tout@lastrx=[7581] tout_fifo=[5] end_raw_tout=0 end_cnt=0
+R case=read_one rep=4 baud=115201 thr=10 h3=0 en=1 n=5+0 gap=0 mode=read_one rx=5 ntout=5 nfull=0 rx_last-txdone=-55 tout@txdone=[7830,7845,7861,7877,7893] tout@lastrx=[7885,7901,7916,7932,7948] tout_fifo=[5,4,3,2,1] end_raw_tout=0 end_cnt=0
+R case=read_noclr rep=4 baud=115201 thr=10 h3=0 en=1 n=5+0 gap=0 mode=read_noclr rx=5 ntout=1 nfull=0 rx_last-txdone=-55 tout@txdone=[7240] tout@lastrx=[7295] tout_fifo=[5] end_raw_tout=1 end_cnt=0
+R case=drain rep=4 baud=115201 thr=10 h3=0 en=1 n=5+0 gap=0 mode=drain rx=5 ntout=0 nfull=0 rx_last-txdone=-50 tout@txdone=[] tout@lastrx=[] tout_fifo=[] end_raw_tout=0 end_cnt=0
+R case=long rep=4 baud=115201 thr=10 h3=0 en=1 n=120+0 gap=0 mode=clear rx=120 ntout=3900 nfull=1 rx_last-txdone=-53 full@txdone1=-20060 tout@txdone=[7187,7201,7215,7229,7242,7256,7270,7284] tout@lastrx=[7240,7254,7268,7282,7296,7309,7323,7337] tout_fifo=[120,120,120,120,120,120,120,120] end_raw_tout=1 end_cnt=120
+R case=long_drain rep=4 baud=115201 thr=10 h3=0 en=1 n=120+0 gap=0 mode=drain rx=120 ntout=0 nfull=0 rx_last-txdone=-50 tout@txdone=[] tout@lastrx=[] tout_fifo=[] end_raw_tout=0 end_cnt=0
+R case=gap rep=4 baud=115201 thr=10 h3=0 en=1 n=5+5 gap=200 mode=clear rx=10 ntout=5339 nfull=0 rx_last-txdone=-55 tout@txdone=[-17627,-17614,-17601,-17587,-17574,-17561,-17547,-17534] tout@lastrx=[-17572,-17559,-17545,-17532,-17519,-17506,-17492,-17479] tout_fifo=[5,5,5,5,5,5,5,5] end_raw_tout=1 end_cnt=10
+R case=gap_short rep=4 baud=115201 thr=20 h3=0 en=1 n=5+5 gap=5 mode=clear rx=10 ntout=3670 nfull=0 rx_last-txdone=-45 tout@txdone=[15594,15607,15619,15631,15644,15656,15669,15681] tout@lastrx=[15640,15653,15665,15677,15690,15702,15715,15727] tout_fifo=[10,10,10,10,10,10,10,10] end_raw_tout=1 end_cnt=10
+R case=h3 rep=4 baud=115201 thr=2 h3=1 en=1 n=5+0 gap=0 mode=clear rx=5 ntout=11260 nfull=0 rx_last-txdone=-55 tout@txdone=[103730,103742,103754,103767,103779,103792,103804,103816] tout@lastrx=[103785,103797,103809,103822,103834,103847,103859,103871] tout_fifo=[5,5,5,5,5,5,5,5] end_raw_tout=1 end_cnt=5
+R case=reftick rep=4 baud=9603 thr=10 h3=0 en=1 n=5+0 gap=0 mode=clear rx=5 ntout=40228 nfull=0 rx_last-txdone=-49 tout@txdone=[-3801,-3800,-3401,-3400,-3399,-3398,-3397,-3396] tout@lastrx=[-3751,-3750,-3351,-3350,-3349,-3348,-3347,-3346] tout_fifo=[1,1,1,1,1,1,1,1] end_raw_tout=1 end_cnt=5
+R case=reftick rep=4 baud=9603 thr=80 h3=0 en=1 n=5+0 gap=0 mode=clear rx=5 ntout=38978 nfull=0 rx_last-txdone=-50 tout@txdone=[698,699,700,701,702,703,704,705] tout@lastrx=[749,750,751,752,753,754,755,756] tout_fifo=[5,5,5,5,5,5,5,5] end_raw_tout=1 end_cnt=5
+DONE

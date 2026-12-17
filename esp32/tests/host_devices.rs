@@ -59,7 +59,9 @@ fn uart_matrix_receive_does_not_require_gpio_output_mux() {
     for _ in 0..esp32::bus::ENA_HOLD { esp_soc::SocBus::refresh_irq(&mut b); } // the newly enabled interrupt's hold
     assert_eq!(b.periph.uart_route(1).rx_pin, Some(4));
     assert_ne!(b.periph.cpu_lines(0) & (1 << 6), 0);
-    assert_ne!(b.read32(0x3ff5_0008).unwrap() & (1 << 8), 0);
+    assert_ne!(b.read32(0x3ff5_0008).unwrap() & 1, 0, "RXFIFO_FULL, threshold 1");
+    // CONF1 asks for RXFIFO_TOUT after 0x50 units of eight bit times: it waits for the idle line.
+    assert_eq!(b.read32(0x3ff5_0008).unwrap() & (1 << 8), 0);
     assert_eq!((b.read32(0x3ff5_0060).unwrap() >> 13) & 0x7ff, 2);
     assert_eq!(b.read32(0x3ff5_0000), Ok(b'$' as u32));
     assert_eq!(b.read32(0x3ff5_0000), Ok(b'G' as u32));

@@ -640,12 +640,13 @@ impl ClassicUart {
         self.count_edges(data.len());
         self.0.wire_input(data);
     }
-    /// Release queued host bytes at the configured baud. Returns whether any moved.
+    /// Release queued host bytes and count the receive timeout at the configured baud. Returns whether the receive
+    /// interrupt level may have changed.
     pub fn advance(&mut self, cycles: u64, cpu_hz: u64) -> bool {
         let baud = self.0.classic_baud();
         self.0.advance(cycles, cpu_hz, baud)
     }
-    /// CPU cycles until the next queued byte is due, for the idle deadline.
+    /// CPU cycles until the next queued byte or the receive timeout is due, for the idle deadline.
     pub fn input_deadline(&self, cpu_hz: u64) -> Option<u64> { self.0.input_deadline(cpu_hz, self.0.classic_baud()) }
 }
 impl std::ops::Deref for ClassicUart {
@@ -948,6 +949,7 @@ impl Peripherals {
             autobaud_regs: 0,
             autobaud_clock_hz: 0,
             reg_update_in_id: false, // the classic chip has no UART_REG_UPDATE
+            rx_tout: Some(esp_periph::uart::ToutRegs::ESP32),
         };
         let mut gpio = ClassicGpio::new();
         gpio.gpio.strap = 0x13; // normal SPI-fast-flash boot, with ROM messages enabled
@@ -1162,9 +1164,10 @@ impl Peripherals {
             timer.tick(ticks);
             irq_changed |= before != timer.irq_sources();
         }
-        // Pace queued host bytes. Only when some UART has any (off the hot path); cpu_scale_half() is half reference
-        // ticks per CPU clock (12/6/3/2 = 40/80/160/240 MHz), so this is the current CPU clock.
-        if self.uart.iter().any(|u| u.has_queued()) {
+        // Pace queued host bytes and count receive timeouts. Only when some UART has either (off the hot path);
+        // cpu_scale_half() is half reference ticks per CPU clock (12/6/3/2 = 40/80/160/240 MHz), so this is the current
+        // CPU clock.
+        if self.uart.iter().any(|u| u.needs_time()) {
             let cpu_hz = self.uart_pace_hz();
             for uart in self.uart.iter_mut() { irq_changed |= uart.advance(cycles, cpu_hz); }
         }
@@ -1234,9 +1237,10 @@ impl Peripherals {
     }
     /// The clock `tick`'s cycles run at for UART pacing (the current CPU clock).
     fn uart_pace_hz(&self) -> u64 { 480_000_000 / self.cpu_scale_half().max(1) }
-    /// Cycles (of `tick`) until queued host UART input is due, so an idle core is not fast-forwarded past it.
+    /// Cycles (of `tick`) until queued host UART input or a receive timeout is due, so an idle core is not
+    /// fast-forwarded past it.
     pub fn uart_input_deadline(&self) -> Option<u64> {
-        if !self.uart.iter().any(|u| u.has_queued()) { return None; }
+        if !self.uart.iter().any(|u| u.needs_time()) { return None; }
         let hz = self.uart_pace_hz();
         self.uart.iter().filter_map(|u| u.input_deadline(hz)).min()
     }
@@ -1800,7 +1804,7 @@ mod tests {
         assert_ne!(p.read32(0x3ff0_00ec) & (1 << SRC_GPIO), 0);
 
         p.write32(0x3ff0_0104 + 4 * SRC_UART0 as u32, 8);
-        p.write32(0x3ff4_000c, 1 << 8);
+        p.write32(0x3ff4_000c, 1 << 0);   // RXFIFO_FULL: a received byte raises it at once (RXFIFO_TOUT waits for the idle line)
         p.uart[0].host_input(b"x");
         assert_ne!(p.cpu_lines(0) & (1 << 8), 0);
 

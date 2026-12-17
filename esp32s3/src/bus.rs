@@ -604,6 +604,8 @@ impl SocBus {
         if let Some(port) = match a { 0x60000000 => Some(0), 0x60010000 => Some(1), 0x6002e000 => Some(2), _ => None } {
             if self.uart_pins { self.board.uart_tx(self.cycles, self.periph.uart_route(port), v as u8); }
         }
+        // A write that enables the receive timeout while bytes wait starts its count: bound the tick deferral by it.
+        if let Some(i) = UART_FIFOS.iter().position(|&f| f == a & !0xfff) { if self.periph.uart[i].needs_time() { self.refresh_tick_budget(); } }
         self.complete_spi2_dma();
         self.deliver_spi2_transfer();
         self.complete_spi3_dma();
@@ -949,9 +951,9 @@ impl SocBus {
                 .clamp(1, u64::from(cap));
             budget = budget.min(until_deadline as u32);
         }
-        // Queued host UART bytes are released at the line rate: flush by the next byte time (counted, like the UART's
-        // credit, from the last flush).
-        if self.periph.uart.iter().any(|u| u.has_queued()) {
+        // Queued host UART bytes are released at the line rate, and a receive timeout expires at its bit time: flush
+        // by then (counted, like the UART's credit and idle time, from the last flush).
+        if self.periph.uart.iter().any(|u| u.needs_time()) {
             if let Some(due) = esp_periph::uart::input_deadline(self.periph.uart.iter().zip(self.uart_bauds()), crate::periph::CPU_HZ) {
                 budget = budget.min(due.clamp(1, u64::from(cap)) as u32);
             }
@@ -961,7 +963,7 @@ impl SocBus {
 
     /// Each UART's configured baud rate, for pacing queued host input.
     fn uart_bauds(&self) -> [Option<u32>; 3] { std::array::from_fn(|port| self.periph.uart_route(port).baud) }
-    /// Release host bytes queued by `uart_input` at the configured baud rate.
+    /// Release host bytes queued by `uart_input` at the configured baud rate, and count receive timeouts.
     #[cold]
     #[inline(never)]
     fn pace_uart_input(&mut self, cycles: u32) {
@@ -996,7 +998,7 @@ impl SocBus {
         // Reads may flush before the periodic backstop. Refresh for either edge
         // of a clocked source, without breaking every block that polls MMIO.
         self.irq_dirty |= self.periph.tick(cycles as u64);
-        if self.periph.uart.iter().any(|u| u.has_queued()) { self.pace_uart_input(cycles); }
+        if self.periph.uart.iter().any(|u| u.needs_time()) { self.pace_uart_input(cycles); }
         if self.uart_pins {
             for input in self.board.uart_rx(self.cycles) {
                 self.periph.uart_pin_input(&input);
