@@ -1,0 +1,43 @@
+diff --git a/esp-soc/src/ble/vhci.rs b/esp-soc/src/ble/vhci.rs
+index 604296fd..92e071f3 100644
+--- a/esp-soc/src/ble/vhci.rs
++++ b/esp-soc/src/ble/vhci.rs
+@@ -2,6 +2,16 @@
+ use emu_core::Core;
+ use std::collections::HashMap;
+ 
++/// EX279 variant V3 (measurement only): a multiplicative hash for pc keys instead of SipHash.
++#[derive(Default, Clone, Copy)]
++pub struct PcHasher(u64);
++impl std::hash::Hasher for PcHasher {
++    fn finish(&self) -> u64 { self.0 }
++    fn write(&mut self, bytes: &[u8]) { for &b in bytes { self.0 = (self.0.rotate_left(5) ^ u64::from(b)).wrapping_mul(0x9e37_79b9_7f4a_7c15); } }
++    fn write_u32(&mut self, x: u32) { self.0 = u64::from(x).wrapping_mul(0x9e37_79b9_7f4a_7c15); }
++}
++pub type PcMap<V> = HashMap<u32, V, std::hash::BuildHasherDefault<PcHasher>>;
++
+ pub const INIT: u32 = 48;
+ pub const TASK: u32 = 112;
+ pub const POLL: u32 = 176;
+@@ -73,7 +83,7 @@ enum Hook {
+ pub struct Ble {
+     pub session: crate::ble::peer::Session,
+     pub hooks: Vec<u32>,
+-    kinds: HashMap<u32, Hook>,
++    kinds: PcMap<Hook>,
+     entry: u32,
+     pub init: u32,
+     pub create: u32,
+diff --git a/esp32c6/src/ble.rs b/esp32c6/src/ble.rs
+index f425df5f..98707a4e 100644
+--- a/esp32c6/src/ble.rs
++++ b/esp32c6/src/ble.rs
+@@ -101,7 +101,7 @@ enum Receive {
+ pub struct Ble {
+     pub session: Session,
+     pub hooks: Vec<u32>,
+-    kinds: HashMap<u32, Hook>,
++    kinds: esp_soc::ble::vhci::PcMap<Hook>,
+     symbols: HashMap<&'static str, u32>,
+     adapter: Adapter,
+     base: u32,
