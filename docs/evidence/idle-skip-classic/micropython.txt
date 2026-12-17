@@ -1,0 +1,8 @@
+3.0 uart0 import time, machine
+3.2 uart0 n=[0]; exec("def cb(_):\n n[0]+=1"); t=machine.Timer(0); t.init(period=7, callback=cb)
+3.5 uart0 p=machine.PWM(machine.Pin(2), freq=1000, duty_u16=20000); print('pwm', p.freq())
+3.8 uart0 i=machine.I2C(0, scl=machine.Pin(22), sda=machine.Pin(21), freq=100000); print('scan', i.scan())
+4.2 uart0 time.sleep_ms(750); print('slept', time.ticks_ms() > 0, n[0] > 50)
+5.5 uart0 r=machine.RTC(); print(r.datetime()[4:7]); t.deinit()
+6.0 uart0 import neopixel; np=neopixel.NeoPixel(machine.Pin(4), 8); np.fill((1,2,3)); np.write(); print('np')
+6.5 uart0 time.sleep(2); print('done', n[0])

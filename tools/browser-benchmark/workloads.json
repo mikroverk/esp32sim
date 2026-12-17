@@ -253,8 +253,8 @@
         }
       }
     ],
-    "expectedInstructions": 5674938,
-    "expectedConsoleSha256": "ec36d903293379d77300114df8089f2eb26b5c278b7055a4a1372b4e9733b7d9"
+    "expectedInstructions": 5671335,
+    "expectedConsoleSha256": "1ce97edbca2befb3b1d836f98fcb87f9842967a0a5c6429c11ee0d0ed875b03a"
   },
   "busy-poll-esp32": {
     "schema": "arduino-busy-poll-v1",
@@ -367,8 +367,8 @@
         }
       }
     ],
-    "expectedInstructions": 4833647442,
-    "expectedConsoleSha256": "60b04087493b4bc8dee201fad6a3863dd387f1e8a4a98ac33c775737913fe2df"
+    "expectedInstructions": 4833647443,
+    "expectedConsoleSha256": "877bdb4f9908f65e79c55fa23e818112a898aa2376c83eddfb00fba399b930d6"
   },
   "delay-s3": {
     "schema": "arduino-busy-poll-v1",
@@ -405,7 +405,7 @@
         }
       }
     ],
-    "expectedInstructions": 58114511,
-    "expectedConsoleSha256": "dc2458edaa450c44cfc6ed0f29558d46599c887f633b32be805a96ea4627c6de"
+    "expectedInstructions": 58111696,
+    "expectedConsoleSha256": "d081285e1b06befcf2761a29d3656f1db090932a3cfc22baab26bdb14727c537"
   }
 }

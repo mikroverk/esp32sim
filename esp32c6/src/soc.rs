@@ -31,7 +31,12 @@ impl Soc for C6 {
         c.pc = entry;
         c.x[2] = 0x4087_E000;                 // a stack the bootloader would have left us
     }
-    fn irqs(bus: &SocBus, out: &mut [Option<u32>]) { out[0] = bus.periph.intc.lines.pending(); }
+    /// In deep sleep the HP domain is off: no line reaches the core.
+    fn irqs(bus: &SocBus, out: &mut [Option<u32>]) { out[0] = if bus.periph.lpsys.deep_sleep { None } else { bus.periph.intc.lines.pending() }; }
+    /// The core stays parked in deep sleep until the LP timer's wake resets it.
+    fn peripheral_event(bus: &SocBus, cores: &mut [Cpu]) {
+        if bus.periph.lpsys.deep_sleep { for core in cores { core.waiting = true; core.irq = None; } }
+    }
 }
 
 impl esp_soc::SocBus for SocBus {
@@ -147,6 +152,10 @@ impl esp_soc::SocBus for SocBus {
         p.lpsys = old.lpsys;
         p.lpsys.sw_reset = false;
         p.lpsys.reset_cause = cause;
+        p.lpsys.deep_sleep = false;
+        // The PMU is in the LP domain too, but modelled as plain registers that a reset re-creates:
+        // only the wake cause, which `esp_sleep_get_wakeup_cause` reads from STATUS0 (0x140), is carried.
+        if cause == esp_periph::RST_DEEPSLEEP { let wake = std::mem::take(&mut p.lpsys.wake_cause); p.write32(0x600b_0140, wake); }
         p.assist_debug.saved_pc = old.misc.cur_pc;   // where the core was when the reset took effect
         // The flash chip is on the board, not in the chip: its JEDEC capacity survives a reset.
         p.spi0.0.jedec = old.spi0.0.jedec;

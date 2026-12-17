@@ -656,6 +656,7 @@ impl esp_soc::SocBus for SocBus {
         self.inner.wifi_mac.link.attach_station(esp_soc::wifi::sta::VirtualSta::new(cfg, log))
     }
     fn attach_nat(&mut self, nat: Option<esp_soc::nat::Nat>, local_ntp: bool) -> Result<(), String> { self.inner.wifi_mac.link.set_nat(nat, local_ntp) }
+    fn wifi_nearby(&mut self, list: Vec<esp_soc::wifi::BeaconAp>) -> Result<Vec<(esp_soc::wifi::BeaconAp, &'static str)>, String> { self.inner.wifi_mac.link.set_beacons(list).ok_or_else(|| "no virtual access point".to_string()) }
     /// The host on the other end of the high-speed USB-OTG port (DR_REG_USB_OTGHS_BASE).
     fn attach_usb_host(&mut self, timing: esp_periph::usb_otg::UsbTiming) -> Result<(), String> {
         let now = self.cycles;
@@ -1410,6 +1411,9 @@ mod tests {
             bus.write32(spi, 1 << 24).unwrap();
             assert_eq!(bus.read32(spi).unwrap() & 1 << 24, 0, "USR done");
         };
+        // Sleep out and display on, which a firmware sends after reset before the glass shows frame memory.
+        send(&mut bus, 0x02, 0x11, &[]);
+        send(&mut bus, 0x02, 0x29, &[]);
         send(&mut bus, 0x02, 0x2a, &[0, 10, 0, 11]);
         send(&mut bus, 0x02, 0x2b, &[0, 20, 0, 20]);
         send(&mut bus, 0x32, 0x2c, &[0xf8, 0x00, 0x07, 0xe0]);

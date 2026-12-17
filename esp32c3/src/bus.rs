@@ -250,6 +250,7 @@ impl SocBus {
             if self.periph.spi2.dma_tx_pending.is_some() { self.spi2_dma_step(); }
             self.deliver_spi2_transfer();
         }
+        if a == 0x600c_0048 && v & (1 << 8) != 0 { self.rtc_memory_crc(); }             // SYSTEM_RTC_FASTMEM_CONFIG.CRC_START
         // Interrupt delivery has latency on silicon (the interrupt matrix and the CPU's interrupt controller). The mask ROM's
         // uart_buff_switch enables UART0's interrupt and stores which UART its handler serves in the next instruction; taking
         // the interrupt between the two runs the handler for the previous UART (USB) and faults. So an INT_ENA write lets the
@@ -258,6 +259,26 @@ impl SocBus {
             Some(i) => { if self.ena_latency.on_write(old_ena, self.periph.uart[i].int_ena) { self.irq_dirty = true; } else { self.uart_busy = true; } }
             None => self.irq_dirty = true,
         }
+    }
+
+    /// The RTC FAST memory CRC that `rtc_deep_sleep_start` runs right before SLEEP_EN, and the ROM
+    /// checks before it runs a deep-sleep wake stub. IDF v5.5.5 soc/esp32c3/register/soc/
+    /// system_reg.h:734-760: SYSTEM_RTC_FASTMEM_CONFIG (0x48) holds CRC_START (bit 8), the word
+    /// address (bits 19:9), LEN (bits 30:20, LEN + 1 words) and CRC_FINISH (bit 31);
+    /// SYSTEM_RTC_FASTMEM_CRC (0x4c) the result. It completes at once. As on the classic chip
+    /// (`ClassicRtc::memory_crc`), the hardware's CRC parameters are undocumented: CRC-32/ISO-HDLC is
+    /// a deterministic approximation, so a stub runs when the ROM checks it with the same engine.
+    #[cold]
+    #[inline(never)]
+    fn rtc_memory_crc(&mut self) {
+        let ram = &mut self.periph.system.ram;
+        let conf = ram.read(0x48);
+        let start = ((conf >> 9) & 0x7ff) as usize * 4;
+        let len = (((conf >> 20) & 0x7ff) as usize + 1) * 4;
+        // The 11-bit word address wraps within the 8 KiB memory: an unverified model choice.
+        let data: Vec<u8> = (0..len).map(|i| self.rtc_slow[(start + i) % self.rtc_slow.len()]).collect();
+        ram.write(0x4c, esp_soc::wifi::fcs(&data));
+        ram.write(0x48, conf | (1 << 31));
     }
 
     /// Supply a GP-SPI2 MOSI data phase from the GDMA out channel bound to it, through the shared

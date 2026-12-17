@@ -19,6 +19,11 @@ UART0 consoles, an action box for the SDK's JSON protocol, and audio through Web
 The native server accepts browser WebSocket connections only from pages at
 `http://127.0.0.1:PORT` or `http://localhost:PORT`, using the server's port. It checks
 the browser's `Origin` header, which identifies the page's scheme, host and port.
+Behind a local proxy that passes `Host` through, it also accepts a page whose `Origin`
+is that loopback host, over http or https: a TLS proxy such as Caddy at
+`https://localhost:8443` works, and the page then connects with `wss:`. A public
+tunnel's host is refused. To use one anyway, the proxy has to drop `Origin` or rewrite
+it to `http://127.0.0.1:PORT`. Then whoever reaches the URL can drive the emulator.
 Local native clients may omit `Origin`; the server treats those tools as trusted.
 See the [Origin check](../esp-soc/src/web.rs) for the implementation.
 

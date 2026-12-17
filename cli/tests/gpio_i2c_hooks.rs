@@ -8,7 +8,9 @@ fn snapshot(bus: &mut dyn SocBus, gpio: u32, mux: u32, last: u8, holes: &[u8]) {
             assert_eq!(bus.gpio_state(pin), None);
             continue;
         }
-        assert_eq!(bus.gpio_state(pin), Some(GpioState::default()));
+        // A reset leaves the pad's IO_MUX pulls (FUN_WPU bit 8, FUN_WPD bit 7) and no output.
+        let reset = bus.read32(mux + 4 + u32::from(pin) * 4).unwrap();
+        assert_eq!(bus.gpio_state(pin), Some(GpioState::new(false, false, reset & (1 << 8) != 0, reset & (1 << 7) != 0)));
         let bank = if pin >= 32 { 12 } else { 0 };
         let mask = 1 << (pin % 32);
         // Register effects of pinMode(INPUT_PULLUP), INPUT_PULLDOWN and OUTPUT.

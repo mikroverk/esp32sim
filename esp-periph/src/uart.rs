@@ -40,11 +40,14 @@ pub struct UartLayout {
     pub autobaud_regs: u32,
     /// UART core clock the ROM runs the detector on when it is not in CLK_CONF (0x78), as on the C6 (PCR); 0 = CLK_CONF.
     pub autobaud_clock_hz: u32,
+    /// UART_REG_UPDATE is bit 31 of UART_ID_REG (0x80), as on the S3 and C3. Software sets it to move the configuration into
+    /// the core clock domain and spins until hardware clears it; the C6 and later have it in a register of its own (0x98).
+    pub reg_update_in_id: bool,
 }
 impl UartLayout {
-    pub const S3: UartLayout = UartLayout { thrhd_mask: 0x3ff, rxfifo_rst: 1 << 17, rxfifo_cnt_mask: 0x3ff, autobaud_en: 1 << 27, autobaud_regs: 0x28, autobaud_clock_hz: 0 };
-    pub const C3: UartLayout = UartLayout { thrhd_mask: 0x1ff, rxfifo_rst: 1 << 17, rxfifo_cnt_mask: 0x3ff, autobaud_en: 1 << 27, autobaud_regs: 0x28, autobaud_clock_hz: 0 };
-    pub const C6: UartLayout = UartLayout { thrhd_mask: 0xff, rxfifo_rst: 1 << 22, rxfifo_cnt_mask: 0xff, autobaud_en: 1 << 19, autobaud_regs: 0x7c, autobaud_clock_hz: 40_000_000 };
+    pub const S3: UartLayout = UartLayout { thrhd_mask: 0x3ff, rxfifo_rst: 1 << 17, rxfifo_cnt_mask: 0x3ff, autobaud_en: 1 << 27, autobaud_regs: 0x28, autobaud_clock_hz: 0, reg_update_in_id: true };
+    pub const C3: UartLayout = UartLayout { thrhd_mask: 0x1ff, rxfifo_rst: 1 << 17, rxfifo_cnt_mask: 0x3ff, autobaud_en: 1 << 27, autobaud_regs: 0x28, autobaud_clock_hz: 0, reg_update_in_id: true };
+    pub const C6: UartLayout = UartLayout { thrhd_mask: 0xff, rxfifo_rst: 1 << 22, rxfifo_cnt_mask: 0xff, autobaud_en: 1 << 19, autobaud_regs: 0x7c, autobaud_clock_hz: 40_000_000, reg_update_in_id: false };
 }
 
 // ------------------------------------------------------------------ UART
@@ -209,6 +212,10 @@ impl Uart {
                 self.ram.write(off, v);
             }   // CONF0 rxfifo_rst
             0x24 => { self.ram.write(off, v); self.refresh_rx_full(); }
+            // UART_ID_REG on the S3 and C3: the model has no second clock domain, so the synchronisation that
+            // UART_REG_UPDATE (bit 31, R/W/SC) asks for is done as soon as it is written, and the bit reads 0 (IDF v5.5.1
+            // components/soc/esp32s3/register/soc/uart_reg.h; esp32c3/register/soc/uart_reg.h names it UART_UPDATE).
+            0x80 if self.layout.reg_update_in_id => self.ram.write(off, v & !(1 << 31)),
             _ => self.ram.write(off, v),
         }
     }
@@ -396,6 +403,22 @@ mod tests {
         c6.host_input_queued(&[0x55; 16]);
         assert!(c6.read(0x84) > 127);
         assert_eq!(((c6.read(0x7c) + c6.read(0x80)) << 3) + 16, 16 * (40_000_000 / 115_200));
+    }
+
+    /// esp-hal 1.2.3's `sync_regs` (`src/uart/low_level/v1.rs`) clears UART_HIGH_SPEED, sets UART_REG_UPDATE in
+    /// UART_ID_REG and spins until it reads back clear; on the C6 the same offset is HIGHPULSE, the autobaud detector's.
+    #[test]
+    fn reg_update_in_the_id_register_clears_on_the_s3_and_c3() {
+        for layout in [UartLayout::S3, UartLayout::C3] {
+            let mut u = Uart::new(layout);
+            u.write(0x80, (1 << 31) | 0x500);
+            assert_eq!(u.read(0x80), 0x500, "the ID and HIGH_SPEED (now 0) stay, REG_UPDATE is done");
+            u.write(0x80, (1 << 30) | 0x500);
+            assert_eq!(u.read(0x80), (1 << 30) | 0x500);
+        }
+        let mut c6 = Uart::new(UartLayout::C6);
+        c6.write(0x80, 1 << 31);
+        assert_eq!(c6.read(0x80), 1 << 31, "the C6's 0x80 is not UART_ID_REG");
     }
 
     #[test]

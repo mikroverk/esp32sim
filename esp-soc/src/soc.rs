@@ -50,7 +50,8 @@ pub trait Soc: 'static {
     const ROM_ELF: &'static str;
     const CPU_HZ: u64;
     const CORES: usize;
-    /// How far time jumps when every core sleeps (at most; deadlines and limits cut it).
+    /// How far time jumps when every core sleeps (at most, unless the bus's `idle_skip_limit` allows
+    /// more; deadlines and limits cut it).
     const IDLE_CHUNK: u64;
     /// Whether a run boots from the mask ROM and shows UART0 unless told otherwise; the others
     /// default to `--boot app` and both consoles.
@@ -172,6 +173,11 @@ pub trait SocBus: Bus {
     fn cpu_cycles_for_bus(&self, cycles: u64) -> u64 { cycles }
     /// CPU cycles from the current device horizon to the next transition that may wake a core.
     fn next_deadline(&self) -> Option<u64> { None }
+    /// How many CPU cycles a machine whose cores all sleep may skip in one step, when that is more
+    /// than `Soc::IDLE_CHUNK`: nonzero only while `next_deadline` bounds every timed change of the
+    /// bus, and no further than it can see. 0 (the default, for a bus nobody has audited) keeps
+    /// the chunk.
+    fn idle_skip_limit(&self) -> u64 { 0 }
     fn irq_dirty(&mut self) -> &mut bool;
     /// Arm or disarm device-register deferral for a multi-quantum run (EX133); clears the flag.
     /// Whether `set_defer` is honoured; without it a multi-quantum run is never attempted.

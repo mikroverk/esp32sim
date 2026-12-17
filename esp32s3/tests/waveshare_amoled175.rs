@@ -1,5 +1,6 @@
 //! Waveshare ESP32-S3-Touch-AMOLED-1.75 board: panel window, CST9217 over I2C0 as SensorLib 0.3.1
-//! reads it (two contacts), and TP_INT on GPIO11. GPIO addresses are ESP-IDF v5.5.4
+//! reads it (two contacts), TP_INT on GPIO11, and the PCF85063A as SensorLib's `SensorPCF85063`
+//! starts, sets and reads it. GPIO addresses are ESP-IDF v5.5.4
 //! `components/soc/esp32s3/register/soc/gpio_reg.h` (GPIO_IN_REG 0x3c, GPIO_STATUS_REG 0x44,
 //! GPIO_STATUS_W1TC_REG 0x4c, GPIO_PIN11_REG 0x74 + 4 * 11) and `interrupt_core0_reg.h`
 //! (INTERRUPT_CORE0_GPIO_INTERRUPT_PRO_MAP_REG 0x40).
@@ -13,7 +14,9 @@ type Devices = Vec<(u8, u8, Box<dyn I2cDevice>)>;
 type Report = (u64, u8, u16, u16, u8);
 
 const TOUCH: u8 = 0x5a;
+const RTC: u8 = 0x51;
 const TP_INT: u8 = 11;
+const CPU_HZ: u64 = esp32s3::periph::CPU_HZ;
 
 fn device(devices: &mut Devices, address: u8) -> &mut dyn I2cDevice {
     &mut *devices.iter_mut().find(|(bus, addr, _)| *bus == 0 && *addr == address).unwrap().2
@@ -79,6 +82,12 @@ fn command(board: &mut dyn BoardModel, command: u8, data: &[u8]) {
     assert_eq!(board.spi_transfer(2, &tx, 1), [0xff]);
 }
 
+/// Sleep out and display on, which a firmware sends after reset before the glass shows frame memory.
+fn wake(board: &mut dyn BoardModel) {
+    command(board, 0x11, &[]);
+    command(board, 0x29, &[]);
+}
+
 #[test]
 fn factory_devices_display_size_and_inputs() {
     for name in ["waveshare-amoled175", "amoled175"] {
@@ -97,6 +106,7 @@ fn factory_devices_display_size_and_inputs() {
 #[test]
 fn full_window_with_column_offset_6_keeps_all_four_corners() {
     let mut board = WaveshareAmoled175::new();
+    wake(&mut board);
     // Arduino_CO5300 with col_offset1 = 6: CASET 6..471, RASET 0..465.
     command(&mut board, 0x2a, &[0, 6, 1, 0xd7]);
     command(&mut board, 0x2b, &[0, 0, 1, 0xd1]);
@@ -118,6 +128,7 @@ fn full_window_with_column_offset_6_keeps_all_four_corners() {
 #[test]
 fn lcd_reset_low_clears_the_panel() {
     let mut board = WaveshareAmoled175::new();
+    wake(&mut board);
     command(&mut board, 0x2a, &[0, 6, 0, 6]);
     command(&mut board, 0x2b, &[0, 0, 0, 0]);
     command(&mut board, 0x2c, &[0x12, 0x34]);
@@ -125,7 +136,37 @@ fn lcd_reset_low_clears_the_panel() {
     board.gpio_changes(&[(39, true)]);
     assert_eq!(board.display().unwrap().2[0], 0x1234, "releasing reset changes nothing");
     board.gpio_changes(&[(39, false)]);
+    assert!(board.gram().unwrap().0.iter().all(|&pixel| pixel == 0), "frame memory is cleared");
     assert!(board.display().unwrap().2.iter().all(|&pixel| pixel == 0));
+}
+
+#[test]
+fn display_off_and_sleep_in_blank_the_display_and_gram_keeps_the_picture() {
+    let mut board = WaveshareAmoled175::new();
+    command(&mut board, 0x2a, &[0, 6, 0, 6]);
+    command(&mut board, 0x2b, &[0, 0, 0, 0]);
+    command(&mut board, 0x2c, &[0x12, 0x34]);
+    let blank = |board: &WaveshareAmoled175| board.display().unwrap().2.iter().all(|&pixel| pixel == 0);
+    assert!(blank(&board), "after power-on the panel is asleep with the display off");
+    assert_eq!(board.gram().unwrap().0[0], 0x1234, "frame memory takes writes in any state");
+    wake(&mut board);
+    assert_eq!(board.display().unwrap().2[0], 0x1234);
+    for (off, on) in [(0x28, 0x29), (0x10, 0x11)] {
+        command(&mut board, off, &[]);
+        assert!(blank(&board), "{off:#04x} blanks the display");
+        assert_eq!(board.gram().unwrap().0[0], 0x1234, "{off:#04x} keeps frame memory");
+        command(&mut board, on, &[]);
+        assert_eq!(board.display().unwrap().2[0], 0x1234, "{on:#04x} brings the picture back");
+    }
+    // Arduino_CO5300's displayOff() sends DISPOFF then SLPIN, and displayOn() DISPON then SLPOUT.
+    command(&mut board, 0x28, &[]);
+    command(&mut board, 0x10, &[]);
+    assert!(blank(&board));
+    command(&mut board, 0x29, &[]);
+    assert!(blank(&board), "on, but still asleep");
+    command(&mut board, 0x11, &[]);
+    assert_eq!(board.display().unwrap().2[0], 0x1234);
+    assert!(board.display().unwrap().2 == board.gram().unwrap().0);
 }
 
 #[test]
@@ -158,7 +199,44 @@ fn one_contact_is_reported_half_a_turn_from_the_panel_and_released() {
         assert_eq!(get_point(&mut devices), [], "event-0 release record decodes as 0 points");
         assert_eq!(read16(&mut devices, 0xd000, 7), [0, 0, 0, 0, 0, 0, 0xab], "followed by count 0");
     }
-    assert_eq!(board.report(), "[amoled175] size=466x466 frames=0 pixels=0 touch_contact_reports=10");
+    assert_eq!(board.report(), "[amoled175] size=466x466 frames=0 pixels=0 touch_contact_reports=10\n[amoled175] display_on=false sleeping=true brightness=0");
+}
+
+/// The report's second line follows the CO5300's display state. Arduino_CO5300's `setBrightness()`
+/// (`0x51`) and `displayOff()` (`0x28`, then `0x10`) change it and leave the picture alone, and
+/// LCD reset (GPIO 39 low) returns it to the chip's power-on state.
+#[test]
+fn the_report_follows_the_panel_display_state_and_lcd_reset_returns_it_to_power_on() {
+    let state = |board: &WaveshareAmoled175| board.report().lines().nth(1).unwrap().to_string();
+    let send = |board: &mut WaveshareAmoled175, command: u8, data: &[u8]| {
+        let mut tx = vec![0x02, 0, command, 0];
+        tx.extend_from_slice(data);
+        board.spi_transfer(2, &tx, 0);
+    };
+    let mut board = WaveshareAmoled175::new();
+    assert_eq!(state(&board), "[amoled175] display_on=false sleeping=true brightness=0");
+    send(&mut board, 0x11, &[]);
+    send(&mut board, 0x29, &[]);
+    send(&mut board, 0x51, &[0x80]);
+    send(&mut board, 0x2c, &[0x12, 0x34]);
+    assert_eq!(state(&board), "[amoled175] display_on=true sleeping=false brightness=128");
+    assert_eq!(board.display().unwrap().2[0], 0x1234, "brightness is not drawn");
+
+    send(&mut board, 0x51, &[0]);
+    send(&mut board, 0x28, &[]);
+    send(&mut board, 0x10, &[]);
+    assert_eq!(state(&board), "[amoled175] display_on=false sleeping=true brightness=0");
+    let (_, _, frame, version) = board.display().unwrap();
+    assert_eq!((frame[0], version, board.gram().unwrap().0[0]), (0, 1, 0x1234), "black on the glass, kept in frame memory");
+    assert!(board.report().starts_with("[amoled175] size=466x466 frames=1 pixels=1 touch_contact_reports=0\n"), "{}", board.report());
+
+    send(&mut board, 0x29, &[]);
+    send(&mut board, 0x11, &[]);
+    send(&mut board, 0x51, &[0xff]);
+    assert_eq!(state(&board), "[amoled175] display_on=true sleeping=false brightness=255");
+    board.gpio_changes(&[(39, false)]);
+    assert_eq!(state(&board), "[amoled175] display_on=false sleeping=true brightness=0");
+    assert_eq!(board.gram().unwrap().0[0], 0, "reset low clears frame memory, as before");
 }
 
 #[test]
@@ -353,7 +431,7 @@ fn two_contacts_are_reported_and_the_survivor_keeps_its_number() {
     assert_eq!(read16(&mut devices, 0xd000, 15), [0x10, 0x0a, 0x0a, 0x55, 0, 1, 0xab, 0, 0, 0, 0, 0, 0, 0, 0], "one-shot event-0 release record for contact 1");
     assert_eq!(read16(&mut devices, 0xd000, 15), [0, 0, 0, 0, 0, 0, 0xab, 0, 0, 0, 0, 0, 0, 0, 0], "no contact after release");
     assert_eq!(get_contacts(&mut devices), []);
-    assert_eq!(board.report(), "[amoled175] size=466x466 frames=0 pixels=0 touch_contact_reports=7");
+    assert_eq!(board.report().lines().next(), Some("[amoled175] size=466x466 frames=0 pixels=0 touch_contact_reports=7"));
 }
 
 #[test]
@@ -497,4 +575,118 @@ fn a_single_contact_board_ignores_a_second_contact() {
     assert_eq!(falls(&mut *board, 10), 0);
     board.touch_contact(10, 0, 100, 100, true);
     assert_eq!(falls(&mut *board, 20), 1, "contact 0 is the ordinary touch");
+}
+
+/// `SensorCommI2C::readRegister` of SensorLib 0.3.1 (`SensorCommArduino_I2C.hpp`, `sendStopFlag`
+/// true): the register address in a write of its own, a STOP, then `requestFrom`.
+fn rtc_read(rtc: &mut dyn I2cDevice, reg: u8, count: usize) -> Vec<u8> {
+    rtc_write(rtc, reg, &[]);
+    assert!(rtc.start(true));
+    let bytes = (0..count).map(|_| rtc.read()).collect();
+    rtc.stop();
+    bytes
+}
+
+/// `SensorCommI2C::writeRegister`: the register address and the data in one write.
+fn rtc_write(rtc: &mut dyn I2cDevice, reg: u8, data: &[u8]) {
+    assert!(rtc.start(false));
+    assert!(rtc.write(reg));
+    for byte in data { assert!(rtc.write(*byte)); }
+    rtc.stop();
+}
+
+/// `SensorPCF85063::setDateTime`: seven BCD registers from Seconds (04h), bit 7 of Seconds clear.
+/// `weekday` is what its `getDayOfWeek` computes, 0 for Sunday.
+fn set_date_time(rtc: &mut dyn I2cDevice, (year, month, day, hour, minute, second): (u16, u8, u8, u8, u8, u8), weekday: u8) {
+    let bcd = |v: u8| ((v / 10) << 4) | (v % 10);
+    rtc_write(rtc, 0x04, &[bcd(second) & 0x7f, bcd(minute), bcd(hour), bcd(day), weekday, bcd(month), bcd((year % 100) as u8)]);
+}
+
+/// `SensorPCF85063::getDateTime` in 24-hour mode: seven registers from 04h, decoded with the
+/// driver's masks. Returns ((year, month, day, hour, minute, second), weekday).
+fn get_date_time(rtc: &mut dyn I2cDevice) -> ((u16, u8, u8, u8, u8, u8), u8) {
+    let dec = |v: u8| (v >> 4) * 10 + (v & 0x0f);
+    let r = rtc_read(rtc, 0x04, 7);
+    ((2000 + u16::from(dec(r[6])), dec(r[5] & 0x1f), dec(r[3] & 0x3f), dec(r[2] & 0x3f), dec(r[1] & 0x7f), dec(r[0] & 0x7f)), dec(r[4] & 0x07))
+}
+
+#[test]
+fn rtc_epoch_starts_the_clock_set_with_the_oscillator_stop_flag_clear() {
+    let mut board = WaveshareAmoled175::new();
+    // 2024-09-24 11:09:41 UTC, a Tuesday (2).
+    assert!(board.set_rtc_epoch(1_727_176_181));
+    let mut devices = board.i2c_devices();
+    let rtc = device(&mut devices, RTC);
+    assert_eq!(rtc_read(rtc, 0x04, 1)[0] & 0x80, 0, "OS clear, as on a board that kept its battery");
+    assert_eq!(get_date_time(rtc), ((2024, 9, 24, 11, 9, 41), 2));
+    board.advance_to(CPU_HZ);
+    assert_eq!(get_date_time(rtc), ((2024, 9, 24, 11, 9, 42), 2), "the first second takes a second");
+    assert!(!board.set_rtc_epoch(946_684_799), "1999 is outside the calendar");
+    assert_eq!(get_date_time(rtc), ((2024, 9, 24, 11, 9, 42), 2), "a refused time changes nothing");
+}
+
+#[test]
+fn sensorlib_starts_sets_and_reads_a_clock_that_runs_on_board_time() {
+    let mut board = WaveshareAmoled175::new();
+    let mut devices = board.i2c_devices();
+    let rtc = device(&mut devices, RTC);
+    // `SensorPCF85063::initImpl`: bit 7 of RAM_byte (03h) can be set and cleared, which tells the
+    // part from a PCF8563; the byte is put back; 24-hour mode (Control_1 bit 1 clear) and running
+    // (STOP, bit 5, clear), which `start` and `isRunning` write and read.
+    let ram = rtc_read(rtc, 0x03, 1)[0];
+    rtc_write(rtc, 0x03, &[ram | 0x80]);
+    let set = rtc_read(rtc, 0x03, 1)[0];
+    assert_ne!(set & 0x80, 0);
+    rtc_write(rtc, 0x03, &[set & 0x7f]);
+    assert_eq!(rtc_read(rtc, 0x03, 1)[0] & 0x80, 0);
+    rtc_write(rtc, 0x03, &[ram]);
+    let control_1 = rtc_read(rtc, 0x00, 1)[0];
+    assert_eq!(control_1 & 0x02, 0, "24-hour mode at power-on");
+    rtc_write(rtc, 0x00, &[control_1 & !0x20]);
+    assert_eq!(rtc_read(rtc, 0x00, 1)[0] & 0x20, 0, "isRunning");
+
+    // Power-on: the oscillator-stop flag is set (`isClockIntegrityGuaranteed` is false) and the
+    // time counts from 2000-01-01, a Saturday.
+    board.advance_to(3 * CPU_HZ);
+    assert_ne!(rtc_read(rtc, 0x04, 1)[0] & 0x80, 0);
+    assert_eq!(get_date_time(rtc), ((2000, 1, 1, 0, 0, 3), 6));
+
+    // Waveshare's `03_LVGL_PCF85063_simpleTime.ino` sets 2024-09-24 11:09:41, a Tuesday.
+    set_date_time(rtc, (2024, 9, 24, 11, 9, 41), 2);
+    assert_eq!(rtc_read(rtc, 0x04, 1)[0] & 0x80, 0, "isClockIntegrityGuaranteed");
+    assert_eq!(get_date_time(rtc), ((2024, 9, 24, 11, 9, 41), 2));
+    board.advance_to(22 * CPU_HZ);
+    assert_eq!(get_date_time(rtc), ((2024, 9, 24, 11, 10, 0), 2), "19 s of board time");
+    board.advance_to((22 + 12 * 3600 + 50 * 60) * CPU_HZ);
+    assert_eq!(get_date_time(rtc), ((2024, 9, 25, 0, 0, 0), 3));
+
+    // `stop` sets STOP and the time stands; after `start` the first second is 0.507813 s away.
+    rtc_write(rtc, 0x00, &[0x20]);
+    board.advance_to((22 + 13 * 3600) * CPU_HZ);
+    assert_eq!(get_date_time(rtc), ((2024, 9, 25, 0, 0, 0), 3));
+    rtc_write(rtc, 0x00, &[0x00]);
+    let released = (22 + 13 * 3600) * CPU_HZ;
+    board.advance_to(released + CPU_HZ * 65 / 128 - 1);
+    assert_eq!(get_date_time(rtc), ((2024, 9, 25, 0, 0, 0), 3));
+    board.advance_to(released + CPU_HZ * 65 / 128);
+    assert_eq!(get_date_time(rtc), ((2024, 9, 25, 0, 0, 1), 3));
+}
+
+/// The clock is fed by the bus, and a chip reset of the ESP32-S3 is not a reset of the PCF85063A:
+/// the device the reset attaches reads the time that was set before it, counted on.
+#[test]
+fn the_rtc_counts_bus_time_and_keeps_its_time_through_a_chip_reset() {
+    let mut bus = esp32s3::bus::SocBus::new(1024, 1024, [0; 6]);
+    bus.board = Box::new(WaveshareAmoled175::new());
+    bus.attach_board_devices();
+    let mut rtc = bus.periph.i2c[0].detach(RTC).expect("the PCF85063A on I2C0");
+    set_date_time(&mut *rtc, (2026, 12, 31, 23, 59, 55), 4);
+    rtc_write(&mut *rtc, 0x03, &[0xa5]);
+    bus.periph.i2c[0].attach(RTC, rtc);
+    for _ in 0..45 { bus.tick((CPU_HZ / 10) as u32); }  // 4.5 s
+    bus.reboot([0; 6]);
+    for _ in 0..30 { bus.tick((CPU_HZ / 10) as u32); }  // 3 s
+    let mut rtc = bus.periph.i2c[0].detach(RTC).expect("the reset attached the PCF85063A again");
+    assert_eq!(get_date_time(&mut *rtc), ((2027, 1, 1, 0, 0, 2), 5));
+    assert_eq!(rtc_read(&mut *rtc, 0x03, 2), [0xa5, 0x02], "RAM_byte is kept, and so is the clear OS flag");
 }

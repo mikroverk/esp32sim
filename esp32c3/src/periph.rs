@@ -120,14 +120,13 @@ impl Extmem {
 }
 
 
-/// Seed the efuse block the way real C3 silicon reads back. The S3's `Efuse::new` lays the
-/// wafer-version fields out for its own chip; on the C3 they live in BLK1 bits 114 (minor low),
-/// 183 (minor high) and 184 (major), and the bootloader refuses to start an app whose
-/// `min_chip_rev` is above what it finds — so getting these wrong stops the boot with
-/// "chip revision check failed".
+/// Seed the efuse block the way real C3 silicon reads back. The C3 keeps the wafer-version fields
+/// where the S3 does, in BLK1 bits 114 (minor low), 183 (minor high) and 184 (major) (IDF v5.5.5
+/// esp32c3 efuse_reg.h:675-703, 783-825); this writes the C3's own values there. The bootloader
+/// refuses to start an app whose `min_chip_rev` is above what it finds — so getting these wrong
+/// stops the boot with "chip revision check failed".
 /// Values verified against real silicon (a C3 module, MAC 3c:84:27:b6:a7:1c, 2026-08-29):
-/// wafer v0.4, package 0, block revision v1.3. The bootloader prints both and refuses to start
-/// an app whose `min_chip_rev` is above the wafer version.
+/// wafer v0.4, package 0, block revision v1.3. The bootloader prints both.
 pub fn efuse_c3(mac: [u8; 6], rev_major: u32, rev_minor: u32, blk_minor: u32) -> Efuse {
     let mut e = Efuse::new(mac);
     e.write(0x48, (mac[0] as u32) << 8 | mac[1] as u32);       // BLK1 word 1: MAC high, nothing else
@@ -264,6 +263,19 @@ impl DeviceSet for Peripherals {
     }
 }
 
+/// IO_MUX_GPIOn_REG after a reset, pin n at index n: FUN_DRV (bits 10-11) and FUN_IE/WPU/WPD
+/// (9/8/7) from the DRV and Reset columns of ESP32-C3 TRM v1.4 Table 5.12-1, MCU_SEL 0, as
+/// silicon reads them before the bootloader runs (docs/evidence/io-mux-reset), except two pads
+/// that follow silicon: U0TXD (GPIO 21, Reset "4": OE, WPU) reads IE and WPU, and MTCK (GPIO 6,
+/// "1*": IE, WPU with EFUSE_DIS_PAD_JTAG 0) reads IE alone. The ROM then changes the flash and
+/// UART0 pads (on U0TXD it only sets WPU).
+const IO_MUX_RESET: [u32; 22] = [
+    0x800, 0x800, 0xa00, 0xa00, 0xa00, 0xa00, 0xa00, 0xa00, 0xa00, 0xb00, 0xa00, 0x800, 0xb00, 0xb00, 0xb00, 0xb00,
+    0xb00, 0xb00, 0xc00, 0xc00, 0xb00, 0xb00,
+];
+/// IO_MUX_PIN_CTRL after a reset, as silicon reads it (TRM v1.4 Register 5.20 gives 0x7ff).
+const PIN_CTRL_RESET: u32 = 0x27ff;
+
 impl Peripherals {
     pub fn enable_ble_full(&mut self, observe: bool) {
         if !self.ble_lc.enabled() { self.ble_lc.enable(); }
@@ -275,11 +287,11 @@ impl Peripherals {
     pub fn new(mac: [u8; 6]) -> Self {
         Peripherals {
             ble_lc: Default::default(),
-            i2c: Box::new(I2c::new()), spi2: Box::new(GpSpi::new().diverting_dma_rx().with_writable_int_raw()), rmt: Box::new(RmtCompact::new(CPU_HZ)), io_mux: RegRam::new(),
+            i2c: Box::new(I2c::new()), spi2: Box::new(GpSpi::new().diverting_dma_rx().with_writable_int_raw()), rmt: Box::new(RmtCompact::new(CPU_HZ)), io_mux: esp_periph::gpio::io_mux_at_reset(PIN_CTRL_RESET, &IO_MUX_RESET),
             adc: esp_periph::sar_adc::SarAdc::new(false, CPU_HZ),
             wifi: Box::new(crate::wifi::WifiMac::new(CPU_HZ)), fe_iq: Default::default(), i2c_mst: Default::default(),
             uart: [Uart::new(UartLayout::C3), Uart::new(UartLayout::C3)], usb: UsbSerialJtag::new(CPU_HZ), systimer: Systimer::new(),
-            timg: [TimerGroup::new(), TimerGroup::new()], gpio: { let mut g = Gpio::new(); g.func_out_sel.fill(128); g.input_select = esp_soc::pins::ChipPins::C3.input_select; g }, rtc: RtcCntl::new_c3(), ledc: Ledc::new(LedcLayout::C3),
+            timg: [TimerGroup::with_use_xtal(), TimerGroup::with_use_xtal()], gpio: { let mut g = Gpio::new().with_reset_pads(&IO_MUX_RESET); g.func_out_sel.fill(128); g.input_select = esp_soc::pins::ChipPins::C3.input_select; g }, rtc: RtcCntl::new_c3(), ledc: Ledc::new(LedcLayout::C3),
             efuse: efuse_c3(mac, 0, 4, 3), system: {
                 let mut s = SystemRegs::new(0x28);
                 // IDF v5.5.5 soc/esp32c3/register/soc/system_reg.h:
@@ -425,6 +437,23 @@ impl Peripherals {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The C3's groups have T0 only; esp-hal 1.2.3 sets its TnCONFIG.USE_XTAL (bit 9), and it then counts XTAL_CLK.
+    #[test]
+    fn use_xtal_selects_each_groups_clock() {
+        use esp_periph::ClockRatio;
+        let mut p = Peripherals::new([0; 6]);
+        let sources = |p: &Peripherals| p.timg.each_ref().map(|g| g.t[0].source());
+        assert_eq!(sources(&p), [ClockRatio::APB; 2], "APB_CLK at reset");
+        for (group, base) in [0x6001_f000, 0x6002_0000].into_iter().enumerate() {
+            p.write32(base, 0x6000_2000 | 1 << 9);
+            let mut want = [ClockRatio::APB; 2];
+            want[group] = ClockRatio::XTAL;
+            assert_eq!(sources(&p), want, "USE_XTAL on TIMG{group}");
+            p.write32(base, 0x6000_2000);
+            assert_eq!(sources(&p), [ClockRatio::APB; 2], "cleared on TIMG{group}");
+        }
+    }
 
     #[test]
     fn wifi_and_pin_sources_survive_interrupt_refresh() {

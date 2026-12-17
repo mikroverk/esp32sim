@@ -205,6 +205,20 @@ const IOMUX_OFFSETS: [u32; 40] = [
 /// `PinDriver::output` on those IDFs drives them at 0; 0.47.0 gpio.rs:1074 selects 2 first.
 const GPIO_AT_FUNCTION_0: u64 = 1 | 1 << 2 | 0b11 << 4 | 0xfff << 16 | 0xff << 32;
 
+/// IO_MUX pad registers after a reset, GPIO n at index n (0 where there is no pad): FUN_DRV 2
+/// (ESP32 datasheet v5.3, "Drive Strength" under Table IO_MUX), FUN_IE/WPU/WPD (bits 9/8/7)
+/// from the Reset column of ESP32 TRM v5.9 Table 6.10-1, MCU_SEL 0. Silicon reads GPIO 13, 14
+/// and 27 with IE alone before the bootloader runs (the table gives IE with WPD, IE with WPU and
+/// nothing), and GPIO 20 and 24 as here; the ROM writes none of these
+/// (docs/evidence/io-mux-reset). The ROM then changes the flash pads and U0TXD.
+const IO_MUX_RESET: [u32; 40] = [
+    0xb00, 0xb00, 0xa80, 0xb00, 0xa80, 0xb00, 0xb00, 0xb00, 0xb00, 0xb00, 0xb00, 0xb00, 0xa80, 0xa00, 0xa00, 0xb00,
+    0xa00, 0xa00, 0xa00, 0xa00, 0xa00, 0xa00, 0xa00, 0xa00, 0x800, 0x800, 0x800, 0xa00, 0, 0, 0, 0,
+    0x800, 0x800, 0x800, 0x800, 0x800, 0x800, 0x800, 0x800,
+];
+/// IO_MUX_PIN_CTRL after a reset, as silicon reads it (TRM v5.9 Register 6.33 gives 0).
+const PIN_CTRL_RESET: u32 = 0x3ff;
+
 #[cfg(test)]
 #[path = "gpio_irq_tests.rs"]
 mod gpio_irq_tests;
@@ -232,11 +246,15 @@ impl ClassicGpio {
         esp_soc::pins::ChipPins::ESP32.routes(&self.gpio, &self.route_mux)
     }
     fn new() -> Self {
-        let mut route_mux = RegRam::new();
-        for pin in (0..40).filter(|pin| GPIO_AT_FUNCTION_0 & (1 << pin) != 0) { route_mux.write(4 + 4 * pin as u32, Self::route_value(pin, 0)); }
-        Self {
+        let (mut io_mux, mut route_mux) = (RegRam::new(), RegRam::new());
+        io_mux.write(0, PIN_CTRL_RESET);
+        for (pin, (&off, &v)) in IOMUX_OFFSETS.iter().zip(&IO_MUX_RESET).enumerate().filter(|(_, (&off, _))| off != u32::MAX) {
+            io_mux.write(off, v);
+            route_mux.write(4 + 4 * pin as u32, Self::route_value(pin, v));
+        }
+        let mut gpio = Self {
             gpio: Gpio::new(),
-            io_mux: RegRam::new(),
+            io_mux,
             route_mux,
             external: 0,
             signal_out: [false; 256],
@@ -247,7 +265,10 @@ impl ClassicGpio {
             irq_routes: [0; 4],
             #[cfg(test)]
             level_refreshes: 0,
-        }
+        };
+        for pin in 0..40 { gpio.sync_pull(pin); }
+        gpio.gpio.input_changes.clear();   // the levels the pulls settle are not edges
+        gpio
     }
     // Classic PINn and matrix select banks precede the shared S3 offsets.
     fn gpio_off(off: u32) -> u32 {
@@ -403,7 +424,7 @@ impl ClassicGpio {
     pub fn release_input(&mut self, pin: u8) {
         if pin >= 40 { return; }
         self.external &= !(1 << pin);
-        self.gpio.set_input(pin, self.pull_level(pin as usize).unwrap_or(true));
+        self.gpio.release_input(pin);
         self.refresh_level_status();
     }
     pub fn restore_inputs(&mut self, old: &Self) {
@@ -417,9 +438,13 @@ impl ClassicGpio {
         let cfg = self.mux(pin);
         if cfg & (1 << 8) != 0 { Some(true) } else if cfg & (1 << 7) != 0 { Some(false) } else { None }
     }
+    /// The pad's IO_MUX pull goes to the GPIO model as a pull, as on the S3, C3 and C6, not as an
+    /// external drive: an undriven pad sits at its pull's level and floats high without one
+    /// (the reset's pull-down on GPIO 2, 4 and 12, then `pinMode(INPUT)`), and the guest's own
+    /// output still reaches GPIO_IN edges, edge interrupts and PCNT. A board's drive wins.
     fn sync_pull(&mut self, pin: usize) {
-        if self.external & (1 << pin) != 0 { return; }
-        if let Some(level) = self.pull_level(pin) { self.gpio.set_input(pin as u8, level); }
+        let pull = self.pull_level(pin);
+        self.gpio.set_pulls(pin as u8, pull == Some(true), pull == Some(false));
     }
     /// Physical matrix input, retaining inversion. IDF v4.4.7 gpio_reg.h:
     /// GPIO_FUNCm_IN_SEL_CFG source bits 0..5, invert bit 6, matrix-select bit 7.
@@ -742,6 +767,9 @@ impl Device for ClassicRtc {
         Device::clock(&self.0)
     }
     fn tick(&mut self, ticks: u64) {
+        // WDTCONFIG0.WDT_PAUSE_IN_SLP (bit 7; IDF v5.5.5 soc/esp32/register/soc/rtc_cntl_reg.h:1694, v4.4.8
+        // soc/esp32/include/soc/rtc_cntl_reg.h:1711) holds the RTC watchdog in deep sleep (EX276).
+        if self.0.deep_sleep && self.0.ram.read(0x8c) & (1 << 7) != 0 { self.0.slow_ticks += ticks; return; }
         Device::tick(&mut self.0, ticks);
     }
 }
@@ -919,6 +947,7 @@ impl Peripherals {
             autobaud_en: 0, // the classic chip has its own detector (ClassicUart)
             autobaud_regs: 0,
             autobaud_clock_hz: 0,
+            reg_update_in_id: false, // the classic chip has no UART_REG_UPDATE
         };
         let mut gpio = ClassicGpio::new();
         gpio.gpio.strap = 0x13; // normal SPI-fast-flash boot, with ROM messages enabled
@@ -1211,6 +1240,19 @@ impl Peripherals {
         let hz = self.uart_pace_hz();
         self.uart.iter().filter_map(|u| u.input_deadline(hz)).min()
     }
+    /// Whether a device advances with time without a deadline in `cycles_until_timer` (EX274): I2S
+    /// DMA, MCPWM, the Wi-Fi MAC with something on the air side (an image that starts Wi-Fi with no
+    /// network or station attached has nothing to receive), or the RTC watchdog (RTC_CNTL_WDTCONFIG0_REG
+    /// 0x8c, WDT_EN bit 31: IDF v5.5.5 soc/esp32/register/soc/rtc_cntl_reg.h:1615-1618, the same in
+    /// v4.4.8 soc/esp32/include/soc/rtc_cntl_reg.h:1632-1635). An app disables it at start unless
+    /// CONFIG_BOOTLOADER_WDT_DISABLE_IN_USER_CODE (IDF v5.5.5 esp_system/startup_funcs.c:180-189,
+    /// v4.4.8 esp_system/startup.c:456-461), which Arduino-ESP32 2.0.17 and 3.3.4 leave unset. The
+    /// classic I2C finishes a transaction at TRANS_START, so it has nothing pending.
+    pub(crate) fn untimed_activity(&self) -> bool {
+        self.mcpwm_on || (self.wifi.clock_enabled && !self.wifi.link.detached())
+            || self.i2s.iter().any(|i2s| i2s.streaming())
+            || self.rtc.0.ram.read(0x8c) & (1 << 31) != 0
+    }
     pub fn cycles_until_timer(&self) -> u32 {
         let mut best = self.rtc.next_deadline().map_or(u64::MAX, |t| t.saturating_sub(1) * 1600);
         for timer in &self.timg {
@@ -1271,6 +1313,35 @@ mod tests {
         assert_eq!(p.read32(0x3ff6_607c), 0x9604_2000);
         p.write32(0x3ff6_6000, 0x1234);
         assert_eq!(p.read32(0x3ff6_6000), 0x1234, "the rest of SYSCON stays register RAM");
+    }
+
+    /// GPIO 2 and 4 reset pulled down (TRM v5.9 Table 6.10-1); `pinMode(INPUT)` (MCU_SEL 2,
+    /// FUN_IE, no pull) leaves them floating, which reads high as on the S3, C3 and C6.
+    #[test]
+    fn clearing_the_reset_pull_down_lets_the_pad_float_high() {
+        let mut p = Peripherals::new([0; 6]);
+        assert_eq!(p.read32(0x3ff4_403c) & 0b10100, 0, "GPIO_IN: GPIO 2 and 4 pulled down");
+        for off in [0x40, 0x48] { p.write32(0x3ff4_9000 + off, 0x2a00); }   // IO_MUX GPIO2, GPIO4
+        assert_eq!(p.read32(0x3ff4_403c) & 0b10100, 0b10100, "GPIO_IN: floating high");
+        p.write32(0x3ff4_9048, 0x2a80);                                        // GPIO4 pulled down again
+        assert_eq!(p.read32(0x3ff4_403c) & 0b10100, 0b00100);
+    }
+
+    /// An IO_MUX write keeps the pad's own output looped back to its input: a rising edge of the
+    /// guest's output latches a rising-edge interrupt (`GPIO_MODE_INPUT_OUTPUT`), on a pad with
+    /// no pull at reset (18), one pulled up (5) and one the ROM leaves alone (13).
+    #[test]
+    fn a_pads_own_output_edge_interrupts_after_an_io_mux_write() {
+        for (pin, mux) in [(18u32, 0x70u32), (5, 0x6c), (13, 0x38)] {
+            let mut p = Peripherals::new([0; 6]);
+            p.write32(0x3ff4_9000 + mux, 0x2a00);                              // MCU_SEL 2, FUN_IE, no pull
+            p.write32(0x3ff4_4088 + 4 * pin, (1 << 7) | (1 << 13));            // PINn: rising edge, INT_ENA
+            p.write32(0x3ff4_4024, 1 << pin);                                  // ENABLE_W1TS
+            p.write32(0x3ff4_400c, 1 << pin);                                  // OUT_W1TC
+            p.write32(0x3ff4_404c, u32::MAX);                                  // STATUS_W1TC
+            p.write32(0x3ff4_4008, 1 << pin);                                  // OUT_W1TS: rising edge
+            assert_eq!(p.read32(0x3ff4_4044) >> pin & 1, 1, "GPIO{pin}: STATUS");
+        }
     }
 
     #[test]

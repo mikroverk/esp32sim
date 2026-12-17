@@ -100,12 +100,15 @@ impl BoardModel for WaveshareAmoled18V2 {
             (0, 0x15, Box::new(Cst820::new(self.touch_state.clone()))),
             (0, 0x20, Box::new(Tca9554::register_ram_stub())),
             (0, 0x34, Box::new(Reg8Device::new("axp2101-pmic-initialization-stub", &[(0x03, 0x4a)]))),
+            // Still the register stub, not `esp_soc::devices::Pcf85063` as on the AMOLED 1.75:
+            // pocket-tank reads seven zeros from 04h at start (docs/evidence/i2c-addressing-timing/
+            // pocket-tank.md), and the clock would give it 2000-01-01 with OS set and a time that moves.
             (0, 0x51, Box::new(Reg8Device::new("pcf85063a-rtc-initialization-stub", &[]))),
             (0, 0x6b, Box::new(Qmi8658::new(self.imu.clone()))),
         ]
     }
     fn display(&self) -> Option<(u32, u32, Vec<u16>, u64)> {
-        Some((Self::WIDTH as u32, Self::HEIGHT as u32, self.panel.frame.clone(), self.panel.pixels_written))
+        Some((Self::WIDTH as u32, Self::HEIGHT as u32, self.panel.visible(), self.panel.pixels_written))
     }
     fn display_version(&self) -> u64 { self.panel.pixels_written }
     fn display_frames(&self) -> u64 { self.panel.frames }
@@ -178,6 +181,17 @@ mod amoled_tests {
         let mut board = WaveshareAmoled18V2::new();
         let addresses: Vec<_> = board.i2c_devices().into_iter().map(|(bus, address, _)| (bus, address)).collect();
         assert_eq!(addresses, [(0, 0x15), (0, 0x20), (0, 0x34), (0, 0x51), (0, 0x6b)]);
+    }
+
+    #[test]
+    fn display_is_black_until_the_panel_is_awake_and_on() {
+        let mut board = WaveshareAmoled18V2::new();
+        board.spi_transfer(2, &[0x32, 0, 0x2c, 0, 0x12, 0x34], 0);
+        assert_eq!((board.panel.frame[0], board.display().unwrap().2[0]), (0x1234, 0), "asleep, with the display off");
+        for tx in [[0x02, 0, 0x11, 0], [0x02, 0, 0x29, 0]] { board.spi_transfer(2, &tx, 0); }
+        assert_eq!(board.display().unwrap().2[0], 0x1234);
+        board.spi_transfer(2, &[0x02, 0, 0x28, 0], 0);
+        assert_eq!(board.display().unwrap().2[0], 0, "display off");
     }
 
     #[test]
