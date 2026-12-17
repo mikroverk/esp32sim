@@ -43,7 +43,7 @@ index 7d5d55ca..0a89c232 100644
      stub_bloom: u64, probe_bloom: u64,
 +    /// every pc in `stubs`, `fn_probes` and the chip's function hooks, sorted: a pc that passes the
 +    /// blooms reaches the maps only if it is here. Ten-odd `--ble` hooks set ten-odd of the 64 bits,
-+    /// and 40-90% of block starts passed them, nearly all to miss in a SipHash map (EX279).
++    /// and 40-90% of block starts passed them, nearly all to miss in a SipHash map (EX280).
 +    hook_pcs: Vec<u32>,
      pub stub_hits: u64,
      /// function-entry tracing: pc -> name (`--trace-fn PREFIX`)

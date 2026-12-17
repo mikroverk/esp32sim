@@ -6,7 +6,7 @@ index 604296fd..92e071f3 100644
  use emu_core::Core;
  use std::collections::HashMap;
  
-+/// EX279 variant V3 (measurement only): a multiplicative hash for pc keys instead of SipHash.
++/// EX280 variant V3 (measurement only): a multiplicative hash for pc keys instead of SipHash.
 +#[derive(Default, Clone, Copy)]
 +pub struct PcHasher(u64);
 +impl std::hash::Hasher for PcHasher {

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """analyze.py PROFILE.json.gz BINARY: share of samply samples spent in the machine's hook test.
 Every stack address in BINARY is resolved with its inline frames (`atos -i`, `c++filt`). A sample
-counts as "lookup" when, walking from the leaf, a hook-test frame (the slice binary search, the soc's function_hook, the BLE
+counts as "lookup" when, walking from the leaf, a hook-test frame (the slice binary search, the machine's `hooked`, the soc's function_hook, the BLE
 intercept, std's HashMap/SipHash) appears before the first `Machine::step_blocks`/`step_core` frame,
 with no CPU execution frame (`Core::run`, `exec_insn`) in between. Prints the share of all samples
 (JIT code included, which has no symbols) and the top leaf functions."""
@@ -32,7 +32,7 @@ for k in range(0, len(addrs), 4000):
     blocks = out.strip('\n').split('\n\n')
     assert len(blocks) == len(chunk), (len(blocks), len(chunk))
     for a, b in zip(chunk, blocks): names[a] = [re.sub(r' \(in [^)]*\).*', '', l) for l in b.split('\n')]
-hook = re.compile(r'binary_search|function_hook|ble::intercept|vhci::intercept|core::hash::sip|hash_one|build_hasher|hashbrown::|HashMap<')
+hook = re.compile(r'binary_search|Machine<[^>]*>>::hooked|function_hook|ble::intercept|vhci::intercept|core::hash::sip|hash_one|build_hasher|hashbrown::|HashMap<')
 step = re.compile(r'Machine<[^>]*>>::(step_blocks|step_core)|Machine>::(step_blocks|step_core)')
 cpu = re.compile(r'Core>::run|as emu_core::core::Core>::run|exec::exec_insn|block::run')
 total = sum(samples.values()); look = 0; tops = collections.Counter(); native = 0

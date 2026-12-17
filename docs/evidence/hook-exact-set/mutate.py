@@ -5,12 +5,24 @@ Prints one line per mutation: killed (a test failed) or SURVIVED."""
 import subprocess, sys, pathlib
 repo = pathlib.Path(sys.argv[1])
 M = 'esp-soc/src/machine.rs'; MD = 'esp-soc/src/machine/modeled.rs'
-EXACT = ' && self.hook_pcs.binary_search(&pc).is_ok() {'
+EXACT = ' && self.hook_pcs.binary_search(&pc).is_ok() && self.hooked(core, pc) {'
 muts = [
     ('no exact test on the block path', M, '// stubs and probes are block boundaries, so testing them at block start is exact\n        if (self.stub_bloom | self.probe_bloom) & pc_bit(pc) != 0 && !cpu.waiting()' + EXACT,
-     '// stubs and probes are block boundaries, so testing them at block start is exact\n        if (self.stub_bloom | self.probe_bloom) & pc_bit(pc) != 0 && !cpu.waiting() {'),
+     '// stubs and probes are block boundaries, so testing them at block start is exact\n        if (self.stub_bloom | self.probe_bloom) & pc_bit(pc) != 0 && !cpu.waiting() && self.hooked(core, pc) {'),
     ('no exact test on the single-step path', M, 'answers false at a probe\'s pc that is not a hook\n        if (self.stub_bloom | self.probe_bloom) & pc_bit(pc) != 0 && !cpu.waiting()' + EXACT,
-     'answers false at a probe\'s pc that is not a hook\n        if (self.stub_bloom | self.probe_bloom) & pc_bit(pc) != 0 && !cpu.waiting() {'),
+     'answers false at a probe\'s pc that is not a hook\n        if (self.stub_bloom | self.probe_bloom) & pc_bit(pc) != 0 && !cpu.waiting() && self.hooked(core, pc) {'),
+    ('stub before the chip hook', M, '        if S::function_hook(cpu, &mut self.bus) { return true; }\n        if let Some(&ret) = self.stubs.get(&pc) { cpu.return_from_stub(&mut self.bus, ret); self.stub_hits += 1; return true; }',
+     '        if let Some(&ret) = self.stubs.get(&pc) { cpu.return_from_stub(&mut self.bus, ret); self.stub_hits += 1; return true; }\n        if S::function_hook(cpu, &mut self.bus) { return true; }'),
+    ('probe after the chip hook', M, '''        if let Some(name) = self.fn_probes.get(&pc) {
+            let (args, ret) = (cpu.probe_args(&mut self.bus), cpu.return_address(&mut self.bus));
+            eprintln!("[fn] i={} t={:.4}s c{} {}({}) ret={:#x}", cpu.insn_count(), self.bus.cycles() as f64 / S::CPU_HZ as f64, core, name, args, ret);
+        }
+        if S::function_hook(cpu, &mut self.bus) { return true; }''', '''        let hook = S::function_hook(cpu, &mut self.bus);
+        if let Some(name) = self.fn_probes.get(&pc) {
+            let (args, ret) = (cpu.probe_args(&mut self.bus), cpu.return_address(&mut self.bus));
+            eprintln!("[fn] i={} t={:.4}s c{} {}({}) ret={:#x}", cpu.insn_count(), self.bus.cycles() as f64 / S::CPU_HZ as f64, core, name, args, ret);
+        }
+        if hook { return true; }'''),
     ('set never filled', M, '        self.hook_pcs.extend(', '        if false { self.hook_pcs.extend('),
     ('set not cleared before a rebuild', M, '        self.hook_pcs.clear();\n', ''),
     ('set without the chip hooks', M, 'self.hook_pcs.extend(self.stubs.keys().chain(S::function_hooks(&self.bus)).chain(', 'self.hook_pcs.extend(self.stubs.keys().chain('),
