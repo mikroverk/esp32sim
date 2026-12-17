@@ -299,8 +299,11 @@ What the chip answers:
   bits 3, 4); each of the last three pairs clears its opposite.
 - REG 10 bit 0 (soft power off) is reported on the report's third line as
   `[amoled175] power_off_requested=true`. It does not halt the CPU or switch anything off.
-- Every other register keeps what is written, from 0 at reset except REG 10 (`0x30`), 18 (`0x0A`),
-  27 (`0x14`) and 68 (`0x01`). The chip keeps its state across a chip reset.
+- Every other register keeps what is written and starts at its default in the datasheet's
+  section 6.13.2 (the table in `Axp2101State::new`): REG 16 reads `0x04`, an input limit of
+  1500 mA, and REG 64 `0x03`, a charge voltage of 4.2 V, as XPowersLib's `getVbusCurrentLimit()`
+  and `getChargeTargetVoltage()` read them. REG 34 and REG 36 keep their bits 7:6 above the
+  readings (REG 36 resets to `0x80`). The chip keeps its state across a chip reset.
 
 Synthetic values and rules, none of them measured:
 - The default battery: 3900 mV, 60 %.
@@ -319,8 +322,11 @@ Synthetic values and rules, none of them measured:
 - A key held for IRQLEVEL (REG 27 bits 5:4: 1, 1.5, 2 or 2.5 s, 1.5 s at reset) is a long press at
   that moment, and one released earlier is a short press at its release. The datasheet names the
   events and the setting, not how the chip tells them apart.
-- The rail enables and voltages (REG 80 and 90 onwards) reset to 0. On the chip they are set by its
-  EFUSE and are not in the datasheet.
+- A field whose default the datasheet gives as EFUSE resets to 0: the rail enables and voltages
+  (REG 80 and 90 onwards), the charge current (REG 62), JEITA enable (REG 58), the power-off
+  voltage (REG 24) and bits of REG 22, 25, 27, 50 and 69. On the chip they are set by its EFUSE
+  and are not in the datasheet. REG 12's table there repeats REG 13's; its default (`0x03`) is
+  taken as printed.
 
 Limits:
 - No rail switches anything: a firmware that turns off the display rail still has a display.
@@ -329,7 +335,9 @@ Limits:
 - The fuel gauge (the percentage is the host's whatever REG 18 and REG 30 hold), its warning
   levels, pre-charge and constant voltage, the BATFET and input limit bits, the TS pin (its
   reading is 0) and the power-on and power-off reasons (REG 20/21 read 0) are not modelled.
-  The interrupts not named above never fire.
+  The interrupts not named above never fire. Apart from the bits named above, the limits,
+  thresholds and timers in REG 12 to 1A and REG 50 to 6A are values a firmware reads back:
+  nothing follows them.
 - EXIO3 (`RTC_INT`), EXIO6 (`QMI_INT1`) and EXIO7 read high; outputs on the expander do nothing.
 
 ## `stopwatch` — M5Stack StopWatch (ESP32-S3)

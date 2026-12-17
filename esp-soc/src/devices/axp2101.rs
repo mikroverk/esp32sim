@@ -28,9 +28,16 @@
 //!   battery in and out (bits 5, 4), and charge start and done in REG 4A (bits 3, 4). Each of the
 //!   last three pairs clears its opposite, as the datasheet says ("VBUS Remove to clear it").
 //! - REG A4 is the battery percentage.
-//! - Every other register is storage that starts at 0, except REG 10 (0x30), 18 (0x0A), 27 (0x14)
-//!   and 68 (0x01). That includes the rail enables and voltages (REG 80..86, 90..9A), whose reset
-//!   values are set by the chip's EFUSE and are not in the datasheet.
+//! - REG 34 and REG 36 keep their bits 7:6 above the battery and TS readings: the ADC's debug
+//!   channel select and, in REG 36 bit 7, low-frequency sampling (set at reset).
+//! - Every other register is storage that starts at its default in section 6.13.2, the table in
+//!   `Axp2101State::new`: REG 16 reads 0x04 (an input limit of 1500 mA) and REG 64 0x03 (a charge
+//!   voltage of 4.2 V), as XPowersLib's `getVbusCurrentLimit` and `getChargeTargetVoltage` read
+//!   them. A field whose default the datasheet gives as EFUSE starts at 0: the rail enables and
+//!   voltages (REG 80 bits 4:0, 82..86, 90..9A), the charge current (REG 62), JEITA enable
+//!   (REG 58), the power-off voltage (REG 24), and REG 22 bits 1:0, 25 bits 1:0, 27 bits 1:0,
+//!   50 bits 4:2 and 69 bits 2:1. So does REG A1, the battery parameter ROM (default "xx").
+//!   REG 12's table in the datasheet is REG 13's, word for word; its default is taken as printed.
 //!
 //! The battery (voltage and percentage, or none), USB power and the PWRON key are host inputs.
 //! Everything derived from them is a rule of this model, not a measurement:
@@ -46,8 +53,9 @@
 //! Not modelled: the rails themselves, power off by holding the key (OFFLEVEL, REG 10 bit 2), the
 //! BATFET and limit bits of REG 00, pre-charge and constant voltage, the fuel gauge (the
 //! percentage is the host's), its warning levels and the remaining interrupts, the TS pin, the
-//! watchdog, sleep and wake-up, the configuration bits in REG 34 and REG 36, and the power-on and
-//! power-off reasons (REG 20/21 read 0). No status bit is set at power-up.
+//! watchdog, sleep and wake-up, every limit, threshold and timer that the storage registers set
+//! (the input and charge limits among them), and the power-on and power-off reasons (REG 20/21
+//! read 0). No status bit is set at power-up.
 use std::sync::{Arc, Mutex};
 use esp_periph::i2c::I2cDevice;
 
@@ -84,8 +92,13 @@ impl Axp2101State {
     /// `cycles_per_ms` is the board's clock, for the key's long press.
     pub fn new(cycles_per_ms: u64) -> Self {
         let mut regs = [0; 256];
-        for (reg, value) in [(0x03, 0x4a), (0x10, 0x30), (0x18, 0x0a), (0x27, 0x14), (0x30, 0x03),
-            (0x40, 0xff), (0x41, 0xfc), (0x42, 0x5f), (0x68, 0x01)] { regs[reg] = value; }
+        // Every default of section 6.13.2 that is not 0, with EFUSE fields as 0. REG 03 is XPowersLib's.
+        for (reg, value) in [(0x03, 0x4a), (0x10, 0x30), (0x12, 0x03), (0x13, 0x03), (0x14, 0x60), (0x15, 0x06), (0x16, 0x04),
+            (0x18, 0x0a), (0x19, 0x06), (0x1a, 0xa1), (0x22, 0x04), (0x23, 0x3f), (0x25, 0x18), (0x26, 0x08), (0x27, 0x14),
+            (0x30, 0x03), (0x36, 0x80), (0x40, 0xff), (0x41, 0xfc), (0x42, 0x5f), (0x50, 0x02), (0x52, 0x02), (0x53, 0x01),
+            (0x54, 0x29), (0x55, 0x58), (0x56, 0x3e), (0x57, 0x4c), (0x59, 0x14), (0x5a, 0x37), (0x5b, 0x1e), (0x5c, 0x02),
+            (0x5d, 0x58), (0x61, 0x05), (0x63, 0x15), (0x64, 0x03), (0x65, 0x02), (0x67, 0xe6), (0x68, 0x01), (0x69, 0x01),
+            (0x6a, 0x03)] { regs[reg] = value; }
         Self { regs, battery: Some(Self::DEFAULT_BATTERY), usb: false, key_down: false, long_press_at: None, cycles_per_ms, power_off_requested: false }
     }
 
@@ -189,7 +202,9 @@ impl Axp2101State {
         match reg {
             0x00 => u8::from(self.usb) << 5 | u8::from(self.battery_present()) << 3,
             0x01 => { let (direction, charger) = self.charge(); direction << 5 | 0x10 | charger }
-            0x34..=0x3d => adc(reg),
+            // Bits 7:6 of REG 34 and REG 36 are configuration, stored above the reading.
+            0x34 | 0x36 => self.regs[usize::from(reg)] | adc(reg) & 0x3f,
+            0x35 | 0x37..=0x3d => adc(reg),
             0xa4 => self.battery.map_or(0, |(_, percent)| percent),
             _ => self.regs[usize::from(reg)],
         }
@@ -197,7 +212,8 @@ impl Axp2101State {
 
     fn write(&mut self, reg: u8, value: u8) {
         match reg {
-            0x00 | 0x01 | 0x03 | 0x20 | 0x21 | 0x34..=0x3d | 0xa4 => {}
+            0x00 | 0x01 | 0x03 | 0x20 | 0x21 | 0x35 | 0x37..=0x3d | 0xa4 => {}
+            0x34 | 0x36 => self.regs[usize::from(reg)] = value & 0xc0,
             0x10 => { self.power_off_requested |= value & 1 != 0; self.regs[0x10] = value & !3; }
             0x17 | 0x19 => self.regs[usize::from(reg)] = value & !8,
             0x18 => { let charge = self.charge(); self.regs[0x18] = value; self.charge_changed(charge); }
@@ -265,6 +281,36 @@ mod tests {
         // One transfer reads on from the pointer.
         d.start(false); d.write(0x00); d.start(true);
         assert_eq!([d.read(), d.read()], [0x08, 0x55]);
+    }
+
+    #[test]
+    fn registers_start_at_the_datasheets_defaults() {
+        let (_, mut d) = chip();
+        // getChargeTargetVoltage is REG 64 & 7: 3 is XPOWERS_AXP2101_CHG_VOL_4V2. getVbusCurrentLimit
+        // is REG 16 & 7: 4 is XPOWERS_AXP2101_VBUS_CUR_LIM_1500MA.
+        assert_eq!((read(&mut d, 0x64) & 0x07, read(&mut d, 0x16) & 0x07), (3, 4));
+        // getVbusVoltageLimit (4.36 V), getLinearChargerVsysDpm (4.7 V), getDieOverTempLevel1 (125 °C,
+        // unshifted), getLowBatWarnThreshold (5 + 10 %), getLowBatShutdownThreshold (1 %),
+        // getWatchdogTimerout (64 s), getThermaThreshold (100 °C), isChargerTerminationLimit.
+        assert_eq!([read(&mut d, 0x15) & 0x0f, read(&mut d, 0x14) >> 4 & 0x07, read(&mut d, 0x13) & 0x06, read(&mut d, 0x1a) >> 4,
+            read(&mut d, 0x1a) & 0x0f, read(&mut d, 0x19) & 0x07, read(&mut d, 0x65) & 0x03, read(&mut d, 0x63) >> 4 & 1], [6, 6, 2, 10, 1, 6, 2, 1]);
+        // Section 6.13.2 register by register, each default that is not 0; REG 03 is XPowersLib's
+        // chip ID. Everything else reads 0, the EFUSE fields included (the rails, REG 24, 58, 62).
+        let defaults = [(0x03, 0x4a), (0x10, 0x30), (0x12, 0x03), (0x13, 0x03), (0x14, 0x60), (0x15, 0x06), (0x16, 0x04), (0x18, 0x0a),
+            (0x19, 0x06), (0x1a, 0xa1), (0x22, 0x04), (0x23, 0x3f), (0x25, 0x18), (0x26, 0x08), (0x27, 0x14), (0x30, 0x03), (0x36, 0x80),
+            (0x40, 0xff), (0x41, 0xfc), (0x42, 0x5f), (0x50, 0x02), (0x52, 0x02), (0x53, 0x01), (0x54, 0x29), (0x55, 0x58), (0x56, 0x3e),
+            (0x57, 0x4c), (0x59, 0x14), (0x5a, 0x37), (0x5b, 0x1e), (0x5c, 0x02), (0x5d, 0x58), (0x61, 0x05), (0x63, 0x15), (0x64, 0x03),
+            (0x65, 0x02), (0x67, 0xe6), (0x68, 0x01), (0x69, 0x01), (0x6a, 0x03)];
+        // The status and the battery's readings come from the host's inputs, not from storage.
+        for reg in (0x00..=0xff).filter(|reg| ![0x00, 0x01, 0x34, 0x35, 0xa4].contains(reg)) {
+            let default = defaults.iter().find(|(r, _)| *r == reg).map_or(0, |(_, value)| *value);
+            assert_eq!(read(&mut d, reg), default, "REG {reg:02X}");
+        }
+        // disableTSPinLowFreqSample clears REG 36 bit 7. Only bits 7:6 of REG 34 and REG 36 are kept.
+        write(&mut d, 0x36, 0x00);
+        assert_eq!(read(&mut d, 0x36), 0x00);
+        write(&mut d, 0x36, 0xff); write(&mut d, 0x34, 0xff);
+        assert_eq!((read(&mut d, 0x36), read(&mut d, 0x34), h5l8(&mut d, 0x34)), (0xc0, 0xcf, 3900));
     }
 
     #[test]
