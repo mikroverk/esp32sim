@@ -1,9 +1,9 @@
 //! Classic ESP32 timer-group layout (T0/T1 and LACT) and legacy FRC1/FRC2 timers.
 //! ESP-IDF v5.5.4 components/soc/esp32/register/soc/timer_group_reg.h:
 //! T0 edge/level bits 12/11 (42-53), LACT enable/direction/reload/divider (397-420),
-//! alarm enable bit 10 (433-438). Legacy FRC1/FRC2 at 0x3ff4_7000: ESP-IDF v3.3 and v4.4.7
-//! components/soc/esp32/include/soc/frc_timer_reg.h (removed in IDF v5.x after esp_timer moved
-//! to LACT; IDF v3.3 esp_timer uses FRC2 in components/esp32/esp_timer_esp32.c).
+//! alarm enable bit 10 (433-438). Legacy FRC1/FRC2 at 0x3ff4_7000: ESP-IDF v3.3, v4.4.7, v5.5.4
+//! and v6.1 components/soc/esp32/include/soc/frc_timer_reg.h (unchanged across versions; IDF v3.3.x
+//! esp_timer uses FRC2 in components/esp32/esp_timer_esp32.c, later IDF versions moved to LACT).
 //! Timing and reset completion are inferred.
 use emu_core::ClockDomain;
 use esp_periph::{Device, RegRam, TimerGroup, WriteEffect};
@@ -137,7 +137,7 @@ impl FrcCh {
         let steps = self.prescale_acc / div;
         self.prescale_acc %= div;
         // Firing on the tick that steps off `count == alarm` leaves COUNT_REG(1) > ALARM_OVERFLOW_VAL
-        // as IDF v3.3 timer_overflow_happened() requires (esp_timer_esp32.c:155,164-172).
+        // as IDF v3.3.1+ timer_overflow_happened() requires (esp_timer_esp32.c:155,164-172; v3.3:150-162).
         let first = u64::from(self.alarm.wrapping_sub(self.count)) + 1;
         if steps < first {
             self.count = self.count.wrapping_add(steps as u32);
@@ -159,7 +159,7 @@ impl FrcCh {
 }
 
 /// Legacy FRC1 (23-bit down-counter, +0x00) and FRC2 (32-bit up-counter with alarm, +0x20) at
-/// `DR_REG_FRC_TIMER_BASE` (`0x3ff4_7000`, IDF v3.3 & v4.4.7 `soc/frc_timer_reg.h`).
+/// `DR_REG_FRC_TIMER_BASE` (`0x3ff4_7000`, IDF v3.3–v6.1 `soc/frc_timer_reg.h`).
 /// Driven by `Peripherals::tick` from the manually scaled APB clock (`Device::clock` stays `None`).
 pub struct ClassicFrc {
     t: [FrcCh; 2],
@@ -330,7 +330,7 @@ mod tests {
 
     #[test]
     fn frc2_counts_up_loads_immediately_and_fires_past_alarm_onto_dport_source_57() {
-        // IDF v3.3 esp_timer_esp32.c:103,144-172: LOAD=0 zeroes COUNT, ALARM_OVERFLOW_VAL=0xefffffff,
+        // IDF v3.3.1+ esp_timer_esp32.c:103,144-172 (v3.3:150-162): LOAD=0 zeroes COUNT, ALARM_OVERFLOW_VAL=0xefffffff,
         // and the ISR requires COUNT_REG(1) > ALARM_OVERFLOW_VAL when the overflow alarm fires.
         let mut p = crate::periph::Peripherals::new([0; 6]);
         p.write32(0x3ff4_8070, 1 << 27); // PLL: 80 MHz APB (3 ref cycles/APB tick)
@@ -364,7 +364,7 @@ mod tests {
         assert_eq!(p.read32(base + 0x28) & FRC_INT_STATUS, 0);
         assert_eq!(p.cpu_lines(0) & (1 << 9), 0);
 
-        // Autoload with /16 prescaler: LOAD=10, ALARM=12 -> 3 prescaled steps = 48 APB ticks.
+        // Autoload with /16 prescaler: LOAD=10, ALARM=12 -> 3 prescaled steps = 48 APB ticks per period.
         p.write32(base + 0x20, 10);
         p.write32(base + 0x30, 12);
         assert_eq!(p.frc.next_deadline(), Some(48));
@@ -372,6 +372,28 @@ mod tests {
         assert_eq!(p.frc.irq_sources(), 0);
         p.frc.tick(1);
         assert_eq!((p.read32(base + 0x24), p.frc.irq_sources()), (10, 2));
+        // Second period and multi-period single tick pin `period = alarm - load + 1` (3, not 2).
+        p.write32(base + 0x2c, 1);
+        assert_eq!(p.frc.next_deadline(), Some(48));
+        p.frc.tick(47);
+        assert_eq!(p.frc.irq_sources(), 0);
+        p.frc.tick(1);
+        assert_eq!((p.read32(base + 0x24), p.frc.irq_sources()), (10, 2));
+        p.write32(base + 0x2c, 1);
+        p.frc.tick(48 + 32); // 1 full period + 2 prescaled steps -> count = 12 (not 10)
+        assert_eq!((p.read32(base + 0x24), p.frc.irq_sources()), (12, 2));
+
+        // Writing LOAD mid-prescaler resets `prescale_acc` so the next step is a full 16 APB ticks away.
+        p.write32(base + 0x2c, 1);
+        p.write32(base + 0x20, 10);
+        p.frc.tick(10);
+        assert_eq!((p.read32(base + 0x24), p.frc.next_deadline()), (10, Some(38)));
+        p.write32(base + 0x20, 10);
+        assert_eq!(p.frc.next_deadline(), Some(48));
+        p.frc.tick(15);
+        assert_eq!(p.read32(base + 0x24), 10, "LOAD must reset FRC2 prescaler phase");
+        p.frc.tick(1);
+        assert_eq!(p.read32(base + 0x24), 11);
 
         // /256 prescaler (both field values 2 and 3) and RegRam fallback on unmodelled offsets.
         for sel in [2u32, 3] {
@@ -402,6 +424,43 @@ mod tests {
         assert_ne!(p.cpu_lines(0) & (1 << 8), 0);
         p.write32(base + 0x0c, 1);
         assert_eq!(p.cpu_lines(0) & (1 << 8), 0);
+
+        // Two autoload periods under /16 and mid-prescaler LOAD reset on FRC1.
+        p.write32(base + 0x08, FRC_ENABLE | FRC_AUTOLOAD | (1 << 2) | 1);
+        p.write32(base, 2);
+        for _ in 0..2 {
+            assert_eq!(p.frc.next_deadline(), Some(48));
+            p.frc.tick(47);
+            assert_eq!(p.frc.irq_sources(), 0);
+            p.frc.tick(1);
+            assert_eq!((p.read32(base + 0x04), p.frc.irq_sources()), (2, 1));
+            p.write32(base + 0x0c, 1);
+        }
+        p.frc.tick(10);
+        assert_eq!((p.read32(base + 0x04), p.frc.next_deadline()), (2, Some(38)));
+        p.write32(base, 2);
+        assert_eq!(p.frc.next_deadline(), Some(48));
+        p.frc.tick(15);
+        assert_eq!(p.read32(base + 0x04), 2, "LOAD must reset FRC1 prescaler phase");
+        p.frc.tick(1);
+        assert_eq!(p.read32(base + 0x04), 1);
+
+        // Writing CTRL with ENABLE clear on one channel must keep `active` / `frc_on` while the other runs.
+        p.write32(base, 1);
+        p.write32(base + 0x08, FRC_ENABLE | 1);
+        p.write32(base + 0x28, 0); // FRC2 disabled while FRC1 enabled
+        assert!(p.frc.enabled() && p.frc.next_deadline() == Some(2));
+        assert!(p.tick(12) && p.cpu_lines(0) & (1 << 8) != 0);
+        p.write32(base + 0x0c, 1);
+        p.write32(0x3ff0_0104 + 4 * 57, 9);
+        p.write32(base + 0x20, 5);
+        p.write32(base + 0x30, 6);
+        p.write32(base + 0x28, FRC_ENABLE | 1);
+        p.write32(base + 0x08, 0); // FRC1 disabled while FRC2 enabled
+        assert!(p.frc.enabled() && p.frc.next_deadline() == Some(2));
+        assert!(p.tick(12) && p.cpu_lines(0) & (1 << 9) != 0);
+        p.write32(base + 0x28, 0);
+        assert!(!p.frc.enabled() && p.frc.next_deadline().is_none());
 
         for auto in [false, true] {
             for load in [0u32, 1, 5] {

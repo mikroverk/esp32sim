@@ -67,13 +67,16 @@ See the [reproducible build recipe](../examples/hello_world-classic/README.md).
 The core includes DRAM, IRAM, RTC RAM, flash MMUs, DPORT interrupt routing and
 secondary-core control, eFuse, SPI flash, three UARTs, GPIO/IO_MUX, RTC control,
 timer groups including LACT, and the legacy FRC1/FRC2 timers (`0x3ff4_7000`,
-ESP-IDF v3.3 and v4.4.7 `soc/frc_timer_reg.h`, interrupt sources 56/57) used by
+ESP-IDF v3.3–v6.1 `soc/frc_timer_reg.h`, interrupt sources 56/57) used by
 ESP-IDF v3.x `esp_timer` builds such as factory ESP-AT. Unmapped PIF data reads in
 `0x5000_2000..0x6000_0000` (inside the 512 MiB `0x4000_0000..0x6000_0000` DTLB region that
-`cpu_configure_region_protection` leaves open for `RTC_SLOW`) return `0` rather than raising
-`LoadProhibited`. `none` and `esp32dev`
+`cpu_configure_region_protection` leaves open for `RTC_SLOW`: IDF v3.3 `soc/cpu.h:74-83`,
+v5.5.4 `cpu_region_protect.c:10-22`) return `0` rather than raising `LoadProhibited`
+(conservative open-bus model; `--log-periph` and `--debug mmio` log the first read per boot
+and the end-of-run count). `none` and `esp32dev`
 select the bare module; `wroom32` (alias `esp32-wroom-32`) selects the bare
-Espressif ESP32-WROOM-32 module (ESP32-D0WDQ6, 4 MB flash, no PSRAM allowed).
+Espressif ESP32-WROOM-32 module (ESP32-D0WDQ6, 4 MB flash; the CLI rejects non-zero
+`--psram-mb`, and WASM logs a notice and starts with 0 MiB).
 The default board option also selects the bare module for this chip.
 `ttgo-tdisplay` (alias `tdisplay`) is the LilyGO TTGO T-Display, see below.
 `ulanzi-tc001` (alias `tc001`) is the Ulanzi TC001 pixel clock, a 32×8 WS2812 matrix on RMT

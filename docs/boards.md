@@ -486,6 +486,15 @@ the same board drives the RaspRover and UGV Beast (other wheel constants, not mo
 confused with Waveshare's General Driver for Robots (WAVE ROVER, UGV01), a different board;
 [esp32.md](esp32.md#the-board---board-waveshare-ros-driver).
 
+## `wroom32` — Espressif ESP32-WROOM-32 (classic ESP32)
+
+Select `--chip esp32 --board wroom32` (alias `esp32-wroom-32`). Models the bare
+Espressif ESP32-WROOM-32 castellated module (ESP32-D0WDQ6, 4 MB SPI flash default,
+no PSRAM): nothing is attached to the external GPIOs (`uses_gpio_edges() == false`,
+console only). `esp32dev` (ESP32-DevKitC) carries the same module; `wroom32` names
+the module preset in the UI and refuses any non-zero `--psram-mb` on the CLI (WASM
+logs a notice and starts with 0 MiB).
+
 ## `custom` — bare S3 with the parts you wire on it
 
 Not a board of its own: `--board custom --device SPEC` (repeatable) starts from the SoC with no
@@ -558,13 +567,6 @@ a `co5300` a GP-SPI host in quad mode.
 samples the shared script at `cycle / CPU_HZ`, so a run is deterministic and a driver polling at any
 rate sees the same motion. `--buslog FILE` records the GPIO edges, the GP-SPI transactions and the
 decoded bytes of each CS pulse; without it nothing is recorded and no `[buslog]` line is printed.
-
-## `wroom32` — Espressif ESP32-WROOM-32 (classic ESP32)
-
-Select `--chip esp32 --board wroom32` (alias `esp32-wroom-32`). Models the bare
-Espressif ESP32-WROOM-32 castellated module (ESP32-D0WDQ6, 4 MB SPI flash default,
-no PSRAM): nothing is attached to the external GPIOs (`uses_gpio_edges() == false`,
-console only), and any non-zero `--psram-mb` is rejected.
 
 ## `none` — bare module
 

@@ -74,6 +74,8 @@ pub struct SocBus {
     pub(crate) psram: Vec<u8>,
     /// Line re-derivations left before newly enabled UART interrupt bits reach the core (see `periph_write`).
     pub(crate) ena_hold: u8,
+    /// Unmapped `0x5000_2000..0x6000_0000` PIF reads since boot (first logged under `--log-periph` / `--debug mmio`).
+    pub(crate) pif_zero_reads: u64,
 }
 
 /// Re-derivations of the interrupt lines (`refresh_irq`) a newly enabled UART interrupt waits for. The first is the
@@ -115,6 +117,7 @@ impl SocBus {
             pins_active: false,
             ble: Default::default(),
             ena_hold: 0,
+            pif_zero_reads: 0,
             deep_sleep: false,
             psram: Vec::new(),
         }
@@ -146,16 +149,22 @@ impl SocBus {
     }
     // External RAM is disjoint from memory()'s ordinary windows. Dispatch only
     // after a miss, leaving the mapped-memory and peripheral paths unchanged.
-    // ESP-IDF v5.5.4 components/esp_hw_support/port/esp32/cpu_region_protect.c:21-38
-    // (v3.3 components/soc/esp32/include/soc/cpu.h:158-167 `cpu_configure_region_protection`,
-    // identical in v4.4.7) marks only 0x0000_0000 and 0x8000_0000..=0xe000_0000 illegal (WDTLB
-    // attr 0xf); the 512 MiB region 0x4000_0000..0x6000_0000 stays open for RTC_SLOW, and
-    // unmapped PIF data reads above RTC_SLOW (0x5000_2000..0x6000_0000, reached by ESP-AT's
+    // ESP-IDF v5.5.4 components/esp_hw_support/port/esp32/cpu_region_protect.c:10-22
+    // (v3.3–v3.3.6 components/soc/esp32/include/soc/cpu.h:74-83 `cpu_configure_region_protection`,
+    // v4.4.7 cpu_region_protect.c:21-38) marks only 0x0000_0000 and 0x8000_0000..=0xe000_0000
+    // illegal (WDTLB attr 0xf); the 512 MiB region 0x4000_0000..0x6000_0000 stays open for RTC_SLOW,
+    // and unmapped PIF data reads above RTC_SLOW (0x5000_2000..0x6000_0000, reached by ESP-AT's
     // `FD_ISSET(-1, &readfds)` at sp + 0x1fff_fffc) return 0 rather than raising LoadProhibited.
     #[cold]
     fn load_miss<const N: usize>(&mut self, a: u32) -> Result<[u8; N], Fault> {
         if (crate::psram::LOW..crate::psram::HIGH).contains(&a) { return self.psram_load(a); }
-        if (0x5000_2000..=0x6000_0000 - N as u32).contains(&a) { return Ok([0; N]); }
+        if (0x5000_2000..=0x6000_0000 - N as u32).contains(&a) {
+            self.pif_zero_reads += 1;
+            if self.pif_zero_reads == 1 && (self.periph.misc.log_all || self.periph.misc.log_unknown) {
+                eprintln!("[periph] unmapped PIF read at {a:#010x} -> 0 (pc={:#010x}; further reads suppressed)", self.periph.misc.cur_pc);
+            }
+            return Ok([0; N]);
+        }
         self.last_fault = Some((a, false));
         Err(Fault::Unmapped)
     }
@@ -1321,6 +1330,9 @@ mod tests {
             assert_eq!(b.read32(edge), Err(Fault::Unmapped), "edge or protected {edge:#x}");
         }
         assert_eq!(b.read32(0x5000_1ffc), Ok(0xa5a5_5a5a));
+        assert_eq!(b.pif_zero_reads, 9);
+        esp_soc::SocBus::reboot(&mut b, [0; 6]);
+        assert_eq!(b.pif_zero_reads, 0, "reboot resets the per-boot zero-read counter");
 
         // Exact ESP-AT v2.0.0.0 FD_ISSET(-1, &readfds) sequence on a DRAM stack frame:
         // srli a3, a8, 5; addx4 a3, a3, a1; l32i.n a3, a3, 0; bbs a3, a8, +6; movi.n a2, 7; j .
@@ -1332,6 +1344,6 @@ mod tests {
         m.cores[0].set_ar(1, 0x3ffd_f330);
         m.cores[0].set_ar(8, u32::MAX);
         assert!(matches!(m.run(20), esp_soc::Stop::MaxInsns));
-        assert_eq!((m.exceptions, m.cores[0].get_ar(3), m.cores[0].get_ar(2)), (0, 0, 7));
+        assert_eq!((m.exceptions, m.cores[0].get_ar(3), m.cores[0].get_ar(2), m.bus.pif_zero_reads), (0, 0, 7, 1));
     }
 }
