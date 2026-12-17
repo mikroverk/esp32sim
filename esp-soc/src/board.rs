@@ -1510,6 +1510,44 @@ mod configurable_tests {
         assert!(pixels.iter().all(|&p| p == 0xFFFF), "a blank RAM, inverted");
     }
 
+    /// With a CO5300 in the first slot, the TFT is an extra slot, and `slot_frame` serves its
+    /// counter: DISPOFF and MADCTL have to reach the page through `extra_display` too.
+    #[test]
+    fn a_tft_behind_the_co5300_moves_its_slots_counter_without_a_drawing() {
+        let specs = vec![DeviceSpec::parse("2:368:448:16:co5300").unwrap(), DeviceSpec::parse("2:1:41:40:ili9341").unwrap()];
+        let mut board = ConfigurableBoard::new(specs, 1_000_000_000);
+        let clock = |board: &mut ConfigurableBoard, byte: u8| {
+            for bit in 0..8 { board.gpio_changes(&[(1, byte & (0x80 >> bit) != 0), (2, true), (2, false)]); }
+        };
+        board.gpio_changes(&[(41, false), (40, false)]);
+        for cmd in [0x11, 0x29] { clock(&mut board, cmd); }
+        let (_, _, _, version) = board.extra_display(0, u64::MAX).expect("the TFT is slot 1");
+        assert_eq!(version, 1, "display on, no pixel written");
+        clock(&mut board, 0x28);
+        let (_, _, _, now) = board.extra_display(0, version).expect("DISPOFF is a new picture");
+        assert_eq!(now, 2);
+        clock(&mut board, 0x36);
+        board.gpio_changes(&[(40, true)]);
+        clock(&mut board, 0x60);
+        let (_, _, _, now) = board.extra_display(0, now).expect("so is a new MADCTL");
+        assert_eq!(now, 3);
+        assert_eq!(board.display_version(), 0, "the CO5300's counter stays where it was");
+    }
+
+    /// An NT7534 alone is slot 0: `display()` builds its frame through `mono_display`, while
+    /// `display_version()` reads the panel directly, and the two have to agree.
+    #[test]
+    fn an_nt7534_alone_reports_the_counter_the_page_reads() {
+        let specs = vec![DeviceSpec::parse("2:1:41:40:nt7534").unwrap()];
+        let mut board = ConfigurableBoard::new(specs, 1_000_000_000);
+        board.gpio_changes(&[(41, false), (40, false)]);
+        for bit in 0..8 { board.gpio_changes(&[(1, 0xA7u8 & (0x80 >> bit) != 0), (2, true), (2, false)]); }
+        assert_eq!(board.display_version(), 1, "inversion, no byte written");
+        let (_, _, pixels, version) = board.display().expect("the mono panel");
+        assert_eq!(version, board.display_version());
+        assert!(pixels.iter().all(|&p| p == 0xFFFF), "a blank RAM, inverted");
+    }
+
     /// The board has to hand its shared motion to the sensor it wires. Constructing the BMM150
     /// without it left `--imu-motion` doing nothing on a bare board, and a test that reads the
     /// board's own motion field cannot see that.
