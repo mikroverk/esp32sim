@@ -33,7 +33,11 @@ blocks decoded again, and is it a cache bug?
   running; one run at a time.
 - Trees: main `09d66784`; main with this change; #502 at `292c6c0a` (compiles each block as it
   is decoded) and at `f4577eff` (compiles a block at its 32nd run, EX277's threshold); each of
-  those with this change. On `f4577eff` the change needs one adaptation, below. Every tree measured under the
+  those with this change. On `f4577eff` the change needs one adaptation, below. "This change"
+  under the runner is `block.rs` as in `25f5850a`, except that `VICTIMS` was 4,096 on wasm32
+  (the native code is identical); on `f4577eff` it is `25f5850a`'s `block.rs` merged in, plus
+  [on-502.patch](on-502.patch). Every run, with its builds and compiled-block counts, is in
+  [results.txt](results.txt). Every tree measured under the
   runner carried the same `Drop` on `BlockCache` that prints each core's builds
   ([builds-counter.rs](builds-counter.rs), not committed to the source).
 
@@ -89,14 +93,21 @@ one of `VICTIMS` = 16,384 extra slots (512 KB per core) chosen by a multiplicati
 `find_block` probes that slot, out of line, after the direct-mapped one misses. The entry keeps
 its arena range and code, and `valid` checks its page versions as before. A flush clears 147,456
 entries instead of 131,072. The WASM build has no victim slots (`VICTIMS` = 0) and is unchanged:
-its speed was not measured. The trees timed under the runner also gave WASM 4,096 victim slots;
-their native code is the same as the final change's.
+its speed was not measured.
 
 Rejected: a larger `ENTRIES` ([EX003](../../experiments.md#ex003) and
 [EX045](../../experiments.md#ex045) measured capacity on workloads without counted conflict
 rebuilds; a colliding hot pair stays one under any direct-mapped size the memory allows); a
 different hash alone (measured worse); a 2-way set with promotion on hit, which moves entries
-that `resume` names by index. A first version inlined the victim probe into `find_block`; it cost
+that `resume` names by index.
+
+[EX020](../../experiments.md#ex020) answered the same symptom, rebuilds that each cost a
+recompile, on the WASM side: compiled code is kept across decoder generations and found again by
+instruction match. Here the decoded entry itself survives a slot conflict, on native only. That is
+also part of why WASM can keep the direct-mapped table: there EX020 already absorbs the
+recompiles, and only the decodes remain.
+
+A first version inlined the victim probe into `find_block`; it cost
 0.9 % without the JIT on the drive test (62.13 → 62.67 s, medians of three), and `#[cold]
 #[inline(never)]` turned that into a gain (62.33 → 61.34 s, three alternating runs).
 
@@ -111,8 +122,11 @@ the threshold is 32. Git merges `block.rs` without a conflict. The adaptation si
 `ENTRIES + VICTIMS` and moves a block's run count with it into its victim slot
 ([on-502.patch](on-502.patch), on the merge of this change into `f4577eff`); a test,
 `a_displaced_block_is_compiled_after_its_runs`, fails without either part (a panic, or one block
-compiled instead of two). With it, `xtensa-lx7`, `esp32` and the CLI tests pass (729, with the
-default threshold and with `XTENSA_JIT_HOT=2`), and Clippy is clean.
+compiled instead of two). The patch also sets `set_jit_hot(0)` in
+`blocks_sharing_a_slot_are_decoded_once`, whose check that both heads run natively needs blocks
+compiled as they are decoded; at x86-64's threshold of 32 it fails without it. With the patch,
+`xtensa-lx7`, `esp32` and the CLI tests pass (730, with the default threshold and with
+`XTENSA_JIT_HOT=2`), and Clippy is clean.
 
 Under the runner, `f4577eff` against `f4577eff` + this change + the adaptation, medians of three
 runs alternating with main:
@@ -154,7 +168,8 @@ without `--no-jit`: the classic hello golden for 25 s and the same application f
 counts and per-core interrupt tables.
 
 Other workloads, the CLI on the x86-64 host (no JIT on x86-64 main; rustc 1.100.1), main
-`09d66784` against the final change, five alternating pairs, load average about 1.0, identical instruction counts and
+`09d66784` against the change at `6a7fda2e` (its `block.rs` differs from `25f5850a`'s only in one
+doc comment and the form of the `VICTIMS != 0` guard in `find_block`), five alternating pairs, load average about 1.0, identical instruction counts and
 console hashes, median user seconds [range]:
 
 | workload | main | change |

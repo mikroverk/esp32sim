@@ -988,8 +988,11 @@ mod tests {
         for pc in [a, b] { let o = (pc - BASE) as usize; ram.mem[o..o + 3].copy_from_slice(&[0x06, 0xff, 0xff]); }
         let mut cpu = Cpu::new(0);
         cpu.ps = 0;
-        for _ in 0..10 {
+        for pass in 0..10 {
+            let native = cpu.blocks.jit_instructions;
             for pc in [a, b] { cpu.pc = pc; assert_eq!(run_block(&mut cpu, &mut ram, 1), (1, None)); assert_eq!(cpu.pc, pc); }
+            // the entry a victim hit names is the block's own, with its native code
+            if pass > 0 && cpu.blocks.jit_active() { assert_eq!(cpu.blocks.jit_instructions, native + 2, "both heads run natively"); }
         }
         assert_eq!(cpu.blocks.builds, 2, "each head decoded once");
         // a now waits in the victim slots; a store into its code is seen there too.
@@ -1000,5 +1003,28 @@ mod tests {
         cpu.pc = a;
         assert_eq!(run_block(&mut cpu, &mut ram, 1), (1, None));
         assert_eq!((cpu.get_ar(3), cpu.blocks.builds), (0x1234_5678, 3), "the changed code is decoded again");
+    }
+
+    /// A head whose victim slot holds another head's block is decoded, not run as that block.
+    #[test]
+    fn a_victim_slot_serves_only_its_own_head() {
+        const BASE: u32 = 0x4008_0000;
+        let mut ram = FlatRam::new(BASE, 1 << 20);
+        let a = BASE;
+        let heads = (a + 2..BASE + (1 << 20) - 5).step_by(2);
+        let b = heads.clone().find(|&pc| BlockCache::index(pc) == BlockCache::index(a) && BlockCache::victim(pc) != BlockCache::victim(a))
+            .expect("a head sharing the slot");
+        let c = heads.filter(|&pc| pc.abs_diff(a) > 3 && pc.abs_diff(b) > 3)
+            .find(|&pc| BlockCache::victim(pc) == BlockCache::victim(a) && BlockCache::index(pc) != BlockCache::index(a))
+            .expect("a head sharing a's victim slot");
+        // j self
+        for pc in [a, b, c] { let o = (pc - BASE) as usize; ram.mem[o..o + 3].copy_from_slice(&[0x06, 0xff, 0xff]); }
+        let mut cpu = Cpu::new(0);
+        cpu.ps = 0;
+        // b displaces a into its victim slot
+        for pc in [a, b] { cpu.pc = pc; assert_eq!(run_block(&mut cpu, &mut ram, 1), (1, None)); }
+        cpu.pc = c;
+        assert_eq!(run_block(&mut cpu, &mut ram, 1), (1, None));
+        assert_eq!((cpu.pc, cpu.blocks.builds), (c, 3), "c decoded and run as itself");
     }
 }

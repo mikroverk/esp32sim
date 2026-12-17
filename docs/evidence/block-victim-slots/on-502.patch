@@ -1,5 +1,5 @@
 diff --git a/xtensa-lx7/src/block.rs b/xtensa-lx7/src/block.rs
-index d69a2e7c..9a8b2ef0 100644
+index 134fc392..c3139a81 100644
 --- a/xtensa-lx7/src/block.rs
 +++ b/xtensa-lx7/src/block.rs
 @@ -185,7 +185,7 @@ impl BlockCache {
@@ -34,9 +34,18 @@ index d69a2e7c..9a8b2ef0 100644
      let mut code = crate::jit::NONE;
      let fast = bus.fast_mem().is_some();
      #[cfg(not(target_arch = "wasm32"))]
-@@ -990,4 +995,26 @@ mod tests {
+@@ -977,6 +982,8 @@ mod tests {
+         for pc in [a, b] { let o = (pc - BASE) as usize; ram.mem[o..o + 3].copy_from_slice(&[0x06, 0xff, 0xff]); }
+         let mut cpu = Cpu::new(0);
+         cpu.ps = 0;
++        // compile as decoded, so that every pass after the first runs natively
++        cpu.blocks.set_jit_hot(0);
+         for pass in 0..10 {
+             let native = cpu.blocks.jit_instructions;
+             for pc in [a, b] { cpu.pc = pc; assert_eq!(run_block(&mut cpu, &mut ram, 1), (1, None)); assert_eq!(cpu.pc, pc); }
+@@ -1016,4 +1023,26 @@ mod tests {
          assert_eq!(run_block(&mut cpu, &mut ram, 1), (1, None));
-         assert_eq!((cpu.get_ar(3), cpu.blocks.builds), (0x1234_5678, 3), "the changed code is decoded again");
+         assert_eq!((cpu.pc, cpu.blocks.builds), (c, 3), "c decoded and run as itself");
      }
 +
 +    /// EX277 with EX278: a block that waits in a victim slot keeps counting its runs there and is
