@@ -1,6 +1,6 @@
 # EX277: the Xtensa JIT on x86-64
 
-**In short:** with the default threshold of 32 runs (below), x86-64 runs the classic ESP32 and S3
+**In short:** with the default threshold of 32 entries (below), x86-64 runs the classic ESP32 and S3
 workloads with 4–29% less CPU than main on five GitHub runner CPUs, with identical results.
 
 Before this change the Xtensa block compiler (`xtensa-lx7/src/jit`) had AArch64 and WebAssembly
@@ -96,11 +96,13 @@ is the likely cause. That is a hypothesis: it was not profiled. The T-Display, s
 workloads were not run on this host. GitHub assigns either CPU to `ubuntu-latest`, so a CI run may
 get either result.
 
-## Compile after 32 runs on x86-64 (`XTENSA_JIT_HOT`)
+## Compile at the 32nd entry on x86-64 (`XTENSA_JIT_HOT`)
 
 The results above compile every block as it is decoded. Branch commits `e26d6e48` and
-`29fd421b` add `XTENSA_JIT_HOT=N`, which compiles a block after N whole runs, as the RV32 JIT
-does with `RV32_JIT_HOT`. The default is 32 on x86-64 and 0 on AArch64, which stays unchanged.
+`29fd421b` add `XTENSA_JIT_HOT=N`, which compiles a block at its Nth entry (a resumed
+continuation after a budget cut counts). The RV32 JIT does the same with `RV32_JIT_HOT`: EX269
+adopted 32 whole runs for its native regions. EX137 measured 32 against 8 for the WASM regions,
+and 8 was 2% slower. What differs here: a new backend, and blocks rather than regions. The default is 32 on x86-64 and 0 on AArch64, which stays unchanged.
 Two GitHub Actions runs on the contributor's fork measured it against main `09d66784`. Both gave
 the same instruction counts and console in every run (800 runs in B, all with `rc=0`). The values
 are in [hot-thresholds.txt](hot-thresholds.txt). The logs are not in this repository; their
@@ -153,6 +155,41 @@ Log SHA-256, run A (four jobs): 2b72455606a21d02057d122bcdbb8140e360de91ce5175e4
 c019550a6981c25b4488222e42ef3b184738524fbc88ac1f6f8880d8da62222e,
 a0ad8118b161a2f5a6b74b4c1c725a6583ea73f3ebc2cd48da0be4a0dcaf3352; run B:
 3993ddfcb4894e92d2e40643b16a6f0340caba3e5e5ca5592d91153b34e93c37.
+
+## Review: the threshold's cost on AArch64, and three test gaps (`42b32439`)
+
+**AArch64 cost.** A reviewer measured S3 hello on AArch64 (threshold off there) 3.4–6% slower than
+main over 300 emulated seconds. Host instructions grew only 0.3%. The cost was traced to the two
+per-block tests the lazy path added (`short` in `run_block_inner`, `hot != 0` before `warm`).
+Gating both on the backend's constant `jit::HOT != 0` (`block::LAZY`) brought it back to main.
+
+That is what this branch now does. The lazy path is built only on x86-64, and `XTENSA_JIT_HOT` is
+x86-64-only. Measured again, main `09d66784` against the branch on an Apple M-series Mac, native,
+S3 hello at 300 emulated seconds, five alternating rounds, load average 7–9:
+
+| | user s, median [range] | host instructions, median |
+|---|---|---|
+| main | 3.91 [3.77–3.93] | 70.10 G |
+| branch | 3.81 [3.66–3.87] | 70.12 G |
+
+The branch was faster or equal in 4 of 5 rounds, with identical guest instructions and console in
+all 10 runs: [aarch64-s3-hello-300.txt](aarch64-s3-hello-300.txt). The load was high, so the
+difference is within noise; what the table shows is that the earlier +3–6% is gone.
+
+**The code cache is unmapped.** `CodeCache` had no `Drop`, so every `Cpu` kept its 256 MB
+reservation and the pages it wrote. The edge-operand sweep reached a 1.58 GB peak footprint. With
+`munmap` in `Drop`, the `jit_differential` binary peaks at about 16 MB on AArch64.
+
+**Tests added:**
+- `jit_memory::read_only_mapping_sends_stores_to_the_bus`: a TLB entry with `writable: 0`, and a
+  bus that refuses the store.
+- `jit_differential::native_code_ends_the_block_where_a_device_asks`: a block break raised by an
+  access to a device word and cleared at the next block, with every `run_block` call's result and
+  pc compared. LSI and SSI were added to the instruction pool so a break is also raised from
+  inside `h_exec`.
+
+These kill the reviewer's three surviving mutants on x86-64 (store ignoring `writable`, break
+ignored after a load/store helper, break ignored after `h_exec`) and the matching ones on AArch64.
 
 ## AArch64 unchanged
 

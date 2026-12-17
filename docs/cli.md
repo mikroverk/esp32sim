@@ -234,8 +234,11 @@ Environment: `ESP_EMU_DEBUG=wifi,spi,net` is `--debug` for every run (the older
 `RV32_JIT=0` keeps the RISC-V chips' decoded blocks (C3, C6, P4 and S31) but runs them through the interpreter
 (`--no-jit` runs no blocks either), and `RV32_JIT_HOT=N` compiles a block after N whole runs instead of 32.
 Both are read once per process. The RV32 JIT has AArch64 and WebAssembly backends; on other hosts the blocks run
-without it. The Xtensa JIT (classic ESP32, S3) also has an x86-64 backend; `XTENSA_JIT_HOT=N`
-compiles an Xtensa block after N whole runs (default 32 on x86-64, 0 on AArch64: as it is decoded).
+without it. The Xtensa JIT (classic ESP32, S3) also has an x86-64 backend. There, `XTENSA_JIT_HOT=N`
+compiles an Xtensa block at its Nth entry (default 32; 0 compiles it as it is decoded); a resumed
+continuation after a budget cut counts as an entry. A value that is not a number from 0 to 65535 is
+ignored and the default used. On AArch64 every block is compiled as it is decoded and the variable
+has no effect.
 `XTENSA_DIS_FILES=a.dis:b.dis` feeds the decoder equivalence test.
 
 ## Action scripts
