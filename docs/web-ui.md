@@ -51,7 +51,7 @@ Binary frames (first byte = type):
 
 | Type | Payload |
 | --- | --- |
-| 1 | TFT frame: `w u16le, h u16le`, RGB565 pixels (160×80) — quiet-push boards defer at most one push interval; other boards send when changed |
+| 1 | TFT frame: `w u16le, h u16le`, RGB565 pixels (160×80) — quiet-push boards defer at most one push interval; other boards send when changed. The change counter moves with the pixels written and with the commands that change the picture without drawing: display on/off and sleep on the CO5300 and the DCS panels; inversion and MADCTL on the DCS panels; inversion, all-on, start line, segment remap and COM direction on the SH1106 and NT7534 |
 | — | `{"t":"emu","msg":…}` — a line from the emulator itself (wasm build: stubs, chip resets, load errors), shown in the console |
 | 2 | audio: `[rate u32 le]` then int16le mono samples; the rate is what the firmware programmed the I2S clock to (44.1 kHz Atech, 24 kHz autopling, 22.05 kHz the panel's SID player) and can change between chunks |
 | 4 | camera preview: `w u16le, h u16le`, RGB888 (320×240) |

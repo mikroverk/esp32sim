@@ -175,10 +175,10 @@ impl BoardModel for WaveshareAmoled175 {
         ]
     }
     fn display(&self) -> Option<(u32, u32, Vec<u16>, u64)> {
-        Some((Self::WIDTH as u32, Self::HEIGHT as u32, self.panel.visible(), self.panel.pixels_written))
+        Some((Self::WIDTH as u32, Self::HEIGHT as u32, self.panel.visible(), self.panel.pixels_written + self.panel.state_changes()))
     }
     fn gram(&self) -> Option<(Vec<u16>, usize, usize)> { Some((self.panel.frame.clone(), Self::WIDTH, Self::HEIGHT)) }
-    fn display_version(&self) -> u64 { self.panel.pixels_written }
+    fn display_version(&self) -> u64 { self.panel.pixels_written + self.panel.state_changes() }
     fn display_frames(&self) -> u64 { self.panel.frames }
     fn set_imu_motion(&mut self, mode: u32) -> bool { self.imu.mode.store(mode, Ordering::Relaxed); true }
     fn imu_motion(&self) -> u32 { self.imu.mode.load(Ordering::Relaxed) }
