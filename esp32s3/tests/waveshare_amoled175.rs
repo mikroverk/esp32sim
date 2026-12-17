@@ -802,6 +802,29 @@ fn a_pwr_key_press_sets_interrupt_status_that_only_writing_one_clears() {
     assert_eq!(exio(&mut devices), (false, true));
 }
 
+/// EXIO5 follows REG 4A as it follows REG 49: here a charge that starts is the only event pending.
+#[test]
+fn a_charge_start_alone_pulls_exio5_low_until_its_status_is_cleared() {
+    let mut board = WaveshareAmoled175::new();
+    let mut devices = board.i2c_devices();
+    // USB power in and the battery full, then `clearIrqStatus`: nothing is pending, at the reset enables.
+    assert!(board.power_input(0, PowerInput::Usb(true)));
+    assert!(board.power_input(0, PowerInput::Battery(Some((4200, 100)))));
+    clear_irq_status(&mut devices);
+    assert_eq!((irq_status(&mut devices), exio(&mut devices)), ([0; 3], (false, true)));
+    // `power battery 4100 50`: charge done becomes constant current. The battery was in and stays
+    // in, so REG 49 has no event; charge start is REG 4A bit 3, enabled at reset (REG 42 = 0x5F).
+    assert!(board.power_input(0, PowerInput::Battery(Some((4100, 50)))));
+    assert_eq!((irq_status(&mut devices), exio(&mut devices)), ([0, 0, 0x08], (false, false)), "isBatChargeStartIrq alone; IRQ is low");
+    // The same bit written to REG 48 or 49, or the other bits to REG 4A, leave it pending.
+    for (reg, value) in [(0x48, 0x08), (0x49, 0x08), (0x4a, 0xf7)] {
+        write8(&mut devices, PMIC, reg, value);
+        assert_eq!((irq_status(&mut devices), exio(&mut devices).1), ([0, 0, 0x08], false), "REG {reg:#04x} = {value:#04x}");
+    }
+    write8(&mut devices, PMIC, 0x4a, 0x08);
+    assert_eq!((irq_status(&mut devices), exio(&mut devices)), ([0; 3], (false, true)), "cleared: IRQ is high again");
+}
+
 #[test]
 fn clearing_interrupts_never_produces_a_key_press() {
     let mut board = WaveshareAmoled175::new();

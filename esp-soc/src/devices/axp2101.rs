@@ -476,6 +476,22 @@ mod tests {
     }
 
     #[test]
+    fn a_charge_event_alone_pulls_irq_low() {
+        let (state, mut d) = chip();
+        let input = |f: &dyn Fn(&mut Axp2101State)| f(&mut state.lock().unwrap());
+        input(&|s| s.set_usb(true));
+        input(&|s| s.set_battery(Some((4200, 100))));
+        for reg in 0x48..=0x4a { write(&mut d, reg, 0xff); }
+        assert!(!state.lock().unwrap().irq_low());
+        // Full, then 50 %: charge done to constant current. The battery stays in, so REG 49 has no
+        // event, and charge start (REG 4A bit 3) is enabled at reset.
+        input(&|s| s.set_battery(Some((4100, 50))));
+        assert_eq!(([0x48, 0x49, 0x4a].map(|reg| read(&mut d, reg)), state.lock().unwrap().irq_low()), ([0, 0, 0x08], true));
+        write(&mut d, 0x4a, 0x08);
+        assert_eq!((read(&mut d, 0x4a), state.lock().unwrap().irq_low()), (0, false));
+    }
+
+    #[test]
     fn soft_power_off_is_latched_and_its_bit_reads_back_clear() {
         let (state, mut d) = chip();
         // setRegisterBit(COMMON_CONFIG, 1) is reset(); bit 0 is shutdown().
