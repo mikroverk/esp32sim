@@ -49,6 +49,9 @@ impl UartPins {
     pub const S3: Self = Self { chip: ChipPins::S3, signals: &[12, 15, 18], native: &[(43, 44, 0), (17, 18, 2)] };
     pub const C3: Self = Self { chip: ChipPins::C3, signals: &[6, 9], native: &[(21, 20, 0)] };
     pub const C6: Self = Self { chip: ChipPins::C6, signals: &[6, 9], native: &[(16, 17, 0)] };
+    // IDF v5.5.4 components/soc/esp32c5/include/soc/gpio_sig_map.h:16-23, uart_pins.h (U0TXD 11, U0RXD 12),
+    // register/soc/io_mux_reg.h:207-209 (FUNC_U0TXD_U0TXD 0).
+    pub const C5: Self = Self { chip: ChipPins::C5, signals: &[6, 9], native: &[(11, 12, 0)] };
 
     pub fn route(&self, port: usize, gpio: &Gpio, mux: &RegRam, baud: Option<u32>) -> UartRoute {
         let mut route = UartRoute { port, tx_pins: 0, rx_pin: None, baud };
