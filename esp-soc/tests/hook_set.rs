@@ -1,10 +1,16 @@
-//! The machine's hook test (EX279): which pcs reach `Soc::function_hook`, stubs and probes, on the
+//! The machine's hook test (EX280): which pcs reach `Soc::function_hook`, stubs and probes, on the
 //! block path and the single-step path, and after stubs, probes and hooks change between runs.
 use emu_core::core::pc_bit;
 use emu_core::{Bus, Core, Fault, StepKind, StepOutcome, Trap};
 use esp_periph::Misc;
 use esp_soc::{BoardModel, DebugFlags, Machine, NoBoard, Observer, RunUntil, Soc, SocBus, Stop, Wants};
 use std::cell::RefCell;
+
+thread_local! {
+    /// What ran at a hooked pc, in order: a probe print, a question to the chip's hook, a stub.
+    static EVENTS: RefCell<Vec<(&'static str, u32)>> = const { RefCell::new(Vec::new()) };
+}
+fn event(what: &'static str, pc: u32) { EVENTS.with(|e| e.borrow_mut().push((what, pc))); }
 
 /// One core that walks a 4 KiB loop of one-word no-ops (pc + 4, wrapping), so every word pc is a
 /// block start once per lap when it is a boundary. A hook, stub or probe returns past the next word.
@@ -40,7 +46,7 @@ impl Core for HookCore {
     fn set_boundaries(&mut self, bloom: u64) { self.boundaries = bloom; }
     fn regs(&self, _out: &mut Vec<(&'static str, u32)>) {}
     fn arg<B: Bus>(&self, _bus: &mut B, _n: usize) -> u32 { 0 }
-    fn return_from_stub<B: Bus>(&mut self, _bus: &mut B, _v: u32) { self.stubbed.push(self.pc); self.pc = (self.pc + SKIP) % LOOP; self.insns += 1; }
+    fn return_from_stub<B: Bus>(&mut self, _bus: &mut B, _v: u32) { event("stub", self.pc); self.stubbed.push(self.pc); self.pc = (self.pc + SKIP) % LOOP; self.insns += 1; }
     fn disasm(&self, _pc: u32, _bytes: [u8; 4]) -> String { String::new() }
     fn insn_len(_bytes: [u8; 4]) -> u32 { 4 }
     const TRACE_WIDTH: usize = 1;
@@ -48,7 +54,7 @@ impl Core for HookCore {
     fn regtrace_line(&self, _pc: u32) -> String { String::new() }
     fn dump(&self, _core: usize, _sym: &dyn Fn(u32) -> String) -> String { String::new() }
     fn has_trap_handler(&self) -> bool { false }
-    fn probe_args<B: Bus>(&self, _bus: &mut B) -> String { self.probed.borrow_mut().push(self.pc); String::new() }
+    fn probe_args<B: Bus>(&self, _bus: &mut B) -> String { event("probe", self.pc); self.probed.borrow_mut().push(self.pc); String::new() }
     fn return_address<B: Bus>(&self, _bus: &mut B) -> u32 { 0 }
 }
 
@@ -118,6 +124,7 @@ impl Soc for HookSoc {
     fn function_hooks(bus: &HookBus) -> &[u32] { &bus.hooks }
     fn function_hook(core: &mut HookCore, bus: &mut HookBus) -> bool {
         bus.asked.push(core.pc);
+        event("hook", core.pc);
         if !bus.hooks.contains(&core.pc) { return false; }
         core.pc = (core.pc + SKIP) % LOOP;
         core.insns += 1;
@@ -149,6 +156,7 @@ fn machine(hooks: &[u32], single_step: bool, mode: Mode) -> Machine<HookSoc> {
 /// Two laps of the loop; the hooks, stubs and probes each skip one word, so a lap is a little short.
 fn two_laps(m: &mut Machine<HookSoc>, mode: Mode) {
     m.bus.asked.clear();
+    EVENTS.with(|e| e.borrow_mut().clear());
     m.cores[0].probed.borrow_mut().clear();
     m.cores[0].stubbed.clear();
     let start = m.cores[0].insns;
@@ -180,13 +188,25 @@ fn every_hook_stub_and_probe_pc_is_hit_and_bloom_collisions_reach_no_map() {
         let bloom = HOOKS.iter().chain([&STUB, &PROBE]).fold(0, |b, &pc| b | pc_bit(pc));
         assert!(COLLIDING.iter().all(|&pc| bloom & pc_bit(pc) != 0), "the colliding pcs pass the bloom");
         two_laps(&mut m, mode);
-        // Order on a hit is unchanged: the probe prints, then the chip's hook is asked, then the stub runs.
         let mut asked = m.bus.asked.clone();
         asked.sort_unstable();
         assert_eq!(asked, [HOOKS[0], HOOKS[0], STUB, STUB, PROBE, PROBE, HOOKS[1], HOOKS[1]], "{path}: only hooked pcs reach function_hook");
         assert_eq!(*m.cores[0].probed.borrow(), [PROBE, PROBE], "{path}");
         assert_eq!(m.cores[0].stubbed, [STUB, STUB], "{path}");
         assert_eq!(m.stub_hits, 2, "{path}");
+    });
+}
+
+#[test]
+fn on_a_hit_the_probe_prints_then_the_hook_is_asked_then_the_stub_runs() {
+    every_path(|single_step, mode, path| {
+        let mut m = machine(&HOOKS, single_step, mode);
+        m.stubs.insert(STUB, 7);
+        for pc in [STUB, HOOKS[0]] { m.fn_probes.insert(pc, "probe".into()); }
+        two_laps(&mut m, mode);
+        let at = |pc: u32| EVENTS.with(|e| e.borrow().iter().filter(|&&(_, p)| p == pc).map(|&(what, _)| what).collect::<Vec<_>>());
+        assert_eq!(at(STUB), ["probe", "hook", "stub", "probe", "hook", "stub"], "{path}: a stub's pc that is no hook");
+        assert_eq!(at(HOOKS[0]), ["probe", "hook", "probe", "hook"], "{path}: the hook ran, so no stub is looked for");
     });
 }
 

@@ -342,7 +342,7 @@ mod tests {
         assert_eq!(m.cores[0].pc, RETURN);
         assert_eq!(m.cores[0].get_ar(10), 2);
     }
-    /// The machine's exact hook set (EX279) is rebuilt at each run: a second enable's hooks, a stub
+    /// The machine's exact hook set (EX280) is rebuilt at each run: a second enable's hooks, a stub
     /// added or removed between runs, and the hooks kept by `restore_flash_patch` are what it tests.
     #[test]
     fn machine_follows_a_second_enable_restore_flash_patch_and_stubs_between_runs() {
