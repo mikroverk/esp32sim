@@ -81,6 +81,9 @@ pub trait Soc: 'static {
     fn peripheral_event(_bus: &Self::Bus, _cores: &mut [Self::Core]) {}
     /// Optional function-entry substitutions, resolved from a guest ELF by the chip.
     fn function_hooks(_bus: &Self::Bus) -> &[u32] { &[] }
+    /// Run the substitution at the core's pc and say whether there was one. The machine calls it
+    /// only at a pc in `function_hooks` (as of the run's start), a stub or a probe, where false
+    /// lets the stub or the guest's code run.
     fn function_hook(_core: &mut Self::Core, _bus: &mut Self::Bus) -> bool { false }
     fn core_state(_bus: &Self::Bus, _core: usize) -> CoreState { CoreState::Running }
     /// Core `core` took interrupt `irq` (the number its `Trap::Interrupt` carries): the place for
