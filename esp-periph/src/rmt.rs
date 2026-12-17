@@ -22,9 +22,11 @@ pub fn symbol_bit(sym: u32) -> bool {
 
 // ------------------------------------------------------------------ RMT (TX channels 0-3) — enough for WS2812 via the legacy driver
 pub const RMT_MEM_WORDS: usize = 48;
-/// The last word of the RMT RAM window at 0x800: eight channels' blocks, 384 words on the S3
-/// (`rmt.ram_start` 0x6001_6800 in esp-metadata), which a channel given several blocks reads
-/// past the first 256.
+/// The last word of the RMT RAM window at 0x800: eight channels' blocks of 48 words, 384 words on
+/// the S3 (`SOC_RMT_CHANNELS_PER_GROUP` 8 and `SOC_RMT_MEM_WORDS_PER_CHANNEL` 48 in
+/// components/soc/esp32s3/include/soc/soc_caps.h, `RMTMEM` 0x6001_6800 in
+/// components/soc/esp32s3/ld/esp32s3.peripherals.ld, IDF v5.5.4; `rmt.ram_start` in
+/// esp-metadata), which a channel given several blocks reads past the first 256.
 const MEM_LAST: u32 = 0x800 + (RMT_MEM_WORDS as u32 * 8 - 1) * 4;
 /// Longest transmission handed to the board: 4096 WS2812 pixels, the S3's RMT DMA limit
 /// (`esp32s3/src/bus/dma.rs`). A wrap-mode or DMA stream with no end marker never completes, so
@@ -69,9 +71,13 @@ impl Rmt {
         match off {
             // TX_START / MEM_RD_RST / APB_MEM_RST / TX_STOP / AFIFO_RST / CONF_UPDATE are self-clearing command bits: they read as 0
             0x20..=0x2c => { let c = &self.ch[((off - 0x20) / 4) as usize]; c.conf0 & !(1 << 0) & !(1 << 1) & !(1 << 2) & !(1 << 7) & !(1 << 23) & !(1 << 24) }
-            // MEM_RADDR_EX in bits 0..9 (S3; bits 0..8 on the C3/C6): the RAM word the transmitter
-            // reads, counted from the start of the RMT RAM. esp-hal 1.3 checks after TX_END that
-            // it is one word past the end marker, and reports an underrun otherwise.
+            // MEM_RADDR_EX in bits [9:0] on the S3 (`mem_raddr_ex_chn`,
+            // components/soc/esp32s3/register/soc/rmt_struct.h:338-342, IDF v5.5.4) and in
+            // [8:0] on the C3, C6 and C5 (esp32c3/register/soc/rmt_struct.h:69,
+            // esp32c6/register/soc/rmt_struct.h:297-301, esp32c5/register/soc/rmt_struct.h:327-330):
+            // the RAM word the transmitter reads, counted from the start of the RMT RAM. esp-hal
+            // 1.3 checks after TX_END that it is one word past the end marker, and reports an
+            // underrun otherwise.
             0x50..=0x5c => { let n = ((off - 0x50) / 4) as usize; let c = &self.ch[n]; ((c.wr as u32 + (n as u32) * 48) << 11) | ((c.mem_empty as u32) << 25) | if c.running { 2 << 22 } else { 0 } | Self::raddr(n, c) }
             0x70 => self.int_raw, 0x74 => self.int_raw & self.int_ena, 0x78 => self.int_ena,
             0x80..=0x8c => self.ch[((off - 0x80) / 4) as usize].carrier,
@@ -314,6 +320,24 @@ mod read_address_tests {
     fn stops_one_word_past_a_pulse_with_a_zero_second_half() {
         let mut r = Rmt::new(160_000_000);
         assert_eq!(send(&mut r, 1, &[PULSE, 0x8000 | 2, 0]), (RMT_MEM_WORDS + 2) as u32);
+    }
+    /// An end-marker word in the last word of a one-block channel: esp-hal's stop_offset is
+    /// (47 + 1) % 48 = 0, so the read address wraps to the start of the channel's block.
+    #[test]
+    fn end_marker_in_the_last_word_wraps_to_the_channel_start() {
+        let mut words = [PULSE; RMT_MEM_WORDS];
+        words[RMT_MEM_WORDS - 1] = 0;
+        let mut r = Rmt::new(160_000_000);
+        for n in [0usize, 2] {
+            assert_eq!(send(&mut r, n, &words), (n * RMT_MEM_WORDS) as u32, "ch {n}");
+        }
+        // The C3/C6/C5 map: channel 1's STATUS at 0x28 + 4, its block at 0x400 + 48 * 4.
+        let mut c = crate::rmt_compact::RmtCompact::new(160_000_000);
+        for (w, &word) in words.iter().enumerate() { c.write(0x400 + ((RMT_MEM_WORDS + w) * 4) as u32, word); }
+        c.write(0x14, (1 << 16) | (1 << 8) | 1);
+        for _ in 0..200 { if !c.rmt.ch[1].running { break; } c.tick(1 << 12); }
+        assert!(!c.rmt.ch[1].running);
+        assert_eq!(c.read(0x2c) & 0x1ff, RMT_MEM_WORDS as u32);
     }
 }
 
