@@ -1,7 +1,7 @@
 # Boards
 
 A board is anything implementing `esp_soc::BoardModel` (re-exported as `esp32s3::board::BoardModel`;
-the C6's boards live in `esp32c6::board`):
+the C6's boards live in `esp32c6::board`, the C5's in `esp32c5::board`):
 
 ```rust
 pub trait BoardModel {
@@ -154,8 +154,8 @@ page and Sleep In stops panel scanning. Frame memory keeps the last picture writ
 and takes writes in any state; `--gram-png` (on `waveshare-amoled175`) shows it.
 Brightness is reported, not drawn. The page gets a new picture only when the firmware
 draws, as for the other panels, so after `0x28` or `0x10` alone it keeps the last one
-until the next drawing. `mosaico` and a `custom` board's `co5300` print the state;
-`waveshare-amoled18-v2`, `waveshare-amoled175` and `stopwatch` keep it and do not
+until the next drawing. `mosaico`, `waveshare-amoled175` and a `custom` board's
+`co5300` print the state; `waveshare-amoled18-v2` and `stopwatch` keep it and do not
 print it. Not modeled: brightness control enable and dimming (`0x53`), high brightness
 mode (`0x63`, `0x66`), sunlight enhancement (`0x58`), inversion, all pixels off/on,
 idle and partial modes, deep standby (`0x4F`: the panel reads as asleep and keeps
@@ -229,15 +229,20 @@ Limits:
   its checksum are synthetic; the boot loader at 0x1A is absent.
 - The PCF85063A counts emulated time, never the host's clock, so a run reads the same time every
   time. Every run starts as a board without a battery does: 2000-01-01 00:00:00 with the
-  oscillator-stop flag set, until the firmware sets the clock. No option sets it from outside
-  (`Pcf85063State::set_epoch` is there for a host that builds the board itself). The alarm, the
+  oscillator-stop flag set, until the firmware sets the clock. `--rtc-epoch S` starts it as a board that kept its battery
+  does: set to S (Unix seconds, UTC, 2000 through 2099) with the flag clear, the first increment
+  a second in. The alarm, the
   countdown timer, the minute and half minute interrupts, INT, CLKOUT, the offset correction and
   the external clock test mode are not modelled: their registers keep what is written, and AF
-  and TF stay 0. A written time that is not BCD or not a date is refused, where the data sheet
-  leaves the result open. After 2099 the calendar starts over at 2000. Waveshare's
+  and TF stay 0. A written time that is not BCD or not a date is refused, and a written weekday
+  of 7 is 0, where the data sheet leaves the result open; the PCF8523 does the same. After 2099 the calendar starts over at 2000. Waveshare's
   `03_LVGL_PCF85063_simpleTime` (SensorLib's `SensorPCF85063`) sets the clock and reads it once a
   second ([the example](../examples/waveshare-amoled175/README.md#clock)).
-- The tear signal, brightness, sleep and the display rail are not modelled.
+- Sleep, display on/off and the brightness value are on the report's second line
+  (`[amoled175] display_on=true sleeping=false brightness=128`), as
+  [the shared panel](#reusing-the-co5300-panel) keeps them. The display and `--tft-png` are black
+  while the display is off or the panel asleep, and are not dimmed; `--gram-png` shows frame
+  memory whatever the state. The tear signal and the display rail are not modelled.
   Battery, PWR key and audio are behind the stubs above.
 - The microSD card is `--sd`'s, as on every S3 board: commands and data take no bus time, and
   a card reached over SPI (CS on GPIO 41) is not modelled. Waveshare's `07_LVGL_SD_Test`
@@ -387,6 +392,23 @@ the LED, the button and the RF switch are wired to anything, so only they are mo
 
 The blink firmware and the run recipe: `examples/xiao-esp32c6/`, [esp32c6.md](esp32c6.md). The
 firmware is also a browser demo (`?wasm&fw=c6-xiao`).
+
+## `waveshare-c5-mini` — Waveshare ESP32-C5-MINI-KIT (ESP32-C5)
+
+Pins from the board's schematic (`schematic/ESP32-C5-MINI-KIT.pdf` in
+github.com/waveshareteam/ESP32-C5-MINI-KIT at 9eb18f42, one page; net and part names as drawn there):
+
+| Device | Bus | Model |
+| --- | --- | --- |
+| LED1, a WS2812B-1010 (RGB block) | DI on net GPIO27 (U1 pin 35, IO27; R10 10K to 3V3) | `Ws2812Chain` of one, fed by the RMT frame the GPIO matrix routes to GPIO27 (RMT_SIG_OUT0 64 + channel). Shown in the UI as a one-LED strip |
+| Key1 BOOT (BOOT block) | net GPIO28 (U1 pin 4, IO28) to GND, C12 100nF; the C5's SPI-boot strap (GPIO_STRAPPING bit 4) | released reads high; `press boot 150` (also `key1`) drives it low |
+| Key2 RESET | CHIP_PU | not modelled |
+| USB-C | USB_N/USB_P on the chip's USB-Serial/JTAG | the console (`--console usb`) |
+
+The module is an ESP32-C5-MINI-1 with an ESP32-C5HF4 (4 MB of in-package flash, no PSRAM), the C5's
+defaults. BAT_ADC (GPIO6, R13 200K / R14 100K from VBAT), the charger and the header pins (U4) are not
+modelled. Waveshare's `examples/ESP-IDF/02_RGB` blinks LED1 through the led_strip RMT driver:
+`examples/waveshare-c5-mini/` has the build recipe and `run.sh`, [esp32c5.md](esp32c5.md) the chip.
 
 ## `ttgo-tdisplay` — LilyGO TTGO T-Display (classic ESP32)
 

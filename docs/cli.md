@@ -1,15 +1,16 @@
 # Command line
 
 ```
-esp32sim [--chip esp32|s3|c3|c6|p4|s31] --boot rom --bootloader B.bin --ptable P.bin --app A.bin [--elf X.elf ...] [options]
+esp32sim [--chip esp32|s3|c3|c5|c6|p4|s31] --boot rom --bootloader B.bin --ptable P.bin --app A.bin [--elf X.elf ...] [options]
 esp32sim --flash-image flash.bin --boot rom ...
 ```
 
-One binary for every chip; `esp32sim-c3` is `esp32sim --chip c3`, `esp32sim-c6` is
-`esp32sim --chip c6`, `esp32sim-p4` is `esp32sim --chip p4`, and `esp32sim-s31` is
+One binary for every chip; `esp32sim-c3` is `esp32sim --chip c3`, `esp32sim-c5` is
+`esp32sim --chip c5`, `esp32sim-c6` is `esp32sim --chip c6`, `esp32sim-p4` is `esp32sim --chip p4`, and `esp32sim-s31` is
 `esp32sim --chip s31`. The RISC-V chips' defaults differ
 where the chip does (`--boot rom`, `--console uart0`, `--flash-mb 4`) and they refuse the flags
-their chip has nothing behind: the C3 board, camera, PSRAM and register presets; the C6, which has
+their chip has nothing behind: the C3 board, camera, PSRAM and register presets; the C5 WiFi, camera,
+PSRAM and register presets ([esp32c5.md](esp32c5.md)); the C6, which has
 a board and WiFi, only camera, PSRAM and register presets. The P4 boots from its ROM on UART0 by
 default too, with 16 MB of flash ([esp32p4.md](esp32p4.md)).
 
@@ -21,7 +22,7 @@ default too, with 16 MB of flash ([esp32p4.md](esp32p4.md)).
 | `--flash-image F` | whole flash dump written at 0 |
 | `--flash-file F` | the whole flash as a file that survives the run: loaded when it holds an image, written back at exit — and on a handled `SIGINT`/`SIGTERM` — atomically (a temporary file in the same directory, then a rename). Exactly `--flash-mb` bytes: a larger file is refused, a shorter one is padded with `0xff` (the erased state) and never with zeros. A file that already holds an image wins over `--flash-image`, which then only seeds a file that does not exist yet; `--bootloader`, `--ptable`, `--app` and `--flash-at` are written on top of either, and the source that won is printed |
 | `--flash-out F` | dump the flash as the run left it to F without changing what was loaded; one-shot — nothing is read back on the next start |
-| `--chip esp32\|s3\|c3\|c6\|p4\|s31` | which chip (default s3; `esp32` is the classic ESP32) |
+| `--chip esp32\|s3\|c3\|c5\|c6\|p4\|s31` | which chip (default s3; `esp32` is the classic ESP32) |
 | `--rom F` | mask ROM ELF (default: the chip's in `ESP32SIM_ROM_DIR`, then `~/.espressif/tools/esp-rom-elfs/*/`) |
 | `--mac xx:xx:xx:xx:xx:xx` | the station MAC the efuses report |
 | `--cam-stream PATH\|-`, `--cam-size WIDTHxHEIGHT` | live RGB24 camera source and its dimensions; requires `waveshare-cam` |
@@ -34,7 +35,7 @@ default too, with 16 MB of flash ([esp32p4.md](esp32p4.md)).
 | `--sd-timing` | (P4 only: the S3 refuses it, its SDMMC clock tree is not decoded) commands and data take their time on the SD bus at the slot's card clock and width: CMD_DONE, DATA_OVER and the auto-stop come when the bits are through (default: at once); with `--coproc` the SDIO link's too. See [esp32p4.md](esp32p4.md), "The host" |
 | `--usb-host F` | (P4, S3, S31) a USB host on the USB-OTG port (high speed on the P4 and S31, full speed on the S3), running the commands in F (below) from power-up; the run then goes on to `--max-seconds`. On the S3 the host sees the device only once the firmware gives the internal PHY to USB-OTG (TinyUSB does). See [esp32p4.md](esp32p4.md), "USB", and [peripherals.md](peripherals.md) |
 | `--coproc c6:KEY=VALUE,...` | (P4) an ESP32-C6 co-processor on SDIO slot 1, run in lock-step with the P4 (below); `--wifi` and `--net` then go to the C6's radio |
-| `--board atech14\|waveshare-cam\|waveshare-lcd4b\|waveshare-amoled18-v2\|waveshare-amoled175\|stopwatch\|none` | board model (default atech14); on the C6: `waveshare-c6-lcd147`, `xiao-esp32c6` or `none`; on the P4: `waveshare-p4-lcd35` (rev ≥ 3) or `none`; on the S31: `mosaico` (alias `esp-mosaico`) or `none`; on the classic ESP32: `ttgo-tdisplay` (alias `tdisplay`), `cyd` (alias `esp32-2432s028`), `ulanzi-tc001` (alias `tc001`), `ai-thinker-cam` (alias `esp32cam`), `wroom32` (alias `esp32-wroom-32`), `waveshare-ros-driver` (aliases `ros-driver`, `ugv-rover`; `waveshare-ros-driver,sim=HOST:PORT` links it to a physics simulation and implies `--realtime`, [esp32.md](esp32.md#linking-a-physics-simulation)), `esp32dev-loopback` or `none`/`esp32dev`; on the S3: `custom` with `--device`; and on the classic ESP32, the S3 and the C6: `socket:PATH` or `tcp:HOST:PORT`, a board in another process ([socket-board.md](socket-board.md)) |
+| `--board atech14\|waveshare-cam\|waveshare-lcd4b\|waveshare-amoled18-v2\|waveshare-amoled175\|stopwatch\|none` | board model (default atech14); on the C5: `waveshare-c5-mini` (aliases `c5-mini`, `esp32-c5-mini-kit`) or `none`; on the C6: `waveshare-c6-lcd147`, `xiao-esp32c6` or `none`; on the P4: `waveshare-p4-lcd35` (rev ≥ 3) or `none`; on the S31: `mosaico` (alias `esp-mosaico`) or `none`; on the classic ESP32: `ttgo-tdisplay` (alias `tdisplay`), `cyd` (alias `esp32-2432s028`), `ulanzi-tc001` (alias `tc001`), `ai-thinker-cam` (alias `esp32cam`), `wroom32` (alias `esp32-wroom-32`), `waveshare-ros-driver` (aliases `ros-driver`, `ugv-rover`; `waveshare-ros-driver,sim=HOST:PORT` links it to a physics simulation and implies `--realtime`, [esp32.md](esp32.md#linking-a-physics-simulation)), `esp32dev-loopback` or `none`/`esp32dev`; on the S3: `custom` with `--device`; and on the classic ESP32, the S3 and the C6: `socket:PATH` or `tcp:HOST:PORT`, a board in another process ([socket-board.md](socket-board.md)) |
 | `--board custom`, `--device SPEC` (repeatable) | (S3) a bare board with nothing but the parts you wire on it, each on its real bus. SPEC is `BUS:ADDR:MODEL` for I2C (bus 0 or 1, address 0x08 to 0x77 in decimal or `0x` hex), `PIN:LEDS:ws2812`, `SCLK:MOSI:CS:DC:st7735`, `ili9341`, `ili9486` or `ili9488`, `SCLK:MOSI:CS:RS:nt7534`, `HOST:WIDTH:HEIGHT:XOFF:co5300`. Models: `tmp102`, `max30205`, `adxl345`, `max30100`, `ms5611`, `ms5837`, `amg8833`, `ina226`, `bmp180`, `bmp280`, `bmp388`, `bmp390`, `bmi160`, `bma400`, `bmi270`, `bmm150`, `qmc5883l`, `qmc5883p`, `lis2mdl`, `lsm303dlhc-accel`, `lsm303dlhc-mag`, `ft5x06`, `aht10`, `aht20`, `aht21`, `lsm6ds3`, `mpu6500`, `mpu6886`, `mpu9250`, `lis3dh`, `lis2dw12`, `sh1106`, `cardkb2`, `tcs34725`, `htu21d`, `sht21`, `si7021`, `max30102`, `vl6180x`, `pn532`, `serlcd`, `pcf8523`, `pcf8574`, `pcf8574a`, `mcp23008`, `mcp23017`, `drv2605l`, `rda5807m`. RDA5807M reserves both 0x10 and 0x11. MPU-9250 includes a bypass-gated AK8963 at I2C 0x0c (INT_PIN_CFG bit 1); the auxiliary master is not modelled. One device per (bus, address) and one panel per kind, both refused otherwise. The ST7735, ILI9341, ILI9486, ILI9488 and NT7534 take software SPI or a GP-SPI host routed onto the same SCLK, MOSI and CS pins. See [boards.md](boards.md), "`custom`" |
 | `--strap HEX`, `--reset-cause HEX`, `--efuse-regs F`, `--regs-init F` | reproduce a real chip's boot state (used by the differential tests) |
 | `--no-reboot` | stop at the first chip reset instead of rebooting from ROM |
@@ -106,6 +107,7 @@ the final image of a one-shot run uses it, a harness that wants "configure once,
 | `--version`, `-V` | print `esp32sim <version>` and exit |
 | `--help`, `-h` | print the usage line and exit |
 | `--imu-motion N` | scripted IMU motion: 0 at rest, 1 the shared 30 s tilt, flip and shake script on guest time. Boards with an IMU model: `waveshare-amoled18-v2` and `waveshare-amoled175` (QMI8658, S3), `mosaico` (BMI270, S31; the two BMM150 magnetometers turn with it), and `custom` with `--device ...:adxl345`, `bma400`, `bmi160`, `bmi270`, `bmm150`, `qmc5883l`, `qmc5883p`, `lis2mdl`, `lsm303dlhc-accel`, `lsm303dlhc-mag`, `lsm6ds3`, `mpu6500`, `mpu6886`, `mpu9250`, `aht10`, `aht20`, `lis3dh`, `lis2dw12` or `aht21` — on a bare board the same script is sampled at `cycle / CPU_HZ`, so it moves on guest time like a preset board's |
+| `--rtc-epoch S` | start the board's real-time clock set to S (Unix seconds, UTC, 2000 through 2099), as a board whose clock was set earlier and kept its battery: the oscillator-stop flag is clear and the first increment comes a second in. Emulated time runs it from there, so a run reads the same times every time. Without it the clock starts as a board without a battery does. Boards with a clock model: `waveshare-amoled175` (PCF85063A, S3); others refuse it |
 | `--max-seconds S` | stop after this much emulated time, including all reboots; also applies to `--cooja` |
 | `--max-insns N` | cap scheduler work across all reboots (details below); unavailable with `--cooja`, which uses `--max-seconds` |
 | `--i2s-tone PORT:HZ:AMPLITUDE` | continuous RX sine on I2S controller 0 or 1; amplitude 0..1, for example `0:1000:0.5`; repeat for multiple controllers |
@@ -354,19 +356,32 @@ ahead of them, EN pulses too short to reset it, and each fault with the time it 
 ## Virtual BLE
 
 `--ble --elf firmware.elf` substitutes the controller lifecycle and legacy VHCI
-functions on S3 and C3, or the native NimBLE transport on C6. The guest host and sketch remain unchanged.
+functions on S3 and C3. On C6 it substitutes the transport the application links:
+the native NimBLE transport for a NimBLE host, or the public VHCI functions
+(`esp_vhci_host_send_packet`, `esp_vhci_host_register_callback`) for a Bluedroid
+host; an ELF with both gets the native one. The guest host and sketch remain unchanged.
 An emulator-created FreeRTOS task delivers controller packets through guest
-callbacks. S3 uses the windowed Xtensa ABI; C3 uses RV32IMC. Unstripped controller,
+callbacks. S3 uses the windowed Xtensa ABI; C3 and C6 use RV32IMC. Unstripped controller,
 VHCI, task and BSS symbols are required on S3/C3. C6 requires native transport,
-NPL and mbuf allocator symbols; its board image needs `--flash-mb 8`.
+NPL and mbuf allocator symbols for NimBLE, or the VHCI functions, `calloc`,
+`xTaskCreatePinnedToCore` and `vTaskDelay` for Bluedroid; when neither set is
+complete, the error names what each lacks. Its Arduino board image needs `--flash-mb 8`;
+an ESP-IDF example runs on the default size, IDF only warning that the detected flash is larger
+than its image header; `--flash-mb 2` matches IDF's default 2 MB header.
 C6 is **ESP-IDF 5.5.x only**. Enable reads `esp_app_desc.idf_ver` from the application
 ELF and refuses missing, malformed or other versions before installing hooks.
 Its native transport uses that version's `os_mbuf` layout and NPL initialization.
+Its VHCI delivers each packet, H4 type byte first, from a buffer the callback must
+copy, as IDF 5.5's `hci_driver_vhci_controller_tx` does, and never calls
+`notify_host_send_available`: `esp_vhci_host_check_send_available` stays the
+guest's own, which answers true.
 S3/C3 accept builds exposing the required VHCI/lifecycle symbols, controller BSS
 and function sizes; there is no IDF version gate. Enable takes the mode of the
 config given to init, as IDF does: BLE (1) on S3/C3, whose init takes nothing
 else, and 1, 2 or 3 on the classic ESP32 ([esp32.md](esp32.md)). Arduino 3.3.8
-with IDF 5.5.4 is validated. IDF 4.4 Bluedroid is unsupported and fails with a missing-symbol error.
+with IDF 5.5.4 is validated, and on C6 ESP-IDF 5.5.4's and 5.5.5's unchanged Bluedroid `gatt_server`,
+`gatt_client` and `gatt_security_server` examples (EX275 in [experiments.md](experiments.md)).
+IDF 4.4 Bluedroid is unsupported and fails with a missing-symbol error.
 Other IDF releases have not been validated.
 
 VHCI transmit packets may also reside in mapped PSRAM: on the S3, as used by
@@ -406,6 +421,11 @@ address. The callback task
 and its storage stay allocated until reboot. C6 initializes the guest NPL support
 and a heap-backed mbuf pool; it uses no controller BSS reservation. Cost-model execution
 does not support function substitutions; reported cycle time is not radio timing.
+
+With `--ble`, the trampoline over `esp_bt_controller_init` is in the flash only while the hooks are
+live: a reset puts the guest's code back, and saved images (`--flash-file`, `--flash-out`) hold the
+guest's code. What a library host's flash writes do there is in `SocBus::write_flash` and
+[decisions.md](decisions.md) ("BLE controller substitution").
 
 #### Raw ATT for an external client
 

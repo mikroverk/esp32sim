@@ -79,7 +79,13 @@ impl Soc for Esp32 {
 impl esp_soc::SocBus for SocBus {
     fn set_psram_size(&mut self, bytes: usize) -> Result<(), String> { self.configure_psram(bytes) }
     fn enable_ble(&mut self, elf: &esp_soc::elf::Elf) -> Result<(), String> {
-        self.ble.enable(&elf.by_name, elf.symbol_sizes.get("esp_bt_controller_init").copied().unwrap_or(0), &<Self as esp_soc::ble::vhci::VhciBus>::abi())
+        // `Ble::enable` replaces the hooks only when it succeeds: the old trampoline's code goes back
+        // then, and a refused ELF leaves the flash and the old hooks' copy as they were.
+        let saved = self.ble.original_flash.take();
+        let result = self.ble.enable(&elf.by_name, elf.symbol_sizes.get("esp_bt_controller_init").copied().unwrap_or(0), &<Self as esp_soc::ble::vhci::VhciBus>::abi());
+        self.ble.original_flash = saved;
+        if result.is_ok() { self.restore_flash_patch(); }
+        result
     }
     fn ble_enabled(&self) -> bool { !self.ble.hooks.is_empty() }
     fn ble_pending_commands(&self) -> usize { self.ble.session.pending_commands() }
@@ -133,6 +139,15 @@ impl esp_soc::SocBus for SocBus {
         if !self.pins_active { return timer; }
         timer.into_iter().chain(self.board.next_deadline().map(|n| self.cpu_cycles_for_bus(n.saturating_sub(self.cycles)).max(1))).min()
     }
+    /// EX274. `next_deadline` covers the timer groups, LEDC, RMT, queued UART input, a held UART
+    /// interrupt and the board (whose contract is to report every autonomous transition); the
+    /// devices it does not cover, and the deep-sleep timer wake, keep the chunk while they run.
+    /// `cycles_until_timer` saturates at `u32::MAX` bus cycles and reads that as no timer, so the
+    /// skip stays below it.
+    fn idle_skip_limit(&self) -> u64 {
+        if self.deep_sleep || self.periph.untimed_activity() { return 0; }
+        self.cpu_cycles_for_bus(u64::from(u32::MAX >> 1))
+    }
     fn irq_dirty(&mut self) -> &mut bool {
         &mut self.irq_dirty
     }
@@ -160,6 +175,9 @@ impl esp_soc::SocBus for SocBus {
     }
     fn flash_len(&self) -> usize { self.flash.len() }
     fn flash_patch(&self) -> Option<(usize, &[u8])> { self.ble.original_flash.as_ref().map(|(off, bytes)| (*off, bytes.as_slice())) }
+    fn restore_flash_patch(&mut self) {
+        if let Some((off, len)) = self.ble.restore_flash(&mut self.flash) { self.flash_written(off, len); }
+    }
     fn boot_app(&mut self, _app_off: usize) -> Result<u32, String> {
         Err("boot from ROM on the classic ESP32".into())
     }
@@ -180,8 +198,17 @@ impl esp_soc::SocBus for SocBus {
         self.periph.wifi.log = old.wifi.log;
         self.periph.misc.log_unknown = old.misc.log_unknown;
         self.periph.gpio.gpio.strap = old.gpio.gpio.strap;
-        self.periph.rtc.0.ram = old.rtc.0.ram;
-        self.periph.rtc.0.slow_ticks = old.rtc.0.slow_ticks;
+        // RTCWDT_RTC_RESET (16; IDF v5.5.5 esp_rom/esp32/include/esp32/rom/rtc.h:90, v4.4.8
+        // esp_rom/include/esp32/rom/rtc.h:100) is a system reset (ESP32 TRM v5.9 7.1.1, table 7.1-1):
+        // RTC_CNTL, its STORE registers and the slow-clock counter come back as at power-on. Two D0WDQ6
+        // v1.0 boards read the same block before the bootloader after cause 16 as after power-on, bar
+        // RESET_STATE and the ROM's STORE5 (EX276). RTC memory is not in this block and is kept.
+        if cause != esp_periph::RST_RTCWDT_RTC {
+            self.periph.rtc.0.ram = old.rtc.0.ram;
+            self.periph.rtc.0.slow_ticks = old.rtc.0.slow_ticks;
+        } else {
+            self.periph.adc.touch_timer = false; // mirrors STATE0.TOUCH_SLP_TIMER_EN, now reset
+        }
         self.periph.rtc.0.ram.write(0x38, cause | cause << 6);
         // ESP-IDF v5.5.4 esp32/rtc_cntl_reg.h:1615: WDTCONFIG0, not S3's +0x98.
         self.periph.rtc.0.ram.write(0x8c, 0);

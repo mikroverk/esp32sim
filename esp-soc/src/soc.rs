@@ -50,7 +50,8 @@ pub trait Soc: 'static {
     const ROM_ELF: &'static str;
     const CPU_HZ: u64;
     const CORES: usize;
-    /// How far time jumps when every core sleeps (at most; deadlines and limits cut it).
+    /// How far time jumps when every core sleeps (at most, unless the bus's `idle_skip_limit` allows
+    /// more; deadlines and limits cut it).
     const IDLE_CHUNK: u64;
     /// Whether a run boots from the mask ROM and shows UART0 unless told otherwise; the others
     /// default to `--boot app` and both consoles.
@@ -115,6 +116,13 @@ impl GpioState {
 }
 
 pub trait SocBus: Bus {
+    /// Install the virtual controller's hooks over `elf`'s symbols (`--ble`). Once the ELF is
+    /// accepted, a patch the previous hooks left in the flash is put back
+    /// ([`restore_flash_patch`](Self::restore_flash_patch)): a new app's trampoline may sit
+    /// elsewhere, and its hooks keep no copy of the old one's code. An ELF that is refused changes
+    /// nothing: the old hooks, their patch and its copy stay. Call it before a boot or between a reset
+    /// and the next one, not while a guest runs the old hooks: the trampoline also holds their
+    /// controller task's code.
     fn enable_ble(&mut self, _elf: &crate::elf::Elf) -> Result<(), String> { Err("BLE is unsupported on this chip".into()) }
     fn enable_ble_full(&mut self, _observe: bool) -> Result<(), String> { Err("full BLE requires C3".into()) }
     fn ble_enabled(&self) -> bool { false }
@@ -172,6 +180,11 @@ pub trait SocBus: Bus {
     fn cpu_cycles_for_bus(&self, cycles: u64) -> u64 { cycles }
     /// CPU cycles from the current device horizon to the next transition that may wake a core.
     fn next_deadline(&self) -> Option<u64> { None }
+    /// How many CPU cycles a machine whose cores all sleep may skip in one step, when that is more
+    /// than `Soc::IDLE_CHUNK`: nonzero only while `next_deadline` bounds every timed change of the
+    /// bus, and no further than it can see. 0 (the default, for a bus nobody has audited) keeps
+    /// the chunk.
+    fn idle_skip_limit(&self) -> u64 { 0 }
     fn irq_dirty(&mut self) -> &mut bool;
     /// Arm or disarm device-register deferral for a multi-quantum run (EX133); clears the flag.
     /// Whether `set_defer` is honoured; without it a multi-quantum run is never attempted.
@@ -189,6 +202,11 @@ pub trait SocBus: Bus {
     fn take_host_event(&mut self) -> bool { false }
     fn misc(&mut self) -> &mut Misc;
     fn load_bytes(&mut self, addr: u32, data: &[u8]) -> Result<(), String>;
+    /// Write straight into the flash (a host: image loaders, a test writing a partition). Bytes
+    /// that fall under [`flash_patch`](Self::flash_patch) go into its copy of the guest's bytes,
+    /// not the array: the patch stays in the flash while its hooks are live, and the next reset puts
+    /// the written bytes there, so the next boot runs them. A write over the patch therefore changes
+    /// what the guest gets back, not the code running now; `read_flash` still shows the patch.
     fn write_flash(&mut self, offset: usize, data: &[u8]) -> Result<(), String>;
     /// `len` bytes of flash from `offset`, or `None` when that range is not inside the array.
     /// Reads what the guest's erases and programs left there, not the image the run started with.
@@ -197,8 +215,15 @@ pub trait SocBus: Bus {
     fn flash_len(&self) -> usize;
     /// Bytes the emulator itself wrote over the guest's flash, as the guest had them: (offset,
     /// original). `--ble` puts its VHCI trampoline over the controller init in a flash-mapped app;
-    /// a saved image ([`crate::flash::guest_image`]) puts the guest's bytes back.
+    /// a saved image ([`crate::flash::guest_image`]) puts the guest's bytes back. A reset puts them
+    /// back in the flash, and the hooks install the patch again when the guest reaches them.
     fn flash_patch(&self) -> Option<(usize, &[u8])> { None }
+    /// Put the guest's bytes under [`flash_patch`](Self::flash_patch) back in the flash now, as a
+    /// reset does, and forget the copy. For a host that starts another app without a reset
+    /// (`enable_ble` already does it before it installs new hooks). The hooks stay: one the guest
+    /// reaches again patches the flash again. A guest still running the patched code runs its own
+    /// from then on, so call it between apps, not under a running controller.
+    fn restore_flash_patch(&mut self) {}
     /// Map and copy the app image at flash `app_off` as the bootloader would; returns the entry point.
     fn boot_app(&mut self, app_off: usize) -> Result<u32, String>;
     /// Where each core was when a chip reset took effect, just before `reboot` (a chip that records

@@ -1,0 +1,130 @@
+ESP-ROM:esp32c5-eco2-20250121
+Build:Jan 21 2025
+rst:0x1 (POWERON),boot:0x18 (SPI_FAST_FLASH_BOOT)
+SPI mode:DIO, clock div:1
+load:0x408556b0,len:0x16b8
+load:0x4084bba0,len:0xde8
+load:0x4084e5a0,len:0x3170
+entry 0x4084bbaa
+I (4) boot: ESP-IDF v5.5.4 2nd stage bootloader
+I (4) boot: compile time Dec 10 2026 23:06:01
+I (4) boot: chip revision: v1.0
+I (4) boot: efuse block revision: v0.3
+I (4) boot.esp32c5: SPI Speed      : 80MHz
+I (5) boot.esp32c5: SPI Mode       : DIO
+I (5) boot.esp32c5: SPI Flash Size : 2MB
+I (5) boot: Enabling RNG early entropy source...
+I (5) boot: Partition Table:
+I (5) boot: ## Label            Usage          Type ST Offset   Length
+I (5) boot:  0 nvs              WiFi data        01 02 00009000 00006000
+I (6) boot:  1 phy_init         RF data          01 01 0000f000 00001000
+I (6) boot:  2 factory          factory app      00 00 00010000 00100000
+I (6) boot: End of partition table
+I (6) esp_image: segment 0: paddr=00010020 vaddr=42010020 size=06ab8h ( 27320) map
+I (9) esp_image: segment 1: paddr=00016ae0 vaddr=40800000 size=09538h ( 38200) load
+I (13) esp_image: segment 2: paddr=00020020 vaddr=42000020 size=0fab4h ( 64180) map
+I (19) esp_image: segment 3: paddr=0002fadc vaddr=40809538 size=01fbch (  8124) load
+I (20) esp_image: segment 4: paddr=00031aa0 vaddr=4080b500 size=0197ch (  6524) load
+I (23) boot: Loaded app from partition at offset 0x10000
+I (23) boot: Disabling RNG early entropy source...
+I (23) MSPI Timing: Enter flash timing tuning
+I (24) cpu_start: Unicore app
+I (32) cpu_start: GPIO 12 and 11 are used as console UART I/O pins
+I (32) cpu_start: Pro cpu start user code
+I (32) cpu_start: cpu freq: 240000000 Hz
+I (32) app_init: Application information:
+I (32) app_init: Project name:     hello_world
+I (32) app_init: App version:      1
+I (32) app_init: Compile time:     Dec 10 2026 23:05:38
+I (32) app_init: ELF file SHA256:  b50c0d070...
+I (32) app_init: ESP-IDF:          v5.5.4
+I (32) efuse_init: Min chip rev:     v1.0
+I (32) efuse_init: Max chip rev:     v1.99 
+I (32) efuse_init: Chip rev:         v1.0
+I (32) heap_init: Initializing. RAM available for dynamic allocation:
+I (33) heap_init: At 4080DD90 len 0004E810 (314 KiB): RAM
+I (33) heap_init: At 4085C5A0 len 00002F58 (11 KiB): RAM
+I (33) heap_init: At 50000000 len 00003FE8 (15 KiB): RTCRAM
+I (33) spi_flash: detected chip: generic
+I (33) spi_flash: flash io: dio
+W (33) spi_flash: Detected size(4096k) larger than the size in the binary image header(2048k). Using the size in the binary image header.
+W (33) spi_flash: CPU frequency is set to 240MHz. esp_flash_write_encrypted() will automatically limit CPU frequency to 80MHz during execution.
+I (33) sleep_gpio: Configure to isolate all GPIO pins in sleep state
+I (33) sleep_gpio: Enable automatic switching of GPIO sleep configuration
+I (34) main_task: Started on CPU0
+I (34) main_task: Calling app_main()
+Hello world!
+This is esp32c5 chip with 1 CPU core(s), WiFi/BLE, 802.15.4 (Zigbee/Thread), silicon revision v1.0, 2MB external flash
+Minimum free heap size: 340228 bytes
+Restarting in 10 seconds...
+Restarting in 9 seconds...
+Restarting in 8 seconds...
+Restarting in 7 seconds...
+Restarting in 6 seconds...
+Restarting in 5 seconds...
+Restarting in 4 seconds...
+Restarting in 3 seconds...
+Restarting in 2 seconds...
+Restarting in 1 seconds...
+Restarting in 0 seconds...
+Restarting now.
+ESP-ROM:esp32c5-eco2-20250121
+Build:Jan 21 2025
+rst:0xc (SW_CPU),boot:0x18 (SPI_FAST_FLASH_BOOT)
+Core0 Saved PC:0x4001df20
+SPI mode:DIO, clock div:1
+load:0x408556b0,len:0x16b8
+load:0x4084bba0,len:0xde8
+load:0x4084e5a0,len:0x3170
+entry 0x4084bbaa
+I (4) boot: ESP-IDF v5.5.4 2nd stage bootloader
+I (4) boot: compile time Dec 10 2026 23:06:01
+I (4) boot: chip revision: v1.0
+I (4) boot: efuse block revision: v0.3
+I (5) boot.esp32c5: SPI Speed      : 80MHz
+I (5) boot.esp32c5: SPI Mode       : DIO
+I (5) boot.esp32c5: SPI Flash Size : 2MB
+I (5) boot: Enabling RNG early entropy source...
+I (6) boot: Partition Table:
+I (6) boot: ## Label            Usage          Type ST Offset   Length
+I (6) boot:  0 nvs              WiFi data        01 02 00009000 00006000
+I (7) boot:  1 phy_init         RF data          01 01 0000f000 00001000
+I (7) boot:  2 factory          factory app      00 00 00010000 00100000
+I (8) boot: End of partition table
+I (8) esp_image: segment 0: paddr=00010020 vaddr=42010020 size=06ab8h ( 27320) map
+I (13) esp_image: segment 1: paddr=00016ae0 vaddr=40800000 size=09538h ( 38200) load
+I (20) esp_image: segment 2: paddr=00020020 vaddr=42000020 size=0fab4h ( 64180) map
+I (28) esp_image: segment 3: paddr=0002fadc vaddr=40809538 size=01fbch (  8124) load
+I (30) esp_image: segment 4: paddr=00031aa0 vaddr=4080b500 size=0197ch (  6524) load
+I (35) boot: Loaded app from partition at offset 0x10000
+I (36) boot: Disabling RNG early entropy source...
+I (36) MSPI Timing: Enter flash timing tuning
+I (37) cpu_start: Unicore app
+I (45) cpu_start: GPIO 12 and 11 are used as console UART I/O pins
+I (45) cpu_start: Pro cpu start user code
+I (45) cpu_start: cpu freq: 240000000 Hz
+I (45) app_init: Application information:
+I (45) app_init: Project name:     hello_world
+I (45) app_init: App version:      1
+I (45) app_init: Compile time:     Dec 10 2026 23:05:38
+I (45) app_init: ELF file SHA256:  b50c0d070...
+I (45) app_init: ESP-IDF:          v5.5.4
+I (46) efuse_init: Min chip rev:     v1.0
+I (46) efuse_init: Max chip rev:     v1.99 
+I (46) efuse_init: Chip rev:         v1.0
+I (46) heap_init: Initializing. RAM available for dynamic allocation:
+I (46) heap_init: At 4080DD90 len 0004E810 (314 KiB): RAM
+I (46) heap_init: At 4085C5A0 len 00002F58 (11 KiB): RAM
+I (46) heap_init: At 50000000 len 00003FE8 (15 KiB): RTCRAM
+I (46) spi_flash: detected chip: generic
+I (46) spi_flash: flash io: dio
+W (46) spi_flash: Detected size(4096k) larger than the size in the binary image header(2048k). Using the size in the binary image header.
+W (46) spi_flash: CPU frequency is set to 240MHz. esp_flash_write_encrypted() will automatically limit CPU frequency to 80MHz during execution.
+I (47) sleep_gpio: Configure to isolate all GPIO pins in sleep state
+I (47) sleep_gpio: Enable automatic switching of GPIO sleep configuration
+I (47) main_task: Started on CPU0
+I (47) main_task: Calling app_main()
+Hello world!
+This is esp32c5 chip with 1 CPU core(s), WiFi/BLE, 802.15.4 (Zigbee/Thread), silicon revision v1.0, 2MB external flash
+Minimum free heap size: 340228 bytes
+Restarting in 10 seconds...

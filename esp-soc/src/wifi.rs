@@ -920,6 +920,16 @@ impl StationLink {
         data
     }
 
+    /// True with nothing on the air side: no access point, virtual station, network or relay, and
+    /// no frame waiting. `next_rx` then has nothing to deliver and `net_step` nothing to do, at any
+    /// time, so the link keeps no time (EX274). The access point and the virtual station are what
+    /// a native run attaches (`--wifi`, `--wifi-sta`), and the classic chip's test pins both. The
+    /// other terms are belt and braces there: the network comes with an access point, the relay is
+    /// set by the browser, and frames wait in `eth_rx` only from one of those.
+    pub fn detached(&self) -> bool {
+        self.aps.is_empty() && self.sta.is_none() && self.net.is_none() && !self.relay && self.eth_rx.is_empty()
+    }
+
     /// True while the last received frame's airtime lasts: no frame is due, whatever the ring holds.
     pub fn in_rx_gap(&self, now_us: u64) -> bool { now_us.wrapping_sub(self.last_rx_us) < RX_GAP_US }
 

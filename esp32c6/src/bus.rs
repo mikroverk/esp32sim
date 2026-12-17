@@ -582,10 +582,9 @@ impl SocBus {
     }
 
     /// Write straight into flash (image loaders, not the guest).
+    /// Bytes under the BLE trampoline go into its copy of the guest's code (`SocBus::write_flash`).
     pub fn write_flash(&mut self, offset: usize, data: &[u8]) -> Result<(), String> {
-        let target = self.flash.get_mut(offset..).and_then(|tail| tail.get_mut(..data.len()))
-            .ok_or("flash image too large")?;
-        target.copy_from_slice(data);
+        esp_soc::ble::write_around_patch(&mut self.ble.original_flash, &mut self.flash, offset, data)?;
         self.invalidate_flash_code();
         Ok(())
     }
