@@ -276,6 +276,37 @@ fn quiet_display_publication_remains_live_during_continuous_changes() {
     assert!(web.take_outbox().iter().any(|(kind, data)| *kind == 2 && data == &[1, 1, 0, 1, 0, 7, 0]));
 }
 
+/// DISPOFF draws nothing, yet the glass goes black. The panel's change counter moves with it, so
+/// the page gets the black frame at the next push instead of keeping the last picture, and gets
+/// frame memory back on DISPON.
+#[test]
+fn the_page_gets_the_glass_after_display_off_and_on_without_a_drawing() {
+    const PUSH: u64 = 240_000_000 / 50;
+    let mut m = machine();
+    m.bus.board = Box::new(esp32s3::board::WaveshareAmoled175::new());
+    m.cores[0].waiting = true;
+    m.cores[0].ps = 0;
+    let web = esp_soc::web::WebServer::queued();
+    m.web = Some(web.clone());
+    /// The QSPI transfers the firmware makes, the first pixel of each frame the page gets at the
+    /// next push, and why.
+    type Step = (&'static [&'static [u8]], &'static [u16], &'static str);
+    let steps: [Step; 4] = [
+        (&[&[0x02, 0, 0x11, 0], &[0x02, 0, 0x29, 0], &[0x02, 0, 0x2a, 0, 0, 6, 0, 6], &[0x02, 0, 0x2b, 0, 0, 0, 0, 0],
+           &[0x02, 0, 0x2c, 0, 0x12, 0x34]], &[0x1234], "a drawing on a panel that is on and awake"),
+        (&[&[0x02, 0, 0x51, 0, 0x80]], &[], "brightness is not drawn"),
+        (&[&[0x02, 0, 0x28, 0]], &[0], "display off: black, with nothing drawn"),
+        (&[&[0x02, 0, 0x29, 0]], &[0x1234], "display on: frame memory again"),
+    ];
+    for (i, (transfers, firsts, why)) in steps.into_iter().enumerate() {
+        for tx in transfers { m.bus.board.spi_transfer(2, tx, 0); }
+        m.run_until_cycle((i as u64 + 1) * PUSH);
+        let out = web.take_outbox();
+        let sent: Vec<u16> = out.iter().filter(|(kind, data)| *kind == 2 && data[0] == 1).map(|(_, data)| u16::from_le_bytes([data[5], data[6]])).collect();
+        assert_eq!(sent, firsts, "{why}");
+    }
+}
+
 /// Without `--wav` the capture keeps only its recent samples, so hours of audio cost no memory, and
 /// the page still gets every sample once, in order; with it (`keep_audio`) every sample stays.
 #[test]
@@ -337,48 +368,36 @@ fn queued_display_output_does_not_build_an_unused_socket_snapshot() {
 }
 
 /// Every `stat` carries the display state of a board that has one, for the page's caption and
-/// dimming. A state change alone sends no frame: the page gets a new picture when the firmware
-/// draws, as for every panel kind.
+/// dimming, and the frame that shows it comes at the same push: black after display off or sleep
+/// in with nothing drawn, frame memory again after display on or sleep out. A brightness change
+/// sends no frame.
 #[test]
-fn every_stat_carries_the_display_state_and_a_frame_waits_for_a_drawing() {
-    use std::sync::{Arc, Mutex};
-    /// The drawing count and the (display on, asleep, brightness) state.
-    type Shared = Arc<Mutex<(u64, (bool, bool, u8))>>;
-    struct Panel(Shared);
-    impl esp_soc::board::BoardModel for Panel {
-        fn name(&self) -> &'static str { "display-state-panel" }
-        fn display_version(&self) -> u64 { self.0.lock().unwrap().0 }
-        fn display(&self) -> Option<(u32, u32, Vec<u16>, u64)> {
-            let (version, (on, sleeping, _)) = *self.0.lock().unwrap();
-            Some((1, 1, vec![if on && !sleeping { 0x1234 } else { 0 }], version))
-        }
-        fn display_state(&self) -> Option<(bool, bool, u8)> { Some(self.0.lock().unwrap().1) }
-    }
+fn every_stat_carries_the_display_state_with_the_frame_it_shows() {
     const PUSH: u64 = 240_000_000 / 50;
     let mut m = machine();
-    let panel = Arc::new(Mutex::new((0, (false, true, 0))));
-    m.bus.board = Box::new(Panel(panel.clone()));
+    m.bus.board = Box::new(esp32s3::board::WaveshareAmoled175::new());
     m.cores[0].waiting = true;
     m.cores[0].ps = 0;
     let web = esp_soc::web::WebServer::queued();
     m.web = Some(web.clone());
-    /// The drawing count and state the firmware leaves, the frames the page gets at the next push,
-    /// and why.
-    type Step = (u64, (bool, bool, u8), &'static [u16], &'static str);
-    let steps: [Step; 5] = [
-        (1, (true, false, 128), &[0x1234], "a drawing with the panel on and awake"),
-        (1, (true, false, 64), &[], "a brightness change draws nothing"),
-        (1, (false, false, 64), &[], "display off draws nothing either: the page keeps its picture"),
-        (2, (false, false, 64), &[0], "the next drawing brings the black"),
-        (2, (true, false, 64), &[], "display on, as for every panel kind, waits for a drawing"),
+    /// The QSPI transfers the firmware makes, the first pixel of each frame the page gets at the
+    /// next push, the (display on, asleep, brightness) state its `stat` carries, and why.
+    type Step = (&'static [&'static [u8]], &'static [u16], (bool, bool, u8), &'static str);
+    let steps: [Step; 6] = [
+        (&[&[0x02, 0, 0x11, 0], &[0x02, 0, 0x29, 0], &[0x02, 0, 0x51, 0, 0x80], &[0x02, 0, 0x2a, 0, 0, 6, 0, 6],
+           &[0x02, 0, 0x2b, 0, 0, 0, 0, 0], &[0x02, 0, 0x2c, 0, 0x12, 0x34]], &[0x1234], (true, false, 128), "a drawing with the panel on and awake"),
+        (&[&[0x02, 0, 0x51, 0, 0x40]], &[], (true, false, 64), "a brightness change draws nothing"),
+        (&[&[0x02, 0, 0x28, 0]], &[0], (false, false, 64), "display off: the black frame with the state"),
+        (&[&[0x02, 0, 0x29, 0]], &[0x1234], (true, false, 64), "display on: frame memory again"),
+        (&[&[0x02, 0, 0x10, 0]], &[0], (true, true, 64), "sleep in: black"),
+        (&[&[0x02, 0, 0x11, 0]], &[0x1234], (true, false, 64), "sleep out: frame memory again"),
     ];
-    for (i, (version, state, frames, why)) in steps.into_iter().enumerate() {
-        *panel.lock().unwrap() = (version, state);
+    for (i, (transfers, firsts, (on, sleeping, brightness), why)) in steps.into_iter().enumerate() {
+        for tx in transfers { m.bus.board.spi_transfer(2, tx, 0); }
         m.run_until_cycle((i as u64 + 1) * PUSH);
         let out = web.take_outbox();
         let sent: Vec<u16> = out.iter().filter(|(kind, data)| *kind == 2 && data[0] == 1).map(|(_, data)| u16::from_le_bytes([data[5], data[6]])).collect();
-        assert_eq!(sent, frames, "{why}");
-        let (on, sleeping, brightness) = state;
+        assert_eq!(sent, firsts, "{why}");
         let field = format!(r#","display":[{},{},{brightness}]}}"#, on as u8, sleeping as u8);
         assert!(out.iter().any(|(kind, data)| *kind == 1 && data.starts_with(br#"{"t":"stat""#) && data.ends_with(field.as_bytes())), "{why}: no stat ending {field}");
     }

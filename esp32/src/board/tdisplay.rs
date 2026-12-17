@@ -115,9 +115,9 @@ impl BoardModel for TtgoTDisplay {
         match name { "boot" | "btn1" | "left" => Some(PIN_BTN_LEFT), "btn2" | "right" => Some(PIN_BTN_RIGHT), _ => None }
     }
     fn display(&self) -> Option<(u32, u32, Vec<u16>, u64)> {
-        Some((LCD_VISIBLE_COLS as u32, LCD_VISIBLE_ROWS as u32, lcd_visible(&self.panel), self.panel.pixels_written))
+        Some((LCD_VISIBLE_COLS as u32, LCD_VISIBLE_ROWS as u32, lcd_visible(&self.panel), self.panel.pixels_written + self.panel.state_changes))
     }
-    fn display_version(&self) -> u64 { self.panel.pixels_written }
+    fn display_version(&self) -> u64 { self.panel.pixels_written + self.panel.state_changes }
     fn display_frames(&self) -> u64 { self.panel.frames }
     fn gram(&self) -> Option<(Vec<u16>, usize, usize)> { Some((self.panel.gram.clone(), self.panel.cols, self.panel.rows)) }
     fn report(&self) -> String {
@@ -131,6 +131,16 @@ impl BoardModel for TtgoTDisplay {
 mod tests {
     use super::*;
     use emu_core::Bus;
+    /// DISPOFF writes no pixel, but the glass goes black: the page's change counter moves.
+    #[test]
+    fn display_off_moves_the_change_counter_without_a_drawing() {
+        let mut b = TtgoTDisplay::new();
+        b.panel.on = true; b.panel.sleeping = false;
+        let version = b.display_version();
+        b.panel.dc = false; b.panel.byte(0x28);
+        assert_ne!(b.display_version(), version);
+        assert_eq!(b.display().unwrap().3, b.display_version());
+    }
 
     /// the panel's routes as the bus reports them: SCLK on 18, MOSI on 19, CS 5 low
     fn routes() -> SpiPins { SpiPins { sclk: 1 << PIN_LCD_SCLK, mosi: 1 << PIN_LCD_MOSI, miso: None, cs: 1 << PIN_LCD_CS } }

@@ -146,6 +146,11 @@ impl Uart {
     /// `clock` is CLK_CONF on S3/C3 or PCR_UARTn_SCLK_CONF on C6.
     pub fn baud(&self, clock: u32, rc_hz: u32) -> Option<u32> {
         let source = match (clock >> 20) & 3 { 1 => 80_000_000u64, 2 => rc_hz as u64, 3 => 40_000_000, _ => return None };
+        self.baud_from(clock, source)
+    }
+    /// `baud` with the source clock already decoded from `clock` bits 21:20 (chips that number the
+    /// sources differently, such as the C5).
+    pub fn baud_from(&self, clock: u32, source: u64) -> Option<u32> {
         let div = self.ram.read(0x14);
         let uart_div = (div & 0xfff) as u64 * 16 + ((div >> 20) & 15) as u64;
         if uart_div == 0 { return None; }

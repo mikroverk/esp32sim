@@ -156,7 +156,7 @@ impl SocBus {
     /// configuration an instruction fetch depends on from outside the guest's own accesses.
     pub fn invalidate_code(&mut self) { for v in &mut self.code_ver { *v = v.wrapping_add(1); } }
     /// What the cache windows show may have changed (the MMU table or mapped flash bytes).
-    fn bump_flash_code(&mut self) { self.code_ver[FLASH_CODE] = self.code_ver[FLASH_CODE].wrapping_add(1); }
+    pub(crate) fn bump_flash_code(&mut self) { self.code_ver[FLASH_CODE] = self.code_ver[FLASH_CODE].wrapping_add(1); }
     /// Whether a valid MMU entry shows any byte of flash `off..off + len`.
     fn flash_mapped(&self, off: usize, len: usize) -> bool {
         self.mmu.iter().any(|&e| e & MMU_INVALID == 0 && {
@@ -396,10 +396,9 @@ impl SocBus {
     }
 
     /// Write straight into flash (image loaders, not the guest).
+    /// Bytes under the BLE trampoline go into its copy of the guest's code (`SocBus::write_flash`).
     pub fn write_flash(&mut self, offset: usize, data: &[u8]) -> Result<(), String> {
-        let target = self.flash.get_mut(offset..).and_then(|tail| tail.get_mut(..data.len()))
-            .ok_or("flash image too large")?;
-        target.copy_from_slice(data);
+        esp_soc::ble::write_around_patch(&mut self.ble.original_flash, &mut self.flash, offset, data)?;
         self.bump_flash_code();
         Ok(())
     }
