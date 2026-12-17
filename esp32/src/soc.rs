@@ -79,7 +79,13 @@ impl Soc for Esp32 {
 impl esp_soc::SocBus for SocBus {
     fn set_psram_size(&mut self, bytes: usize) -> Result<(), String> { self.configure_psram(bytes) }
     fn enable_ble(&mut self, elf: &esp_soc::elf::Elf) -> Result<(), String> {
-        self.ble.enable(&elf.by_name, elf.symbol_sizes.get("esp_bt_controller_init").copied().unwrap_or(0), &<Self as esp_soc::ble::vhci::VhciBus>::abi())
+        // `Ble::enable` replaces the hooks only when it succeeds: the old trampoline's code goes back
+        // then, and a refused ELF leaves the flash and the old hooks' copy as they were.
+        let saved = self.ble.original_flash.take();
+        let result = self.ble.enable(&elf.by_name, elf.symbol_sizes.get("esp_bt_controller_init").copied().unwrap_or(0), &<Self as esp_soc::ble::vhci::VhciBus>::abi());
+        self.ble.original_flash = saved;
+        if result.is_ok() { self.restore_flash_patch(); }
+        result
     }
     fn ble_enabled(&self) -> bool { !self.ble.hooks.is_empty() }
     fn ble_pending_commands(&self) -> usize { self.ble.session.pending_commands() }
@@ -169,6 +175,9 @@ impl esp_soc::SocBus for SocBus {
     }
     fn flash_len(&self) -> usize { self.flash.len() }
     fn flash_patch(&self) -> Option<(usize, &[u8])> { self.ble.original_flash.as_ref().map(|(off, bytes)| (*off, bytes.as_slice())) }
+    fn restore_flash_patch(&mut self) {
+        if let Some((off, len)) = self.ble.restore_flash(&mut self.flash) { self.flash_written(off, len); }
+    }
     fn boot_app(&mut self, _app_off: usize) -> Result<u32, String> {
         Err("boot from ROM on the classic ESP32".into())
     }

@@ -23,11 +23,29 @@ pub trait HciController {
     fn next_deadline(&self) -> Option<u64>;
 }
 
-/// Put back the flash bytes a controller adapter patched (VHCI on classic/S3/C3, NimBLE on C6).
-pub fn restore_patched_flash(saved: &mut Option<(usize, Vec<u8>)>, flash: &mut [u8]) {
-    if let Some((off, original)) = saved.take() {
-        flash[off..off + original.len()].copy_from_slice(&original);
-    }
+/// Put back the flash bytes a controller adapter patched (VHCI on classic/S3/C3, NimBLE and VHCI on
+/// C6). Returns the range it wrote, (offset, length), for the caller to invalidate decoded code.
+pub fn restore_patched_flash(saved: &mut Option<(usize, Vec<u8>)>, flash: &mut [u8]) -> Option<(usize, usize)> {
+    let (off, original) = saved.take()?;
+    flash[off..off + original.len()].copy_from_slice(&original);
+    Some((off, original.len()))
+}
+
+/// A host's `data` at flash `offset` (`SocBus::write_flash`) while an adapter's patch may be in
+/// (`saved`, the guest's bytes under it): the bytes that fall under the patch go into that copy,
+/// which `restore_patched_flash` puts back at the next reset, and the patch stays in `flash` while
+/// its hooks are live; the others go into `flash`. A range past the flash writes nothing.
+pub fn write_around_patch(saved: &mut Option<(usize, Vec<u8>)>, flash: &mut [u8], offset: usize, data: &[u8]) -> Result<(), String> {
+    let end = offset.checked_add(data.len()).filter(|&end| end <= flash.len()).ok_or("flash image too large")?;
+    let Some((at, code)) = saved.as_mut().filter(|(at, code)| offset < *at + code.len() && *at < end) else {
+        flash[offset..end].copy_from_slice(data);
+        return Ok(());
+    };
+    let (start, stop) = (offset.max(*at), end.min(*at + code.len()));
+    flash[offset..start].copy_from_slice(&data[..start - offset]);
+    code[start - *at..stop - *at].copy_from_slice(&data[start - offset..stop - offset]);
+    flash[stop..end].copy_from_slice(&data[stop - offset..]);
+    Ok(())
 }
 
 /// Packet-level link boundary. A replacement controller bridges its radio/link to these queues.
@@ -587,5 +605,46 @@ impl HciController for Controller {
     fn next_deadline(&self) -> Option<u64> {
         let link = self.link.borrow();
         (!link.to_controller.is_empty() || (self.withheld > 0 && !link.peer_busy)).then_some(self.cycles)
+    }
+}
+
+#[cfg(test)]
+mod patch_tests {
+    use super::*;
+
+    /// A patch over flash 4..8: the guest had 4..8 = [4, 5, 6, 7]; the array holds the patch (0xee).
+    fn patched() -> (Option<(usize, Vec<u8>)>, Vec<u8>) {
+        let mut flash: Vec<u8> = (0..12).collect();
+        let saved = Some((4, flash[4..8].to_vec()));
+        flash[4..8].fill(0xee);
+        (saved, flash)
+    }
+
+    #[test]
+    fn host_bytes_under_the_patch_go_into_its_copy_and_the_rest_into_the_flash() {
+        let (mut saved, mut flash) = patched();
+        write_around_patch(&mut saved, &mut flash, 2, &[0xa2, 0xa3, 0xa4, 0xa5, 0xa6, 0xa7, 0xa8, 0xa9]).unwrap();
+        assert_eq!(flash, [0, 1, 0xa2, 0xa3, 0xee, 0xee, 0xee, 0xee, 0xa8, 0xa9, 10, 11], "the patch stays in the flash");
+        assert_eq!(saved, Some((4, vec![0xa4, 0xa5, 0xa6, 0xa7])));
+        write_around_patch(&mut saved, &mut flash, 5, &[0xb5, 0xb6]).unwrap();
+        assert_eq!(saved, Some((4, vec![0xa4, 0xb5, 0xb6, 0xa7])), "a write inside the patch changes only its copy");
+        assert_eq!(&flash[4..8], &[0xee; 4]);
+        for (offset, data) in [(0, &[0xc0, 0xc1, 0xc2, 0xc3][..]), (8, &[0xc8][..]), (6, &[][..])] {
+            write_around_patch(&mut saved, &mut flash, offset, data).unwrap();
+        }
+        assert_eq!(flash, [0xc0, 0xc1, 0xc2, 0xc3, 0xee, 0xee, 0xee, 0xee, 0xc8, 0xa9, 10, 11], "bytes next to the patch are the flash's");
+        assert_eq!(saved, Some((4, vec![0xa4, 0xb5, 0xb6, 0xa7])));
+        assert_eq!(restore_patched_flash(&mut saved, &mut flash), Some((4, 4)));
+        assert_eq!(flash, [0xc0, 0xc1, 0xc2, 0xc3, 0xa4, 0xb5, 0xb6, 0xa7, 0xc8, 0xa9, 10, 11], "a reset puts the host's bytes in");
+        assert_eq!(restore_patched_flash(&mut saved, &mut flash), None);
+        write_around_patch(&mut saved, &mut flash, 4, &[1, 2]).unwrap();
+        assert_eq!(&flash[4..6], &[1, 2], "without a patch the write goes into the flash");
+        let (mut saved, mut flash) = patched();
+        let before = (saved.clone(), flash.clone());
+        for (offset, len) in [(11, 2), (12, 1), (usize::MAX, 2)] {
+            assert_eq!(write_around_patch(&mut saved, &mut flash, offset, &vec![0x77; len]).unwrap_err(), "flash image too large");
+        }
+        assert_eq!((saved, flash), before, "a range past the flash writes nothing");
+        write_around_patch(&mut None, &mut [0; 4], 4, &[]).unwrap();
     }
 }

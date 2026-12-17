@@ -421,6 +421,11 @@ and its storage stay allocated until reboot. C6 initializes the guest NPL suppor
 and a heap-backed mbuf pool; it uses no controller BSS reservation. Cost-model execution
 does not support function substitutions; reported cycle time is not radio timing.
 
+With `--ble`, the trampoline over `esp_bt_controller_init` is in the flash only while the hooks are
+live: a reset puts the guest's code back, and saved images (`--flash-file`, `--flash-out`) hold the
+guest's code. What a library host's flash writes do there is in `SocBus::write_flash` and
+[decisions.md](decisions.md) ("BLE controller substitution").
+
 #### Raw ATT for an external client
 
 `ble att PDU` sends one ATT PDU (1 to 517 bytes, hex) unchanged to a guest

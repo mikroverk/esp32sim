@@ -419,3 +419,14 @@ It does not claim RF or connection-event timing, pairing, encryption sessions or
 controller register fidelity. A fuller HCI controller can replace this one; a
 future baseband model can remove the substitution. C6's native mbuf/NPL ABI and
 its VHCI adapter are restricted to IDF 5.5.x at enable time. The disabled path installs no hooks.
+
+The trampoline every adapter puts over the controller init is the emulator's, not the guest's: its
+copy of the code under it (`SocBus::flash_patch`) is the guest's flash there. A host write
+(`SocBus::write_flash`) that falls under it goes into that copy, so a reset, which puts the copy back,
+keeps what the host wrote, and the trampoline stays in the array while the hooks that run it are live.
+A new `enable_ble`, once it accepts the ELF, puts the copy back (`SocBus::restore_flash_patch`)
+rather than carrying it over to the new hooks: another app's controller init may sit elsewhere, and
+one saved range cannot describe two trampolines. An ELF it refuses changes nothing. Behaviour sits
+behind the trait, the same on the C6 and the VHCI chips, instead of each host editing the adapter's
+fields. A C6 run, a new app image written over the running one, is in
+[evidence/ble-c6-flash-patch](evidence/ble-c6-flash-patch/README.md).
