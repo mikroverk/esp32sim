@@ -77,7 +77,7 @@
     <div class="row"><b>WebAssembly build</b><span class="note">everything runs in this tab — nothing is uploaded; firmware is read from your disk</span><span id="pace" class="note"></span></div>
     <div class="row" id="fw_demos" style="display:none"><span>Demos:</span></div>
     <div class="row">
-      <label>board <select id="fw_board"><option>waveshare-lcd4b</option><option>waveshare-amoled18-v2</option><option>waveshare-amoled175</option><option>stopwatch</option><option>atech14</option><option>waveshare-cam</option><option>none</option><option>esp32</option><option>ttgo-tdisplay</option><option>cyd</option><option>ulanzi-tc001</option><option>ai-thinker-cam</option><option>esp32c3</option><option>esp32c6</option><option>waveshare-c6-lcd147</option><option>xiao-esp32c6</option><option>esp32p4</option><option>esp32p4-rev3</option><option>waveshare-p4-lcd35</option><option>esp32s31</option><option>mosaico</option></select></label>
+      <label>board <select id="fw_board"><option>waveshare-lcd4b</option><option>waveshare-amoled18-v2</option><option>waveshare-amoled175</option><option>stopwatch</option><option value="cardputer-adv">Cardputer ADV</option><option>atech14</option><option>waveshare-cam</option><option>none</option><option>esp32</option><option>ttgo-tdisplay</option><option>cyd</option><option>ulanzi-tc001</option><option>ai-thinker-cam</option><option>esp32c3</option><option>esp32c6</option><option>waveshare-c6-lcd147</option><option>xiao-esp32c6</option><option>esp32p4</option><option>esp32p4-rev3</option><option>waveshare-p4-lcd35</option><option>esp32s31</option><option>mosaico</option></select></label>
       <label>flash MB <input id="fw_flash" type="number" value="16" min="1" max="32" style="width:52px"></label>
       <label>PSRAM MB <input id="fw_psram" type="number" value="8" min="0" max="32" style="width:52px"></label>
       <label>WiFi <input id="fw_wifi" placeholder="ssid=…,psk=…; another AP (optional)" style="width:190px" title="a virtual access point, ssid=NAME,psk=PASS,chan=N; separate several with ;"></label>
@@ -99,7 +99,7 @@
   // The memory the demos use for each board (the CLI's defaults: S3 8 / 2, P4 16 / 0, S31 2 / 0, the others 4 / 0);
   // picking a board sets them, the visitor can still change them. The S31's PSRAM is the board's (the
   // Mosaico's 16 MB in package), whatever the form says.
-  const MEMORY = { 'waveshare-lcd4b': [16, 8], 'waveshare-amoled18-v2': [16, 8], 'waveshare-amoled175': [16, 8], 'waveshare-cam': [16, 8], stopwatch: [16, 8], atech14: [8, 2], none: [8, 2],
+  const MEMORY = { 'waveshare-lcd4b': [16, 8], 'waveshare-amoled18-v2': [16, 8], 'waveshare-amoled175': [16, 8], 'waveshare-cam': [16, 8], stopwatch: [16, 8], 'cardputer-adv': [8, 0], atech14: [8, 2], none: [8, 2],
     esp32: [4, 0], 'ttgo-tdisplay': [4, 0], cyd: [4, 0], 'ulanzi-tc001': [4, 0], 'ai-thinker-cam': [4, 0], esp32c3: [4, 0], esp32c6: [4, 0], 'waveshare-c6-lcd147': [4, 0], 'xiao-esp32c6': [4, 0],
     esp32p4: [16, 0], 'esp32p4-rev3': [16, 0], 'waveshare-p4-lcd35': [16, 32], esp32s31: [2, 0], mosaico: [16, 16] };
   $('fw_board').onchange = () => { const m = MEMORY[$('fw_board').value]; if (m) { $('fw_flash').value = m[0]; $('fw_psram').value = m[1]; } };
@@ -115,6 +115,13 @@
     const split = spec.indexOf('='), name = split < 0 ? spec : spec.slice(0, split);
     return (symbols[name] || name) + (split < 0 ? '' : spec.slice(split));
   }
+  function replaceBoard(cfg) {
+    // Release input against the old machine before the worker replaces it.
+    window.dispatchEvent(new Event('esp32sim-board-replacing'));
+    started = false;
+    window.EmuLink.console = cfg.console || '';
+  }
+
   async function boot(cfg, files) {
     // booting again replaces the running machine (the worker deletes it on `create`); the page keeps
     // its console and the dialog keeps its files
@@ -122,6 +129,7 @@
     let experiments;
     try { const { experimentsFromParams } = await import('./wasm/experiments.mjs'); experiments = experimentsFromParams(q, cfg.board); }
     catch (err) { setStatus(err.message); return; }
+    replaceBoard(cfg);
     const ok = await ask('created', { op: 'create', board: cfg.board, smoothDisplay: cfg.smoothDisplay === true, imuMotion: cfg.imuMotion | 0, flash_mb: cfg.flash_mb, psram_mb: cfg.psram_mb, jit: q.get('jit') !== '0', experiments });
     if (!ok) { setStatus('could not create emulator: check board and memory sizes (maximum 32 MiB)'); return; }
     for (const [kind, data, at] of files) {
@@ -144,6 +152,7 @@
   async function bootNet(cfg, files, nodeFiles) {
     if (q.has('timing') || q.has('quantum')) { setStatus('timing and quantum are unsupported for network mode'); return; }
     setStatus('creating the network…');
+    replaceBoard(cfg);
     const r = await ask('created', { op: 'net-create', nodes: cfg.nodes, board: cfg.board, flash_mb: cfg.flash_mb, slice_ns: cfg.slice_ns || 0 });
     if (!r) { setStatus('could not create the network'); return; }
     for (let i = 0; i < cfg.nodes.length; i++) {
@@ -190,7 +199,10 @@
   if (fw) {
     (async () => {
       const man = await (await fetch(`wasm/fw/${fw}.json`, { cache: 'no-cache' })).json();   // manifests are tiny: always revalidate, so a removed demo disappears at once
-      $('fw_board').value = man.board || 'none'; $('fw_flash').value = man.flash_mb || 8; $('fw_psram').value = man.psram_mb ?? 2; $('fw_wifi').value = [].concat(man.wifi || []).join('; '); $('fw_stubs').value = (man.stubs || []).join(' '); window.EmuLink.terminal = !!man.terminal; window.EmuLink.lineHint = man.line_hint || ''; window.EmuLink.displayRotate = man.display_rotate; window.EmuLink.console = man.console || ''; window.EmuLink.netmonOpen = !!man.netmon_open; if (man.line_hint) $('line').placeholder = man.line_hint;   // the page opens on the Terminal tab for a manifest that says so
+      const board = man.board || 'none';
+      const flashMb = man.flash_mb || 8;
+      const psramMb = man.psram_mb ?? (board === 'cardputer-adv' ? MEMORY[board][1] : 2);
+      $('fw_board').value = board; $('fw_flash').value = flashMb; $('fw_psram').value = psramMb; $('fw_wifi').value = [].concat(man.wifi || []).join('; '); $('fw_stubs').value = (man.stubs || []).join(' '); window.EmuLink.terminal = !!man.terminal; window.EmuLink.lineHint = man.line_hint || ''; window.EmuLink.displayRotate = man.display_rotate; window.EmuLink.netmonOpen = !!man.netmon_open; if (man.line_hint) $('line').placeholder = man.line_hint;   // the page opens on the Terminal tab for a manifest that says so
       const files = [];
       for (const [kind, url] of Object.entries(man.files || {})) for (const u of [].concat(url)) { const r = await fetch(`wasm/fw/${u}`, { cache: 'no-cache' }); if (!r.ok) { fail(missing(u, r.status)); return; } files.push([kind, await r.arrayBuffer()]); }
       // flash_at: { "0x610000": "public/energydata.json" } — a data partition's contents
@@ -199,7 +211,7 @@
       for (const [kind, u] of Object.entries((man.coproc || {}).files || {})) { const r = await fetch(`wasm/fw/${u}`, { cache: 'no-cache' }); if (!r.ok) { fail(missing(u, r.status)); return; } files.push(['c6:' + kind, await r.arrayBuffer()]); }
       for (const [off, u] of Object.entries((man.coproc || {}).flash_at || {})) { const r = await fetch(`wasm/fw/${u}`, { cache: 'no-cache' }); if (!r.ok) { fail(missing(u, r.status)); return; } files.push(['flash', await r.arrayBuffer(), (parseInt(off, 16) | 0x80000000) >>> 0]); }
       // `wifi`: an access point or a list of them; `wifi_nearby`: the networks around them (--wifi-nearby specs)
-      const cfg = { board: man.board, flash_mb: man.flash_mb || 8, psram_mb: man.psram_mb ?? 2, wifi: [].concat(man.wifi || []).join('\n'), wifiNearby: [].concat(man.wifi_nearby || []).join('\n'), stubs: man.stubs || [], symbols: man.symbols || {}, appDirect: !!man.app_direct, nodes: man.nodes, slice_ns: man.slice_ns, imuMotion: man.imu_motion | 0 };
+      const cfg = { board, flash_mb: flashMb, psram_mb: psramMb, console: man.console, wifi: [].concat(man.wifi || []).join('\n'), wifiNearby: [].concat(man.wifi_nearby || []).join('\n'), stubs: man.stubs || [], symbols: man.symbols || {}, appDirect: !!man.app_direct, nodes: man.nodes, slice_ns: man.slice_ns, imuMotion: man.imu_motion | 0 };
       if (man.ble) { const r = await fetch(`wasm/fw/${man.ble}`, { cache: 'no-cache' }); if (!r.ok) { fail(missing(man.ble, r.status)); return; } cfg.ble = await r.arrayBuffer(); }
       const nodeFiles = [];
       for (const node of man.nodes || []) { const own = []; for (const [kind, url] of Object.entries(node.files || {})) for (const u of [].concat(url)) { const r = await fetch(`wasm/fw/${u}`, { cache: 'no-cache' }); if (!r.ok) { fail(missing(u, r.status)); return; } own.push([kind, await r.arrayBuffer()]); } nodeFiles.push(own); }

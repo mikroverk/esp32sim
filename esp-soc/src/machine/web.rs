@@ -344,6 +344,15 @@ impl<S: Soc> Machine<S> {
                 }
                 // the page's Restart on a native run: the board's reset button
                 "reset" if self.web_restart => { self.button_reset = true; self.bus.request_reset(esp_periph::RST_POWERON); *self.bus.irq_dirty() = true; }
+                "keypad" => {
+                    let (Some(name), Some(level)) = (field("key"), field("down")) else { continue };
+                    let Some(key) = self.bus.board_ref().keypad_key(&name) else { continue };
+                    match level.as_str() {
+                        "1" => self.bus.keypad_input(key, true),
+                        "0" => self.bus.keypad_input(key, false),
+                        _ => {}
+                    }
+                }
                 // A virtual peer command, as a script's `ble` line; a valid `att HEX` makes this page the
                 // host of the raw ATT session (`ble-att` messages) before it runs, so the guest's answer
                 // or its end of the link finds the host. One refused at parsing claims nothing. Each
