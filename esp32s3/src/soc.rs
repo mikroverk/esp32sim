@@ -66,7 +66,15 @@ impl Soc for S3 {
 }
 
 impl esp_soc::SocBus for SocBus {
-    fn enable_ble(&mut self, elf: &esp_soc::elf::Elf) -> Result<(), String> { self.ble.enable(&elf.by_name, elf.symbol_sizes.get("esp_bt_controller_init").copied().unwrap_or(0), &<Self as esp_soc::ble::vhci::VhciBus>::abi()) }
+    fn enable_ble(&mut self, elf: &esp_soc::elf::Elf) -> Result<(), String> {
+        // `Ble::enable` replaces the hooks only when it succeeds: the old trampoline's code goes back
+        // then, and a refused ELF leaves the flash and the old hooks' copy as they were.
+        let saved = self.ble.original_flash.take();
+        let result = self.ble.enable(&elf.by_name, elf.symbol_sizes.get("esp_bt_controller_init").copied().unwrap_or(0), &<Self as esp_soc::ble::vhci::VhciBus>::abi());
+        self.ble.original_flash = saved;
+        if result.is_ok() { self.restore_flash_patch(); }
+        result
+    }
     fn ble_enabled(&self) -> bool { !self.ble.hooks.is_empty() }
     fn ble_pending_commands(&self) -> usize { self.ble.session.pending_commands() }
     fn ble_command(&mut self, command: &str) -> Result<(), String> { self.ble.command(command, self.cycles, periph::CPU_HZ) }
@@ -142,9 +150,8 @@ impl esp_soc::SocBus for SocBus {
     fn misc(&mut self) -> &mut Misc { &mut self.periph.misc }
     fn load_bytes(&mut self, addr: u32, data: &[u8]) -> Result<(), String> { SocBus::load_bytes(self, addr, data) }
     fn write_flash(&mut self, offset: usize, data: &[u8]) -> Result<(), String> {
-        let target = self.flash.get_mut(offset..).and_then(|tail| tail.get_mut(..data.len()))
-            .ok_or("flash image too large")?;
-        target.copy_from_slice(data);
+        // Bytes under the BLE trampoline go into its copy of the guest's code.
+        esp_soc::ble::write_around_patch(&mut self.ble.original_flash, &mut self.flash, offset, data)?;
         self.note_written(SRC_FLASH, offset, data.len());
         Ok(())
     }
@@ -153,6 +160,9 @@ impl esp_soc::SocBus for SocBus {
     }
     fn flash_len(&self) -> usize { self.flash.len() }
     fn flash_patch(&self) -> Option<(usize, &[u8])> { self.ble.original_flash.as_ref().map(|(off, bytes)| (*off, bytes.as_slice())) }
+    fn restore_flash_patch(&mut self) {
+        if let Some((off, len)) = self.ble.restore_flash(&mut self.flash) { self.note_written(SRC_FLASH, off, len); }
+    }
     /// Copy IRAM/DRAM segments, map IROM/DROM through the MMU, as the 2nd-stage bootloader would.
     fn boot_app(&mut self, app_off: usize) -> Result<u32, String> {
         let image = self.flash.get(app_off..).ok_or("app offset beyond flash")?;

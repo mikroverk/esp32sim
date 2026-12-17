@@ -117,8 +117,11 @@ fn firmware_power_sequence_gates_spi_and_preserves_full_window_stride() {
     command(&mut board, 0x2b, &[1, 0xd1, 1, 0xd1]);
     command(&mut board, 0x2c, &[0xff, 0xff]);
     assert_eq!(board.display().unwrap().2[468 * 466 - 1], 0xffff);
+    let version = board.display_version();
     command(&mut board, 0x28, &[]);
     assert_eq!(board.display().unwrap().2[468 * 466 - 1], 0, "display off");
+    assert_ne!(board.display_version(), version, "the page's counter moves without a drawing");
+    assert_eq!(board.display().unwrap().3, board.display_version());
 }
 
 #[test]

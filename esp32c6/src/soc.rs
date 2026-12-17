@@ -40,7 +40,15 @@ impl Soc for C6 {
 }
 
 impl esp_soc::SocBus for SocBus {
-    fn enable_ble(&mut self, elf: &esp_soc::elf::Elf) -> Result<(), String> { self.ble.enable(&elf.by_name, elf.symbol_sizes.get("esp_bt_controller_init").copied().unwrap_or(0), elf.idf_version().unwrap_or("")) }
+    fn enable_ble(&mut self, elf: &esp_soc::elf::Elf) -> Result<(), String> {
+        // `Ble::enable` replaces the hooks only when it succeeds: the old trampoline's code goes back
+        // then, and a refused ELF leaves the flash and the old hooks' copy as they were.
+        let saved = self.ble.original_flash.take();
+        let result = self.ble.enable(&elf.by_name, elf.symbol_sizes.get("esp_bt_controller_init").copied().unwrap_or(0), elf.idf_version().unwrap_or(""));
+        self.ble.original_flash = saved;
+        if result.is_ok() { self.restore_flash_patch(); }
+        result
+    }
     fn ble_enabled(&self) -> bool { !self.ble.hooks.is_empty() }
     fn ble_pending_commands(&self) -> usize { self.ble.session.pending_commands() }
     fn ble_command(&mut self, command: &str) -> Result<(), String> { self.ble.command(command, self.cycles) }
@@ -97,6 +105,9 @@ impl esp_soc::SocBus for SocBus {
     }
     fn flash_len(&self) -> usize { self.flash.len() }
     fn flash_patch(&self) -> Option<(usize, &[u8])> { self.ble.original_flash.as_ref().map(|(off, bytes)| (*off, bytes.as_slice())) }
+    fn restore_flash_patch(&mut self) {
+        if esp_soc::ble::restore_patched_flash(&mut self.ble.original_flash, &mut self.flash).is_some() { self.invalidate_flash_code(); }
+    }
     /// Copy the RAM segments and map the flash-resident ones through the MMU, as the 2nd-stage
     /// bootloader would. One flat window for code and data makes this straightforward here;
     /// the system registers the bootloader would have set up are not preset, so this is a

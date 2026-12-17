@@ -13,6 +13,25 @@ pub(super) enum M2mFault { Source, Destination }
 pub use esp_periph::gdma::{DmaDescriptorFault, DmaDescriptorWord};
 use esp_periph::gdma::DescriptorWalk;
 
+// ESP32-S3 TRM §3.4.4: GDMA TX L1/L2/L3 FIFO depths.
+const GDMA_TX_FIFO_CAPACITY: usize = 24 + 128 + 16;
+// ESP-IDF v5.5.4 soc/esp32s3/register/soc/gdma_reg.h:
+// 581: `OUT_EOF_ON_POP` (`GDMA_OUT_EOF_MODE_CH0` in ESP-IDF)
+// 668: `OUT_EOF` (`GDMA_OUT_EOF_CH0_INT_RAW` in ESP-IDF)
+// 653: `OUT_TOTAL_EOF` (`GDMA_OUT_TOTAL_EOF_CH0_INT_RAW` in ESP-IDF)
+// The simulator publishes these events at SPI data-phase boundaries.
+const OUT_EOF_ON_POP: u32 = 1 << 3;
+const OUT_EOF: u32 = 1 << 1;
+const OUT_TOTAL_EOF: u32 = 1 << 3;
+
+/// Bytes prefetched beyond a GP-SPI data phase, with the events for its last byte.
+#[derive(Clone, Default)]
+pub(super) struct SpiTxFifo {
+    bytes: Vec<u8>,
+    ends_at_eof: bool,
+    pop_interrupts: u32,
+}
+
 /// One GP-SPI data phase collected from GDMA (SPI2 or SPI3).
 pub(super) struct Spi2DmaCompletion {
     /// The GP-SPI host, 2 or 3.
@@ -23,6 +42,7 @@ pub(super) struct Spi2DmaCompletion {
     running: bool,
     eof_desc: Option<u32>,
     raised_interrupts: u32,
+    fifo: SpiTxFifo,
     descriptor_writebacks: Vec<(u32, u32)>,
     payload: Vec<u8>,
 }
@@ -114,7 +134,9 @@ impl SocBus {
             return;
         }
         let peri = u32::from(host - 2);                                 // GDMA trigger: SPI2 0, SPI3 1
-        let channel = self.periph.gdma.out_channel_for(peri);
+        let channel = self.periph.gdma.out.iter().zip(&self.spi_tx_fifo).position(|(ch, fifo)| {
+            ch.peri_sel == peri && (ch.running || !fifo.bytes.is_empty())
+        });
         if channel.is_none() && !self.periph.gdma.out.iter().any(|c| c.peri_sel == peri && c.desc != 0) {
             // A DMA command without a bound channel cannot progress. Abort it just
             // like a descriptor failure so firmware can issue a later CPU command.
@@ -123,7 +145,7 @@ impl SocBus {
             self.irq_dirty = true;
             return;
         }
-        match self.spi2_dma_completion(host) {
+        match self.spi2_dma_completion(host, channel) {
             Ok(Some(completion)) => {
                 if host == 2 && self.spi2_timing {
                     // Rough wire-time floor, assuming the normal 80 MHz SPI source.
@@ -153,6 +175,7 @@ impl SocBus {
                 return;
             }
         }
+        self.spi_tx_fifo[completion.channel] = completion.fifo;
         // Publish only this transfer's effects, not a stale copy of writable registers
         // or interrupt status that software may have cleared while it was on the wire.
         let channel = &mut self.periph.gdma.out[completion.channel];
@@ -170,6 +193,7 @@ impl SocBus {
     fn fail_spi2_dma(&mut self, host: u8, channel: usize, fault: DmaDescriptorFault) {
         if self.periph.gpspi(host).log { eprintln!("[spi{host}] DMA descriptor fault: {fault:?}"); }
         if host == 2 { self.spi2_dma_fault = Some(fault); } else { self.spi3_dma_fault = Some(fault); }
+        self.spi_tx_fifo[channel] = SpiTxFifo::default();
         let gdma = &mut self.periph.gdma.out[channel];
         gdma.running = false;
         gdma.int_raw |= 1 << 2;                                         // OUT_DSCR_ERR
@@ -233,9 +257,9 @@ impl SocBus {
 
     /// Collect one GP-SPI data phase (`host` 2 or 3) and its GDMA
     /// completion without partially committing a malformed descriptor chain.
-    fn spi2_dma_completion(&mut self, host: u8) -> Result<Option<Spi2DmaCompletion>, DmaDescriptorFault> {
+    fn spi2_dma_completion(&mut self, host: u8, channel_index: Option<usize>) -> Result<Option<Spi2DmaCompletion>, DmaDescriptorFault> {
         let Some(bits) = self.periph.gpspi(host).dma_tx_pending else { return Ok(None) };
-        let Some(channel_index) = self.periph.gdma.out_channel_for(u32::from(host - 2)) else { return Ok(None) };
+        let Some(channel_index) = channel_index else { return Ok(None) };
         let wanted = (bits as usize).div_ceil(8);
         let mut payload = Vec::with_capacity(wanted);
         let mut visited = HashSet::new();
@@ -243,7 +267,15 @@ impl SocBus {
         channel.int_raw = 0; // Accumulate only new completion events.
         let mut descriptor_writebacks = Vec::new();
         let mut walk = DescriptorWalk::new(SPI2_DMA_DESCRIPTOR_STEP_BUDGET);
-        while payload.len() < wanted {
+        let mut fifo = self.spi_tx_fifo[channel_index].clone();
+        payload.extend(fifo.bytes.drain(..wanted.min(fifo.bytes.len())));
+        let reached_eof = fifo.bytes.is_empty() && fifo.ends_at_eof;
+        if fifo.bytes.is_empty() {
+            channel.int_raw |= fifo.pop_interrupts;
+            fifo = SpiTxFifo::default();
+        }
+        let mut eof_desc = None;
+        while !reached_eof && payload.len() < wanted {
             let current = channel;
             if !current.running || current.desc == 0 {
                 break;
@@ -266,7 +298,23 @@ impl SocBus {
                     address,
                     fault,
                 })?;
-                channel.buf_pos += remaining as u32;                     // GDMA drains the descriptor
+                channel.buf_pos += count as u32;
+                if count < remaining {
+                    // Collapse the three FIFO levels into one queue at the data-phase boundary.
+                    // Read ahead only from mapped memory; an invalid tail is reported if requested.
+                    let take = (remaining - count).min(GDMA_TX_FIFO_CAPACITY);
+                    let tail = buffer.wrapping_add(channel.buf_pos);
+                    if let Some(entry) = self.lookup(tail).filter(|entry| take <= (entry.hi - tail) as usize) {
+                        let offset = entry.off as usize + (tail - entry.lo) as usize;
+                        if let Some(bytes) = self.buf(entry.src as u8).get(offset..offset + take) {
+                            fifo.bytes.extend_from_slice(bytes);
+                            channel.buf_pos += take as u32;
+                        }
+                    }
+                    if channel.buf_pos < length {
+                        break;
+                    }
+                }
             }
             if channel.conf0 & (1 << 2) != 0 {
                 let writable = current.desc.checked_add(4).is_some_and(|end| {
@@ -278,17 +326,24 @@ impl SocBus {
                 descriptor_writebacks.push((current.desc, control & !(1 << 31)));
             }
             channel.int_raw |= 1 << 0;
+            let mut end_interrupts = 0;
             if eof {
-                channel.int_raw |= 1 << 1;
-                channel.eof_desc = current.desc;
+                end_interrupts |= OUT_EOF;
+                eof_desc = Some(current.desc);
             }
             if next == 0 {
                 channel.running = false;
                 channel.desc = 0;
-                channel.int_raw |= 1 << 3;
+                end_interrupts |= OUT_TOTAL_EOF;
             } else {
                 channel.desc = next;
                 channel.buf_pos = 0;
+            }
+            fifo.ends_at_eof = eof && !fifo.bytes.is_empty();
+            if !fifo.bytes.is_empty() && channel.conf0 & OUT_EOF_ON_POP != 0 {
+                fifo.pop_interrupts = end_interrupts;
+            } else {
+                channel.int_raw |= end_interrupts;
             }
             if eof {
                 break;
@@ -303,8 +358,8 @@ impl SocBus {
         Ok(Some(Spi2DmaCompletion {
             host, channel: channel_index, desc: channel.desc, buf_pos: channel.buf_pos,
             running: channel.running,
-            eof_desc: (channel.int_raw & (1 << 1) != 0).then_some(channel.eof_desc),
-            raised_interrupts: channel.int_raw, descriptor_writebacks, payload,
+            eof_desc,
+            raised_interrupts: channel.int_raw, fifo, descriptor_writebacks, payload,
         }))
     }
 

@@ -241,6 +241,67 @@ mod tests {
         assert!(!bus.ble.hooks.is_empty());
     }
     #[test]
+    fn host_writes_under_the_trampoline_survive_a_reboot_and_enable_puts_the_code_back() {
+        use esp_soc::SocBus as _;
+        let (mut bus, symbols) = fixture();
+        let init = crate::bus::IBUS_LOW;
+        let moved = |at: u32| -> HashMap<String, u32> {
+            symbols.iter().map(|(name, &address)| (name.clone(), if address >= BASE { address - BASE + at } else { address })).collect()
+        };
+        let mut elf = esp_soc::elf::Elf { by_name: moved(init), ..Default::default() };
+        elf.symbol_sizes.insert("esp_bt_controller_init".into(), 0x400);
+        bus.enable_ble(&elf).unwrap();
+        bus.mmu[0] = 0;
+        // A second app's controller init past this one's trampoline.
+        const NEXT: usize = 0x800;
+        let mut code: Vec<u8> = (0..NEXT + INIT as usize + CODE.len() + 8).map(|i| i as u8).collect();
+        for at in [0, NEXT] { code[at..at + 2].copy_from_slice(&[0x82, 0x80]); }
+        let version = |bus: &mut SocBus, pc: u32| { let page = emu_core::Bus::code_page(bus, pc) as usize; emu_core::Bus::page_versions(bus)[page] };
+        bus.write_flash(0, &code).unwrap();
+        let mut guest = bus.flash.to_vec();
+        install(&mut bus).unwrap();
+        let (off, len) = bus.flash_patch().map(|(off, bytes)| (off, bytes.len())).unwrap();
+        let patch = bus.flash[off..off + len].to_vec();
+        assert_ne!(&patch[..], &guest[off..off + len]);
+        let written = vec![0x5a; len + 2];
+        let before = version(&mut bus, init);
+        bus.write_flash(off - 1, &written).unwrap();
+        assert_ne!(version(&mut bus, init), before, "the bytes around the trampoline are decoded again");
+        guest[off - 1..off + len + 1].fill(0x5a);
+        assert_eq!(&bus.flash[off..off + len], &patch[..], "the hooks are live: the trampoline stays");
+        assert_eq!((bus.flash[off - 1], bus.flash[off + len]), (0x5a, 0x5a));
+        assert_eq!(bus.flash_patch(), Some((off, &written[1..1 + len])));
+        assert_eq!(bus.ble.original_flash.as_ref().map(|(_, bytes)| &bytes[..]), Some(&written[1..1 + len]), "the public field is the same copy");
+        bus.reboot([0; 6]);
+        assert_eq!(&bus.flash[..], &guest[..], "a reset puts the host's bytes under the trampoline in");
+        bus.mmu[0] = 0;
+        install(&mut bus).unwrap();
+        assert_eq!(bus.flash_patch(), Some((off, &written[1..1 + len])));
+        // Another app, its controller init past the trampoline: the old trampoline goes first.
+        let mut elf = esp_soc::elf::Elf { by_name: moved(init + NEXT as u32), ..Default::default() };
+        elf.symbol_sizes.insert("esp_bt_controller_init".into(), 0x400);
+        // Refused first (a missing symbol): that changes nothing.
+        let state = |bus: &mut SocBus| (bus.flash.to_vec(), bus.flash_patch().map(|(at, bytes)| (at, bytes.to_vec())), bus.ble.hooks.clone(), version(bus, init));
+        let before = state(&mut bus);
+        let mut refused = esp_soc::elf::Elf { by_name: elf.by_name.clone(), symbol_sizes: elf.symbol_sizes.clone(), ..Default::default() };
+        refused.by_name.remove("vTaskDelay");
+        assert!(bus.enable_ble(&refused).unwrap_err().contains("vTaskDelay"));
+        assert!(state(&mut bus) == before, "a refused ELF leaves the trampoline, its copy, the hooks and the decoded code");
+        bus.enable_ble(&elf).unwrap();
+        assert_eq!(&bus.flash[..], &guest[..], "no trampoline is left");
+        assert_eq!(bus.flash_patch(), None);
+        install(&mut bus).unwrap();
+        assert_eq!(bus.flash_patch().map(|(at, bytes)| (at, bytes.to_vec())), Some((off + NEXT, guest[off + NEXT..off + NEXT + len].to_vec())));
+        let next = init + NEXT as u32 + 4;
+        let before = version(&mut bus, next);
+        bus.restore_flash_patch();
+        assert_eq!(&bus.flash[..], &guest[..]);
+        assert_ne!(version(&mut bus, next), before, "the guest's code is decoded again");
+        let before = version(&mut bus, next);
+        bus.restore_flash_patch();
+        assert_eq!(version(&mut bus, next), before, "nothing to put back, nothing to decode again");
+    }
+    #[test]
     fn vhci_send_cap_rejects_readable_oversized_packet() {
         let (mut bus, symbols) = fixture();
         bus.ble.status = 2;

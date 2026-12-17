@@ -4,7 +4,7 @@ use crate::periph::{Peripherals, PERIPH_BASE, PERIPH_END};
 use crate::board::Board;
 mod dma;
 pub use dma::{DmaDescriptorFault, DmaDescriptorWord};
-use dma::Spi2DmaCompletion;
+use dma::{Spi2DmaCompletion, SpiTxFifo};
 #[cfg(test)]
 use dma::SPI2_DMA_DESCRIPTOR_STEP_BUDGET;
 use xtensa_lx7::bus::{Bus, Fault};
@@ -60,6 +60,7 @@ pub struct SocBus {
     /// Experimental register-derived SPI2 wire timing; disabled for baseline runs.
     pub spi2_timing: bool,
     spi2_scheduled: Option<(u64, Spi2DmaCompletion)>,
+    spi_tx_fifo: [SpiTxFifo; crate::periph::GDMA_CHANNELS],
     spi2_pins: Option<esp_soc::board::SpiPins>,
     /// SPI3's DMA descriptor fault and routes, as SPI2's above (no wire timing).
     pub spi3_dma_fault: Option<DmaDescriptorFault>,
@@ -180,7 +181,12 @@ static BUS_EPOCHS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::
 const UART_FIFOS: [u32; 3] = [0x6000_0000, 0x6001_0000, 0x6002_e000];
 
 impl SocBus {
-    pub(crate) fn cancel_spi2_timing(&mut self) { self.spi2_scheduled = None; self.spi2_pins = None; self.spi3_pins = None; }
+    pub(crate) fn cancel_spi2_timing(&mut self) {
+        self.spi2_scheduled = None;
+        self.spi2_pins = None;
+        self.spi3_pins = None;
+        self.spi_tx_fifo = Default::default();
+    }
 
     pub fn new(flash_size: usize, psram_size: usize, mac: [u8; 6]) -> Self { Self::with_sizes(flash_size, psram_size, mac) }
     pub fn with_sizes(flash_size: usize, psram_size: usize, mac: [u8; 6]) -> Self {
@@ -189,7 +195,7 @@ impl SocBus {
             sram: vec![0; SRAM_SIZE], irom: vec![0; (IROM_MASK_HIGH - IROM_MASK_LOW) as usize], drom: vec![0; (DROM_MASK_HIGH - DROM_MASK_LOW) as usize],
             rtc_fast: vec![0; 8192], rtc_slow: vec![0; 8192], flash: vec![0xff; flash_size], psram: vec![0; psram_size],
             mmu: [MMU_INVALID; MMU_ENTRIES], periph: Peripherals::new(mac), board: Box::new(crate::board::Atech14::new()), uart_pins: false, cycles: 0, last_fault: None, spi2_dma_fault: None, irq_dirty: false, ena_latency: Default::default(), gpio_events: None, debug: Default::default(), board_edges: true,
-            spi2_timing: false, spi2_scheduled: None, spi2_pins: None, spi3_dma_fault: None, spi3_pins: None,
+            spi2_timing: false, spi2_scheduled: None, spi_tx_fifo: Default::default(), spi2_pins: None, spi3_dma_fault: None, spi3_pins: None,
             tlb: vec![TlbEntry::EMPTY; TLB_SIZE], page_ver: Vec::new(), ver_base: [0; 7], flash_epoch: BUS_EPOCHS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) << 32, code_blk: Vec::new(), tick_pending: 0, tick_budget: 0, defer_mmio: false, mmio_deferred: false, vq_violations: 0,
             approximate_cache: None, approximate_cache_pending: 0, approximate_cache_fast_internal: false, approximate_cache_inline: false,
             approximate_cache_yield_miss: false, usb_host: false,
@@ -553,22 +559,21 @@ impl SocBus {
         if a == PERIPH_BASE + 0x25_000 && v & (1 << 24) != 0 {
             self.spi3_dma_fault = None;
         }
-        // GDMA block: OUT_RST (0x60) or an OUT_LINK START/RESTART (0x80) on the
-        // scheduled SPI2 source channel discards the transaction: the payload was
-        // snapshotted for a chain that no longer exists, so hardware-model semantics
-        // are abort without TRANS_DONE. OUT_LINK STOP only stops later fetches and
-        // plain W1C interrupt clears or configuration writes never cancel.
-        if let Some((_, completion)) = &self.spi2_scheduled {
-            if a >= PERIPH_BASE + 0x3f_000 && a < PERIPH_BASE + 0x3f_000 + crate::periph::GDMA_CH_STRIDE * crate::periph::GDMA_CHANNELS as u32 {
-                let offset = a & 0xfff;
-                let (channel, register) = ((offset / crate::periph::GDMA_CH_STRIDE) as usize, offset % crate::periph::GDMA_CH_STRIDE);
-                if channel == completion.channel
-                    && ((register == 0x60 && v & 1 != 0) || (register == 0x80 && v & ((1 << 21) | (1 << 22)) != 0))
-                {
-                    if self.periph.spi2.log { eprintln!("[spi2] DMA source reset/rebound: aborting scheduled transfer"); }
-                    self.spi2_scheduled = None;
-                    self.periph.spi2.fail_dma_tx();
-                }
+        // ESP-IDF v5.5.4 soc/esp32s3/register/soc/gdma_reg.h:
+        // 563 (OUT_CONF0), 600 (OUT_RST); 924 (OUT_LINK), 934 (RESTART), 940 (START);
+        // 1037 (OUT_PERI_SEL), 1042 (PERI_OUT_SEL mask).
+        // ESP32-S3 TRM §30.5.6.2: linking a new TX buffer preserves queued bytes.
+        if a >= PERIPH_BASE + 0x3f_000 && a < PERIPH_BASE + 0x3f_000 + crate::periph::GDMA_CH_STRIDE * crate::periph::GDMA_CHANNELS as u32 {
+            let offset = a & 0xfff;
+            let (channel, register) = ((offset / crate::periph::GDMA_CH_STRIDE) as usize, offset % crate::periph::GDMA_CH_STRIDE);
+            let link_start = register == 0x80 && v & ((1 << 21) | (1 << 22)) != 0;
+            let discard_fifo = (register == 0x60 && v & 1 != 0)
+                || (register == 0xa8 && v & 0x3f != self.periph.gdma.out[channel].peri_sel);
+            if discard_fifo { self.spi_tx_fifo[channel] = SpiTxFifo::default(); }
+            if (discard_fifo || link_start) && self.spi2_scheduled.as_ref().is_some_and(|(_, c)| c.channel == channel) {
+                if self.periph.spi2.log { eprintln!("[spi2] DMA source reset/rebound: aborting scheduled transfer"); }
+                self.spi2_scheduled = None;
+                self.periph.spi2.fail_dma_tx();
             }
         }
         let old_input = self.periph.gpio.input;

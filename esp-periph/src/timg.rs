@@ -9,6 +9,8 @@ pub struct TimerGroup {
     ram: RegRam,
     pub t: [Timer; 2],
     pub int_raw: u32, pub int_ena: u32,
+    /// The crystal the RTC calibration counts in (RTCCALICFG1): 40 MHz except on the C5 (48 MHz).
+    pub xtal_hz: u64,
 }
 /// A timer's source clock against the APB ticks `Timer::step` is given: `num` source ticks every `den` APB ticks, in lowest
 /// terms, on the model's fixed 80 MHz APB_CLK. Zero source ticks is a gated clock.
@@ -167,7 +169,7 @@ impl TimerGroup {
     /// than 1.6 ms round to zero ticks and never fire.
     pub fn new() -> Self {
         let t = Timer { config: 0x6000_2000, ..Timer::default() };
-        TimerGroup { ram: RegRam::new(), t: [t; 2], int_raw: 0, int_ena: 0 }
+        TimerGroup { ram: RegRam::new(), t: [t; 2], int_raw: 0, int_ena: 0, xtal_hz: XTAL_HZ }
     }
     /// The S3's and C3's group, whose TnCONFIG.USE_XTAL selects XTAL_CLK. esp-hal 1.2.3 sets it on `TimerGroup::new`
     /// (`TimgFunctionClockConfig` defaults to `XtalClk`, src/soc/esp32s3/clocks.rs `configure_function_clock_impl`); IDF's
@@ -199,7 +201,7 @@ impl TimerGroup {
         }
         match off {
             0x68 => (self.ram.read(off) & !(1 << 15)) | (1 << 15),                       // RTCCALICFG: always RDY
-            0x6c => { let n = (self.ram.read(0x68) >> 16) & 0x7fff; ((n as u64 * XTAL_HZ / RTC_SLOW_HZ) as u32) << 7 }   // RTCCALICFG1 value
+            0x6c => { let n = (self.ram.read(0x68) >> 16) & 0x7fff; ((n as u64 * self.xtal_hz / RTC_SLOW_HZ) as u32) << 7 }   // RTCCALICFG1 value
             0x70 => self.int_ena, 0x74 => self.int_raw, 0x78 => self.int_raw & self.int_ena,
             0xf8 => 0x2006191,
             _ => self.ram.read(off),

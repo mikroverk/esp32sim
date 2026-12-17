@@ -130,9 +130,9 @@ impl BoardModel for Cyd {
     fn gpio_events(&self) -> u64 { self.gpio_events }
     fn display(&self) -> Option<(u32, u32, Vec<u16>, u64)> {
         let (w, h, px) = lcd_visible(&self.panel);
-        Some((w as u32, h as u32, px, self.panel.pixels_written))
+        Some((w as u32, h as u32, px, self.panel.pixels_written + self.panel.state_changes))
     }
-    fn display_version(&self) -> u64 { self.panel.pixels_written }
+    fn display_version(&self) -> u64 { self.panel.pixels_written + self.panel.state_changes }
     fn display_frames(&self) -> u64 { self.panel.frames }
     fn report(&self) -> String {
         let p = &self.panel;
@@ -144,6 +144,16 @@ impl BoardModel for Cyd {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// DISPOFF writes no pixel, but the glass goes black: the page's change counter moves.
+    #[test]
+    fn display_off_moves_the_change_counter_without_a_drawing() {
+        let mut b = Cyd::new();
+        b.panel.on = true; b.panel.sleeping = false;
+        let version = b.display_version();
+        b.panel.dc = false; b.panel.byte(0x28);
+        assert_ne!(b.display_version(), version);
+        assert_eq!(b.display().unwrap().3, b.display_version());
+    }
     /// the library's update(): B1, C1<<16, 91<<16 ... as bytes
     fn z_and_x(t: &mut Xpt2046) -> (i32, i32) {
         t.transfer(&[0xb1], 1);
