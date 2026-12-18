@@ -21,7 +21,7 @@ CameraWebServer path is unsupported. See the [camera scope and example](docs/esp
 
 | Chip | CPU | Status | Boards |
 | --- | --- | --- | --- |
-| ESP32-S3 | 2 x Xtensa LX7 | mature | Atech 14-port kit, Waveshare Touch-LCD-4B, Touch-AMOLED-1.8, Touch-AMOLED-1.75, ESP32-S3-CAM, M5Stack StopWatch |
+| ESP32-S3 | 2 x Xtensa LX7 | mature | Atech 14-port kit, Waveshare Touch-LCD-4B, Touch-AMOLED-1.8, Touch-AMOLED-1.75, ESP32-S3-CAM, M5Stack StopWatch and Cardputer ADV |
 | ESP32-C3 | RISC-V RV32IMC | draft | console only |
 | ESP32-C5 | RISC-V RV32IMAC (CLIC) | early | Waveshare ESP32-C5-MINI-KIT (its WS2812 and BOOT button); IDF hello_world from the mask ROM ([esp32c5.md](docs/esp32c5.md)) |
 | ESP32-C6 | RISC-V RV32IMAC | draft | Waveshare ESP32-C6-LCD-1.47 (with the 802.15.4 radio), Seeed XIAO ESP32-C6 |

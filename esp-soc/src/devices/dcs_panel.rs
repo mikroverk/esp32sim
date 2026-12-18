@@ -21,10 +21,16 @@ pub struct DcsPanel {
     cmd: u8, args: [u8; 4], argn: u8,
     x0: u16, x1: u16, y0: u16, y1: u16, xc: u16, yc: u16,
     pixel_hi: Option<u8>,
+    read_phase: u8,
     /// RAMWR commands seen
     pub frames: u64,
     pub pixels_written: u64,
     pub resets: u64,
+    /// Commands that changed what a board draws from this RAM without writing a pixel: sleep,
+    /// display on/off, inversion, MADCTL, and resets that changed them. Kept across resets. A board
+    /// adds it to the change counter the page reads, so the page gets the new picture without
+    /// waiting for the next drawing.
+    pub state_changes: u64,
 }
 
 impl DcsPanel {
@@ -33,7 +39,7 @@ impl DcsPanel {
     pub fn new(cols: usize, rows: usize) -> Self {
         DcsPanel { cols, rows, gram: vec![0; cols * rows], madctl: 0, colmod: 0x66, inverted: false, sleeping: true, on: false, dc: false,
                    little_endian: false, ramctrl: false, spi_rgb666: false, pixel_green: None, cmd: 0, args: [0; 4], argn: 0, x0: 0, x1: cols as u16 - 1, y0: 0, y1: rows as u16 - 1, xc: 0, yc: 0,
-                   pixel_hi: None, frames: 0, pixels_written: 0, resets: 0 }
+                   pixel_hi: None, read_phase: 0, frames: 0, pixels_written: 0, resets: 0, state_changes: 0 }
     }
     /// ST7735: 132 × 162 of RAM behind the 0.96" and 1.8" modules.
     pub fn st7735() -> Self { Self::new(132, 162) }
@@ -47,22 +53,31 @@ impl DcsPanel {
     /// A hardware or software reset: every register back to power-on, the RAM kept (as on silicon).
     pub fn reset(&mut self) {
         let (gram, resets, dc, ramctrl, spi_rgb666) = (std::mem::take(&mut self.gram), self.resets + 1, self.dc, self.ramctrl, self.spi_rgb666);
+        let (shown, state_changes) = (self.shown(), self.state_changes);
         *self = Self::new(self.cols, self.rows);
         self.gram = gram; self.resets = resets; self.dc = dc; self.ramctrl = ramctrl; self.spi_rgb666 = spi_rgb666;
+        self.state_changes = state_changes + u64::from(self.shown() != shown);
     }
+
+    /// The registers the boards draw from besides the RAM: blank (off or asleep), inversion, MADCTL.
+    fn shown(&self) -> (bool, bool, u8) { (!self.on || self.sleeping, self.inverted, self.madctl) }
 
     /// One byte from the SPI master, a command or data depending on `dc`.
     pub fn byte(&mut self, b: u8) {
         if !self.dc {
             self.cmd = b; self.argn = 0; self.pixel_hi = None; self.pixel_green = None;
+            let shown = self.shown();
             match b {
                 0x01 => self.reset(),
                 0x11 => self.sleeping = false, 0x10 => self.sleeping = true,
                 0x20 => self.inverted = false, 0x21 => self.inverted = true,
                 0x28 => self.on = false, 0x29 => self.on = true,
+                0x2e => { self.xc = self.x0; self.yc = self.y0; self.read_phase = 0; }
                 0x2c => { self.xc = self.x0; self.yc = self.y0; self.frames += 1; }
                 _ => {}
             }
+            // reset() counts its own change
+            if b != 0x01 && self.shown() != shown { self.state_changes += 1; }
             return;
         }
         match self.cmd {
@@ -74,7 +89,7 @@ impl DcsPanel {
                     if self.cmd == 0x2a { self.x0 = s; self.x1 = e; self.xc = s; } else { self.y0 = s; self.y1 = e; self.yc = s; }
                 }
             }
-            0x36 => self.madctl = b,
+            0x36 => { if self.madctl != b { self.madctl = b; self.state_changes += 1; } }
             0x3a => self.colmod = b,
             0xb0 if self.ramctrl => { if self.argn == 1 { self.little_endian = b & 0x08 != 0; } self.argn = self.argn.saturating_add(1); }
             // V100 §4.7.2 lists 0x55 but only illustrates RGB666 for SPI; real drivers also
@@ -94,14 +109,37 @@ impl DcsPanel {
         }
     }
 
-    fn write_pixel(&mut self, px: u16) {
+    fn pixel_index(&self) -> Option<usize> {
         // address counters in the controller's frame; MADCTL MV swaps which counter is "column",
         // MX / MY mirror
         let (mut col, mut row) = (self.xc as usize, self.yc as usize);
         if self.madctl & 0x20 != 0 { std::mem::swap(&mut col, &mut row); }
         if self.madctl & 0x40 != 0 { col = self.cols - 1 - col.min(self.cols - 1); }
         if self.madctl & 0x80 != 0 { row = self.rows - 1 - row.min(self.rows - 1); }
-        if col < self.cols && row < self.rows { self.gram[row * self.cols + col] = px; self.pixels_written += 1; }
+        (col < self.cols && row < self.rows).then_some(row * self.cols + col)
+    }
+
+    fn write_pixel(&mut self, px: u16) {
+        if let Some(i) = self.pixel_index() { self.gram[i] = px; self.pixels_written += 1; }
+        self.advance_pixel();
+    }
+
+    /// Cardputer ST7789 RAMRD returns two dummy bytes followed by RGB666, matching
+    /// `dummy_read_pixel = 16` in [M5GFX 0.3.1's `Panel_ST7789.hpp`](https://github.com/m5stack/M5GFX/blob/0.3.1/src/lgfx/v1/panel/Panel_ST7789.hpp#L30-L35).
+    pub fn read_gram_byte(&mut self) -> u8 {
+        if self.read_phase < 2 { self.read_phase += 1; return 0; }
+        let pixel = self.pixel_index().map_or(0, |i| self.gram[i]);
+        let value = match self.read_phase {
+            2 => ((pixel >> 11) << 3) as u8,
+            3 => (((pixel >> 5) & 63) << 2) as u8,
+            _ => ((pixel & 31) << 3) as u8,
+        };
+        if self.read_phase == 4 { self.advance_pixel(); self.read_phase = 2; }
+        else { self.read_phase += 1; }
+        value
+    }
+
+    fn advance_pixel(&mut self) {
         // advance within the window, x fastest, wrapping to the window's origin
         if self.xc >= self.x1 { self.xc = self.x0; if self.yc >= self.y1 { self.yc = self.y0; } else { self.yc += 1; } } else { self.xc += 1; }
     }
@@ -136,6 +174,18 @@ mod tests {
     }
 
     #[test]
+    fn ramrd_keeps_the_window_and_byte_phase_across_reads() {
+        let mut p = DcsPanel::st7789();
+        cmd(&mut p, 0x36, &[0x20]);
+        cmd(&mut p, 0x2a, &[0, 20, 0, 21]);
+        cmd(&mut p, 0x2b, &[0, 8, 0, 8]);
+        cmd(&mut p, 0x2c, &[0xf8, 0x01, 0x07, 0xe3]);
+        cmd(&mut p, 0x2e, &[]);
+        let bytes: Vec<_> = (0..11).map(|_| p.read_gram_byte()).collect();
+        assert_eq!(bytes, [0, 0, 248, 0, 8, 0, 252, 24, 248, 0, 8]);
+    }
+
+    #[test]
     fn madctl_mirrors_and_swaps_axes() {
         let mut p = DcsPanel::new(3, 2);
         cmd(&mut p, 0x36, &[0xc0]);                       // MX | MY
@@ -154,6 +204,24 @@ mod tests {
         cmd(&mut p, 0x01, &[]);
         assert!(p.sleeping && p.madctl == 0 && p.colmod == 0x66 && p.dc && p.resets == 1);
         assert_eq!((p.gram[0], p.cols, p.rows), (0xabcd, 132, 162));
+    }
+
+    #[test]
+    fn state_changes_count_what_the_boards_draw_from_besides_the_ram() {
+        let mut p = DcsPanel::st7789();
+        let mut seen = Vec::new();
+        for (c, params) in [(0x29, &[][..]), (0x11, &[]), (0x11, &[]), (0x21, &[]), (0x21, &[]), (0x36, &[0x08]), (0x36, &[0x08]),
+                            (0x3a, &[0x55]), (0x2c, &[0x12, 0x34]), (0x28, &[]), (0x10, &[]), (0x20, &[])] {
+            cmd(&mut p, c, params);
+            seen.push(p.state_changes);
+        }
+        // on while asleep, repeats, COLMOD and pixels move nothing
+        assert_eq!(seen, [0, 1, 1, 2, 2, 3, 3, 3, 3, 4, 4, 5]);
+        cmd(&mut p, 0x36, &[0x60]);
+        cmd(&mut p, 0x01, &[]);
+        assert_eq!(p.state_changes, 7, "a reset back to MADCTL 0 counts once, and the count is kept");
+        p.reset();
+        assert_eq!(p.state_changes, 7, "a reset that changes none of them counts nothing");
     }
 
     #[test]

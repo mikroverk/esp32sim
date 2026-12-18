@@ -344,6 +344,15 @@ impl<S: Soc> Machine<S> {
                 }
                 // the page's Restart on a native run: the board's reset button
                 "reset" if self.web_restart => { self.button_reset = true; self.bus.request_reset(esp_periph::RST_POWERON); *self.bus.irq_dirty() = true; }
+                "keypad" => {
+                    let (Some(name), Some(level)) = (field("key"), field("down")) else { continue };
+                    let Some(key) = self.bus.board_ref().keypad_key(&name) else { continue };
+                    match level.as_str() {
+                        "1" => self.bus.keypad_input(key, true),
+                        "0" => self.bus.keypad_input(key, false),
+                        _ => {}
+                    }
+                }
                 // A virtual peer command, as a script's `ble` line; a valid `att HEX` makes this page the
                 // host of the raw ATT session (`ble-att` messages) before it runs, so the guest's answer
                 // or its end of the link finds the host. One refused at parsing claims nothing. Each
@@ -361,6 +370,8 @@ impl<S: Soc> Machine<S> {
                              let down = field("down").unwrap_or_default() == "1";
                              let id: u8 = match message.get("id") { Some(v) => match v.scalar_text().and_then(|s| s.parse().ok()) { Some(id) => id, None => continue }, None => 0 };
                              self.bus.touch_contact_input(id, x, y, down); }
+                // the words of the script's `power`: "battery 3700 40", "usb 1", "key 1"
+                "power" => { if let Ok(input) = field("input").unwrap_or_default().parse() { self.bus.power_input(input); } }
                 "gpio_trace" => self.web_gpio_trace(&w, &field("cmd").unwrap_or_default(), field("cap"), field("pins")),
                 _ => {}
             }
