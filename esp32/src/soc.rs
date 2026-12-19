@@ -139,11 +139,11 @@ impl esp_soc::SocBus for SocBus {
         if !self.pins_active { return timer; }
         timer.into_iter().chain(self.board.next_deadline().map(|n| self.cpu_cycles_for_bus(n.saturating_sub(self.cycles)).max(1))).min()
     }
-    /// EX274. `next_deadline` covers the timer groups, LEDC, RMT, queued UART input, a held UART
-    /// interrupt and the board (whose contract is to report every autonomous transition); the
-    /// devices it does not cover, and the deep-sleep timer wake, keep the chunk while they run.
-    /// `cycles_until_timer` saturates at `u32::MAX` bus cycles and reads that as no timer, so the
-    /// skip stays below it.
+    /// EX274. `next_deadline` covers the timer groups, the legacy FRC timers, LEDC, RMT, queued
+    /// UART input, a held UART interrupt and the board (whose contract is to report every
+    /// autonomous transition); the devices it does not cover, and the deep-sleep timer wake, keep
+    /// the chunk while they run. `cycles_until_timer` saturates at `u32::MAX` bus cycles and reads
+    /// that as no timer, so the skip stays below it.
     fn idle_skip_limit(&self) -> u64 {
         if self.deep_sleep || self.periph.untimed_activity() { return 0; }
         self.cpu_cycles_for_bus(u64::from(u32::MAX >> 1))
@@ -183,6 +183,7 @@ impl esp_soc::SocBus for SocBus {
     }
     fn reboot(&mut self, mac: [u8; 6]) -> u32 {
         self.deep_sleep = false;
+        self.pif_zero_reads = 0;
         self.reset_psram();
         self.ble.restore_flash(&mut self.flash);
         self.ble.reset(self.cycles, periph::CPU_HZ);
@@ -348,6 +349,9 @@ impl esp_soc::SocBus for SocBus {
         }
         if self.periph.rmt.tx_count != 0 {
             lines.push(format!("[emu] rmt: {} transmissions", self.periph.rmt.tx_count));
+        }
+        if (self.periph.misc.log_all || self.periph.misc.log_unknown) && self.pif_zero_reads != 0 {
+            lines.push(format!("[periph] unmapped PIF zero-reads: {}", self.pif_zero_reads));
         }
         let wifi = self.periph.wifi.link.report();
         if !wifi.is_empty() { lines.push(wifi); }

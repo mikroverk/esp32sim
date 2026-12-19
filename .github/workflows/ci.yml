@@ -84,6 +84,7 @@ jobs:
           node --test tools/cardputer-input-test.mjs
           node --test tools/stopwatch-ui-test.mjs
           node --test tools/amoled175-ui-test.mjs
+          node --test tools/wroom32-ui-test.mjs
           node --test tools/webble-adapter.test.mjs tools/webble-worker.test.mjs
           node --test tools/gpio-trace-ui-test.mjs
       - name: Cardputer hardware comparison checker

@@ -53,6 +53,23 @@ pub extern "C" fn esp32sim_test_classic_psram() -> u32 {
         // SAFETY: the board literal is readable for its declared length.
         assert!(unsafe { esp32sim_new(b"esp32".as_ptr(), 5, 4, size) }.is_null(), "PSRAM cap still rejects oversized requests");
     }
+    for board in ["wroom32", "esp32-wroom-32"] {
+        // SAFETY: the board string is readable for its declared length.
+        let p = unsafe { esp32sim_new(board.as_ptr(), board.len(), 4, 4) };
+        assert!(!p.is_null(), "wroom32 starts without PSRAM inside the ABI cap");
+        {
+            // SAFETY: p is checked and exclusively owned for this scope.
+            let e = unsafe { &mut *p };
+            let MachineKind::Esp32(m) = &mut e.m else { panic!("classic factory") };
+            let b = &mut m.bus;
+            assert_eq!(b.board.name(), "wroom32");
+            enable(b);
+            map(b, 0, 0);
+            assert_eq!(b.read32(LOW), Err(Fault::Unmapped), "wroom32 leaves PSRAM absent even at 4 MiB");
+        }
+        // SAFETY: p is live, uniquely owned, and not subsequently used.
+        unsafe { esp32sim_delete(p) };
+    }
     for size in [4, 0, 4, 0] {
         // SAFETY: factory returns unique ownership, consumed by delete after the borrow ends.
         let p = unsafe { esp32sim_new(b"esp32".as_ptr(), 5, 4, size) };
