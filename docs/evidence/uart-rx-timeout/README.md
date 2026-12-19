@@ -188,7 +188,7 @@ The classic bus hands the peripherals its cycles at the 240 MHz reference clock 
 cycles (`480 MHz / cpu_scale_half()`). Queued host input and the timeout then ran 6x fast with the CPU at
 40 MHz (the ROM, download mode), 1.5x at 160 MHz (IDF's default) and right only at 240 MHz. With the CPU at
 its reset clock a 16-bit timeout rose after 926 CPU cycles instead of 5552. The UART now counts them at
-240 MHz (`Peripherals::UART_PACE_HZ`); `uart_rx_timeout_rises_after_the_idle_threshold_through_the_bus`
+240 MHz, the bus-time reference `periph::CPU_HZ` the other classic devices use; `uart_rx_timeout_rises_after_the_idle_threshold_through_the_bus`
 (`esp32/tests/host_devices.rs`) pins it with steps short enough to see the count itself. The S3, C3, C6,
 C5 and P4 tick their UARTs in CPU cycles at their fixed model clock and are unchanged.
 

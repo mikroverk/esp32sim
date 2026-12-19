@@ -1165,8 +1165,10 @@ impl Peripherals {
             irq_changed |= before != timer.irq_sources();
         }
         // Pace queued host bytes and count receive timeouts. Only when some UART has either (off the hot path).
+        // `cycles` are in the bus-time domain (`CPU_HZ`): the bus passes `cycles * cpu_scale_half() / 2`, whatever the CPU
+        // clock. (Counting them at the CPU clock ran the UART's line time 6x fast at 40 MHz and 1.5x at 160 MHz.)
         if self.uart.iter().any(|u| u.needs_time()) {
-            for uart in self.uart.iter_mut() { irq_changed |= uart.advance(cycles, Self::UART_PACE_HZ); }
+            for uart in self.uart.iter_mut() { irq_changed |= uart.advance(cycles, CPU_HZ); }
         }
         // MCPWM counts APB ticks like LEDC and RMT; its cached source follows the tick.
         if self.mcpwm_on {
@@ -1232,16 +1234,11 @@ impl Peripherals {
             *lines = self.dport.cpu_lines(core, &self.with_gpio_sources(core, &all));
         }
     }
-    /// The clock `tick`'s cycles run at: the bus counts `cycles * cpu_scale_half() / 2` per CPU cycle, and
-    /// cpu_scale_half() is 480 MHz over the CPU clock (12/6/3/2 = 40/80/160/240 MHz), so a tick cycle is 1/240 MHz
-    /// whatever the CPU clock. (Counting them at the CPU clock ran the UART's line time 6x fast at 40 MHz and 1.5x
-    /// at 160 MHz.)
-    const UART_PACE_HZ: u64 = 240_000_000;
     /// Cycles (of `tick`) until queued host UART input or a receive timeout is due, so an idle core is not
     /// fast-forwarded past it.
     pub fn uart_input_deadline(&self) -> Option<u64> {
         if !self.uart.iter().any(|u| u.needs_time()) { return None; }
-        let hz = Self::UART_PACE_HZ;
+        let hz = CPU_HZ;
         self.uart.iter().filter_map(|u| u.input_deadline(hz)).min()
     }
     /// Whether a device advances with time without a deadline in `cycles_until_timer` (EX274): I2S
@@ -1409,7 +1406,7 @@ mod tests {
         p.uart[0].host_input(&data);
         assert_eq!(p.uart[0].rx_pending(), 128, "what fits is there at once");
         let mut got = Vec::new();
-        let per_byte = Peripherals::UART_PACE_HZ * 10 / 115_200; // tick()'s cycles: the 240 MHz reference clock
+        let per_byte = CPU_HZ * 10 / 115_200; // tick()'s cycles are in the bus-time domain, CPU_HZ
         p.tick(per_byte * 10); // ten byte times pass with the FIFO still full: nothing more can enter
         assert_eq!(p.uart[0].rx_pending(), 128);
         for _ in 0..128 { got.push(p.read32(uart0) as u8); }
