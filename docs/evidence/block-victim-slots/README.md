@@ -128,6 +128,14 @@ compiled as they are decoded; at x86-64's threshold of 32 it fails without it. W
 `xtensa-lx7`, `esp32` and the CLI tests pass (730, with the default threshold and with
 `XTENSA_JIT_HOT=2`), and Clippy is clean.
 
+#502 merged as `6f4faebf`, and this change was then rebased on main and the adaptation folded into
+it; `on-502.patch` stays as the record of what was measured on `f4577eff`. One hunk changed: #502's
+final head added `let runs = if LAZY { runs } else { 0 };` to `set_jit_hot`, above the line the
+patch's second hunk edits, so that hunk no longer applied; the edit itself is the same (`ENTRIES`
+to `ENTRIES + VICTIMS` in the size of `runs`). The other hunks applied at offsets. Since `LAZY`
+is false where the backend compiles as it decodes (AArch64), the run counts, and with them
+`a_displaced_block_is_compiled_after_its_runs`, are exercised only on x86-64.
+
 Under the runner, `f4577eff` against `f4577eff` + this change + the adaptation, medians of three
 runs alternating with main:
 
