@@ -25,6 +25,7 @@
     'waveshare-amoled18-v2': { soc: 'ESP32-S3 rev 0', cpu: '2× Xtensa LX7 @ 240 MHz', board: 'Waveshare AMOLED-1.8 V2', peripherals: 'CO5300 368×448 QSPI · CST820 touch' },
     'waveshare-amoled175': { soc: 'ESP32-S3 rev 0', cpu: '2× Xtensa LX7 @ 240 MHz', board: 'Waveshare AMOLED-1.75', peripherals: 'CO5300 466×466 QSPI · CST9217 touch (two contacts) · AXP2101 (battery, USB power, PWR key)' },
     stopwatch: { soc: 'ESP32-S3 rev 0', cpu: '2× Xtensa LX7 @ 240 MHz', board: 'M5Stack StopWatch', peripherals: 'CO5300 468×466 QSPI · CST820 touch · M5PM1 · M5IOE1' },
+    'cardputer-adv': { soc: 'ESP32-S3 rev 0', cpu: '2× Xtensa LX7 @ 240 MHz', board: 'M5Stack Cardputer ADV', peripherals: 'ST7789V2 240×135 · TCA8418 keyboard · ES8311 audio · BMI270 IMU' },
     atech14: { soc: 'ESP32-S3 rev 0', cpu: '2× Xtensa LX7 @ 240 MHz', board: 'Atech 14-port', peripherals: 'ST7735 · WS2812 · encoder · buttons · I²S audio' },
     'waveshare-cam': { soc: 'ESP32-S3 rev 0', cpu: '2× Xtensa LX7 @ 240 MHz', board: 'Waveshare S3-CAM-OV5640', peripherals: 'OV5640 DVP camera · I²S audio · CH32V003' },
     esp32c3: { soc: 'ESP32-C3 rev 3', cpu: '1× RISC-V RV32IMC @ 160 MHz', board: 'Bare ESP32-C3', peripherals: 'UART · USB-Serial/JTAG · timers · flash' },
@@ -32,6 +33,7 @@
     'waveshare-c6-lcd147': { soc: 'ESP32-C6 rev 0', cpu: '1× RISC-V RV32IMAC @ 160 MHz', board: 'Waveshare C6-LCD-1.47', peripherals: 'ST7789 172×320 · SPI2/GDMA · WS2812 · 802.15.4' },
     'xiao-esp32c6': { soc: 'ESP32-C6 rev 0', cpu: '1× RISC-V RV32IMAC @ 160 MHz', board: 'Seeed Studio XIAO ESP32-C6', peripherals: 'user LED (GPIO 15, low active) · BOOT button (GPIO 9) · RF switch' },
     esp32: { soc: 'ESP32-D0WD rev 3', cpu: '2× Xtensa LX6 @ 240 MHz', board: 'Bare ESP32 (esp32dev)', peripherals: 'UART · timers · flash' },
+    wroom32: { soc: 'ESP32-D0WDQ6 rev 3', cpu: '2× Xtensa LX6 @ 240 MHz', board: 'Espressif ESP32-WROOM-32', peripherals: 'UART · timers · 4 MB flash' },
     'ai-thinker-cam': { soc: 'ESP32-D0WD rev 3', cpu: '2× Xtensa LX6 @ 240 MHz', board: 'AI-Thinker ESP32-CAM', peripherals: 'OV2640 on SCCB · DVP over I²S0 · raw RGB565/YUV422' },
     cyd: { soc: 'ESP32-D0WD', cpu: '2× Xtensa LX6 @ 240 MHz', board: 'ESP32-2432S028 Cheap Yellow Display', peripherals: 'ILI9341 320×240 · XPT2046 touch' },
     'ttgo-tdisplay': { soc: 'ESP32-D0WD rev 3', cpu: '2× Xtensa LX6 @ 240 MHz', board: 'LilyGO TTGO T-Display', peripherals: 'ST7789 135×240 · VSPI · two buttons' },
@@ -67,7 +69,7 @@
     'c6-wifi': ['The scan lists two access points and three networks', 'Click a frame in the Network panel to dissect it', 'Download the pcap for Wireshark'],
     'c6-xiao': ['The user LED blinks on GPIO 15', 'Press BOOT: the firmware reads GPIO 9', 'The script presses it at 2 s'],
   };
-  const CHIP = { esp32c3: 'c3', esp32c6: 'c6', 'waveshare-c6-lcd147': 'c6', 'xiao-esp32c6': 'c6', esp32: 'esp32', 'ttgo-tdisplay': 'esp32', cyd: 'esp32', 'ulanzi-tc001': 'esp32', 'ai-thinker-cam': 'esp32', esp32p4: 'p4', 'esp32p4-rev3': 'p4', 'esp32p4-c6': 'p4', 'esp32p4-rev3-c6': 'p4', 'esp32p4+c6': 'p4', 'esp32p4-rev3+c6': 'p4', 'waveshare-p4-lcd35': 'p4', esp32s31: 's31', mosaico: 's31' };
+  const CHIP = { esp32c3: 'c3', esp32c6: 'c6', 'waveshare-c6-lcd147': 'c6', 'xiao-esp32c6': 'c6', esp32: 'esp32', wroom32: 'esp32', 'esp32-wroom-32': 'esp32', 'ttgo-tdisplay': 'esp32', cyd: 'esp32', 'ulanzi-tc001': 'esp32', 'ai-thinker-cam': 'esp32', esp32p4: 'p4', 'esp32p4-rev3': 'p4', 'esp32p4-c6': 'p4', 'esp32p4-rev3-c6': 'p4', 'esp32p4+c6': 'p4', 'esp32p4-rev3+c6': 'p4', 'waveshare-p4-lcd35': 'p4', esp32s31: 's31', mosaico: 's31' };
   // The board the running machine announced (run.html's `board` message): a native --web run has no
   // manifest or Configure form, and a board picked in Configure can change after the rail is built.
   let liveBoard = null, renderMachine = null;
@@ -103,7 +105,7 @@
     if (f.script) parts.push('--script web/wasm/fw/' + f.script);
     parts.push('--max-seconds ' + (manifest.seconds || 8));
     if (manifest.nodes) return '# two nodes: ' + fw + '.json lists each mote; the CLI runs one at a time\n' + parts.join(' \\\n  ');
-    if (!bare && !['none', 'xiao-esp32c6', 'ai-thinker-cam', 'waveshare-cam'].includes(boardName)) parts.push('--tft-png ' + fw + '.png');
+    if (!bare && !['none', 'wroom32', 'esp32-wroom-32', 'xiao-esp32c6', 'ai-thinker-cam', 'waveshare-cam'].includes(boardName)) parts.push('--tft-png ' + fw + '.png');
     return parts.join(' \\\n  ');
   }
 

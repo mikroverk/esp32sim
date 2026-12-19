@@ -53,6 +53,38 @@ to true; `NoBoard` returns false so C3 skips its deadline and edge callbacks.
 The SoC model produces the events; the board interprets them. `make_board(name)` maps the
 `--board` argument to an implementation.
 
+## `cardputer-adv` — M5Stack Cardputer ADV (K132-Adv)
+
+This preset uses the ESP32-S3 with 8 MiB of flash and no PSRAM. It models the
+ST7789V2 LCD on GPIO 33–37, including RGB666 panel-memory readback over
+the half-duplex SPI link. The TCA8418 keypad uses I²C address 0x34 and an
+active-low interrupt on GPIO 11. Host keys enter the matrix as debounced
+transitions. G0 is available as a runtime button. The ES8311 responds at
+address 0x18 and returns one byte per addressed read. The S3 I²S engine
+provides PCM output through the web UI and `--wav`.
+A BMI270 is attached at I²C address 0x69. Its raw axes follow the mounting shown
+in M5Stack's [orientation diagram](https://docs.m5stack.com/en/core/Cardputer-Adv):
+X right, Y towards the top, and Z out of the case. It rests face up by default.
+Use `--imu-motion 1` for the deterministic tilt, flip, and shake script. The
+modeled audio path ends at digital PCM. SPI microSD, microphone input,
+infrared output and battery behavior are outside the board model. The page
+shows the LCD regardless of the GPIO 38 backlight level. The onboard RGB
+LED (GPIO 21 data, GPIO 38 power enable) and peripherals on the Grove and
+EXT headers are outside the board model.
+
+Use `--board cardputer-adv --boot rom --rom ROM --flash-image MERGED_BIN --web 8766`.
+The page shows the 240×135 LCD and 56 keys. Enable audio in the browser to
+hear the emulated I²S output. For test scripts, `keypad A down` presses A
+and `keypad A up` releases it. The commands take case-insensitive physical key
+labels, including `Fn`, `Aa` (Shift), `Enter`, `Space`, and punctuation as printed
+on the keys. Use `press g0` for the separate G0 button.
+See the [hardware-check sketch](../examples/cardputer-adv-check/) for a pinned
+build and scripts that compare the same firmware on the emulator and a device.
+Host input supplies debounced switch transitions. The TCA8418 model queues the
+transitions in its 10-event FIFO and drives the active-low interrupt. It models
+register auto-increment and the optional interrupt pulse. The physical ADV
+returned `0xc4` from register 0 and zero from the pull-up-disable registers.
+
 ## `atech14` (default) — Atech 14-port board, Pocket Synth
 
 | Device | Pins | Model |
@@ -576,6 +608,15 @@ Selected with `--chip esp32 --board waveshare-ros-driver` (aliases `ros-driver`,
 the same board drives the RaspRover and UGV Beast (other wheel constants, not modelled here). Not to be
 confused with Waveshare's General Driver for Robots (WAVE ROVER, UGV01), a different board;
 [esp32.md](esp32.md#the-board---board-waveshare-ros-driver).
+
+## `wroom32` — Espressif ESP32-WROOM-32 (classic ESP32)
+
+Select `--chip esp32 --board wroom32` (alias `esp32-wroom-32`). Models the bare
+Espressif ESP32-WROOM-32 castellated module (ESP32-D0WDQ6, 4 MB SPI flash default,
+no PSRAM): nothing is attached to the external GPIOs (`uses_gpio_edges() == false`,
+console only). `esp32dev` (ESP32-DevKitC) carries the same module; `wroom32` names
+the module preset in the UI and refuses any non-zero `--psram-mb` on the CLI (WASM
+logs a notice and starts with 0 MiB).
 
 ## `custom` — bare S3 with the parts you wire on it
 
