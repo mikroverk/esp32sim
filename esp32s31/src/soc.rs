@@ -1292,6 +1292,29 @@ mod tests {
         assert!(report.contains("core0 int3          1  mean     40.0"), "{report}");
     }
 
+    /// The VCD's line-3 wire falls when line 3 is taken, not when local ID 3 is.
+    #[test]
+    fn vcd_skips_a_local_clic_id() {
+        use esp_soc::observe::{Ctx, Observer};
+        use esp_soc::observers::Vcd;
+        use riscv_rv32::exec::CLIC_IRQ_LOCAL;
+        let (symbols, cpu) = (Default::default(), Cpu::new_esp32s31());
+        let cx = |cycles| Ctx { symbols: &symbols, cycles, cpu_hz: S31::CPU_HZ };
+        let path = std::env::temp_dir().join(format!("esp32s31-vcd-local-{}.vcd", std::process::id()));
+        let mut v = Vcd::new(path.to_str().unwrap(), S31::CPU_HZ);
+        let o: &mut dyn Observer<S31> = &mut v;
+        o.on_irq_raised(&cx(10), 0, 3);
+        o.on_trap(&cx(20), 0, &cpu, 0, &emu_core::Trap::Interrupt(CLIC_IRQ_LOCAL | 3));
+        o.on_trap(&cx(50), 0, &cpu, 0, &emu_core::Trap::Interrupt(3));
+        let report = o.report(&cx(50));
+        let vcd = std::fs::read_to_string(&path);
+        let _ = std::fs::remove_file(&path);
+        let vcd = vcd.unwrap_or_else(|e| panic!("{report}: {e}"));
+        let ps = |cycles: u64| cycles * 1_000_000_000_000 / S31::CPU_HZ;
+        let changes = vcd.split_once("$enddefinitions $end\n#0\n0s131\n").map(|(_, rest)| rest);
+        assert_eq!(changes, Some(format!("#{}\n1s131\n#{}\n0s131\n", ps(10), ps(50)).as_str()), "{vcd}");
+    }
+
     #[test]
     fn boot_app_maps_flash_image_and_returns_entry() {
         use crate::cache::FLASH_MMU;
