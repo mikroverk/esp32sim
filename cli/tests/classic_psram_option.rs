@@ -34,4 +34,12 @@ fn classic_psram_cli_rejects_unsupported_sizes_without_panicking() {
         assert_eq!(output.status.code(), Some(2));
         assert!(String::from_utf8_lossy(&output.stderr).contains("classic ESP32 supports only 0 or 4 MiB"));
     }
+    for board in ["wroom32", "esp32-wroom-32"] {
+        for size in ["1", "4", "8"] {
+            let output = Command::new(env!("CARGO_BIN_EXE_esp32sim"))
+                .args(["--chip", "esp32", "--board", board, "--psram-mb", size]).output().unwrap();
+            assert_eq!(output.status.code(), Some(2));
+            assert!(String::from_utf8_lossy(&output.stderr).contains("ESP32-WROOM-32 has no PSRAM"));
+        }
+    }
 }

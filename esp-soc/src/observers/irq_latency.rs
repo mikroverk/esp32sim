@@ -16,7 +16,7 @@ impl<S: Soc> Observer<S> for IrqLatency {
         if let Some(r) = self.raised.get_mut(core) { if r[(line & 31) as usize].is_none() { r[(line & 31) as usize] = Some(cx.cycles); } }
     }
     fn on_trap(&mut self, cx: &Ctx, core: usize, _cpu: &S::Core, _pc: u32, trap: &Trap) {
-        let Trap::Interrupt(line) = trap else { return };
+        let Trap::Interrupt(line @ 0..32) = trap else { return };   // a CLIC local ID is no line
         let (Some(r), Some(st)) = (self.raised.get_mut(core), self.stat.get_mut(core)) else { return };
         if let Some(t0) = r[(line & 31) as usize].take() {
             let d = cx.cycles.saturating_sub(t0);

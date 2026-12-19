@@ -185,18 +185,21 @@ the page register `0xFE` §7.5.61. While the display is off or the panel asleep,
 `display()` is black, and so are `--tft-png` and the page: DISPOFF inserts a blank
 page and Sleep In stops panel scanning. Frame memory keeps the last picture written
 and takes writes in any state; `--gram-png` (on `waveshare-amoled175`) shows it.
-Brightness is reported, not drawn. The page gets the black picture after `0x28`,
-`0x10` or a reset with nothing drawn, and frame memory again after `0x29` and `0x11`:
-its change counter counts the turns between them as well as the drawing, as for the
-other shared panels. `mosaico`, `waveshare-amoled175` and a `custom` board's `co5300`
-print the state; `waveshare-amoled18-v2` and `stopwatch` keep it and do not print it.
-Not modeled: brightness control enable and dimming (`0x53`), high brightness mode
-(`0x63`, `0x66`), sunlight enhancement (`0x58`), inversion, all pixels off/on, idle
-and partial modes, deep standby (`0x4F`: the panel reads as asleep and keeps taking
-commands, where the chip needs a reset pulse), every read, the 120 ms settling times,
-analog rails, porches and progressive scanout. Window, memory-write and tear commands
-are decoded on any page. The header limit above holds here too: a pixel transfer that
-begins `02 00 28 00` turns the display off.
+Brightness is reported, not drawn: `display()` and `--tft-png` are not dimmed. The
+page captions the state and dims what it shows by the `0x51` value. It gets the black
+picture after `0x28`, `0x10` or a reset with nothing drawn, and frame memory again
+after `0x29` and `0x11`: its change counter counts the turns between them as well as
+the drawing, as for the other shared panels. `0x53` is not modeled, so a firmware that
+never writes `0x51` shows black on the page, at the reset value 0. `mosaico`,
+`waveshare-amoled175` and a `custom` board's `co5300` print the state;
+`waveshare-amoled18-v2` and `stopwatch` keep it and do not print it. Not modeled:
+brightness control enable and dimming (`0x53`), high brightness mode (`0x63`, `0x66`),
+sunlight enhancement (`0x58`), inversion, all pixels off/on, idle and partial modes,
+deep standby (`0x4F`: the panel reads as asleep and keeps taking commands, where the
+chip needs a reset pulse), every read, the 120 ms settling times, analog rails,
+porches and progressive scanout. Window, memory-write and tear commands are decoded on
+any page. The header limit above holds here too: a pixel transfer that begins
+`02 00 28 00` turns the display off.
 
 The directed tests choose 500 lines, a 15,000-cycle period and a 120-cycle pulse.
 Treating a test cycle as one microsecond, alternating STE 0 and 320 gives gaps of
@@ -276,9 +279,9 @@ Limits:
   second ([the example](../examples/waveshare-amoled175/README.md#clock)).
 - Sleep, display on/off and the brightness value are on the report's second line
   (`[amoled175] display_on=true sleeping=false brightness=128`), as
-  [the shared panel](#reusing-the-co5300-panel) keeps them. The display and `--tft-png` are black
-  while the display is off or the panel asleep, and are not dimmed; `--gram-png` shows frame
-  memory whatever the state. The tear signal and the display rail are not modelled.
+  [the shared panel](#reusing-the-co5300-panel) keeps them. `display()` and `--tft-png` are black
+  while the display is off or the panel asleep, and are not dimmed (the page is); `--gram-png`
+  shows frame memory whatever the state. The tear signal and the display rail are not modelled.
   Audio is behind the stubs above; the limits of the power model are in
   [Power](#power-on-the-amoled-175).
 - The microSD card is `--sd`'s, as on every S3 board: commands and data take no bus time, and
@@ -605,6 +608,15 @@ Selected with `--chip esp32 --board waveshare-ros-driver` (aliases `ros-driver`,
 the same board drives the RaspRover and UGV Beast (other wheel constants, not modelled here). Not to be
 confused with Waveshare's General Driver for Robots (WAVE ROVER, UGV01), a different board;
 [esp32.md](esp32.md#the-board---board-waveshare-ros-driver).
+
+## `wroom32` — Espressif ESP32-WROOM-32 (classic ESP32)
+
+Select `--chip esp32 --board wroom32` (alias `esp32-wroom-32`). Models the bare
+Espressif ESP32-WROOM-32 castellated module (ESP32-D0WDQ6, 4 MB SPI flash default,
+no PSRAM): nothing is attached to the external GPIOs (`uses_gpio_edges() == false`,
+console only). `esp32dev` (ESP32-DevKitC) carries the same module; `wroom32` names
+the module preset in the UI and refuses any non-zero `--psram-mb` on the CLI (WASM
+logs a notice and starts with 0 MiB).
 
 ## `custom` — bare S3 with the parts you wire on it
 

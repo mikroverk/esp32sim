@@ -1,6 +1,6 @@
 //! Native code divides (QUOU, QUOS, REMU, REMS) without the interpreter, with the interpreter's
 //! result: quotients and remainders, i32::MIN / -1, the zero-divisor exception and the loop back-edge.
-#![cfg(all(target_arch = "aarch64", any(target_os = "macos", target_os = "linux")))]
+#![cfg(all(any(target_arch = "aarch64", target_arch = "x86_64"), any(target_os = "macos", target_os = "linux")))]
 
 use xtensa_lx7::block::run_block;
 use xtensa_lx7::state::exc;
@@ -49,6 +49,7 @@ fn run(op: Op, bytes: [u8; 3], jit: bool, dividend: u32, divisor: u32, looped: b
     let insn = decode(CODE, bus.code.fetch(CODE).unwrap());
     assert_eq!((insn.op, insn.s, insn.t), (op, 4, 5));
     let mut cpu = Cpu::new(0);
+    cpu.blocks.set_jit_hot(0); // compile at decode, whatever XTENSA_JIT_HOT says
     cpu.ps = 0;
     cpu.blocks.jit_enabled = jit;
     cpu.set_ar(3, 0x1234_5678);
@@ -114,6 +115,7 @@ fn mid_block_divides_match_the_interpreter_in_rotated_windows() {
                     bus.code.mem[5..8].copy_from_slice(&[0x06, 0xff, 0xff]);
                     assert_eq!(decode(CODE, bus.code.fetch(CODE).unwrap()).op, Op::AddiN);
                     let mut cpu = Cpu::new(0);
+                    cpu.blocks.set_jit_hot(0); // compile at decode, whatever XTENSA_JIT_HOT says
                     cpu.ps = 0; cpu.windowbase = windowbase; cpu.blocks.jit_enabled = jit;
                     cpu.set_ar(3, 0x1234_5678); cpu.set_ar(4, 100); cpu.set_ar(5, divisor); cpu.set_ar(6, 42);
                     cpu.pc = CODE;

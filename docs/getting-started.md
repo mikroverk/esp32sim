@@ -27,7 +27,7 @@ How to build esp32sim and run firmware on each chip. For every flag, see the
 | Boots | ROM, bootloader, FreeRTOS, app | ROM, bootloader, FreeRTOS, app | ROM, bootloader, FreeRTOS, app |
 | Boards / displays | ST7735, ST7701S 480x480 + touch, WS2812, camera, audio | none, console only | ST7789 172x320 over SPI+DMA, WS2812, an 802.15.4 energy-detect stand-in |
 | WiFi | virtual AP, WPA2, DHCP/DNS/NTP, NAT to the real network, HTTPS | the same virtual AP and network: scan, WPA2, DHCP, NAT (one station) | the same virtual AP and network: scan, WPA2, DHCP, NAT (one station, legacy rates) |
-| Speed | block interpreter and AArch64 JIT, about 150 to 240 Minsn/s | decoded blocks and the RV32 JIT (AArch64 and WebAssembly; elsewhere the blocks alone): EX265, EX269, EX270 | the same |
+| Speed | block interpreter and the native JIT (AArch64 and x86-64), about 150 to 240 Minsn/s on Apple silicon (x86-64: EX277) | decoded blocks and the RV32 JIT (AArch64 and WebAssembly; elsewhere the blocks alone): EX265, EX269, EX270 | the same |
 | In the browser | yes (WebAssembly) | yes (WebAssembly) | yes (WebAssembly) |
 | Status | mature | draft, see [esp32c3.md](esp32c3.md) | draft, see [esp32c6.md](esp32c6.md) |
 

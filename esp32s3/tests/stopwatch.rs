@@ -122,6 +122,7 @@ fn firmware_power_sequence_gates_spi_and_preserves_full_window_stride() {
     assert_eq!(board.display().unwrap().2[468 * 466 - 1], 0, "display off");
     assert_ne!(board.display_version(), version, "the page's counter moves without a drawing");
     assert_eq!(board.display().unwrap().3, board.display_version());
+    assert_eq!(board.display_state(), Some((false, false, 0)), "(display on, asleep, brightness)");
 }
 
 #[test]
