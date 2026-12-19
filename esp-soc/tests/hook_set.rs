@@ -12,8 +12,8 @@ thread_local! {
 }
 fn event(what: &'static str, pc: u32) { EVENTS.with(|e| e.borrow_mut().push((what, pc))); }
 
-/// One core that walks a 4 KiB loop of one-word no-ops (pc + 4, wrapping), so every word pc is a
-/// block start once per lap when it is a boundary. A hook, stub or probe returns past the next word.
+/// One core that walks a 4 KiB loop of two-byte no-ops (pc + 2, wrapping), as compressed RISC-V code
+/// does, so every halfword pc is a block start once per lap when it is a boundary. A hook, stub or probe returns past the next word.
 struct HookCore { pc: u32, insns: u64, boundaries: u64, probed: RefCell<Vec<u32>>, stubbed: Vec<u32> }
 const LOOP: u32 = 0x1000;
 const SKIP: u32 = 8;
@@ -32,8 +32,8 @@ impl Core for HookCore {
     fn step<B: Bus>(&mut self, _bus: &mut B) -> StepOutcome {
         let pc = self.pc;
         self.insns += 1;
-        self.pc = (pc + 4) % LOOP;
-        StepOutcome { pc, next_pc: self.pc, bytes: Some([0; 4]), length: 4, kind: StepKind::Retired, control: None }
+        self.pc = (pc + 2) % LOOP;
+        StepOutcome { pc, next_pc: self.pc, bytes: Some([0; 4]), length: 2, kind: StepKind::Retired, control: None }
     }
     /// A block ends before a boundary-bloom pc, as the real cores' blocks do.
     fn run<B: Bus>(&mut self, bus: &mut B, budget: u32) -> (u32, Option<Trap>) {
@@ -48,7 +48,7 @@ impl Core for HookCore {
     fn arg<B: Bus>(&self, _bus: &mut B, _n: usize) -> u32 { 0 }
     fn return_from_stub<B: Bus>(&mut self, _bus: &mut B, _v: u32) { event("stub", self.pc); self.stubbed.push(self.pc); self.pc = (self.pc + SKIP) % LOOP; self.insns += 1; }
     fn disasm(&self, _pc: u32, _bytes: [u8; 4]) -> String { String::new() }
-    fn insn_len(_bytes: [u8; 4]) -> u32 { 4 }
+    fn insn_len(_bytes: [u8; 4]) -> u32 { 2 }
     const TRACE_WIDTH: usize = 1;
     fn trace_regs(&self) -> String { String::new() }
     fn regtrace_line(&self, _pc: u32) -> String { String::new() }
@@ -160,7 +160,7 @@ fn two_laps(m: &mut Machine<HookSoc>, mode: Mode) {
     m.cores[0].probed.borrow_mut().clear();
     m.cores[0].stubbed.clear();
     let start = m.cores[0].insns;
-    while m.cores[0].insns - start < 2 * u64::from(LOOP / 4) - 16 {
+    while m.cores[0].insns - start < 2 * u64::from(LOOP / 2) - 16 {
         match mode {
             Mode::RunUntilCycle => { let to = m.bus.cycles + 64; assert!(matches!(m.run_until_cycle(to), RunUntil::Reached)); }
             _ => assert!(matches!(m.run(64), Stop::MaxInsns)),
@@ -207,6 +207,23 @@ fn on_a_hit_the_probe_prints_then_the_hook_is_asked_then_the_stub_runs() {
         let at = |pc: u32| EVENTS.with(|e| e.borrow().iter().filter(|&&(_, p)| p == pc).map(|&(what, _)| what).collect::<Vec<_>>());
         assert_eq!(at(STUB), ["probe", "hook", "stub", "probe", "hook", "stub"], "{path}: a stub's pc that is no hook");
         assert_eq!(at(HOOKS[0]), ["probe", "hook", "probe", "hook"], "{path}: the hook ran, so no stub is looked for");
+    });
+}
+
+/// The C6's hooks sit at halfword pcs (IDF v5.5.4 `gatt_server`: `esp_vhci_host_send_packet` at
+/// 0x4203c84e), in the same bloom bucket as the word pc before them.
+#[test]
+fn a_halfword_hook_is_hit_and_its_word_neighbour_is_not() {
+    const HALF: u32 = 0x0c2;
+    assert_eq!(pc_bit(HALF), pc_bit(HALF & !3));
+    every_path(|single_step, mode, path| {
+        let mut m = machine(&[HALF], single_step, mode);
+        m.stubs.insert(HALF + 0x100, 3);
+        two_laps(&mut m, mode);
+        let mut asked = m.bus.asked.clone();
+        asked.sort_unstable();
+        assert_eq!(asked, [HALF, HALF, HALF + 0x100, HALF + 0x100], "{path}: the halfword pcs, not 0x0c0 or 0x1c0");
+        assert_eq!(m.cores[0].stubbed, [HALF + 0x100, HALF + 0x100], "{path}");
     });
 }
 

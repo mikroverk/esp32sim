@@ -541,22 +541,6 @@ impl<S: Soc> Machine<S> {
         self.hook_pcs.dedup();
     }
 
-    /// At a pc in `hook_pcs`: the probe prints, then the chip's hook runs, else the stub. True when
-    /// one of them ran the function (the core is past it). Out of line: hits are rare, and the
-    /// dispatch paths stay as small as without hooks.
-    #[cold]
-    #[inline(never)]
-    fn hooked(&mut self, core: usize, pc: u32) -> bool {
-        let cpu = &mut self.cores[core];
-        if let Some(name) = self.fn_probes.get(&pc) {
-            let (args, ret) = (cpu.probe_args(&mut self.bus), cpu.return_address(&mut self.bus));
-            eprintln!("[fn] i={} t={:.4}s c{} {}({}) ret={:#x}", cpu.insn_count(), self.bus.cycles() as f64 / S::CPU_HZ as f64, core, name, args, ret);
-        }
-        if S::function_hook(cpu, &mut self.bus) { return true; }
-        if let Some(&ret) = self.stubs.get(&pc) { cpu.return_from_stub(&mut self.bus, ret); self.stub_hits += 1; return true; }
-        false
-    }
-
     /// Execute up to `budget` instructions on `core` the fast way (blocks, JIT). Returns the
     /// iterations consumed (as `step_core` would have counted them) and a stop, if any.
     #[cfg_attr(all(target_arch = "wasm32", feature = "wasm-cpu-profile"), inline(never))]
@@ -570,10 +554,15 @@ impl<S: Soc> Machine<S> {
         let cpu = &mut self.cores[core];
         let pc = cpu.pc();
         // stubs and probes are block boundaries, so testing them at block start is exact
-        if (self.stub_bloom | self.probe_bloom) & pc_bit(pc) != 0 && !cpu.waiting() && self.hook_pcs.binary_search(&pc).is_ok() && self.hooked(core, pc) {
-            return (1, None);
+        if (self.stub_bloom | self.probe_bloom) & pc_bit(pc) != 0 && !cpu.waiting() && self.hook_pcs.binary_search(&pc).is_ok() {
+            if let Some(name) = self.fn_probes.get(&pc) {
+                let (args, ret) = (cpu.probe_args(&mut self.bus), cpu.return_address(&mut self.bus));
+                eprintln!("[fn] i={} t={:.4}s c{} {}({}) ret={:#x}", cpu.insn_count(), self.bus.cycles() as f64 / S::CPU_HZ as f64, core, name, args, ret);
+            }
+            if S::function_hook(cpu, &mut self.bus) { return (1, None); }
+            if let Some(&ret) = self.stubs.get(&pc) { cpu.return_from_stub(&mut self.bus, ret); self.stub_hits += 1; return (1, None); }
         }
-        let (used, trap) = self.cores[core].run(&mut self.bus, budget);
+        let (used, trap) = cpu.run(&mut self.bus, budget);
         self.finish_step(core, pc, used, trap)
     }
 
@@ -638,8 +627,13 @@ impl<S: Soc> Machine<S> {
         let cpu = &mut self.cores[core];
         let pc = cpu.pc();
         // the same test as `step_blocks`: `function_hook` answers false at a probe's pc that is not a hook
-        if (self.stub_bloom | self.probe_bloom) & pc_bit(pc) != 0 && !cpu.waiting() && self.hook_pcs.binary_search(&pc).is_ok() && self.hooked(core, pc) {
-            return None;
+        if (self.stub_bloom | self.probe_bloom) & pc_bit(pc) != 0 && !cpu.waiting() && self.hook_pcs.binary_search(&pc).is_ok() {
+            if let Some(name) = self.fn_probes.get(&pc) {
+                let (args, ret) = (cpu.probe_args(&mut self.bus), cpu.return_address(&mut self.bus));
+                eprintln!("[fn] i={} t={:.4}s c{} {}({}) ret={:#x}", cpu.insn_count(), self.bus.cycles() as f64 / S::CPU_HZ as f64, core, name, args, ret);
+            }
+            if S::function_hook(cpu, &mut self.bus) { return None; }
+            if let Some(&ret) = self.stubs.get(&pc) { cpu.return_from_stub(&mut self.bus, ret); self.stub_hits += 1; return None; }
         }
         {
             let cx = Ctx { symbols: &self.symbols, cycles: self.bus.cycles(), cpu_hz: S::CPU_HZ };
