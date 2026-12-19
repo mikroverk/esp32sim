@@ -1,0 +1,218 @@
+# EX277 hot thresholds: user CPU seconds per run, in round order. XTENSA_JIT_HOT=N is hN; main is
+# 09d66784, the others this branch. Every run of a workload gave the same instruction counts and
+# console SHA-256 prefix (and rc=0 where recorded). Format: run cpu workload arm: values | median
+# A: 4 jobs, branch e26d6e48 (threshold code without the short-cache flush), hello3 is 10
+#    back-to-back runs of the 3 s image per value; goldens are wall seconds of the goldens test.
+# B: 10 jobs, branch 29fd421b.
+A69 AMD_EPYC_7763_64-Core_Processor hello3 main: 1.04 1.01 1.03 1.02 1.02 | 1.02
+A69 AMD_EPYC_7763_64-Core_Processor hello3 nojit: 1.03 1.02 1.04 1.02 1.03 | 1.03
+A69 AMD_EPYC_7763_64-Core_Processor hello3 h0: 0.97 0.97 0.97 0.97 0.98 | 0.97
+A69 AMD_EPYC_7763_64-Core_Processor hello3 h8: 0.87 0.88 0.86 0.87 0.88 | 0.87
+A69 AMD_EPYC_7763_64-Core_Processor hello3 h32: 0.86 0.88 0.86 0.86 0.86 | 0.86
+A69 AMD_EPYC_7763_64-Core_Processor hello3 h128: 0.85 0.86 0.86 0.85 0.85 | 0.85
+A69 AMD_EPYC_7763_64-Core_Processor hello30 main: 0.43 0.42 0.42 0.41 0.42 | 0.42
+A69 AMD_EPYC_7763_64-Core_Processor hello30 nojit: 0.42 0.42 0.42 0.42 0.42 | 0.42
+A69 AMD_EPYC_7763_64-Core_Processor hello30 h0: 0.4 0.39 0.4 0.39 0.4 | 0.40
+A69 AMD_EPYC_7763_64-Core_Processor hello30 h8: 0.37 0.37 0.37 0.37 0.37 | 0.37
+A69 AMD_EPYC_7763_64-Core_Processor hello30 h32: 0.36 0.38 0.36 0.37 0.36 | 0.36
+A69 AMD_EPYC_7763_64-Core_Processor hello30 h128: 0.37 0.37 0.37 0.37 0.37 | 0.37
+A69 AMD_EPYC_7763_64-Core_Processor tdisp main: 2.84 2.82 2.85 2.83 2.84 | 2.84
+A69 AMD_EPYC_7763_64-Core_Processor tdisp nojit: 2.83 2.79 2.81 2.81 2.81 | 2.81
+A69 AMD_EPYC_7763_64-Core_Processor tdisp h0: 2.6 2.61 2.64 2.61 2.61 | 2.61
+A69 AMD_EPYC_7763_64-Core_Processor tdisp h8: 2.55 2.57 2.55 2.55 2.6 | 2.55
+A69 AMD_EPYC_7763_64-Core_Processor tdisp h32: 2.56 2.54 2.56 2.52 2.53 | 2.54
+A69 AMD_EPYC_7763_64-Core_Processor tdisp h128: 2.53 2.53 2.52 2.53 2.52 | 2.53
+A69 AMD_EPYC_7763_64-Core_Processor softap main: 1.11 1.13 1.13 1.12 1.13 | 1.13
+A69 AMD_EPYC_7763_64-Core_Processor softap nojit: 1.15 1.16 1.16 1.16 1.16 | 1.16
+A69 AMD_EPYC_7763_64-Core_Processor softap h0: 0.88 0.88 0.87 0.87 0.88 | 0.88
+A69 AMD_EPYC_7763_64-Core_Processor softap h8: 0.86 0.84 0.83 0.83 0.84 | 0.84
+A69 AMD_EPYC_7763_64-Core_Processor softap h32: 0.83 0.84 0.85 0.84 0.83 | 0.84
+A69 AMD_EPYC_7763_64-Core_Processor softap h128: 0.82 0.84 0.82 0.84 0.82 | 0.82
+A69 AMD_EPYC_7763_64-Core_Processor s3hello main: 0.71 0.71 0.71 0.71 0.72 | 0.71
+A69 AMD_EPYC_7763_64-Core_Processor s3hello nojit: 0.69 0.69 0.69 0.7 0.69 | 0.69
+A69 AMD_EPYC_7763_64-Core_Processor s3hello h0: 0.64 0.64 0.64 0.64 0.65 | 0.64
+A69 AMD_EPYC_7763_64-Core_Processor s3hello h8: 0.62 0.62 0.65 0.62 0.62 | 0.62
+A69 AMD_EPYC_7763_64-Core_Processor s3hello h32: 0.62 0.62 0.61 0.62 0.61 | 0.62
+A69 AMD_EPYC_7763_64-Core_Processor s3hello h128: 0.62 0.62 0.61 0.62 0.62 | 0.62
+A69 AMD_EPYC_7763_64-Core_Processor goldens main: 164.9 163.4 163.3 | 163.40
+A69 AMD_EPYC_7763_64-Core_Processor goldens h0: 162.8 161.7 161.3 | 161.70
+A69 AMD_EPYC_7763_64-Core_Processor goldens h32: 160.6 161.4 161.0 | 161.00
+A59 AMD_EPYC_7763_64-Core_Processor hello3 main: 1.04 1.02 1.01 1.02 1.01 | 1.02
+A59 AMD_EPYC_7763_64-Core_Processor hello3 nojit: 1.02 1.03 1.02 1.01 1.03 | 1.02
+A59 AMD_EPYC_7763_64-Core_Processor hello3 h0: 0.94 0.94 0.94 0.96 0.95 | 0.94
+A59 AMD_EPYC_7763_64-Core_Processor hello3 h8: 0.86 0.87 0.87 0.87 0.85 | 0.87
+A59 AMD_EPYC_7763_64-Core_Processor hello3 h32: 0.85 0.86 0.86 0.85 0.86 | 0.86
+A59 AMD_EPYC_7763_64-Core_Processor hello3 h128: 0.84 0.85 0.85 0.85 0.85 | 0.85
+A59 AMD_EPYC_7763_64-Core_Processor hello30 main: 0.42 0.42 0.43 0.42 0.42 | 0.42
+A59 AMD_EPYC_7763_64-Core_Processor hello30 nojit: 0.42 0.42 0.42 0.42 0.42 | 0.42
+A59 AMD_EPYC_7763_64-Core_Processor hello30 h0: 0.39 0.39 0.39 0.39 0.39 | 0.39
+A59 AMD_EPYC_7763_64-Core_Processor hello30 h8: 0.37 0.36 0.37 0.37 0.36 | 0.37
+A59 AMD_EPYC_7763_64-Core_Processor hello30 h32: 0.36 0.36 0.36 0.36 0.37 | 0.36
+A59 AMD_EPYC_7763_64-Core_Processor hello30 h128: 0.36 0.36 0.36 0.36 0.36 | 0.36
+A59 AMD_EPYC_7763_64-Core_Processor tdisp main: 2.8 2.78 2.83 2.8 2.79 | 2.80
+A59 AMD_EPYC_7763_64-Core_Processor tdisp nojit: 2.81 2.82 2.79 2.8 2.82 | 2.81
+A59 AMD_EPYC_7763_64-Core_Processor tdisp h0: 2.55 2.55 2.55 2.56 2.55 | 2.55
+A59 AMD_EPYC_7763_64-Core_Processor tdisp h8: 2.5 2.49 2.5 2.49 2.5 | 2.50
+A59 AMD_EPYC_7763_64-Core_Processor tdisp h32: 2.48 2.49 2.49 2.5 2.47 | 2.49
+A59 AMD_EPYC_7763_64-Core_Processor tdisp h128: 2.48 2.47 2.52 2.48 2.47 | 2.48
+A59 AMD_EPYC_7763_64-Core_Processor softap main: 1.14 1.13 1.14 1.13 1.13 | 1.13
+A59 AMD_EPYC_7763_64-Core_Processor softap nojit: 1.15 1.15 1.35 1.16 1.15 | 1.15
+A59 AMD_EPYC_7763_64-Core_Processor softap h0: 0.87 0.86 0.86 0.85 0.86 | 0.86
+A59 AMD_EPYC_7763_64-Core_Processor softap h8: 0.84 0.84 0.83 0.83 0.83 | 0.83
+A59 AMD_EPYC_7763_64-Core_Processor softap h32: 0.82 0.83 0.82 0.82 0.83 | 0.82
+A59 AMD_EPYC_7763_64-Core_Processor softap h128: 0.85 0.82 0.82 0.82 0.82 | 0.82
+A59 AMD_EPYC_7763_64-Core_Processor s3hello main: 0.71 0.71 0.71 0.71 0.71 | 0.71
+A59 AMD_EPYC_7763_64-Core_Processor s3hello nojit: 0.7 0.7 0.69 0.69 0.69 | 0.69
+A59 AMD_EPYC_7763_64-Core_Processor s3hello h0: 0.64 0.63 0.63 0.63 0.64 | 0.63
+A59 AMD_EPYC_7763_64-Core_Processor s3hello h8: 0.61 0.61 0.61 0.61 0.61 | 0.61
+A59 AMD_EPYC_7763_64-Core_Processor s3hello h32: 0.61 0.61 0.61 0.61 0.61 | 0.61
+A59 AMD_EPYC_7763_64-Core_Processor s3hello h128: 0.62 0.61 0.61 0.62 0.61 | 0.61
+A59 AMD_EPYC_7763_64-Core_Processor goldens main: 162.1 161.3 162.0 | 162.00
+A59 AMD_EPYC_7763_64-Core_Processor goldens h0: 161.2 160.9 160.3 | 160.90
+A59 AMD_EPYC_7763_64-Core_Processor goldens h32: 160.5 158.6 159.0 | 159.00
+A12 AMD_EPYC_7763_64-Core_Processor hello3 main: 1.05 1.02 1.01 1.02 1.01 | 1.02
+A12 AMD_EPYC_7763_64-Core_Processor hello3 nojit: 1.01 1.01 1.03 1.03 1.03 | 1.03
+A12 AMD_EPYC_7763_64-Core_Processor hello3 h0: 0.96 0.96 0.96 0.97 0.95 | 0.96
+A12 AMD_EPYC_7763_64-Core_Processor hello3 h8: 0.87 0.87 0.87 0.87 0.87 | 0.87
+A12 AMD_EPYC_7763_64-Core_Processor hello3 h32: 0.85 0.85 0.86 0.85 0.86 | 0.85
+A12 AMD_EPYC_7763_64-Core_Processor hello3 h128: 0.85 0.85 0.85 0.86 0.83 | 0.85
+A12 AMD_EPYC_7763_64-Core_Processor hello30 main: 0.41 0.42 0.41 0.42 0.42 | 0.42
+A12 AMD_EPYC_7763_64-Core_Processor hello30 nojit: 0.42 0.42 0.42 0.41 0.43 | 0.42
+A12 AMD_EPYC_7763_64-Core_Processor hello30 h0: 0.4 0.39 0.4 0.39 0.39 | 0.39
+A12 AMD_EPYC_7763_64-Core_Processor hello30 h8: 0.37 0.37 0.36 0.37 0.37 | 0.37
+A12 AMD_EPYC_7763_64-Core_Processor hello30 h32: 0.37 0.37 0.37 0.36 0.36 | 0.37
+A12 AMD_EPYC_7763_64-Core_Processor hello30 h128: 0.36 0.36 0.36 0.36 0.36 | 0.36
+A12 AMD_EPYC_7763_64-Core_Processor tdisp main: 2.85 2.79 2.81 2.84 2.8 | 2.81
+A12 AMD_EPYC_7763_64-Core_Processor tdisp nojit: 2.8 2.8 2.86 2.79 2.81 | 2.80
+A12 AMD_EPYC_7763_64-Core_Processor tdisp h0: 2.61 2.6 2.59 2.61 2.62 | 2.61
+A12 AMD_EPYC_7763_64-Core_Processor tdisp h8: 2.55 2.55 2.55 2.56 2.54 | 2.55
+A12 AMD_EPYC_7763_64-Core_Processor tdisp h32: 2.54 2.54 2.54 2.53 2.51 | 2.54
+A12 AMD_EPYC_7763_64-Core_Processor tdisp h128: 2.52 2.51 2.53 2.53 2.52 | 2.52
+A12 AMD_EPYC_7763_64-Core_Processor softap main: 1.12 1.13 1.12 1.13 1.13 | 1.13
+A12 AMD_EPYC_7763_64-Core_Processor softap nojit: 1.16 1.18 1.15 1.14 1.16 | 1.16
+A12 AMD_EPYC_7763_64-Core_Processor softap h0: 0.87 0.88 0.88 0.87 0.87 | 0.87
+A12 AMD_EPYC_7763_64-Core_Processor softap h8: 0.84 0.85 0.84 0.84 0.84 | 0.84
+A12 AMD_EPYC_7763_64-Core_Processor softap h32: 0.86 0.85 0.84 0.84 0.84 | 0.84
+A12 AMD_EPYC_7763_64-Core_Processor softap h128: 0.83 0.82 0.82 0.84 0.85 | 0.83
+A12 AMD_EPYC_7763_64-Core_Processor s3hello main: 0.71 0.71 0.72 0.71 0.71 | 0.71
+A12 AMD_EPYC_7763_64-Core_Processor s3hello nojit: 0.69 0.69 0.69 0.69 0.69 | 0.69
+A12 AMD_EPYC_7763_64-Core_Processor s3hello h0: 0.64 0.64 0.64 0.64 0.67 | 0.64
+A12 AMD_EPYC_7763_64-Core_Processor s3hello h8: 0.62 0.61 0.61 0.62 0.61 | 0.61
+A12 AMD_EPYC_7763_64-Core_Processor s3hello h32: 0.62 0.61 0.61 0.61 0.61 | 0.61
+A12 AMD_EPYC_7763_64-Core_Processor s3hello h128: 0.61 0.62 0.62 0.62 0.61 | 0.62
+A12 AMD_EPYC_7763_64-Core_Processor goldens main: 164.3 162.6 161.7 | 162.60
+A12 AMD_EPYC_7763_64-Core_Processor goldens h0: 162.5 160.7 160.3 | 160.70
+A12 AMD_EPYC_7763_64-Core_Processor goldens h32: 160.8 160.7 159.1 | 160.70
+A24 AMD_EPYC_7763_64-Core_Processor hello3 main: 1.05 1.03 1.03 1.02 1.03 | 1.03
+A24 AMD_EPYC_7763_64-Core_Processor hello3 nojit: 1.03 1.02 1.02 1.02 1.03 | 1.02
+A24 AMD_EPYC_7763_64-Core_Processor hello3 h0: 0.97 0.96 0.96 0.97 0.98 | 0.97
+A24 AMD_EPYC_7763_64-Core_Processor hello3 h8: 0.88 0.87 0.88 0.86 0.88 | 0.88
+A24 AMD_EPYC_7763_64-Core_Processor hello3 h32: 0.87 0.87 0.86 0.87 0.88 | 0.87
+A24 AMD_EPYC_7763_64-Core_Processor hello3 h128: 0.85 0.85 0.85 0.85 0.86 | 0.85
+A24 AMD_EPYC_7763_64-Core_Processor hello30 main: 0.42 0.42 0.42 0.42 0.42 | 0.42
+A24 AMD_EPYC_7763_64-Core_Processor hello30 nojit: 0.42 0.42 0.41 0.42 0.42 | 0.42
+A24 AMD_EPYC_7763_64-Core_Processor hello30 h0: 0.4 0.39 0.4 0.39 0.4 | 0.40
+A24 AMD_EPYC_7763_64-Core_Processor hello30 h8: 0.37 0.37 0.37 0.37 0.37 | 0.37
+A24 AMD_EPYC_7763_64-Core_Processor hello30 h32: 0.37 0.37 0.37 0.37 0.36 | 0.37
+A24 AMD_EPYC_7763_64-Core_Processor hello30 h128: 0.37 0.37 0.37 0.37 0.36 | 0.37
+A24 AMD_EPYC_7763_64-Core_Processor tdisp main: 2.87 2.88 2.86 2.88 2.89 | 2.88
+A24 AMD_EPYC_7763_64-Core_Processor tdisp nojit: 2.81 2.81 2.82 2.8 2.8 | 2.81
+A24 AMD_EPYC_7763_64-Core_Processor tdisp h0: 2.65 2.63 2.64 2.64 2.61 | 2.64
+A24 AMD_EPYC_7763_64-Core_Processor tdisp h8: 2.56 2.56 2.57 2.58 2.58 | 2.57
+A24 AMD_EPYC_7763_64-Core_Processor tdisp h32: 2.62 2.55 2.54 2.54 2.54 | 2.54
+A24 AMD_EPYC_7763_64-Core_Processor tdisp h128: 2.55 2.54 2.54 2.54 2.54 | 2.54
+A24 AMD_EPYC_7763_64-Core_Processor softap main: 1.13 1.13 1.13 1.14 1.13 | 1.13
+A24 AMD_EPYC_7763_64-Core_Processor softap nojit: 1.18 1.15 1.18 1.15 1.15 | 1.15
+A24 AMD_EPYC_7763_64-Core_Processor softap h0: 0.88 0.86 0.9 0.89 0.88 | 0.88
+A24 AMD_EPYC_7763_64-Core_Processor softap h8: 0.84 0.85 0.84 0.85 0.85 | 0.85
+A24 AMD_EPYC_7763_64-Core_Processor softap h32: 0.84 0.84 0.84 0.85 0.84 | 0.84
+A24 AMD_EPYC_7763_64-Core_Processor softap h128: 0.84 0.84 0.83 0.86 0.84 | 0.84
+A24 AMD_EPYC_7763_64-Core_Processor s3hello main: 0.71 0.71 0.72 0.71 0.72 | 0.71
+A24 AMD_EPYC_7763_64-Core_Processor s3hello nojit: 0.69 0.69 0.69 0.69 0.7 | 0.69
+A24 AMD_EPYC_7763_64-Core_Processor s3hello h0: 0.64 0.65 0.65 0.65 0.65 | 0.65
+A24 AMD_EPYC_7763_64-Core_Processor s3hello h8: 0.62 0.62 0.62 0.62 0.62 | 0.62
+A24 AMD_EPYC_7763_64-Core_Processor s3hello h32: 0.62 0.61 0.62 0.61 0.62 | 0.62
+A24 AMD_EPYC_7763_64-Core_Processor s3hello h128: 0.62 0.62 0.62 0.62 0.62 | 0.62
+A24 AMD_EPYC_7763_64-Core_Processor goldens main: 165.5 163.5 163.0 | 163.50
+A24 AMD_EPYC_7763_64-Core_Processor goldens h0: 163.0 162.2 162.0 | 162.20
+A24 AMD_EPYC_7763_64-Core_Processor goldens h32: 162.1 161.6 160.0 | 161.60
+B AMD_EPYC_7763_64-Core_Processor hello30 main: 0.41 0.42 0.41 0.42 0.43 0.42 0.42 0.42 0.42 0.42 0.42 0.43 0.42 0.42 0.42 0.41 0.42 0.41 0.41 0.41 | 0.42
+B AMD_EPYC_7763_64-Core_Processor hello30 nojit: 0.42 0.44 0.43 0.43 0.43 0.43 0.43 0.44 0.43 0.44 0.43 0.45 0.45 0.43 0.43 0.43 0.43 0.44 0.43 0.43 | 0.43
+B AMD_EPYC_7763_64-Core_Processor hello30 h0: 0.39 0.38 0.38 0.39 0.39 0.39 0.39 0.38 0.39 0.39 0.4 0.41 0.4 0.39 0.4 0.39 0.39 0.39 0.39 0.4 | 0.39
+B AMD_EPYC_7763_64-Core_Processor hello30 h32: 0.36 0.36 0.36 0.36 0.36 0.36 0.37 0.36 0.36 0.36 0.38 0.4 0.37 0.36 0.37 0.36 0.36 0.36 0.36 0.36 | 0.36
+B AMD_EPYC_7763_64-Core_Processor tdisp main: 2.79 2.8 2.8 2.81 2.78 2.79 2.79 2.89 2.81 2.83 2.83 2.84 2.82 3.44 2.82 2.82 2.8 2.82 2.79 2.81 | 2.81
+B AMD_EPYC_7763_64-Core_Processor tdisp nojit: 2.89 2.88 2.9 2.89 2.92 2.9 2.87 2.94 2.96 3.78 2.9 3.01 2.91 2.91 2.9 2.88 2.89 2.88 2.91 2.9 | 2.90
+B AMD_EPYC_7763_64-Core_Processor tdisp h0: 2.7 2.63 2.61 2.63 2.64 2.6 2.61 2.63 2.61 2.61 2.67 2.71 2.66 2.66 2.66 2.61 2.62 2.62 2.62 2.61 | 2.62
+B AMD_EPYC_7763_64-Core_Processor tdisp h32: 2.52 2.54 2.55 2.51 2.54 2.53 2.54 2.52 2.54 2.55 2.58 2.55 2.58 2.58 2.66 2.52 2.52 2.52 2.53 2.56 | 2.54
+B AMD_EPYC_7763_64-Core_Processor softap main: 1.13 1.12 1.13 1.12 1.14 1.13 1.12 1.12 1.12 1.12 1.13 1.14 1.16 1.17 1.13 1.12 1.13 1.12 1.12 1.12 | 1.12
+B AMD_EPYC_7763_64-Core_Processor softap nojit: 1.15 1.15 1.15 1.16 1.16 1.15 1.16 1.17 1.15 1.15 1.18 1.16 1.19 1.16 1.16 1.15 1.15 1.16 1.15 1.16 | 1.16
+B AMD_EPYC_7763_64-Core_Processor softap h0: 0.85 0.85 0.84 0.85 0.85 0.83 0.84 0.84 0.85 0.84 0.86 0.87 0.89 0.87 0.89 0.86 0.85 0.85 0.85 0.84 | 0.85
+B AMD_EPYC_7763_64-Core_Processor softap h32: 0.81 0.82 0.8 0.81 0.8 0.81 0.82 0.8 0.82 0.82 0.83 0.82 0.82 0.84 0.84 0.82 0.81 0.81 0.8 0.82 | 0.82
+B AMD_EPYC_7763_64-Core_Processor s3hello main: 0.7 0.72 0.7 0.71 0.71 0.71 0.71 0.71 0.71 0.71 0.72 0.72 0.71 0.74 0.71 0.71 0.71 0.71 0.73 0.71 | 0.71
+B AMD_EPYC_7763_64-Core_Processor s3hello nojit: 0.72 0.7 0.71 0.7 0.71 0.7 0.7 0.69 0.7 0.7 0.7 0.7 0.71 0.71 0.71 0.69 0.7 0.69 0.71 0.7 | 0.70
+B AMD_EPYC_7763_64-Core_Processor s3hello h0: 0.66 0.65 0.66 0.66 0.65 0.66 0.65 0.64 0.65 0.65 0.67 0.66 0.66 0.67 0.67 0.65 0.65 0.65 0.65 0.65 | 0.65
+B AMD_EPYC_7763_64-Core_Processor s3hello h32: 0.63 0.63 0.63 0.63 0.63 0.61 0.63 0.62 0.62 0.62 0.64 0.63 0.63 0.63 0.64 0.62 0.64 0.62 0.62 0.62 | 0.63
+B AMD_EPYC_9V74_80-Core_Processor hello30 main: 0.31 0.32 0.32 0.32 0.32 0.32 0.32 0.32 0.32 0.33 | 0.32
+B AMD_EPYC_9V74_80-Core_Processor hello30 nojit: 0.33 0.33 0.35 0.32 0.32 0.32 0.32 0.33 0.33 0.32 | 0.33
+B AMD_EPYC_9V74_80-Core_Processor hello30 h0: 0.28 0.27 0.27 0.28 0.28 0.27 0.28 0.28 0.27 0.28 | 0.28
+B AMD_EPYC_9V74_80-Core_Processor hello30 h32: 0.26 0.26 0.25 0.25 0.25 0.26 0.25 0.26 0.25 0.25 | 0.25
+B AMD_EPYC_9V74_80-Core_Processor tdisp main: 2.2 2.19 2.22 2.17 2.2 2.28 2.23 2.24 2.24 2.24 | 2.23
+B AMD_EPYC_9V74_80-Core_Processor tdisp nojit: 2.38 2.26 2.24 2.23 2.23 2.22 2.2 2.2 2.2 2.22 | 2.23
+B AMD_EPYC_9V74_80-Core_Processor tdisp h0: 1.95 1.95 1.93 1.92 1.93 1.89 1.92 1.9 1.91 1.9 | 1.92
+B AMD_EPYC_9V74_80-Core_Processor tdisp h32: 1.84 1.86 1.86 1.84 1.84 1.84 1.9 1.84 1.85 1.84 | 1.84
+B AMD_EPYC_9V74_80-Core_Processor softap main: 0.85 0.85 0.84 0.85 0.86 0.85 0.86 0.85 0.85 0.85 | 0.85
+B AMD_EPYC_9V74_80-Core_Processor softap nojit: 0.87 0.87 0.87 0.87 0.88 0.87 0.88 0.88 0.88 0.88 | 0.88
+B AMD_EPYC_9V74_80-Core_Processor softap h0: 0.62 0.63 0.62 0.62 0.62 0.64 0.63 0.62 0.61 0.61 | 0.62
+B AMD_EPYC_9V74_80-Core_Processor softap h32: 0.59 0.6 0.59 0.6 0.61 0.6 0.59 0.59 0.6 0.6 | 0.60
+B AMD_EPYC_9V74_80-Core_Processor s3hello main: 0.54 0.54 0.55 0.54 0.54 0.54 0.54 0.54 0.54 0.54 | 0.54
+B AMD_EPYC_9V74_80-Core_Processor s3hello nojit: 0.56 0.56 0.55 0.56 0.56 0.55 0.55 0.55 0.55 0.55 | 0.55
+B AMD_EPYC_9V74_80-Core_Processor s3hello h0: 0.53 0.5 0.5 0.5 0.5 0.5 0.5 0.5 0.5 0.5 | 0.50
+B AMD_EPYC_9V74_80-Core_Processor s3hello h32: 0.48 0.48 0.49 0.48 0.48 0.48 0.49 0.49 0.48 0.47 | 0.48
+B Intel(R)_Xeon(R)_6973P-C hello30 main: 0.25 0.26 0.25 0.25 0.25 | 0.25
+B Intel(R)_Xeon(R)_6973P-C hello30 nojit: 0.26 0.28 0.26 0.29 0.25 | 0.26
+B Intel(R)_Xeon(R)_6973P-C hello30 h0: 0.3 0.29 0.27 0.29 0.27 | 0.29
+B Intel(R)_Xeon(R)_6973P-C hello30 h32: 0.24 0.25 0.24 0.24 0.24 | 0.24
+B Intel(R)_Xeon(R)_6973P-C tdisp main: 1.79 1.91 1.86 1.81 1.82 | 1.82
+B Intel(R)_Xeon(R)_6973P-C tdisp nojit: 1.83 1.92 1.87 1.82 1.8 | 1.83
+B Intel(R)_Xeon(R)_6973P-C tdisp h0: 1.65 1.71 1.71 1.73 1.65 | 1.71
+B Intel(R)_Xeon(R)_6973P-C tdisp h32: 1.6 1.65 1.68 1.65 1.64 | 1.65
+B Intel(R)_Xeon(R)_6973P-C softap main: 0.68 0.67 0.65 0.66 0.66 | 0.66
+B Intel(R)_Xeon(R)_6973P-C softap nojit: 0.69 0.71 0.68 0.67 0.67 | 0.68
+B Intel(R)_Xeon(R)_6973P-C softap h0: 0.58 0.56 0.55 0.6 0.56 | 0.56
+B Intel(R)_Xeon(R)_6973P-C softap h32: 0.53 0.52 0.52 0.54 0.53 | 0.53
+B Intel(R)_Xeon(R)_6973P-C s3hello main: 0.48 0.44 0.48 0.46 0.46 | 0.46
+B Intel(R)_Xeon(R)_6973P-C s3hello nojit: 0.48 0.46 0.49 0.46 0.47 | 0.47
+B Intel(R)_Xeon(R)_6973P-C s3hello h0: 0.45 0.45 0.47 0.45 0.45 | 0.45
+B Intel(R)_Xeon(R)_6973P-C s3hello h32: 0.41 0.43 0.45 0.43 0.42 | 0.43
+B AMD_EPYC_9V45_96-Core_Processor hello30 main: 0.21 0.21 0.2 0.2 0.2 0.23 0.23 0.24 0.25 0.24 | 0.22
+B AMD_EPYC_9V45_96-Core_Processor hello30 nojit: 0.21 0.21 0.21 0.2 0.21 0.23 0.23 0.24 0.24 0.24 | 0.22
+B AMD_EPYC_9V45_96-Core_Processor hello30 h0: 0.19 0.18 0.18 0.18 0.18 0.21 0.22 0.22 0.23 0.21 | 0.20
+B AMD_EPYC_9V45_96-Core_Processor hello30 h32: 0.17 0.17 0.17 0.17 0.17 0.2 0.2 0.19 0.2 0.2 | 0.18
+B AMD_EPYC_9V45_96-Core_Processor tdisp main: 1.45 1.49 1.47 1.47 1.5 1.75 1.76 1.74 1.75 1.57 | 1.54
+B AMD_EPYC_9V45_96-Core_Processor tdisp nojit: 1.48 1.49 1.5 1.47 1.58 1.8 1.78 1.76 1.62 1.61 | 1.60
+B AMD_EPYC_9V45_96-Core_Processor tdisp h0: 1.35 1.38 1.34 1.36 1.36 1.56 1.57 1.55 1.41 1.4 | 1.39
+B AMD_EPYC_9V45_96-Core_Processor tdisp h32: 1.33 1.31 1.35 1.34 1.31 1.5 1.52 1.53 1.37 1.38 | 1.36
+B AMD_EPYC_9V45_96-Core_Processor softap main: 0.56 0.57 0.56 0.56 0.56 0.58 0.57 0.58 0.59 0.63 | 0.57
+B AMD_EPYC_9V45_96-Core_Processor softap nojit: 0.57 0.58 0.57 0.56 0.57 0.6 0.59 0.59 0.59 0.64 | 0.58
+B AMD_EPYC_9V45_96-Core_Processor softap h0: 0.45 0.46 0.46 0.45 0.46 0.48 0.45 0.46 0.45 0.51 | 0.46
+B AMD_EPYC_9V45_96-Core_Processor softap h32: 0.44 0.42 0.42 0.43 0.43 0.44 0.43 0.44 0.46 0.48 | 0.43
+B AMD_EPYC_9V45_96-Core_Processor s3hello main: 0.36 0.36 0.35 0.35 0.36 0.41 0.43 0.4 0.4 0.4 | 0.38
+B AMD_EPYC_9V45_96-Core_Processor s3hello nojit: 0.44 0.43 0.45 0.49 0.46 0.42 0.42 0.41 0.4 0.39 | 0.42
+B AMD_EPYC_9V45_96-Core_Processor s3hello h0: 0.37 0.36 0.37 0.37 0.36 0.4 0.37 0.37 0.38 0.38 | 0.37
+B AMD_EPYC_9V45_96-Core_Processor s3hello h32: 0.39 0.37 0.38 0.37 0.32 0.39 0.35 0.34 0.35 0.36 | 0.36
+B Intel(R)_Xeon(R)_6975P-C hello30 main: 0.26 0.25 0.25 0.25 0.26 | 0.25
+B Intel(R)_Xeon(R)_6975P-C hello30 nojit: 0.26 0.25 0.25 0.26 0.26 | 0.26
+B Intel(R)_Xeon(R)_6975P-C hello30 h0: 0.27 0.27 0.27 0.27 0.26 | 0.27
+B Intel(R)_Xeon(R)_6975P-C hello30 h32: 0.24 0.24 0.24 0.24 0.24 | 0.24
+B Intel(R)_Xeon(R)_6975P-C tdisp main: 1.84 1.85 1.84 1.86 1.85 | 1.85
+B Intel(R)_Xeon(R)_6975P-C tdisp nojit: 1.84 1.87 1.87 1.85 1.85 | 1.85
+B Intel(R)_Xeon(R)_6975P-C tdisp h0: 1.68 1.68 1.68 1.69 1.67 | 1.68
+B Intel(R)_Xeon(R)_6975P-C tdisp h32: 1.7 1.62 1.63 1.61 1.61 | 1.62
+B Intel(R)_Xeon(R)_6975P-C softap main: 0.66 0.66 0.66 0.66 0.67 | 0.66
+B Intel(R)_Xeon(R)_6975P-C softap nojit: 0.68 0.68 0.68 0.68 0.68 | 0.68
+B Intel(R)_Xeon(R)_6975P-C softap h0: 0.56 0.56 0.57 0.56 0.56 | 0.56
+B Intel(R)_Xeon(R)_6975P-C softap h32: 0.53 0.53 0.53 0.53 0.53 | 0.53
+B Intel(R)_Xeon(R)_6975P-C s3hello main: 0.44 0.44 0.44 0.44 0.44 | 0.44
+B Intel(R)_Xeon(R)_6975P-C s3hello nojit: 0.45 0.45 0.45 0.45 0.45 | 0.45
+B Intel(R)_Xeon(R)_6975P-C s3hello h0: 0.43 0.44 0.43 0.44 0.43 | 0.43
+B Intel(R)_Xeon(R)_6975P-C s3hello h32: 0.41 0.41 0.41 0.41 0.41 | 0.41

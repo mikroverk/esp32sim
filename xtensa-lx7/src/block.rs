@@ -130,11 +130,37 @@ pub struct BlockCache {
     #[cfg(target_arch = "wasm32")]
     code: Option<Box<crate::jit::CodeCache>>,
     pub jit_enabled: bool,
+    /// EX277: entries into a block before native code compiles it (`XTENSA_JIT_HOT`); 0 compiles
+    /// every block as it is decoded. Always 0 where the backend's `jit::HOT` is (see `LAZY`)
+    #[cfg(not(target_arch = "wasm32"))]
+    hot: u16,
+    /// runs of each entry's block not yet compiled, up to `hot`; empty while `hot` is 0
+    #[cfg(not(target_arch = "wasm32"))]
+    runs: Vec<u16>,
+    /// a lazy compile found the code cache short: flush before the next block (not mid-block)
+    #[cfg(not(target_arch = "wasm32"))]
+    short: bool,
     /// A machine observer requires one callback for each individual block execution.
     pub observed: bool,
     pub compiled: u64,
     /// Instructions retired through compiled blocks (including their interpreter helpers).
     pub jit_instructions: u64,
+}
+
+/// EX277: the lazy path (count entries, compile at the `hot`-th) is compiled in only where the
+/// backend compiles lazily by default (x86-64). Elsewhere (AArch64) it is out of the build, so a
+/// block run pays no check for it: the two per-block tests cost about 3% on S3 hello there.
+#[cfg(not(target_arch = "wasm32"))]
+const LAZY: bool = crate::jit::HOT != 0;
+
+/// `XTENSA_JIT_HOT`, read once (docs/cli.md): the entries into a block before native code
+/// compiles it, the backend's `jit::HOT` when unset or not a number from 0 to 65535. Ignored
+/// where `LAZY` is false.
+#[cfg(not(target_arch = "wasm32"))]
+fn jit_hot() -> u16 {
+    if !LAZY { return 0; }
+    static HOT: std::sync::OnceLock<u16> = std::sync::OnceLock::new();
+    *HOT.get_or_init(|| std::env::var("XTENSA_JIT_HOT").ok().and_then(|v| v.parse().ok()).unwrap_or(crate::jit::HOT))
 }
 
 impl BlockCache {
@@ -158,6 +184,12 @@ impl BlockCache {
                      alias_hits: 0,
                      #[cfg(all(target_arch = "wasm32", feature = "wasm-jit-profile"))]
                      profile_entry: 0,
+                     #[cfg(not(target_arch = "wasm32"))]
+                     hot: jit_hot(),
+                     #[cfg(not(target_arch = "wasm32"))]
+                     runs: vec![0; if jit_hot() != 0 { ENTRIES } else { 0 }],
+                     #[cfg(not(target_arch = "wasm32"))]
+                     short: false,
                      code, jit_enabled: crate::jit::AVAILABLE, observed: false, compiled: 0, jit_instructions: 0 }
     }
     pub fn flush(&mut self) {
@@ -222,6 +254,17 @@ impl BlockCache {
     #[cfg(all(target_arch = "wasm32", feature = "wasm-jit-tests"))]
     pub(crate) fn test_code(&self) -> &crate::jit::CodeCache { self.code.as_ref().unwrap() }
     pub fn jit_active(&self) -> bool { self.jit_enabled && self.code.is_some() }
+    /// EX277: compile a block at its `runs`-th entry (0: as it is decoded); overrides
+    /// `XTENSA_JIT_HOT`. Takes effect for blocks decoded from now on. No effect where the backend
+    /// compiles every block at once (`LAZY` false: AArch64), which keeps 0.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn set_jit_hot(&mut self, runs: u16) {
+        let runs = if LAZY { runs } else { 0 };
+        self.hot = runs;
+        if runs != 0 && self.runs.is_empty() { self.runs = vec![0; ENTRIES]; }
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn jit_hot(&self) -> u16 { self.hot }
     #[inline(always)]
     fn index(pc: u32) -> usize { ((pc >> 1) ^ (pc >> 16)) as usize & (ENTRIES - 1) }
     #[inline(always)]
@@ -232,7 +275,9 @@ impl BlockCache {
 
 impl Default for BlockCache { fn default() -> Self { Self::new() } }
 /// A clone of a CPU starts with an empty cache; compiled code is tied to the original's arena.
-impl Clone for BlockCache { fn clone(&self) -> Self { let mut b = Self::new(); b.jit_enabled = self.jit_enabled; b.observed = self.observed; b } }
+impl Clone for BlockCache { fn clone(&self) -> Self { let mut b = Self::new(); b.jit_enabled = self.jit_enabled; b.observed = self.observed;
+    #[cfg(not(target_arch = "wasm32"))] b.set_jit_hot(self.hot);
+    b } }
 
 /// The instruction ends a block: control transfer, or a change to interrupt/timer/window state
 /// that the per-block checks depend on.
@@ -332,12 +377,12 @@ fn build<B: Bus>(cpu: &mut Cpu, bus: &mut B, pc0: u32) -> Result<(u32, u32, u16)
 fn decode_block<B: Bus>(cpu: &mut Cpu, bus: &mut B, pc0: u32) -> Option<(u32, u32, u16)> {
     let mut bytes = bus.fetch(pc0).ok()?;
     #[cfg(all(
-        target_arch = "aarch64",
+        any(target_arch = "aarch64", target_arch = "x86_64"),
         any(target_os = "macos", target_os = "linux")
     ))]
     let code_short = cpu.blocks.jit_active() && cpu.blocks.code.as_ref().unwrap().remaining() < crate::jit::MAX_BLOCK_CODE;
     #[cfg(not(all(
-        target_arch = "aarch64",
+        any(target_arch = "aarch64", target_arch = "x86_64"),
         any(target_os = "macos", target_os = "linux")
     )))]
     let code_short = false;
@@ -371,7 +416,13 @@ fn decode_block<B: Bus>(cpu: &mut Cpu, bus: &mut B, pc0: u32) -> Option<(u32, u3
     let ei = BlockCache::index(pc0);
     let mut code = crate::jit::NONE;
     let fast = bus.fast_mem().is_some();
-    if cpu.blocks.jit_active() {
+    #[cfg(not(target_arch = "wasm32"))]
+    let eager = !LAZY || cpu.blocks.hot == 0;
+    #[cfg(target_arch = "wasm32")]
+    let eager = true;
+    #[cfg(not(target_arch = "wasm32"))]
+    if !eager { cpu.blocks.runs[ei] = 0; }
+    if eager && cpu.blocks.jit_active() {
         let b = &mut cpu.blocks;
         let (s, e) = (start as usize, start as usize + n as usize);
         if let Some(c) = crate::jit::compile(b.code.as_mut().unwrap(), &mut b.arena[s..e], pc0, fast) { code = c; b.compiled += 1; }
@@ -423,6 +474,9 @@ fn run_block_inner<B: Bus>(cpu: &mut Cpu, bus: &mut B, budget: u32) -> (u32, Opt
     // memo-s2: the common no-interrupt case without the call and its returned Option
     if cpu.check_interrupts_pending() != 0 { if let Some(t) = cpu.check_interrupts() { return (1, Some(t)); } }
     if cpu.waiting { cpu.advance_ccount(cpu.approximate_cpi); return (1, None); }
+    // EX277: a lazy compile found the cache short; between blocks no arena index is in use
+    #[cfg(not(target_arch = "wasm32"))]
+    if LAZY && cpu.blocks.short { cpu.blocks.short = false; cpu.blocks.flush(); }
     #[cfg(target_arch = "wasm32")]
     {
         if cpu.blocks.memo.0 == cpu.pc {
@@ -676,6 +730,24 @@ fn retire<B: Bus>(cpu: &mut Cpu, bus: &mut B, r: u32, ei: u32, k: u32, end: u32)
     }
 }
 
+/// EX277: count an entry into a block without native code (a resumed continuation after a budget
+/// cut counts too); compile it at the `hot`-th. Results do not
+/// depend on when a block is compiled: native code and the interpreter agree bit for bit.
+#[cfg(not(target_arch = "wasm32"))]
+#[inline(always)]
+fn warm<B: Bus>(cpu: &mut Cpu, bus: &mut B, ei: u32) {
+    let b = &mut cpu.blocks;
+    let runs = b.runs[ei as usize].saturating_add(1);
+    b.runs[ei as usize] = runs;
+    if runs < b.hot { return; }
+    let e = b.entries[ei as usize];
+    let (s, n) = (e.start as usize, e.n as usize);
+    match crate::jit::compile(b.code.as_mut().unwrap(), &mut b.arena[s..s + n], e.pc, bus.fast_mem().is_some()) {
+        Some(c) => { b.entries[ei as usize].code = c; b.compiled += 1; }
+        None => { b.runs[ei as usize] = 0; b.short = true; }   // count again after the flush
+    }
+}
+
 /// One block (or WASM wrapper chain). WASM also returns the next block to continue with.
 #[inline(always)]
 fn run_decoded_once<B: Bus>(cpu: &mut Cpu, bus: &mut B, budget: u32, ei: u32, mut k: u32, end: u32) -> DecodedResult {
@@ -686,6 +758,8 @@ fn run_decoded_once<B: Bus>(cpu: &mut Cpu, bus: &mut B, budget: u32, ei: u32, mu
     #[cfg(target_arch = "wasm32")]
     let mut limit = timer_limit(cpu, budget.min(0xffff));
 
+    #[cfg(not(target_arch = "wasm32"))]
+    if LAZY && cpu.blocks.hot != 0 && cpu.blocks.entries[ei as usize].code == crate::jit::NONE && cpu.blocks.jit_active() { warm(cpu, bus, ei); }
     let code = cpu.blocks.entries[ei as usize].code;
     // Native code has no price collector or deferred-access guard. Keep its default
     // fast path, but execute opt-in pricing and deferred quanta in the interpreter.
