@@ -1,8 +1,9 @@
 # EX280: the machine tests a bloom hit against the exact hook pcs
 
 [EX280](../../experiments.md#ex280). Measured code: `ea17d24e`, the branch merged with main
-`724394f2` (base of the CPU table). Earlier revisions and what they taught are in "Placement of
-the test" below.
+`724394f2` (base of the CPU table); then `1319437b`, the same code merged with main `493978b5`,
+which has #502 (`6f4faebf`): see "On main after #502" below. Earlier revisions and what they taught
+are in "Placement of the test" below.
 
 ## The change
 
@@ -206,6 +207,50 @@ classic and S3 hellos match the instruction counts and console recorded in EX274
 images are the same as there; pocket-tank prints 32 `tok/s` lines. pocket-tank is the image of
 `pocket-tank-image.py` with `--board waveshare-amoled18-v2 --flash-mb 16 --psram-mb 8`.
 
+### On main after #502
+
+#502 (the Xtensa JIT's x86-64 backend, merged as `6f4faebf`) changes no file this change touches,
+but it moves the code around it. Review measured, on the PR merged with `6f4faebf` (rustc 1.100.0,
+another machine of the same model, 15 pairs at load 4.9 to 6.0): the S3 hello +3.8% user time
+(slower in 15 of 15 pairs), +3.6% cycles and +0.43% host instructions; the other hellos and
+pocket-tank -1.0% to +0.5%, the `--ble` gains held (-2.0% to -8.5%).
+
+Measured here (`main-6f4faebf/`, `time -l`, alternating rounds; the branch is the inline hit body):
+
+| Builds | Rounds | S3 hello host instructions | S3 hello cycles | Branch cycles higher |
+| --- | --- | --- | --- | --- |
+| main `493978b5` vs `1319437b`, rustc 1.100.1 (`s3-r1.txt`) | 15 | +0.41% | -0.97% | 4/15 |
+| the same, rustc 1.100.0 (`s3-r0.txt`) | 15 | +0.40% | -1.42% | 3/15 |
+| review's trees: `6f4faebf` vs `48bc842f` merged with it, rustc 1.100.0 (`s3-rv.txt`) | 15 | +0.50% | +0.64% | 10/15 |
+| `493978b5` vs `1319437b` built in another directory, rustc 1.100.1 (`s3-otherdir.txt`) | 15 | +0.45% | -0.33% | 2/15 |
+
+So the +0.4-0.5% host instructions are the deterministic cost with hooks off; what the cycles do
+depends on the build (the binaries of one source differ with the build directory), from -1.4% to
++3.6% across the five builds measured, the +3.6% only in review's. User time, `493978b5` vs
+`1319437b`, alternating pairs at load 3.6 to 11.0 (`new-user.txt`): S3 hello 0.411 → 0.411 s
+(+0.0%, slower 9/15), classic -0.5% (5/15), C3 -0.1% (7/15), C6 -0.1% (8/15), pocket-tank -0.2%
+(3/7); identical guest counts and hashes.
+
+The two other placements on the same base (`new-hellos.txt`, `new-flood.txt`, `new-pt.txt`, seven
+rounds for the hellos, five for the floods, three for pocket-tank; host instructions / cycles
+against `493978b5`):
+
+| Workload | inline (kept) | hit body `#[cold] #[inline(never)]` (`variant-cold.patch`) | the test in an `#[inline(never)]` function (`variant-noinline.patch`) |
+| --- | --- | --- | --- |
+| S3 hello | +0.43% / +0.32% | +1.22% / +1.22% | +0.97% / +1.32% |
+| classic hello | -0.35% / +0.07% | +0.14% / -0.10% | +0.70% / +0.06% |
+| C3 hello | +0.10% / +0.75% | -0.10% / +0.10% | +0.10% / +0.09% |
+| C6 hello | +0.00% / +0.03% | +0.15% / -0.08% | +0.00% / +0.05% |
+| pocket-tank | -0.41% / -0.41% | -0.11% / +2.20% | +0.04% / +0.39% |
+| classic, flood 30 s | -8.85% / -8.38% | -8.37% / -8.62% | -7.38% / -6.13% |
+| S3, flood 30 s | -8.74% / -10.37% | -8.29% / -9.93% | -7.72% / -5.77% |
+| C6, flood 30 s | -4.86% / -8.11% | -5.18% / -7.59% | -4.53% / -6.92% |
+
+Neither moves the S3 hello less than the inline body, and the out-of-line test still gives up 2 to
+4.6 points of the BLE gain, so the inline body stays and the S3 hello's cost is stated as a known
+trade-off against the `--ble` gains: +0.4-0.5% host instructions, and up to +3.8% user time on a
+build where the layout falls badly.
+
 ## Correctness
 
 Every pair: identical per-core instruction counts, exception and interrupt counts, console
@@ -274,6 +319,9 @@ Run on `ea17d24e`, rustc 1.100.1:
 
 The whole workspace test run and the browser (`tools/wasm-test.mjs`) were left to CI.
 
+On `1319437b` (merged with `493978b5`): both Clippy steps clean; the same crate tests 1,645 passed,
+0 failed; goldens 55 passed, none regenerated; `node tools/check-evidence-privacy.mjs` pass.
+
 ## Reproduce
 
 ```sh
@@ -304,13 +352,14 @@ pin what ran.
 
 - One machine (Apple M2 Pro), in use during the runs (load up to 11.6 in the final series, 19.5
   in the earlier one).
-- Without hooks the dispatch code is not byte-identical to main's. The S3 hello retires 0.24% more
-  host instructions; the other hellos and pocket-tank are within ±0.5%. This work saw layout alone
-  move a workload by 1 to 2% (above), so placement was chosen by host instructions on the merged
-  tree.
+- Without hooks the dispatch code is not byte-identical to main's: a known trade-off against the
+  `--ble` gains. The S3 hello retires 0.24% (on `724394f2`) to 0.5% (after #502) more host
+  instructions; its cycles moved by -1.4% to +3.6% across the builds measured, and review measured
+  +3.8% user time (15/15) on main `6f4faebf`. The other hellos and pocket-tank are within ±0.5% in
+  host instructions. No placement tried leaves the S3 hello unmoved (above).
 - The cores' block boundaries still come from the 64-bit bloom, so a block still ends before every
   pc that collides with a hook. Ending blocks only at exact hook pcs needs the cores' block code
-  (`xtensa-lx7/src/block.rs` and the JIT, which open pull requests #502 and #503 change, and
+  (`xtensa-lx7/src/block.rs` and the JIT, which open pull request #503 changes, and
   `riscv-rv32/src/block.rs`), so it is left out; its gain is not measured. At most it concerns the
   36-87% of block starts at bloom pcs, some of which are block starts anyway.
 - The "busy" workload is BLE traffic: 100 writes a second keep the classic and S3 guests at 3-4%
