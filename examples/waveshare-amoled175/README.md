@@ -44,8 +44,8 @@ is three lines:
 ```
 
 The second is the panel's display state: Arduino_GFX wakes the CO5300 and turns it on, and the
-sketch calls `gfx->setBrightness(128)`. The picture is not dimmed by it. The third is the
-power chip's: no sketch here asks the AXP2101 to switch off ([Power](#power)). At 3 s the
+sketch calls `gfx->setBrightness(128)`. `hello.png` is not dimmed by it; the page is. The third is
+the power chip's: no sketch here asks the AXP2101 to switch off ([Power](#power)). At 3 s the
 sketch has drawn a red `Hello World!` at (10, 10) on black, and has not yet started the random
 text of its loop (5 s). `hello.png` is 466×466 and `hello-gram.png` 932×932 (the same memory at 2×):
 
