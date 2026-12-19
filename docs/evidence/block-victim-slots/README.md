@@ -174,7 +174,7 @@ console hashes, median user seconds [range]:
 
 | workload | main | change |
 |---|---:|---:|
-| classic hello, 25 s | 0.50 [0.50–0.51] | 0.50 [0.50–0.51] |
+| classic hello, 25 s | 0.51 [0.50–0.51] | 0.50 [0.50–0.51] |
 | S3 hello, 3000 s | 91.08 [90.66–91.22] | 89.41 [89.17–89.63] (−1.8 %) |
 | pocket-tank, 30 s | 238.33 [237.31–238.91] | 229.53 [227.71–230.42] (−3.7 %) |
 
