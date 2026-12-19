@@ -164,7 +164,7 @@ per-block tests the lazy path added (`short` in `run_block_inner`, `hot != 0` be
 Gating both on the backend's constant `jit::HOT != 0` (`block::LAZY`) brought it back to main.
 
 That is what this branch now does. The lazy path is built only on x86-64, and `XTENSA_JIT_HOT` is
-x86-64-only. Measured again, main `09d66784` against the branch on an Apple M-series Mac, native,
+x86-64-only. Measured again, main `09d66784` against the branch at `42b32439` on an Apple M-series Mac, native,
 S3 hello at 300 emulated seconds, five alternating rounds, load average 7–9:
 
 | | user s, median [range] | host instructions, median |
@@ -178,7 +178,14 @@ difference is within noise; what the table shows is that the earlier +3–6% is 
 
 **The code cache is unmapped.** `CodeCache` had no `Drop`, so every `Cpu` kept its 256 MB
 reservation and the pages it wrote. The edge-operand sweep reached a 1.58 GB peak footprint. With
-`munmap` in `Drop`, the `jit_differential` binary peaks at about 16 MB on AArch64.
+`munmap` in `Drop`, the `jit_differential` binary peaks at about 16 MB on AArch64. On x86-64
+macOS the mapping is kept (`696dc052`). The reviewer found that under Rosetta 2 the x86-64
+`jit_differential` binary failed when its tests ran in parallel: of three runs, one had 1 failure,
+one had 3, and one ended in a SIGBUS. It passed with `--test-threads=1`, and it passed in parallel
+without the `munmap`. Six parallel runs here (2 and 4 threads) passed with the `munmap`, so the
+failure is intermittent. Its cause is not established; Rosetta's translation cache is the likely
+one. Intel Macs are the only other hosts that keep the mapping. The goldens and test counts
+reported under Rosetta 2 above predate the `munmap`.
 
 **Tests added:**
 - `jit_memory::read_only_mapping_sends_stores_to_the_bus`: a TLB entry with `writable: 0`, and a
