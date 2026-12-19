@@ -1,5 +1,5 @@
 //! Native fast-memory bounds must fault through the bus before any host pointer access.
-#![cfg(all(target_arch = "aarch64", any(target_os = "macos", target_os = "linux")))]
+#![cfg(all(any(target_arch = "aarch64", target_arch = "x86_64"), any(target_os = "macos", target_os = "linux")))]
 
 use emu_core::bus::{tlb_index, FastMem, TlbEntry, TLB_ENTRIES};
 use xtensa_lx7::block::run_block;
@@ -22,6 +22,8 @@ struct MemoryBus {
     tlb: Box<[TlbEntry; TLB_ENTRIES]>,
     versions: [u32; 2],
     helper_calls: u32,
+    /// the bus refuses every store, as a read-only mapping does
+    read_only: bool,
 }
 
 impl Bus for MemoryBus {
@@ -29,9 +31,9 @@ impl Bus for MemoryBus {
     fn read8(&mut self, a: u32) -> Result<u8, Fault> { self.helper_calls += 1; self.data.read8(a) }
     fn read16(&mut self, a: u32) -> Result<u16, Fault> { self.helper_calls += 1; self.data.read16(a) }
     fn read32(&mut self, a: u32) -> Result<u32, Fault> { self.helper_calls += 1; self.data.read32(a) }
-    fn write8(&mut self, a: u32, v: u8) -> Result<(), Fault> { self.helper_calls += 1; self.data.write8(a, v) }
-    fn write16(&mut self, a: u32, v: u16) -> Result<(), Fault> { self.helper_calls += 1; self.data.write16(a, v) }
-    fn write32(&mut self, a: u32, v: u32) -> Result<(), Fault> { self.helper_calls += 1; self.data.write32(a, v) }
+    fn write8(&mut self, a: u32, v: u8) -> Result<(), Fault> { self.helper_calls += 1; if self.read_only { return Err(Fault::Unmapped); } self.data.write8(a, v) }
+    fn write16(&mut self, a: u32, v: u16) -> Result<(), Fault> { self.helper_calls += 1; if self.read_only { return Err(Fault::Unmapped); } self.data.write16(a, v) }
+    fn write32(&mut self, a: u32, v: u32) -> Result<(), Fault> { self.helper_calls += 1; if self.read_only { return Err(Fault::Unmapped); } self.data.write32(a, v) }
     fn fetch(&mut self, pc: u32) -> Result<[u8; 4], Fault> { self.code.fetch(pc) }
     fn page_versions(&self) -> &[u32] { &self.versions }
     fn fast_mem(&mut self) -> Option<FastMem> {
@@ -46,6 +48,7 @@ fn compiled_access(opcode: u8, op: Op) -> (Cpu, MemoryBus) {
         tlb: Box::new([TlbEntry::EMPTY; TLB_ENTRIES]),
         versions: [0; 2],
         helper_calls: 0,
+        read_only: false,
     };
     // load/store a3, a4, 0; j self
     bus.code.mem[..6].copy_from_slice(&[0x32, opcode << 4 | 4, 0, 0x06, 0xff, 0xff]);
@@ -59,6 +62,7 @@ fn compiled_access(opcode: u8, op: Op) -> (Cpu, MemoryBus) {
     }
     .with_span();
     let mut cpu = Cpu::new(0);
+    cpu.blocks.set_jit_hot(0); // compile at decode, whatever XTENSA_JIT_HOT says
     cpu.ps = 0;
     cpu.set_ar(4, DATA + 32);
     cpu.set_ar(3, VALUE);
@@ -130,5 +134,18 @@ fn access_ending_at_mapping_limit_stays_on_fast_path() {
         } else {
             assert_eq!(&bus.data.mem[(LEN - width) as usize..], &VALUE.to_le_bytes()[..width as usize], "{op:?}");
         }
+    }
+}
+
+/// A store through a TLB entry that is not writable must go to the bus, which decides: here it
+/// refuses, so the store faults and the host buffer behind the entry stays as it was. Without the
+/// `writable` test in the fast path the store would write straight into that buffer.
+#[test]
+fn read_only_mapping_sends_stores_to_the_bus() {
+    for (opcode, op, _) in ACCESSES.into_iter().filter(|a| a.0 >= 4) {
+        let (mut cpu, mut bus) = compiled_access(opcode, op);
+        bus.tlb[tlb_index(DATA)].writable = 0;
+        bus.read_only = true;
+        assert_fault(&mut cpu, &mut bus, opcode, op, DATA + 32);
     }
 }

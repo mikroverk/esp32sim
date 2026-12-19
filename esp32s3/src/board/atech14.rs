@@ -105,8 +105,8 @@ impl BoardModel for Atech14 {
     }
     fn spi_tx(&mut self, host: u8, data: &[u8]) { if host == 2 { for &b in data { self.tft.byte(b); } } }
     fn gpio_events(&self) -> u64 { self.gpio_events }
-    fn display(&self) -> Option<(u32, u32, Vec<u16>, u64)> { Some((160, 80, self.tft_frame(), self.tft.pixels_written)) }
-    fn display_version(&self) -> u64 { self.tft.pixels_written }
+    fn display(&self) -> Option<(u32, u32, Vec<u16>, u64)> { Some((160, 80, self.tft_frame(), self.tft.pixels_written + self.tft.state_changes)) }
+    fn display_version(&self) -> u64 { self.tft.pixels_written + self.tft.state_changes }
     fn display_quiet_push(&self) -> bool { true }
     fn display_frames(&self) -> u64 { self.tft.frames }
     fn gram(&self) -> Option<(Vec<u16>, usize, usize)> { Some((self.tft.gram.clone(), self.tft.cols, self.tft.rows)) }
@@ -122,5 +122,21 @@ impl BoardModel for Atech14 {
                 t.frames, t.pixels_written, t.madctl, t.inverted, t.on, t.bbox(), t.histogram(5), self.gpio_events, self.ring.updates, &self.ring.leds[..4])
             + &format!("\n[emu] light grids: port 7 {} updates, leds {:?}; port 11 {} updates, leds {:?}",
                        self.grid_7.updates, &self.grid_7.leds[..], self.grid_11.updates, &self.grid_11.leds[..])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// DISPOFF writes no pixel, but the glass goes black: the page's change counter moves.
+    #[test]
+    fn display_off_moves_the_change_counter_without_a_drawing() {
+        let mut b = Atech14::new();
+        b.tft.on = true; b.tft.sleeping = false;
+        let version = b.display_version();
+        b.tft.dc = false; b.tft.byte(0x28);
+        assert_ne!(b.display_version(), version);
+        assert_eq!(b.display().unwrap().3, b.display_version());
     }
 }

@@ -22,6 +22,12 @@ pub fn symbol_bit(sym: u32) -> bool {
 
 // ------------------------------------------------------------------ RMT (TX channels 0-3) — enough for WS2812 via the legacy driver
 pub const RMT_MEM_WORDS: usize = 48;
+/// The last word of the RMT RAM window at 0x800: eight channels' blocks of 48 words, 384 words on
+/// the S3 (`SOC_RMT_CHANNELS_PER_GROUP` 8 and `SOC_RMT_MEM_WORDS_PER_CHANNEL` 48 in
+/// components/soc/esp32s3/include/soc/soc_caps.h, `RMTMEM` 0x6001_6800 in
+/// components/soc/esp32s3/ld/esp32s3.peripherals.ld, IDF v5.5.4; `rmt.ram_start` in
+/// esp-metadata), which a channel given several blocks reads past the first 256.
+const MEM_LAST: u32 = 0x800 + (RMT_MEM_WORDS as u32 * 8 - 1) * 4;
 /// Longest transmission handed to the board: 4096 WS2812 pixels, the S3's RMT DMA limit
 /// (`esp32s3/src/bus/dma.rs`). A wrap-mode or DMA stream with no end marker never completes, so
 /// capture stops one bit past the limit to keep host memory bounded. A longer transmission still
@@ -35,6 +41,8 @@ pub struct RmtTxCh {
     pub mem_empty: bool,
     /// An end marker has been decoded; any preceding pulse must finish first.
     end_pending: bool,
+    /// The end marker is a whole word whose first duration is 0, not the second half of a pulse.
+    end_word: bool,
     loop_count: u32,
     pub acc_cycles: i64,
     pub bits: Vec<bool>,
@@ -56,17 +64,26 @@ pub struct Rmt {
 impl Rmt {
     pub fn new(cpu_hz: u64) -> Self { Rmt { running: 0, dma_fifo: None, cpu_per_apb: u8::try_from(cpu_hz / crate::APB_HZ).expect("CPU clock ratio fits u8"), ch: Default::default(), mem: [0; RMT_MEM_WORDS * 8], int_raw: 0, int_ena: 0, sys_conf: 0, ram: RegRam::new(), done: Vec::new(), tx_count: 0 } }
     pub fn is_running(&self) -> bool { self.running != 0 }
+    fn mem_words(c: &RmtTxCh) -> usize { (((c.conf0 >> 16) & 0xf).max(1) as usize) * RMT_MEM_WORDS }
+    fn raddr(n: usize, c: &RmtTxCh) -> u32 { ((n * RMT_MEM_WORDS + c.rd % Self::mem_words(c)) & 0x3ff) as u32 }
     pub fn irq(&self) -> bool { self.int_raw & self.int_ena != 0 }
     pub fn read(&self, off: u32) -> u32 {
         match off {
             // TX_START / MEM_RD_RST / APB_MEM_RST / TX_STOP / AFIFO_RST / CONF_UPDATE are self-clearing command bits: they read as 0
             0x20..=0x2c => { let c = &self.ch[((off - 0x20) / 4) as usize]; c.conf0 & !(1 << 0) & !(1 << 1) & !(1 << 2) & !(1 << 7) & !(1 << 23) & !(1 << 24) }
-            0x50..=0x5c => { let n = ((off - 0x50) / 4) as usize; let c = &self.ch[n]; ((c.wr as u32 + (n as u32) * 48) << 11) | ((c.mem_empty as u32) << 25) | if c.running { 2 << 22 } else { 0 } }
+            // MEM_RADDR_EX in bits [9:0] on the S3 (`mem_raddr_ex_chn`,
+            // components/soc/esp32s3/register/soc/rmt_struct.h:338-342, IDF v5.5.4) and in
+            // [8:0] on the C3, C6 and C5 (esp32c3/register/soc/rmt_struct.h:69,
+            // esp32c6/register/soc/rmt_struct.h:297-301, esp32c5/register/soc/rmt_struct.h:327-330):
+            // the RAM word the transmitter reads, counted from the start of the RMT RAM. esp-hal
+            // 1.3 checks after TX_END that it is one word past the end marker, and reports an
+            // underrun otherwise.
+            0x50..=0x5c => { let n = ((off - 0x50) / 4) as usize; let c = &self.ch[n]; ((c.wr as u32 + (n as u32) * 48) << 11) | ((c.mem_empty as u32) << 25) | if c.running { 2 << 22 } else { 0 } | Self::raddr(n, c) }
             0x70 => self.int_raw, 0x74 => self.int_raw & self.int_ena, 0x78 => self.int_ena,
             0x80..=0x8c => self.ch[((off - 0x80) / 4) as usize].carrier,
             0xa0..=0xac => self.ch[((off - 0xa0) / 4) as usize].tx_lim,
             0xc0 => self.sys_conf, 0xcc => 0x2101271,
-            0x800..=0xbfc => self.mem[((off - 0x800) / 4) as usize],
+            0x800..=MEM_LAST => self.mem[((off - 0x800) / 4) as usize],
             _ => self.ram.read(off),
         }
     }
@@ -78,8 +95,8 @@ impl Rmt {
                 let c = &mut self.ch[n];
                 c.conf0 = v & !(1 << 7);   // TX_STOP is a command, not state: a read-modify-write after a stop must not stop the next start
                 if v & (1 << 2) != 0 { c.wr = 0; }                          // APB_MEM_RST
-                if v & (1 << 1) != 0 { c.rd = 0; c.mem_empty = false; c.end_pending = false; }      // MEM_RD_RST
-                if v & (1 << 0) != 0 { c.running = true; c.rd = 0; c.mem_empty = false; c.end_pending = false; c.since_thr = 0; c.acc_cycles = 0; c.bits.clear(); c.loop_count = 0; }   // TX_START
+                if v & (1 << 1) != 0 { c.rd = 0; c.mem_empty = false; c.end_pending = false; c.end_word = false; }      // MEM_RD_RST
+                if v & (1 << 0) != 0 { c.running = true; c.rd = 0; c.mem_empty = false; c.end_pending = false; c.end_word = false; c.since_thr = 0; c.acc_cycles = 0; c.bits.clear(); c.loop_count = 0; }   // TX_START
                 if v & (1 << 7) != 0 { c.running = false; }                 // TX_STOP
                 self.running = (self.running & !(1 << n)) | ((c.running as u8) << n);
             }
@@ -87,7 +104,7 @@ impl Rmt {
             0x80..=0x8c => self.ch[((off - 0x80) / 4) as usize].carrier = v,
             0xa0..=0xac => { let c = &mut self.ch[((off - 0xa0) / 4) as usize]; c.tx_lim = v & !(1 << 20); if v & (1 << 20) != 0 { c.loop_count = 0; } },
             0xc0 => self.sys_conf = v,
-            0x800..=0xbfc => self.mem[((off - 0x800) / 4) as usize] = v,
+            0x800..=MEM_LAST => self.mem[((off - 0x800) / 4) as usize] = v,
             _ => self.ram.write(off, v),
         }
     }
@@ -113,7 +130,7 @@ impl Rmt {
         c.acc_cycles += cycles as i64;
         let div = ((c.conf0 >> 8) & 0xff).max(1) as i64;
         let cycles_per_tick = i64::from(self.cpu_per_apb) * div;   // RMT clock = APB 80 MHz / div
-        let mem_words = (((c.conf0 >> 16) & 0xf).max(1) as usize) * RMT_MEM_WORDS;
+        let mem_words = Self::mem_words(c);
         let base = n * RMT_MEM_WORDS;
         let mut guard = 0;
         while (c.acc_cycles > 0 || (c.acc_cycles == 0 && c.end_pending)) && guard < 4096 {
@@ -126,6 +143,7 @@ impl Rmt {
                     // the current lap, so a buzzer cannot accumulate host memory.
                     c.bits.clear();
                     c.rd = 0;
+                    c.end_word = false;
                     if c.tx_lim & (1 << 19) != 0 {
                         c.loop_count += 1;
                         if c.loop_count >= ((c.tx_lim >> 9) & 0x3ff).max(1) {
@@ -138,6 +156,8 @@ impl Rmt {
                     continue;
                 }
                 c.running = false;
+                // The hardware's read address ends one word past the word that stopped it.
+                if c.end_word { c.rd += 1; c.end_word = false; }
                 self.int_raw |= 1 << n;
                 self.tx_count += 1;
                 let bits = std::mem::take(&mut c.bits);
@@ -161,6 +181,7 @@ impl Rmt {
             let (d0, l0, d1, l1) = ((sym & 0x7fff) as i64, sym & 0x8000 != 0, ((sym >> 16) & 0x7fff) as i64, sym & 0x8000_0000 != 0);
             if d0 == 0 { // end marker
                 c.end_pending = true;
+                c.end_word = true;
                 continue;
             }
             if c.bits.len() <= MAX_FRAME_BITS { c.bits.push(ws2812_bit!(d0, l0, d1, l1)); }
@@ -257,6 +278,66 @@ mod tx_stop_tests {
         let v = r.read(0x20) | 1;                 // RMW start
         r.write(0x20, v);
         assert!(r.ch[0].running);
+    }
+}
+
+#[cfg(test)]
+mod read_address_tests {
+    use super::*;
+    const PULSE: u32 = 0x8000 | 2 | (2 << 16);
+    fn send(r: &mut Rmt, n: usize, words: &[u32]) -> u32 {
+        for (w, &word) in words.iter().enumerate() { r.write(0x800 + ((n * RMT_MEM_WORDS + w) * 4) as u32, word); }
+        r.write(0x20 + (n as u32) * 4, (1 << 16) | (1 << 8) | 1);   // one block, divider 1, TX_START
+        for _ in 0..100 { if !r.ch[n].running { break; } r.tick(1 << 10); }
+        assert!(!r.ch[n].running);
+        r.read(0x50 + (n as u32) * 4) & 0x3ff
+    }
+    /// After a stop the read address is one word past the word that ended the data, counted
+    /// from the start of the RMT RAM: what esp-hal 1.3's `RmtWriter::finish` compares.
+    #[test]
+    fn stops_one_word_past_an_end_marker_word() {
+        let mut r = Rmt::new(160_000_000);
+        assert_eq!(send(&mut r, 0, &[PULSE, PULSE, 0]), 3);
+        assert_eq!(send(&mut r, 2, &[PULSE, 0]), (2 * RMT_MEM_WORDS + 2) as u32);
+    }
+    /// Channel 0 with seven blocks plays a frame of twelve WS2812s, 289 codes, through the
+    /// RAM of channels 0 to 6, past the window's first 256 words.
+    #[test]
+    fn seven_blocks_hold_a_frame_of_289_codes() {
+        let mut r = Rmt::new(160_000_000);
+        let mut frame = vec![PULSE; 288];
+        frame.push(2);   // low, then a zero half: the end
+        for (w, &word) in frame.iter().enumerate() { r.write(0x800 + (w * 4) as u32, word); }
+        assert_eq!(r.read(0x800 + 288 * 4), 2, "the RAM reads back past word 255");
+        r.write(0x20, (7 << 16) | (1 << 8) | 1);   // seven blocks, divider 1, TX_START
+        for _ in 0..100 { if !r.ch[0].running { break; } r.tick(1 << 12); }
+        assert!(!r.ch[0].running);
+        assert_eq!(r.read(0x50) & 0x3ff, 289);
+        // Every code with a first half is captured, the reset's too.
+        assert_eq!(r.done.first().map(|(_, bits)| bits.len()), Some(289));
+    }
+    #[test]
+    fn stops_one_word_past_a_pulse_with_a_zero_second_half() {
+        let mut r = Rmt::new(160_000_000);
+        assert_eq!(send(&mut r, 1, &[PULSE, 0x8000 | 2, 0]), (RMT_MEM_WORDS + 2) as u32);
+    }
+    /// An end-marker word in the last word of a one-block channel: esp-hal's stop_offset is
+    /// (47 + 1) % 48 = 0, so the read address wraps to the start of the channel's block.
+    #[test]
+    fn end_marker_in_the_last_word_wraps_to_the_channel_start() {
+        let mut words = [PULSE; RMT_MEM_WORDS];
+        words[RMT_MEM_WORDS - 1] = 0;
+        let mut r = Rmt::new(160_000_000);
+        for n in [0usize, 2] {
+            assert_eq!(send(&mut r, n, &words), (n * RMT_MEM_WORDS) as u32, "ch {n}");
+        }
+        // The C3/C6/C5 map: channel 1's STATUS at 0x28 + 4, its block at 0x400 + 48 * 4.
+        let mut c = crate::rmt_compact::RmtCompact::new(160_000_000);
+        for (w, &word) in words.iter().enumerate() { c.write(0x400 + ((RMT_MEM_WORDS + w) * 4) as u32, word); }
+        c.write(0x14, (1 << 16) | (1 << 8) | 1);
+        for _ in 0..200 { if !c.rmt.ch[1].running { break; } c.tick(1 << 12); }
+        assert!(!c.rmt.ch[1].running);
+        assert_eq!(c.read(0x2c) & 0x1ff, RMT_MEM_WORDS as u32);
     }
 }
 

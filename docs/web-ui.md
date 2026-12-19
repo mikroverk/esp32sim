@@ -42,7 +42,7 @@ Text frames (JSON):
 | `serial` | `src` (`usb`/`uart0`), `data` | console output (ANSI colours stripped by the page) |
 | `ring` | `leds` `[[r,g,b]…]` | ring changed |
 | `netmon` | `linktype` (1, Ethernet) | a run with a WiFi station (`--wifi` with `--web`; `esp32sim_netmon` in the browser): the page adds its Network panel |
-| `stat` | `time`, `insns`, `frames`, `behind`, `resyncs`, `speed` (emulated seconds per wall second over the last second, `null` before the first second and when not paced), `cam`, `gpio_in`; once a GPIO trace was started, `gpio_trace` `[gen,on,cap,len,total,dropped,late]` (its state, as in `gpio_trace` below) | every 20 ms emulated |
+| `stat` | `time`, `insns`, `frames`, `behind`, `resyncs`, `speed` (emulated seconds per wall second over the last second, `null` before the first second and when not paced), `cam`, `gpio_in`; once a GPIO trace was started, `gpio_trace` `[gen,on,cap,len,total,dropped,late]` (its state, as in `gpio_trace` below); on a board whose panel is a CO5300, `display` `[on,sleeping,brightness]` (0/1, 0/1, the `0x51` value): the page captions it in the panel's header and dims the picture by the brightness | every 20 ms emulated |
 | `gpio_trace` | `gen` (the trace's generation), `on` (0/1), `cap`, `len` (edges held), `total` (edges recorded since its start), `dropped` (oldest edges the ring gave up), `late` (reports at or before the cutoff, not recorded: see [GPIO trace](#gpio-trace)), `first` (sequence number of the first edge sent), `edges` `[[ns,pin,level]…]` (at most 512, newest) | after the page starts a trace: at a push with new edges, and in answer to every `gpio_trace` command from then on. See [GPIO trace](#gpio-trace) |
 | `gpio_trace_vcd` | `gen`, `total`, `dropped`, `late`, `vcd` (the whole trace as VCD text) | answer to `gpio_trace` `cmd` `vcd` |
 | `gpio_trace_error` | `error` | a `gpio_trace` `start` the emulator refuses (a `cap` or `pins` it cannot take), or `vcd` with no trace |
@@ -51,7 +51,7 @@ Binary frames (first byte = type):
 
 | Type | Payload |
 | --- | --- |
-| 1 | TFT frame: `w u16le, h u16le`, RGB565 pixels (160×80) — quiet-push boards defer at most one push interval; other boards send when changed |
+| 1 | TFT frame: `w u16le, h u16le`, RGB565 pixels (160×80) — quiet-push boards defer at most one push interval; other boards send when changed. The change counter moves with the pixels written and with the commands that change the picture without drawing: display on/off and sleep on the CO5300 and the DCS panels; inversion and MADCTL on the DCS panels; inversion, all-on, start line, segment remap and COM direction on the SH1106 and NT7534 |
 | — | `{"t":"emu","msg":…}` — a line from the emulator itself (wasm build: stubs, chip resets, load errors), shown in the console |
 | 2 | audio: `[rate u32 le]` then int16le mono samples; the rate is what the firmware programmed the I2S clock to (44.1 kHz Atech, 24 kHz autopling, 22.05 kHz the panel's SID player) and can change between chunks |
 | 4 | camera preview: `w u16le, h u16le`, RGB888 (320×240) |
@@ -76,7 +76,9 @@ Text frames:
 | `serial` | `line`, optional `src` (`usb` default, `uart0`, `uart1`) — the line plus a newline into that console's RX |
 | `key` | `src`, `data` — bytes exactly as typed, no newline added: the page's console is a terminal (click it, type; Enter is CR, Backspace DEL, arrows and Ctrl-letters their escape/control codes, paste sends the text). The **Terminal** tab (`web/terminal.js`) is a real VT100 on UART0 — xterm.js (MIT; `tools/fetch-web-vendor.sh` puts it in `web/vendor/xterm`, pinned by hash — not committed), 100×30 — so cursor movement, colours and full-screen programs render; it encodes its own keys into the same `key` message |
 | `gpio` | `pin`, `level` |
+| `keypad` | `key` (case-insensitive physical Cardputer ADV key label, such as `A` or `Fn`), `down` (1 = pressed, 0 = released) |
 | `touch` | `x`, `y`, `down` (1 = touching), optional `id` (contact number, `0` when absent; a present non-`u8` value drops the message; single-contact boards ignore contacts other than `0`); panel coordinates — a rotated panel view (the panel header's selector, `?rotate=`, or a manifest's `display_rotate`) maps its point back first |
+| `power` | `input`: the words of a script's `power`, as `"key 1"`, `"usb 0"`, `"battery 3700 40"` or `"battery none"` ([cli.md](cli.md#action-scripts)); ignored if malformed or if the board takes no such input |
 | `gpio_trace` | `cmd`: `start` (optional `cap`, a whole number of edges to hold, 4096 by default, clamped to 1–262144; optional `pins`, GPIO numbers separated by commas or spaces as `"0,11"`, every pin if empty or `all`) starts a fresh trace with a new generation; `stop` ends it and keeps what it holds; `vcd` asks for it as VCD |
 
 Binary frame type 3: camera picture, `w u16le, h u16le`, RGBA8888 — used by the picture

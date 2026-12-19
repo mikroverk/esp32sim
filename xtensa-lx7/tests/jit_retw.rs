@@ -1,5 +1,5 @@
 //! Native guarded windowed returns match interpreter state and exception paths.
-#![cfg(all(target_arch = "aarch64", any(target_os = "macos", target_os = "linux")))]
+#![cfg(all(any(target_arch = "aarch64", target_arch = "x86_64"), any(target_os = "macos", target_os = "linux")))]
 use xtensa_lx7::block::run_block;
 use xtensa_lx7::state::ps;
 use xtensa_lx7::{decode, Bus, Cpu, Fault, FlatRam, Op, Trap};
@@ -23,6 +23,7 @@ fn run(op: Op, bytes: [u8; 3], jit: bool, woe: bool, inc: u32, live: bool, wb: u
     bus.code.mem[..3].copy_from_slice(&bytes);
     assert_eq!(decode(CODE, bus.code.fetch(CODE).unwrap()).op, op);
     let mut cpu = Cpu::new(0);
+    cpu.blocks.set_jit_hot(0); // compile at decode, whatever XTENSA_JIT_HOT says
     // a stale CALLINC (never this return's), OWB and INTLEVEL: the return must replace only CALLINC
     let stale = ((inc % 3 + 1) << ps::CALLINC_SHIFT) | (5 << ps::OWB_SHIFT) | 3;
     cpu.pc = CODE; cpu.ps = stale | if woe { ps::WOE } else { 0 }; cpu.windowbase = wb;
@@ -58,6 +59,7 @@ fn retw_timer_interrupt_is_delivered_at_the_next_boundary() {
                 let len = decode(CODE, bus.code.fetch(CODE).unwrap()).len as u32;
                 let target = CODE + if return_to_next { len } else { 8 };
                 let mut cpu = Cpu::new(0);
+                cpu.blocks.set_jit_hot(0); // compile at decode, whatever XTENSA_JIT_HOT says
                 cpu.pc = CODE; cpu.ps = ps::WOE; cpu.windowbase = 3; cpu.windowstart = (1 << 3) | (1 << 2);
                 cpu.blocks.jit_enabled = jit; cpu.set_ar(0, (1 << 30) | (target & 0x3fff_ffff));
                 cpu.ccompare[0] = 1; cpu.intenable = 1 << 6;
@@ -99,6 +101,7 @@ fn retw_to_the_next_instruction_continues_in_the_new_window() {
             bus.code.mem[len as usize..len as usize + 3].copy_from_slice(&[0x22, 0xc2, 0x01]); // addi a2, a2, 1
             assert_eq!(decode(CODE + len, bus.code.fetch(CODE + len).unwrap()).op, Op::Addi);
             let mut cpu = Cpu::new(0);
+            cpu.blocks.set_jit_hot(0); // compile at decode, whatever XTENSA_JIT_HOT says
             for (k, v) in cpu.ar.iter_mut().enumerate() { *v = 0x100 * k as u32; }
             cpu.pc = CODE; cpu.ps = ps::WOE; cpu.windowbase = 3; cpu.windowstart = (1 << 3) | (1 << 2);
             cpu.blocks.jit_enabled = jit; cpu.set_ar(0, (1 << 30) | ((CODE + len) & 0x3fff_ffff));

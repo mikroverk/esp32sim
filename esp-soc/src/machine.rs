@@ -14,7 +14,7 @@ mod modeled;
 mod web;
 
 #[derive(Clone, Debug)]
-pub enum ScriptAction { Gpio(u8, bool), Serial(String), Uart(usize, String), Stop, Touch(u16, u16, bool), TouchContact(u8, u16, u16, bool), Poke(u32, u32), TouchPad(u8, bool), Ble(String), Analog(u8, esp_periph::AnalogSource),
+pub enum ScriptAction { Gpio(u8, bool), Serial(String), Uart(usize, String), Stop, Touch(u16, u16, bool), TouchContact(u8, u16, u16, bool), Keypad(u8, bool), Poke(u32, u32), TouchPad(u8, bool), Ble(String), Analog(u8, esp_periph::AnalogSource), Power(crate::board::PowerInput),
     /// `waituart0 <timeout_s> <text>`: hold the rest of the script until UART0 prints `text` (or the
     /// timeout passes), then shift every later action by the time actually waited. Fields: text,
     /// timeout in cycles, the cycle the script placed it at.
@@ -580,7 +580,12 @@ impl<S: Soc> Machine<S> {
         match trap {
             None => {}
             Some(Trap::Exception(_)) => { self.exceptions += 1; }
-            Some(Trap::Interrupt(irq)) => { self.interrupts += 1; self.irq_hist[core][(irq & 31) as usize] += 1; S::interrupt_taken(&mut self.bus, core, irq); }
+            Some(Trap::Interrupt(irq)) => {
+                self.interrupts += 1;
+                // A CLIC local ID (`riscv_rv32::exec::CLIC_IRQ_LOCAL`) is no CPU line: counted, not listed per line.
+                if let Some(n) = self.irq_hist[core].get_mut(irq as usize) { *n += 1; }
+                S::interrupt_taken(&mut self.bus, core, irq);
+            }
             Some(Trap::Unimplemented(p, raw)) => { if self.dbg.stop_on_unimplemented { return Some(Stop::Unimplemented(p, raw)); } }
             Some(Trap::Simcall) => return Some(Stop::Simcall(pc)),
             Some(Trap::Ebreak(p)) => { self.exceptions += 1; if !self.cores[core].has_trap_handler() { return Some(Stop::Ebreak(p)); } }
@@ -1199,6 +1204,7 @@ impl<S: Soc> Machine<S> {
                 ScriptAction::TouchPad(pin, touched) => self.bus.set_touch_input(pin, touched),
                 ScriptAction::Touch(x, y, d) => { self.bus.touch_input(x, y, d); }
                 ScriptAction::TouchContact(id, x, y, d) => { self.bus.touch_contact_input(id, x, y, d); }
+                ScriptAction::Keypad(key, down) => self.bus.keypad_input(key, down),
                 ScriptAction::Poke(a, v) => { let _ = self.bus.write32_unpriced(a, v); }
                 ScriptAction::Analog(pin, mut src) => {
                     // a waveform plays from when it is applied: a `waituart0` before it moves `t`, so the start moves too
@@ -1207,6 +1213,7 @@ impl<S: Soc> Machine<S> {
                 }
                 ScriptAction::WaitUart0(..) => {}
                 ScriptAction::Ble(command) => { if let Err(error) = self.bus.ble_command(&command) { eprintln!("[ble] {error}"); } }
+                ScriptAction::Power(input) => { if !self.bus.power_input(input) { eprintln!("[script] power: board {} takes no {input:?}", self.bus.board_ref().name()); } }
             }
         }
         stopped
@@ -1271,7 +1278,8 @@ impl<S: Soc> Machine<S> {
 
     // ------------------------------------------------------------------ scripts
     /// Parse a script: one action per line, `<seconds> <cmd> [args]`.
-    ///   press <pin> [ms]   release <pin>   gpio <pin> <0|1>   serial <text...>   knob <cw|ccw> [detents]   touch <x> <y> <0|1> [id]   poke <addr> <value>   stop
+    ///   press <pin> [ms]   release <pin>   gpio <pin> <0|1>   serial <text...>   knob <cw|ccw> [detents]   touch <x> <y> <0|1> [id]   keypad <key> <down|up>   poke <addr> <value>   stop
+    ///   power battery <mV> <percent>|battery none|usb <0|1>|key <0|1>
     /// Pins are numbers or the board's names (`btn1`, `sw`, ...); buttons/encoder are active-low with pull-ups (release = 1).
     pub fn load_script(&mut self, text: &str) -> Result<(), String> {
         self.load_script_with_uart_eol(text, "\n")
@@ -1301,6 +1309,18 @@ impl<S: Soc> Machine<S> {
                     // an optional contact number: `touch x y 1 1` is a second finger; a `#` starts an end-of-line comment
                     let id: u8 = match p.next().filter(|v| !v.starts_with('#')) { Some(v) => v.parse().map_err(|_| format!("line {}: touch contact '{}' is not a number", ln + 1, v))?, None => 0 };
                     ev.push((c, if id == 0 { ScriptAction::Touch(x, y, d) } else { ScriptAction::TouchContact(id, x, y, d) })); }
+                "keypad" => {
+                    let mut args = rest.split_whitespace();
+                    let name = args.next().ok_or_else(|| format!("line {}: keypad <key> <down|up>", ln + 1))?;
+                    let down = match args.next() {
+                        Some("down") => true,
+                        Some("up") => false,
+                        _ => return Err(format!("line {}: keypad <key> <down|up>", ln + 1)),
+                    };
+                    if args.next().is_some_and(|v| !v.starts_with('#')) { return Err(format!("line {}: keypad takes a key and one state", ln + 1)); }
+                    let key = board.keypad_key(name).ok_or_else(|| format!("line {}: unknown keypad key {:?} on {}", ln + 1, name, board.name()))?;
+                    ev.push((c, ScriptAction::Keypad(key, down)));
+                }
                 "touchpad" => {
                     let mut p = rest.split_whitespace(); let pn = pin(p.next().unwrap_or(""))?;
                     if !self.bus.has_touch_pad(pn) { return Err(format!("line {}: GPIO {} has no capacitive touch pad on this chip", ln + 1, pn)); }
@@ -1336,6 +1356,7 @@ impl<S: Soc> Machine<S> {
                     if !self.bus.ble_enabled() { return Err(format!("line {}: BLE requires --ble with the application ELF, or C3 --ble full", ln + 1)); }
                     ev.push((c, ScriptAction::Ble(rest.to_string())));
                 },
+                "power" => ev.push((c, ScriptAction::Power(rest.parse().map_err(|e| format!("line {}: {e}", ln + 1))?))),
                 "stop" => ev.push((c, ScriptAction::Stop)),
                 "waituart0" => { let mut p = rest.splitn(2, char::is_whitespace); let to: f64 = p.next().and_then(|x| x.parse().ok()).ok_or_else(|| format!("line {}: waituart0 <timeout_s> <text>", ln + 1))?;
                                  let text = p.next().unwrap_or("").trim().to_string(); if text.is_empty() { return Err(format!("line {}: waituart0 needs text", ln + 1)); }

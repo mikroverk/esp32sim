@@ -105,7 +105,10 @@ Say the new board has a BME280-style I2C sensor, a status LED on GPIO 5, and a b
 
 4. **Displays, cameras, audio.** A display fed pixel by pixel implements `display()`,
    `display_version()` and says `display_quiet_push() == true` (`Atech14`); one that receives whole
-   frames from LCD_CAM implements `lcd_frame` and `display()` (`WaveshareLcd4b`). A camera returns
+   frames from LCD_CAM implements `lcd_frame` and `display()` (`WaveshareLcd4b`). The page only
+   gets a new picture when `display_version()` moves, so it counts what changes the picture: the
+   pixels written plus the shared panel's `state_changes` (`DcsPanel`, `Co5300`, `MonoPanel`), which
+   counts display on/off, sleep and the other commands that change it without drawing. A camera returns
    YUYV frames from `camera_frame` and a preview from `camera_preview`. Audio needs nothing from
    the board: I2S output is captured by the SoC (`--wav`, the page's player).
 

@@ -11,7 +11,6 @@ use emu_core::{Bus, Fault};
 use esp_periph::clic::CLIC_EXT_OFFSET;
 use esp_periph::Misc;
 use esp_soc::{BoardModel, CoreState, GpioState, NoBoard, Soc};
-use riscv_rv32::exec::{CLIC_IRQ_LEVEL_SHIFT, CLIC_IRQ_SHV};
 use riscv_rv32::Cpu;
 
 /// Mask ROM reset / cold-boot vector (IDF v6.1 `SOC_IROM_MASK_LOW` for S31).
@@ -536,12 +535,7 @@ impl SocBus {
     fn core_irqs(&self) -> [Option<u32>; 2] {
         std::array::from_fn(|core| {
             if !self.inner.cores.clic_on(core) { return None; }
-            let c = &self.inner.interrupts.clic[core];
-            c.candidate().filter(|&(id, _)| id >= CLIC_EXT_OFFSET as usize).map(|(id, level)| {
-                (id as u32 - CLIC_EXT_OFFSET)
-                    | level << CLIC_IRQ_LEVEL_SHIFT
-                    | if c.vectored(id) { CLIC_IRQ_SHV } else { 0 }
-            })
+            crate::interrupts::present(&self.inner.interrupts.clic[core])
         })
     }
 
@@ -1249,6 +1243,78 @@ mod tests {
         assert!(m.cores[1].insn_count == 0, "core1 still held in reset");
     }
 
+    /// A core's store to its MSIP raises CLIC ID 3, a local ID: the machine counts the interrupt
+    /// but lists no CPU line for it, the trap vectors through `mtvt + 4 * 3`, and the take clears
+    /// the pending latch of the edge-triggered, vectored ID while MSIP stays set.
+    #[test]
+    fn msip_store_takes_local_id_3_without_counting_a_cpu_line() {
+        use emu_core::Bus;
+        use riscv_rv32::state::{mcause, mstatus};
+        let mut m = machine([0; 6], 1 << 20);
+        let (code, handler, table) = (bus::SRAM_BASE, bus::SRAM_BASE + 0x40, bus::SRAM_BASE + 0x100);
+        // lui t0, 0x10000; addi t1, x0, 1; sw t1, 0(t0); j .
+        for (i, insn) in [0x1000_02b7u32, 0x0010_0313, 0x0062_a023, 0x0000_006f].into_iter().enumerate() {
+            m.bus.write32(code + 4 * i as u32, insn).unwrap();
+        }
+        m.bus.write32(handler, 0x0000_006f).unwrap();   // j .
+        m.bus.write32(table + 4 * crate::clint::MSIP_ID as u32, handler).unwrap();
+        // ID 3: IE, SHV, edge-triggered, level 0x3f.
+        m.bus.write32(crate::interrupts::CLIC_BASE + 0x1000 + 4 * crate::clint::MSIP_ID as u32, 1 << 8 | 1 << 16 | 1 << 17 | 0x3f << 24).unwrap();
+        let c = &mut m.cores[0];
+        (c.pc, c.mtvt, c.mtvec) = (code, table, (code + 0x200) | 3);
+        c.mstatus |= mstatus::MIE;
+        let stop = m.run(16);
+        assert!(matches!(stop, esp_soc::Stop::MaxInsns), "{stop:?}");
+        assert_eq!(m.cores[0].pc, handler);
+        assert_eq!(m.cores[0].mcause & (mcause::INTERRUPT | 0xfff), mcause::INTERRUPT | 3);
+        assert_eq!(m.interrupts, 1);
+        assert_eq!(m.irq_hist[0], [0; 32], "a local ID is no CPU line");
+        let clic = &m.bus.inner.interrupts.clic[0];
+        assert_eq!(clic.input >> crate::clint::MSIP_ID & 1, 1, "MSIP stays set until software clears it");
+        assert!(!clic.pending(crate::clint::MSIP_ID), "the vectored take cleared the edge latch");
+    }
+
+    /// `--irq-latency` keeps to CPU lines: a local CLIC ID's trap does not close line 3's sample.
+    #[test]
+    fn irq_latency_skips_a_local_clic_id() {
+        use esp_soc::observe::{Ctx, Observer};
+        use esp_soc::observers::IrqLatency;
+        use riscv_rv32::exec::CLIC_IRQ_LOCAL;
+        let (symbols, cpu) = (Default::default(), Cpu::new_esp32s31());
+        let cx = |cycles| Ctx { symbols: &symbols, cycles, cpu_hz: S31::CPU_HZ };
+        let mut l = IrqLatency::new(1);
+        let o: &mut dyn Observer<S31> = &mut l;
+        o.on_irq_raised(&cx(10), 0, 3);
+        o.on_trap(&cx(20), 0, &cpu, 0, &emu_core::Trap::Interrupt(CLIC_IRQ_LOCAL | 3));
+        assert!(!o.report(&cx(20)).contains("int3"), "the local ID took line 3's sample");
+        o.on_trap(&cx(50), 0, &cpu, 0, &emu_core::Trap::Interrupt(3));
+        let report = o.report(&cx(50));
+        assert!(report.contains("core0 int3          1  mean     40.0"), "{report}");
+    }
+
+    /// The VCD's line-3 wire falls when line 3 is taken, not when local ID 3 is.
+    #[test]
+    fn vcd_skips_a_local_clic_id() {
+        use esp_soc::observe::{Ctx, Observer};
+        use esp_soc::observers::Vcd;
+        use riscv_rv32::exec::CLIC_IRQ_LOCAL;
+        let (symbols, cpu) = (Default::default(), Cpu::new_esp32s31());
+        let cx = |cycles| Ctx { symbols: &symbols, cycles, cpu_hz: S31::CPU_HZ };
+        let path = std::env::temp_dir().join(format!("esp32s31-vcd-local-{}.vcd", std::process::id()));
+        let mut v = Vcd::new(path.to_str().unwrap(), S31::CPU_HZ);
+        let o: &mut dyn Observer<S31> = &mut v;
+        o.on_irq_raised(&cx(10), 0, 3);
+        o.on_trap(&cx(20), 0, &cpu, 0, &emu_core::Trap::Interrupt(CLIC_IRQ_LOCAL | 3));
+        o.on_trap(&cx(50), 0, &cpu, 0, &emu_core::Trap::Interrupt(3));
+        let report = o.report(&cx(50));
+        let vcd = std::fs::read_to_string(&path);
+        let _ = std::fs::remove_file(&path);
+        let vcd = vcd.unwrap_or_else(|e| panic!("{report}: {e}"));
+        let ps = |cycles: u64| cycles * 1_000_000_000_000 / S31::CPU_HZ;
+        let changes = vcd.split_once("$enddefinitions $end\n#0\n0s131\n").map(|(_, rest)| rest);
+        assert_eq!(changes, Some(format!("#{}\n1s131\n#{}\n0s131\n", ps(10), ps(50)).as_str()), "{vcd}");
+    }
+
     #[test]
     fn boot_app_maps_flash_image_and_returns_entry() {
         use crate::cache::FLASH_MMU;
@@ -1417,14 +1483,16 @@ mod tests {
         send(&mut bus, 0x02, 0x2a, &[0, 10, 0, 11]);
         send(&mut bus, 0x02, 0x2b, &[0, 20, 0, 20]);
         send(&mut bus, 0x32, 0x2c, &[0xf8, 0x00, 0x07, 0xe0]);
-        let (w, h, frame, written) = bus.board.display().unwrap();
-        assert_eq!((w, h, written), (480, 480, 2));
+        let (w, h, frame, version) = bus.board.display().unwrap();
+        assert_eq!((w, h, version), (480, 480, 3), "two pixels, and the wake that showed frame memory");
         assert_eq!(&frame[20 * 480 + 10..20 * 480 + 12], [0xf800, 0x07e0]);
         assert_ne!(bus.inner.spi2.int_raw & 1 << 12, 0, "TRANS_DONE");
         // GPIO 60 high cuts the panel's supply: the next window is not taken
         bus.write32(GPIO_BASE + 0x14, 1 << (60 - 32)).unwrap();
         send(&mut bus, 0x32, 0x2c, &[0x12, 0x34]);
-        assert_eq!(bus.board.display().unwrap().3, 0, "an unpowered panel lost its RAM");
+        assert!(bus.board.report().contains("CO5300 0 RAMWR, 0 pixels, display off, asleep, brightness 0; power off"),
+                "an unpowered panel lost its RAM and took nothing: {}", bus.board.report());
+        assert_ne!(bus.board.display().unwrap().3, version, "the page's counter moved: the glass went black");
     }
 
     /// MISO by DMA fills the AXI-GDMA IN chain of SPI2's trigger 1; only the descriptor holding the

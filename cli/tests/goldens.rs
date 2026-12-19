@@ -596,6 +596,61 @@ fn external_awtrix_tc001() {
     assert!(n(" matrix frames") >= 100 && n(" of 256 LEDs lit") >= 40, "{tc}");
 }
 
+/// Espressif's factory ESP-AT v2.0.0.0 image for ESP32-WROOM-32 (built on ESP-IDF v3.3, not in
+/// this repository): `WROOM32_AT_FLASH` points at the 4 MiB `factory_WROOM-32.bin` image. Boots
+/// from the ECO3 mask ROM through the v3.3 bootloader into `ota_0` at `0x100000` (using legacy
+/// FRC2 for `esp_timer`), prints `ready` on UART1 (GPIO 17 TX / GPIO 16 RX), answers CRLF-terminated
+/// `AT` and `AT+GMR` (`--script-uart-crlf`), joins the virtual access point (`AT+CWMODE=1`, `AT+CWJAP`),
+/// and completes a `--net nat` TCP session (`AT+CIPSTART`, `AT+CIPSEND`, `+IPD`, `AT+CIPCLOSE`) that
+/// reaches the `FD_ISSET(-1, &readfds)` unmapped PIF zero-read at `pc=0x40124b88` (`0x5ffb_580c`, 13 reads).
+#[test] #[ignore = "set WROOM32_AT_FLASH=/path/to/factory_WROOM-32.bin (4 MB image); needs the ESP32 ECO3 mask ROM ELF"]
+fn external_wroom32_esp_at() {
+    use std::io::{Read, Write};
+    let flash = std::env::var("WROOM32_AT_FLASH").expect("WROOM32_AT_FLASH=/path/to/factory_WROOM-32.bin is required for this test");
+    let rom = rom("esp32_rev300");
+    // Guest lwIP routes 127.0.0.1 on its internal loopback before Wi-Fi; bind the host's routed IPv4 address.
+    let probe = std::net::UdpSocket::bind("0.0.0.0:0").unwrap();
+    probe.connect("192.0.2.1:9").unwrap();
+    let host_ip = probe.local_addr().unwrap().ip();
+    assert!(!host_ip.is_loopback(), "non-loopback host IPv4 interface required for --net nat");
+    let listener = std::net::TcpListener::bind((host_ip, 0)).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let Ok((mut conn, _)) = listener.accept() else { return };
+        let _ = conn.set_read_timeout(Some(std::time::Duration::from_secs(10)));
+        let _ = conn.write_all(b"220 esp32sim\r\n");
+        let (mut buf, mut got) = ([0u8; 64], Vec::new());
+        while !got.ends_with(b"\r\n") {
+            match conn.read(&mut buf) { Ok(0) | Err(_) => break, Ok(n) => got.extend_from_slice(&buf[..n]) }
+        }
+        let _ = conn.write_all(b"250 ok\r\n");
+        let _ = tx.send(got);
+        let _ = conn.read(&mut buf);
+    });
+    let script = tmp("wroom32-at.txt");
+    std::fs::write(&script, format!(
+        "1.0 uart1 AT\n1.3 uart1 AT+GMR\n1.6 uart1 AT+CWMODE=1\n\
+         2.0 uart1 AT+CWJAP=\"esp32sim\",\"esp32sim-pass\"\n7.5 uart1 AT+CIFSR\n\
+         8.0 uart1 AT+CIPSTART=\"TCP\",\"{host_ip}\",{port}\n\
+         9.5 uart1 AT+CIPSEND=6\n9.9 uart1 PING\n11.0 uart1 AT+CIPCLOSE\n11.5 stop\n")).unwrap();
+    let r = run(BIN, &["--chip", "esp32", "--rom", rom.to_str().unwrap(), "--board", "wroom32", "--boot", "rom", "--no-dump",
+        "--log-periph", "--console", "all", "--console-prefix", "--flash-image", &flash,
+        "--wifi", "ssid=esp32sim,psk=esp32sim-pass", "--net", "nat",
+        "--script", script.to_str().unwrap(), "--script-uart-crlf", "--max-seconds", "12"]);
+    for want in ["boot: ESP-IDF v3.3 2nd stage bootloader", "[uart0] 2.0.0", "[uart1] ready", "[uart1] Bin version:2.0.0(WROOM-32)",
+                 "[uart1] SDK version:v3.3", "[uart1] WIFI CONNECTED", "[uart1] WIFI GOT IP", "[uart1] +CIFSR:STAIP,\"10.0.2.15\"",
+                 "[uart1] CONNECT", "[uart1] +IPD,14:220 esp32sim", "[uart1] SEND OK", "[uart1] +IPD,8:250 ok", "[uart1] CLOSED"] {
+        assert!(r.stdout.contains(want), "missing {want:?} in:\n{}\n{}", r.stdout, r.stderr);
+    }
+    let got = rx.recv_timeout(std::time::Duration::from_secs(2))
+        .unwrap_or_else(|_| panic!("TCP listener received no payload:\n{}\n{}", r.stdout, r.stderr));
+    assert_eq!(got, b"PING\r\n");
+    assert!(r.stderr.contains("[periph] unmapped PIF read at 0x5ff") && r.stderr.contains("pc=0x40124b88")
+        && r.stderr.contains("[periph] unmapped PIF zero-reads:"), "missing zero-read log in:\n{}", r.stderr);
+    assert!(!r.stdout.contains("Guru Meditation") && !r.stdout.contains("abort()"), "{}\n{}", r.stdout, r.stderr);
+}
+
 /// The WiFi station (`examples/c6-wifi-station`, built with ESP-IDF 5.5.4 for each chip with the
 /// emulator's default network and no display, `sdkconfig.ci.defaults`): the unmodified WiFi
 /// library scans, finds the virtual access point, joins it through the WPA2 four-way handshake,

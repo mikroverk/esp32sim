@@ -381,6 +381,40 @@ fn clic_vectors_nests_by_level_and_mret_restores_it() {
     assert_eq!((cpu.mil, cpu.mie_enabled()), (0, false));
 }
 
+/// A local CLIC ID (`CLIC_IRQ_LOCAL`, such as the S31 CLINT's machine software interrupt, ID 3)
+/// vectors through its own `mtvt` entry with its ID in mcause, in CLIC mode and in CLINT mode;
+/// its trap reports `CLIC_IRQ_LOCAL | id`, and it raises none of the CPU lines 0-31.
+#[test]
+fn clic_local_id_vectors_through_its_own_entry() {
+    use riscv_rv32::exec::{CLIC_IRQ_LEVEL_SHIFT, CLIC_IRQ_LOCAL, CLIC_IRQ_SHV};
+    let nops = asm("0001 0001 0001 0001 0001 0001 0001 0001");   // c.nop
+    let (mut cpu, mut ram) = machine_on(Cpu::new_esp32s31(), &nops, "nop");
+    let (table, handler, base) = (BASE + 0x400, BASE + 0x800, BASE + 0x200);
+    for id in 0..48u32 { ram.mem[(table - BASE + 4 * id) as usize..][..4].copy_from_slice(&(handler + 4 * id).to_le_bytes()); }
+    cpu.write_csr(csr::MTVEC, base | 3);
+    cpu.write_csr(csr::MTVT, table);
+    cpu.write_csr(csr::MSTATUS, cpu.mstatus | mstatus::MIE);
+    let msip = CLIC_IRQ_LOCAL | 3 | 0x3f << CLIC_IRQ_LEVEL_SHIFT;
+    assert_eq!(<Cpu as Core>::irq_bits(&Some(msip | CLIC_IRQ_SHV)), 0, "no CPU line");
+    assert_eq!(<Cpu as Core>::irq_bits(&clic_irq(3, 0x3f, true)), 1 << 3, "CPU line 3 is CLIC ID 19");
+    cpu.set_irq(Some(msip | CLIC_IRQ_SHV));
+    let at = cpu.pc;
+    assert_eq!(step(&mut cpu, &mut ram), Err(Trap::Interrupt(CLIC_IRQ_LOCAL | 3)));
+    assert_eq!((cpu.pc, cpu.mepc, cpu.mil), (handler + 4 * 3, at, 0x3f));
+    assert_eq!(cpu.read_csr(csr::MCAUSE) & 0x8000_0fff, 0x8000_0003, "ID 3, not a line + 16");
+    cpu.set_irq(None);
+    cpu.mret();
+    cpu.set_irq(Some(msip));                                          // not vectored: the base
+    assert_eq!(step(&mut cpu, &mut ram), Err(Trap::Interrupt(CLIC_IRQ_LOCAL | 3)));
+    assert_eq!(cpu.pc, base);
+    let (mut rom, mut ram) = machine_on(Cpu::new_esp32s31(), &nops, "nop");
+    rom.write_csr(csr::MTVEC, base | 1);                              // CLINT mode, as the ROM leaves it
+    rom.write_csr(csr::MSTATUS, rom.mstatus | mstatus::MIE);
+    rom.set_irq(Some(msip));
+    assert_eq!(step(&mut rom, &mut ram), Err(Trap::Interrupt(CLIC_IRQ_LOCAL | 3)));
+    assert_eq!((rom.pc, rom.read_csr(csr::MCAUSE)), (base, 0x8000_0003));
+}
+
 /// The ROM's `mtvec` mode 1 keeps taking exceptions at its base on the P4 core, and the C6 core
 /// has no CLIC: 0x307 and 0x346 are plain CSRs there and a presented line is taken as before.
 #[test]

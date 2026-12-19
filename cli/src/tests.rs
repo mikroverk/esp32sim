@@ -552,6 +552,23 @@ fn analog_scripts_validate_inputs_and_keep_panel_touch_separate() {
 }
 
 #[test]
+fn cardputer_scripts_schedule_named_keypad_edges() {
+    use esp_soc::{soc::SocBus, ScriptAction};
+    let mut m = esp32s3::machine([0; 6]);
+    m.bus.board = esp32s3::board::make_board("cardputer-adv").unwrap();
+    m.load_script("0 keypad Fn down\n0.2 keypad a down\n0.3 keypad A up # release A\n0.4 keypad fn up").unwrap();
+    assert!(matches!(m.script.events[0], (0, ScriptAction::Keypad(28, true))));
+    assert!(matches!(m.script.events[1], (48_000_000, ScriptAction::Keypad(30, true))));
+    assert!(matches!(m.script.events[2], (72_000_000, ScriptAction::Keypad(30, false))));
+    assert!(matches!(m.script.events[3], (96_000_000, ScriptAction::Keypad(28, false))));
+    for command in ["keypad", "keypad A", "keypad A 1", "keypad A up extra", "keypad F12 down"] {
+        assert!(m.load_script(&format!("0 {command}")).is_err(), "accepted {command}");
+    }
+    assert_eq!(m.bus.board_ref().keypad_key("Aa"), Some(29));
+    assert!(esp32s3::machine([0; 6]).load_script("0 keypad A down").is_err());
+}
+
+#[test]
 fn touch_scripts_allow_trailing_comments_and_validate_contact_ids() {
     use esp_soc::ScriptAction;
     let mut m = setup_s3(&parse(&["esp32sim".into(), "--board".into(), "waveshare-lcd4b".into()], "esp32s3"));
@@ -685,4 +702,22 @@ fn inject_pairs_go_on_the_script_timeline_untriggered_first() {
     let ev: Vec<_> = m.script.events.iter().map(|e| format!("{:?}", e.1)).collect();
     // the first --inject pairs with the only --inject-on; the second has no trigger and goes in at the start
     assert!(matches!(&m.script.events[..], [(0, Uart(0, b)), (0, WaitUart0(t, u64::MAX, 0)), (0, Uart(0, a))] if t == "login:" && a == "a\n" && b == "b"), "{ev:?}");
+}
+
+#[test]
+fn wroom32_defaults_to_4mb_flash_no_psram_and_rejects_nonzero_psram() {
+    for alias in ["wroom32", "esp32-wroom-32"] {
+        let o = parse(&["esp32sim", "--chip", "esp32", "--board", alias].map(String::from), "s3");
+        let m = setup_esp32(&o);
+        assert_eq!(m.bus.board.name(), "wroom32");
+        assert!(!m.bus.board.uses_gpio_edges());
+        assert_eq!(m.bus.flash.len(), 4 << 20);
+        let o0 = parse(&["esp32sim", "--chip", "esp32", "--board", alias, "--psram-mb", "0"].map(String::from), "s3");
+        assert_eq!(setup_esp32(&o0).bus.board.name(), "wroom32");
+    }
+    assert_eq!(validate_esp32_psram("wroom32", 0), Ok(0));
+    for mb in [1, 2, 4, 8] {
+        assert!(validate_esp32_psram("wroom32", mb).unwrap_err().contains("ESP32-WROOM-32 has no PSRAM"));
+    }
+    assert_eq!(validate_esp32_psram("none", 4), Ok(4 << 20));
 }
