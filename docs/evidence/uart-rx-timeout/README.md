@@ -54,6 +54,17 @@ classic boards. All images were built
 with ESP-IDF v5.5.5 (CPU 160 MHz). `board.sh` saved flash 0x0-0x40000 before flashing, wrote it back
 afterwards and verified it (`verify_flash`: digest matched on every board, every session).
 
+The sessions ran on a board farm, whose `by exec` lent each board and passed its serial port and name in
+`BY_PORT` and `BY_BOARD`. Nothing in the scripts depends on the farm; with a board on a local port:
+
+```sh
+BY_PORT=/dev/<port> BY_BOARD=esp32-A PY=python3 sh board.sh <build>/esp32 out             # probe
+BY_PORT=/dev/<port> BY_BOARD=esp32-A PY=python3 sh board.sh <build>/rxcount-esp32 out rxcount-esp32-A rxcount
+```
+
+`PY` is a Python with esptool 4.x and pyserial; `capture.py` resets the board through RTS (EN), as the
+usual USB-UART auto-reset circuit and USB-Serial/JTAG do.
+
 ## Probe: when TOUT rises
 
 `probe/` (`build.sh`) runs UART1 in internal loopback (CONF0.loopback) with every UART1 interrupt
@@ -170,6 +181,17 @@ USB-Serial/JTAG, so their images (`rxcount-esp32c3-usj`, `rxcount-esp32c6-usj`) 
 `cli/tests/uart_rx_timeout.rs` (`external_uart_rx_timeout_burst_interrupts_match_silicon`) runs
 rounds 4-6 on the classic chip, S3, C3 and C6 and expects the boards' counts.
 
+## The classic chip's UART clock
+
+The classic bus hands the peripherals its cycles at the 240 MHz reference clock (`tick` passes
+`cycles * cpu_scale_half() / 2`), and `Peripherals::tick` handed them to the UART as if they were CPU
+cycles (`480 MHz / cpu_scale_half()`). Queued host input and the timeout then ran 6x fast with the CPU at
+40 MHz (the ROM, download mode), 1.5x at 160 MHz (IDF's default) and right only at 240 MHz. With the CPU at
+its reset clock a 16-bit timeout rose after 926 CPU cycles instead of 5552. The UART now counts them at
+240 MHz (`Peripherals::UART_PACE_HZ`); `uart_rx_timeout_rises_after_the_idle_threshold_through_the_bus`
+(`esp32/tests/host_devices.rs`) pins it with steps short enough to see the count itself. The S3, C3, C6,
+C5 and P4 tick their UARTs in CPU cycles at their fixed model clock and are unchanged.
+
 ## Workload: NMEA at 9600
 
 `nmea/` (`build-nmea.sh`): the IDF driver on UART1 at 9600 with its defaults, read line by line from
@@ -179,12 +201,12 @@ and paces the rest at 9600. 12.5 emulated seconds:
 
 | chip | main: RX interrupts (TOUT) | branch | main core 0 / core 1 instructions | branch |
 |---|---|---|---|---|
-| ESP32 | 2090 (2090) | 30 (10) | 14,477,586 / 1,816,698 | 4,859,023 / 1,814,948 |
+| ESP32 | 2090 (2090) | 30 (10) | 14,477,586 / 1,816,698 | 4,879,149 / 1,814,948 |
 | ESP32-S3 | 2090 (2090) | 30 (10) | 14,607,655 / 2,613,335 | 5,078,762 / 2,609,255 |
 | ESP32-C3 | 2090 (2090) | 30 (10) | 2,000,000,000 (one per cycle, idle included) | the same |
 | ESP32-C6 | 2090 (2090) | 30 (10) | 2,000,000,000 | the same |
 
-Interrupts reported by the emulator (all sources): ESP32 6775 to 2655, S3 6771 to 2671, C3 5521 to
+Interrupts reported by the emulator (all sources): ESP32 6775 to 2666, S3 6771 to 2671, C3 5521 to
 1420, C6 5523 to 1423. Bytes (3360) and lines (50) are the same on both. The core running the UART
 task (core 0) executes 66 % (ESP32) and 65 % (S3) fewer instructions: main spent them in the
 per-byte interrupts. A real GPS sends at the line rate from its first byte, so silicon takes three
@@ -198,7 +220,7 @@ the branch, seven pairs, 30 emulated seconds, on the hello demos and pocket-tank
 [cpu.txt](cpu.txt); rustc 1.100.1, aarch64 macOS, shared machine). Instruction counts and console
 hashes are identical in every run: these images never receive.
 
-| demo | main median user s | final branch | branch slower | run 1 (before the S3 write hook): main, branch, slower |
+| demo | main median user s | run 2 branch | branch slower | run 1 (without the S3 write hook): main, branch, slower |
 |---|---|---|---|---|
 | classic hello | 0.20 | 0.20 | 0/7 | 0.20, 0.20, 1/7 |
 | S3 hello | 0.37 | 0.37 | 0/7 | 0.37, 0.37, 0/7 |
@@ -210,9 +232,11 @@ pocket-tank's run 2 medians differ by 1.5 %, but the branch was slower in only t
 and the mean pair difference is 0.0 % (pairs from -4.6 % to +2.4 %, under a load average rising from
 4 to 6); run 1 gave -0.1 %. No cost is resolved at this noise level.
 
-The REF_TICK unit and the fresh count on enable were added after these series. They change only code
-that runs while a timeout counts or host bytes are queued, and the UART's register writes; the per-tick
-check (`needs_time`) is unchanged. One run per hello demo afterwards gave the same instruction counts
+Run 2's branch had the S3 bus refresh its tick budget after a UART write while a count ran; that hook
+was later removed as redundant (the S3's register-write path refreshes the budget after every write), so
+the branch is run 1's again there. The REF_TICK unit, the fresh count on enable and the classic UART's
+240 MHz clock were added after these series. They change only code that runs while a timeout counts or
+host bytes are queued, and the UART's register writes; the per-tick check (`needs_time`) is unchanged. One run per hello demo afterwards gave the same instruction counts
 and console hashes as main; the series were not repeated, as another benchmark was running pocket-tank
 on the machine at the time.
 
@@ -248,8 +272,10 @@ Image hashes (SHA-256, app and bootloader):
 | nmea-esp32c3/uart_nmea.bin | `eb33c899f3385a54aaff205e9fec66007258fe9b53b70510c30666b9576792d2` | `1dd51c4aa743bfb1650cd1f0c1624b9cf60d9974836fe3735d6acac71246d182` |
 | nmea-esp32c6/uart_nmea.bin | `19199c4c484b02ffc848026f30674420bf7a0d85942e804472bc56476e76680d` | `a1eb344a8210c6cdba92886317a44a774d8783ae5dc9b27b8c1d7efbf8c102c9` |
 
-ROMs (esp-rom-elfs 20241011): `esp32_rev300_rom.elf` `920b7063…cca31`, `esp32s3_rev0_rom.elf`
-`c0ce0f33…34cfd`, `esp32c3_rev3_rom.elf` `19ac22e0…8fc3c`, `esp32c6_rev0_rom.elf` `788e1d38…3f551`.
+ROMs: `esp32_rev300_rom.elf` `920b7063…cca31`, `esp32s3_rev0_rom.elf` `c0ce0f33…34cfd`,
+`esp32c3_rev3_rom.elf` `19ac22e0…8fc3c`, `esp32c6_rev0_rom.elf` `788e1d38…3f551`. The first runs took them
+from esp-rom-elfs 20241011 (the set ESP-IDF 5.x installs), later ones from 20260528
+(`tools/fetch-rom-elfs.sh`); these four files are byte-identical in both (`tools/fetch-rom-elfs.sh:9`).
 
 ## Limitations
 

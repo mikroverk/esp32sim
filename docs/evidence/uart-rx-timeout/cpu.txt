@@ -1,6 +1,6 @@
 # ab.sh samples, 30 emulated s, user CPU seconds, 7 alternating pairs per demo; main = 150539ed and the branch, each
 # built in its own worktree with rustc 1.100.1 (aarch64 macOS), on a shared machine.
-## Run 2: the final branch (S3 bus also refreshes its tick budget after a UART write while a count runs). Load average 4-6.
+## Run 2: the branch with the S3 bus also refreshing its tick budget after a UART write while a count runs (a hook later removed). Load average 4-6.
 classic main user=0.20 insns=16634667+4500635 console=0c2774c28aaf
 classic branch user=0.20 insns=16634667+4500635 console=0c2774c28aaf
 classic main user=0.20 insns=16634667+4500635 console=0c2774c28aaf
