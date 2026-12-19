@@ -28,6 +28,7 @@ pub mod pms;
 pub mod apm;
 pub mod reset;
 pub mod core_control;
+pub mod clint;
 pub mod mwdt;
 pub mod rtc_timer;
 pub mod rtc_calibration;

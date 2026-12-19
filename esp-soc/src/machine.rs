@@ -580,7 +580,12 @@ impl<S: Soc> Machine<S> {
         match trap {
             None => {}
             Some(Trap::Exception(_)) => { self.exceptions += 1; }
-            Some(Trap::Interrupt(irq)) => { self.interrupts += 1; self.irq_hist[core][(irq & 31) as usize] += 1; S::interrupt_taken(&mut self.bus, core, irq); }
+            Some(Trap::Interrupt(irq)) => {
+                self.interrupts += 1;
+                // A CLIC local ID (`riscv_rv32::exec::CLIC_IRQ_LOCAL`) is no CPU line: counted, not listed per line.
+                if let Some(n) = self.irq_hist[core].get_mut(irq as usize) { *n += 1; }
+                S::interrupt_taken(&mut self.bus, core, irq);
+            }
             Some(Trap::Unimplemented(p, raw)) => { if self.dbg.stop_on_unimplemented { return Some(Stop::Unimplemented(p, raw)); } }
             Some(Trap::Simcall) => return Some(Stop::Simcall(pc)),
             Some(Trap::Ebreak(p)) => { self.exceptions += 1; if !self.cores[core].has_trap_handler() { return Some(Stop::Ebreak(p)); } }

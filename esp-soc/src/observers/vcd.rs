@@ -18,7 +18,7 @@ impl<S: Soc> Observer<S> for Vcd {
     fn on_gpio(&mut self, cycle: u64, pin: u8, level: bool) { self.push(cycle, pin as u16, level); }
     fn on_irq_raised(&mut self, cx: &Ctx, core: usize, line: u32) { self.push(cx.cycles, 128 + (core as u16) * 32 + (line & 31) as u16, true); }
     fn on_trap(&mut self, cx: &Ctx, core: usize, _cpu: &S::Core, _pc: u32, trap: &Trap) {
-        if let Trap::Interrupt(line) = trap { self.push(cx.cycles, 128 + (core as u16) * 32 + (line & 31) as u16, false); }
+        if let Trap::Interrupt(line @ 0..32) = trap { self.push(cx.cycles, 128 + (core as u16) * 32 + (line & 31) as u16, false); }
     }
     fn report(&mut self, _cx: &Ctx) -> String {
         let Ok(f) = std::fs::File::create(&self.path) else { return format!("[vcd] cannot write {}", self.path) };

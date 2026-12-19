@@ -58,7 +58,9 @@ pub struct Irqs { pub uart: bool, pub wdt: bool, pub efuse: bool, pub usb: bool,
     pub ahb_dma: u64,
     pub i2s: [bool; 2],
     /// LEDC0, LEDC1 (`ledc.rs`)
-    pub ledc: [bool; 2] }
+    pub ledc: [bool; 2],
+    /// Each core's CLINT MSIP (`clint.rs`): no matrix source, the input of that core's CLIC ID 3
+    pub msip: [bool; 2] }
 impl Irqs {
     // Fixed S31 interrupts.h: TIMERGRP0_T0/T1/WDT 25..27, TIMERGRP1_T0/T1/WDT 28..30,SYSTIMER_TARGET0..2 sources33..35,LP_ANAPERI143.
     pub(crate) fn sources(self) -> [(usize, bool); 61] { [(UART0_SOURCE, self.uart), (AES_SOURCE, self.aes), (SHA_SOURCE, self.sha), (RTC_WDT_SOURCE, self.wdt), (EFUSE_SOURCE, self.efuse), (USB_SERIAL_SOURCE, self.usb), (MONITOR_SOURCE, self.monitor), (CACHE_SOURCE, self.cache), (27, self.mwdt[0]), (30, self.mwdt[1]), (25, self.timers & 1 != 0), (26, self.timers >> 1 & 1 != 0), (28, self.timers >> 2 & 1 != 0), (29, self.timers >> 3 & 1 != 0), (33, self.systimer[0]), (34, self.systimer[1]), (35, self.systimer[2]), (112, self.psram), (143, self.brownout), (65, self.from_cpu[0]), (66, self.from_cpu[1]), (67, self.from_cpu[2]), (68, self.from_cpu[3]), (USB_OTG_SOURCE, self.usb_otg), (SPI2_SOURCE, self.spi2), (SPI2_SOURCE + 1, self.spi3), (I2C0_SOURCE, self.i2c[0]), (I2C0_SOURCE + 1, self.i2c[1]), (GPIO_SOURCE, self.gpio[0]), (GPIO_SOURCE + 1, self.gpio[1]), (GPIO_SOURCE + 2, self.gpio[2]), (GPIO_SOURCE + 3, self.gpio[3]),
@@ -138,7 +140,7 @@ impl Interrupts {
             let m_mode = (route >> 8) & 3 != 1;
             if active && m_mode && (CLIC_EXT_OFFSET as usize..CLIC_IDS).contains(&id) { input |= 1u64 << id; }
         }
-        input
+        input | u64::from(irq.msip[core & 1]) << crate::clint::MSIP_ID
     }
     pub fn refresh_core(&mut self, hart: usize, irq: Irqs, threshold: u32) -> Option<u32> {
         if hart >= 2 { return None; }
@@ -148,12 +150,22 @@ impl Interrupts {
         }
         // Standard S31 threshold is the executing hart's CSR, not P4's MMIO register.
         self.clic[hart].thresh = (threshold & 0xff) << 24;
-        self.clic[hart].candidate().and_then(|(id, level)| {
-            if !(CLIC_EXT_OFFSET as usize..CLIC_IDS).contains(&id) { return None; }
-            let line = id as u32 - CLIC_EXT_OFFSET;
-            Some(line | level << riscv_rv32::exec::CLIC_IRQ_LEVEL_SHIFT | if self.clic[hart].vectored(id) { riscv_rv32::exec::CLIC_IRQ_SHV } else { 0 })
-        })
+        present(&self.clic[hart])
     }
+}
+
+/// A core's CLIC candidate as its CPU takes it (`riscv_rv32::exec::CLIC_IRQ_*`): a CPU line, or
+/// the CLINT's machine software interrupt as a local ID. No other local ID has an input.
+pub(crate) fn present(clic: &ClicCore) -> Option<u32> {
+    use riscv_rv32::exec::{CLIC_IRQ_LEVEL_SHIFT, CLIC_IRQ_LOCAL, CLIC_IRQ_SHV};
+    clic.candidate().and_then(|(id, level)| {
+        let which = match id {
+            crate::clint::MSIP_ID => CLIC_IRQ_LOCAL | id as u32,
+            _ if (CLIC_EXT_OFFSET as usize..CLIC_IDS).contains(&id) => id as u32 - CLIC_EXT_OFFSET,
+            _ => return None,
+        };
+        Some(which | level << CLIC_IRQ_LEVEL_SHIFT | if clic.vectored(id) { CLIC_IRQ_SHV } else { 0 })
+    })
 }
 
 #[cfg(test)]
@@ -197,6 +209,17 @@ mod tests {
         assert_eq!(i.refresh_core(1, irq, 0x3f), None); assert!(i.refresh_core(1, irq, 0x1f).is_some());
         i.clic[1].write(0x1044, 0, 2); assert_eq!(i.refresh_core(1, irq, 0), None);
         assert_eq!(i.refresh_core(usize::MAX, irq, 0), None);
+    }
+    #[test]
+    fn msip_is_clic_id_3_of_its_own_core_and_a_higher_line_still_wins() {
+        use riscv_rv32::exec::{CLIC_IRQ_LEVEL_SHIFT, CLIC_IRQ_LOCAL, CLIC_IRQ_SHV};
+        let mut i = Interrupts::default(); let irq = Irqs { msip: [false, true], ..Irqs::default() };
+        for clic in &mut i.clic { clic.write(0x1000 + 4 * 3, 1 << 8 | 1 << 16 | 0x3f << 24, 0xf); }
+        assert_eq!(i.refresh_core(0, irq, 0), None);
+        assert_eq!(i.refresh_core(1, irq, 0), Some(CLIC_IRQ_LOCAL | 3 | 0x3f << CLIC_IRQ_LEVEL_SHIFT | CLIC_IRQ_SHV));
+        i.refresh_inputs(irq); assert_eq!((i.clic[0].input, i.clic[1].input), (0, 1 << 3));
+        i.matrix_write(1, 4 * UART0_SOURCE as u32, 17); i.clic[1].write(0x1044, 1 << 8 | 0x7f << 24, 0xf);
+        assert_eq!(i.refresh_core(1, Irqs { uart: true, ..irq }, 0), Some(1 | 0x7f << CLIC_IRQ_LEVEL_SHIFT), "line 1 (ID 17) above MSIP");
     }
 
 }
