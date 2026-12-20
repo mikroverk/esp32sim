@@ -5,7 +5,8 @@ behind a board or a BLE controller) cannot learn of an event before `run` return
 no way to end it. Such a host cuts every run into slices no longer than its latency. This receipt
 measures what a slice costs esp32sim, and what `Machine::stop_request` changes.
 
-Base: upstream main `150539ed`. Apple M2 Pro (10 cores), macOS, rustc 1.100.1, release builds.
+Base: upstream main `150539ed`; the branch was later rebased on `cbbc7a7b` and measured again
+there (below). Apple M2 Pro (10 cores), macOS, rustc 1.100.1, release builds.
 The machine was shared with other work during every series; the load average is in each
 `cpu-main-branch.txt` line (4 to 17). All series alternate their arms, so the arms share the load.
 
@@ -130,6 +131,37 @@ The C6 series ran while the load average rose from 5 to 18; its first pairs spre
 Pocket-tank was not run again: the fixes change no native S3 path it takes (virtual quanta are off
 natively).
 
+### Rebased on `cbbc7a7b`
+
+`cpu-main-branch-cbbc7a7b.txt`, the same commands, instructions and console identical in every
+pair, load average 4 to 13:
+
+| Workload | Pairs | main | branch | Change | Branch slower |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| classic hello 30 s | 7 | 0.20 | 0.20 | 0.0 % | 0/7 |
+| S3 hello | 7 | 0.37 | 0.37 | 0.0 % | 5/7 |
+| C3 hello | 7 | 4.09 | 4.11 | +0.5 % | 5/7 |
+| C6 hello | 7 | 2.33 | 2.39 | +2.6 % | 5/7 |
+| pocket-tank (S3) | 5 | 63.16 | 58.38 | −7.6 % (noise: 57.5 to 65.8 s) | 3/5 |
+
+The C6 and C3 were then run more, against a main built in the branch's own path as well, and
+against three variants, to tell a cost of the checks from a cost of the layout (11 pairs each):
+
+| Arms | C6 | C3 |
+| --- | --- | --- |
+| main (other path) / branch, main first | 2.29 / 2.31, +0.9 %, slower 11/11 | |
+| main (other path) / branch, branch first | 2.31 / 2.33, +0.9 %, slower 11/11 | |
+| main (same path) / branch | 2.33 / 2.35, +0.9 %, slower 11/11 | 4.04 / 4.06, +0.5 %, slower 11/11 |
+| main / branch without the check at the top of `run_unmodeled`'s loop | 2.32 / 2.36, +1.7 %, slower 11/11 | |
+| main / main plus only the `stop` field in `Machine`, never read | 2.32 / 2.34, +0.9 %, slower 9/11 | |
+| main / branch with the flag in `HostIo` instead of `Machine` | 2.34 / 2.34, 0.0 %, slower 4/11 | 4.05 / 4.11, +1.5 %, slower 10/11 |
+
+Removing the per-round check does not remove the difference, and adding the field alone, never
+read, reproduces it on the C6. Moving the field into `HostIo` removes it on the C6 and makes the C3
+slower instead. So the C3 and C6 move by up to about 1.5 % with where the new field falls in
+`Machine`'s layout, which Rust chooses; the checks themselves cost less than these series resolve.
+The branch keeps the field in `Machine`: the C6 +0.9 %, the C3 +0.5 %.
+
 ## Correctness
 
 `cli/tests/stop_request.rs` and a test in each of `esp32`, `esp32s3`, `esp32c3`, `esp32c6`
@@ -169,8 +201,9 @@ tests. Not caught: a virtual quantum broken by a request counted against virtual
   same checks (the tests above), not a slicing measurement.
 - The harness measures esp32sim's CPU only. What a host spends per call is its own and is not
   measured here.
-- The noise of these series is about 4 % (above); the main/branch comparison shows no cost beyond
-  it, not that there is none.
+- The noise of the harness series is about 4 % (above). Against main, the C6 and C3 are slower by
+  0.9 % and 0.5 % at `cbbc7a7b`, consistently; the variants above put this on `Machine`'s layout,
+  not on the checks, but a layout cost is still a cost of this change for these two chips.
 - The first CPU table was measured at the branch's first revision; the second, at its last (the
   request moved after `max_cycles`, `run_until_cycle` given its own `Requested`).
 - `slice_cost` reads thread CPU time on 64-bit macOS and Linux only.
