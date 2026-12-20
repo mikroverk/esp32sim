@@ -1,0 +1,19 @@
+diff --git a/xtensa-lx7/src/block.rs b/xtensa-lx7/src/block.rs
+index 74f56450..f0d41967 100644
+--- a/xtensa-lx7/src/block.rs
++++ b/xtensa-lx7/src/block.rs
+@@ -225,7 +225,13 @@ impl BlockCache {
+     pub(crate) fn test_code(&self) -> &crate::jit::CodeCache { self.code.as_ref().unwrap() }
+     pub fn jit_active(&self) -> bool { self.jit_enabled && self.code.is_some() }
+     #[inline(always)]
+-    fn index(pc: u32) -> usize { ((pc >> 1) ^ (pc >> 16)) as usize & (ENTRIES - 1) }
++    fn index(pc: u32) -> usize {
++        static V: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
++        match *V.get_or_init(|| std::env::var("ESP32SIM_BLOCK_HASH").ok().and_then(|v| v.parse().ok()).unwrap_or(0)) {
++            1 => (pc.wrapping_mul(0x9e37_79b1) >> (32 - ENTRIES.trailing_zeros())) as usize,
++            _ => ((pc >> 1) ^ (pc >> 16)) as usize & (ENTRIES - 1),
++        }
++    }
+     #[inline(always)]
+     fn valid(e: &Entry, pv: &[u32]) -> bool {
+         pv.get(e.vidx[0] as usize).copied().unwrap_or(0) == e.ver[0] && pv.get(e.vidx[1] as usize).copied().unwrap_or(0) == e.ver[1]
