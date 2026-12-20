@@ -211,11 +211,12 @@ images are the same as there; pocket-tank prints 32 `tok/s` lines. pocket-tank i
 
 #502 (the Xtensa JIT's x86-64 backend, merged as `6f4faebf`) changes no file this change touches,
 but it moves the code around it. Review measured, on the PR merged with `6f4faebf` (rustc 1.100.0,
-another machine of the same model, 15 pairs at load 4.9 to 6.0): the S3 hello +3.8% user time
+an Apple M5 Max, 15 pairs at load 4.9 to 6.0): the S3 hello +3.8% user time
 (slower in 15 of 15 pairs), +3.6% cycles and +0.43% host instructions; the other hellos and
 pocket-tank -1.0% to +0.5%, the `--ble` gains held (-2.0% to -8.5%).
 
-Measured here (`main-6f4faebf/`, `time -l`, alternating rounds; the branch is the inline hit body):
+Measured here, on the Apple M2 Pro (`main-6f4faebf/`, `time -l`, alternating rounds; the branch is
+the inline hit body):
 
 | Builds | Rounds | S3 hello host instructions | S3 hello cycles | Branch cycles higher |
 | --- | --- | --- | --- | --- |
@@ -224,9 +225,17 @@ Measured here (`main-6f4faebf/`, `time -l`, alternating rounds; the branch is th
 | review's trees: `6f4faebf` vs `48bc842f` merged with it, rustc 1.100.0 (`s3-rv.txt`) | 15 | +0.50% | +0.64% | 10/15 |
 | `493978b5` vs `1319437b` built in another directory, rustc 1.100.1 (`s3-otherdir.txt`) | 15 | +0.45% | -0.33% | 2/15 |
 
-So the +0.4-0.5% host instructions are the deterministic cost with hooks off; what the cycles do
-depends on the build (the binaries of one source differ with the build directory), from -1.4% to
-+3.6% across the five builds measured, the +3.6% only in review's. User time, `493978b5` vs
+Review then timed four builds on the M5 Max (`493978b5` vs `47415bcb` in two build directories,
+one of them in two series, and its `6f4faebf` pair again; 15 pairs each, rustc 1.100.0, load 5.0
+to 10.4): S3 hello +2.7% to +3.2% user time (slower in 13 to 15 of 15), +2.67% to +2.95% cycles,
++0.44% to +0.51% host instructions; the classic hello +0.7% to +0.9% cycles at -0.3% host
+instructions (+1.0% to +1.4% user); pocket-tank +0.35% cycles at -0.41% host instructions.
+
+So the cost follows the host, not the build. The S3 hello's +0.4-0.5% host instructions are the
+same on both. On the M2 Pro its cycles moved by -1.4% to +0.6% over four builds; on the M5 Max
+they rose by +2.7% to +3.6% and its user time by +2.7% to +3.8% over four builds from two mains
+and two build directories. An earlier version of this receipt put the difference down to the
+build directory; review's builds rule that out. User time on the M2 Pro, `493978b5` vs
 `1319437b`, alternating pairs at load 3.6 to 11.0 (`new-user.txt`): S3 hello 0.411 → 0.411 s
 (+0.0%, slower 9/15), classic -0.5% (5/15), C3 -0.1% (7/15), C6 -0.1% (8/15), pocket-tank -0.2%
 (3/7); identical guest counts and hashes.
@@ -248,8 +257,8 @@ against `493978b5`):
 
 Neither moves the S3 hello less than the inline body, and the out-of-line test still gives up 2 to
 4.6 points of the BLE gain, so the inline body stays and the S3 hello's cost is stated as a known
-trade-off against the `--ble` gains: +0.4-0.5% host instructions, and up to +3.8% user time on a
-build where the layout falls badly.
+trade-off against the `--ble` gains: +0.4-0.5% host instructions on both hosts; on the M5 Max
++2.7% to +3.8% user time and +2.7% to +3.6% cycles, on the M2 Pro -1.4% to +0.6% cycles.
 
 ## Correctness
 
@@ -350,13 +359,16 @@ pin what ran.
 
 ## Limits
 
-- One machine (Apple M2 Pro), in use during the runs (load up to 11.6 in the final series, 19.5
-  in the earlier one).
+- Measured here on one Apple M2 Pro, in use during the runs (load up to 11.6 in the final series,
+  19.5 in the earlier one); review measured on an Apple M5 Max, and the cost without hooks differs
+  between the two (next item).
 - Without hooks the dispatch code is not byte-identical to main's: a known trade-off against the
   `--ble` gains. The S3 hello retires 0.24% (on `724394f2`) to 0.5% (after #502) more host
-  instructions; its cycles moved by -1.4% to +3.6% across the builds measured, and review measured
-  +3.8% user time (15/15) on main `6f4faebf`. The other hellos and pocket-tank are within ±0.5% in
-  host instructions. No placement tried leaves the S3 hello unmoved (above).
+  instructions on both hosts. Its cycles depend on the host: -1.4% to +0.6% on the M2 Pro (four
+  builds), +2.7% to +3.6% on the M5 Max (four builds, two mains, two build directories), where its
+  user time is +2.7% to +3.8%. On the M5 Max the classic hello is also +0.7% to +0.9% in cycles at
+  -0.3% host instructions. The other hellos and pocket-tank are within ±0.5% in host
+  instructions. No placement tried leaves the S3 hello unmoved (above).
 - The cores' block boundaries still come from the 64-bit bloom, so a block still ends before every
   pc that collides with a hook. Ending blocks only at exact hook pcs needs the cores' block code
   (`xtensa-lx7/src/block.rs` and the JIT, which open pull request #503 changes, and
