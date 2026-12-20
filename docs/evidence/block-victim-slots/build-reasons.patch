@@ -1,0 +1,82 @@
+diff --git a/xtensa-lx7/src/block.rs b/xtensa-lx7/src/block.rs
+index 4df6ec8e..74f56450 100644
+--- a/xtensa-lx7/src/block.rs
++++ b/xtensa-lx7/src/block.rs
+@@ -135,6 +135,8 @@ pub struct BlockCache {
+     pub compiled: u64,
+     /// Instructions retired through compiled blocks (including their interpreter helpers).
+     pub jit_instructions: u64,
++    /// DIAG (not for merging): build reasons, when ESP32SIM_BLOCK_STATS is set.
++    pub diag: Option<Box<diag::Diag>>,
+ }
+ 
+ impl BlockCache {
+@@ -158,7 +160,7 @@ impl BlockCache {
+                      alias_hits: 0,
+                      #[cfg(all(target_arch = "wasm32", feature = "wasm-jit-profile"))]
+                      profile_entry: 0,
+-                     code, jit_enabled: crate::jit::AVAILABLE, observed: false, compiled: 0, jit_instructions: 0 }
++                     code, jit_enabled: crate::jit::AVAILABLE, observed: false, compiled: 0, jit_instructions: 0, diag: std::env::var_os("ESP32SIM_BLOCK_STATS").map(|_| Box::default()) }
+     }
+     pub fn flush(&mut self) {
+         for e in self.entries.iter_mut() { *e = Entry::EMPTY; }
+@@ -331,6 +333,7 @@ fn build<B: Bus>(cpu: &mut Cpu, bus: &mut B, pc0: u32) -> Result<(u32, u32, u16)
+ /// (review T1: speculative head recovery must not enter an exception for a PC it is not at).
+ fn decode_block<B: Bus>(cpu: &mut Cpu, bus: &mut B, pc0: u32) -> Option<(u32, u32, u16)> {
+     let mut bytes = bus.fetch(pc0).ok()?;
++    let diag_old = cpu.blocks.diag.is_some().then(|| { let e = cpu.blocks.entries[BlockCache::index(pc0)]; (e, BlockCache::valid(&e, bus.page_versions()), cpu.blocks.flushes, [bus.page_versions().get(e.vidx[0] as usize).copied().unwrap_or(0), bus.page_versions().get(e.vidx[1] as usize).copied().unwrap_or(0)]) });
+     #[cfg(all(
+         target_arch = "aarch64",
+         any(target_os = "macos", target_os = "linux")
+@@ -382,6 +385,12 @@ fn decode_block<B: Bus>(cpu: &mut Cpu, bus: &mut B, pc0: u32) -> Option<(u32, u3
+     let bridge = if code == crate::jit::NONE { bridge_block_class(&cpu.blocks.arena[start as usize..start as usize + n as usize]) } else { 0 };
+     cpu.blocks.entries[ei] = Entry { pc: pc0, start, n, chain, #[cfg(target_arch = "wasm32")] bridge, vidx: [vidx0, vidx1], ver, code };
+     cpu.blocks.builds += 1;
++    if let Some((old, valid, fl, now)) = diag_old {
++        let b = &mut cpu.blocks;
++        let same = old.pc == pc0 && old.n == n && b.arena[old.start as usize..(old.start + old.n as u32) as usize].iter().zip(&b.arena[start as usize..(start + n as u32) as usize]).all(|(a, c)| a.insn == c.insn);
++        let d = b.diag.as_mut().unwrap();
++        d.record(pc0, old, valid, fl != b.flushes, same, now);
++    }
+     Some((ei as u32, start, n))
+ }
+ 
+@@ -869,3 +878,38 @@ pub(crate) mod ownership_tests {
+         assert_eq!(cpu.get_ar(3), 11);
+     }
+ }
++
++pub mod diag {
++    //! DIAG (not for merging): why blocks are built.
++    use std::collections::HashMap;
++    pub const NAMES: [&str; 7] = ["cold (first build of this pc)", "empty slot (pc built before a flush)", "flush inside this build", "conflict (slot held another pc)", "version change, same instructions", "version change, instructions changed", "rebuilt while valid"];
++    #[derive(Default)]
++    pub struct Diag { pub reasons: [u64; 7], pub per_pc: HashMap<u32, [u64; 7]>, pub pages: HashMap<u32, (u64, u64)>, pub evictor: HashMap<(u32, u32), u64> }
++    impl Diag {
++        pub(super) fn record(&mut self, pc: u32, old: super::Entry, valid: bool, flushed: bool, same: bool, now: [u32; 2]) {
++            let seen = self.per_pc.contains_key(&pc);
++            let r = if flushed { 2 } else if old.pc == 1 { if seen { 1 } else { 0 } } else if old.pc != pc { *self.evictor.entry((pc, old.pc)).or_default() += 1; 3 } else if valid { 6 } else {
++                for k in 0..2 { if now[k] != old.ver[k] { let p = self.pages.entry(old.vidx[k]).or_default(); if same { p.0 += 1 } else { p.1 += 1 } } }
++                if same { 4 } else { 5 } };
++            self.reasons[r] += 1;
++            self.per_pc.entry(pc).or_default()[r] += 1;
++        }
++    }
++    impl Drop for super::BlockCache {
++        fn drop(&mut self) {
++            let Some(d) = self.diag.as_ref() else { return };
++            if self.builds == 0 { return; }
++            eprintln!("[block-stats] builds={} flushes={} distinct_pcs={}", self.builds, self.flushes, d.per_pc.len());
++            for (i, n) in NAMES.iter().enumerate() { eprintln!("[block-stats]   {:>10} {}", d.reasons[i], n); }
++            let mut v: Vec<_> = d.per_pc.iter().map(|(pc, r)| (r.iter().sum::<u64>(), *pc, *r)).collect();
++            v.sort_unstable_by(|a, b| b.cmp(a));
++            for (t, pc, r) in v.iter().take(25) { eprintln!("[block-stats]   pc {pc:#010x} builds {t} reasons {r:?}"); }
++            let mut p: Vec<_> = d.pages.iter().map(|(k, v)| (v.0 + v.1, *k, *v)).collect();
++            p.sort_unstable_by(|a, b| b.cmp(a));
++            for (t, k, v) in p.iter().take(25) { eprintln!("[block-stats]   page {k:#07x} version-rebuilds {t} (same insns {}, changed {})", v.0, v.1); }
++            let mut e: Vec<_> = d.evictor.iter().map(|(k, v)| (*v, *k)).collect();
++            e.sort_unstable_by(|a, b| b.cmp(a));
++            for (n, (pc, old)) in e.iter().take(15) { eprintln!("[block-stats]   conflict {n}: {pc:#010x} evicted {old:#010x}"); }
++        }
++    }
++}
