@@ -384,8 +384,10 @@ pub fn parse(args: &[String], default_chip: &str) -> Opts {
         }
         if matches!(o.chip.as_str(), "p4" | "esp32p4") { usage_error("--wifi-sta: the P4 has no WiFi of its own, and its co-processor's station is not modelled"); }
     }
+    // with or without `--wifi`: a mistyped mode or key would leave the default network without a word
+    let net = NetSpec::parse(&o.net).unwrap_or_else(|e| usage_error(&e));
     // through the virtual station the forwards have a NAT of their own, whatever `--wifi`'s network is
-    if !o.hostfwd.is_empty() && o.wifi_sta.is_none() && !matches!(o.net.split(',').next(), Some("nat" | "user")) { usage_error("--hostfwd requires --net nat"); }
+    if !o.hostfwd.is_empty() && o.wifi_sta.is_none() && !net.nat { usage_error("--hostfwd requires --net nat"); }
     // the syntax only: what an empty guest address means depends on the network (`hostfwd_nat`)
     for spec in &o.hostfwd {
         if let Err(e) = esp_soc::nat::HostFwdSpec::parse(spec) { usage_error(&format!("--hostfwd: {e}")); }
@@ -717,23 +719,47 @@ fn fault_label(f: &cosim::Fault) -> String {
     }
 }
 
-/// `--wifi` and `--net MODE[,epoch=UNIX_SECONDS][,station=A.B.C.D]`: the access point, and the NAT
-/// for `nat` (or `user`); `epoch` fixes the virtual network's clock (its SNTP answers) at power-on,
-/// and `station` the station's lease, with the gateway and DNS server beside it on its /24 and
-/// the `--hostfwd` forwards that name no guest address going to it.
+/// `--net MODE[,epoch=UNIX_SECONDS][,station=A.B.C.D]`, each key the last one given.
+struct NetSpec {
+    /// a NAT to the host's network: `nat`, or `user`; not `none`
+    nat: bool,
+    /// the network's clock at power-on, seconds since 1970
+    epoch_s: Option<u64>,
+    /// the station's address (`VirtualNet::set_station_ip`)
+    station: Option<[u8; 4]>,
+}
+
+impl NetSpec {
+    fn parse(net: &str) -> Result<Self, String> {
+        let (mode, opts) = net.split_once(',').unwrap_or((net, ""));
+        let nat = match mode {
+            "nat" | "user" => true,
+            "none" => false,
+            _ => return Err(format!("--net: unknown mode {mode:?} (nat or none, then ,epoch=S or ,station=A.B.C.D)")),
+        };
+        let mut spec = Self { nat, epoch_s: None, station: None };
+        for kv in opts.split(',').filter(|kv| !kv.is_empty()) {
+            match kv.split_once('=') {
+                Some(("epoch", v)) => spec.epoch_s = Some(esp_soc::net::parse_epoch(v).map_err(|e| format!("--net: {e}"))?),
+                Some(("station", v)) => spec.station = Some(esp_soc::net::parse_station(v).map_err(|e| format!("--net: {e}"))?),
+                _ => return Err(format!("--net: unknown option {kv:?} (epoch=UNIX_SECONDS, station=A.B.C.D)")),
+            }
+        }
+        Ok(spec)
+    }
+}
+
+/// `--wifi` and `--net` (`NetSpec`): the access point, and the NAT for `nat` (or `user`); `epoch`
+/// fixes the virtual network's clock (its SNTP answers) at power-on, and `station` the station's
+/// lease, with the gateway and DNS server beside it on its /24 and the `--hostfwd` forwards that
+/// name no guest address going to it.
 /// Each `--wifi` spec is one joinable access point; the first one's `epoch` (or `--net`'s) is the
 /// network's clock.
 fn wifi_config(specs: &[String], net: &str, net_log: bool, hostfwd: &[String]) -> (Vec<esp_soc::wifi::ApConfig>, Option<esp_soc::nat::Nat>) {
     let mut cfgs = esp_soc::wifi::ApConfig::parse_all(specs).unwrap_or_else(|e| { eprintln!("--wifi: {e}"); std::process::exit(2) });
-    let (mode, opts) = net.split_once(',').unwrap_or((net, ""));
-    for kv in opts.split(',').filter(|kv| !kv.is_empty()) {
-        match kv.split_once('=') {
-            Some(("epoch", v)) => cfgs[0].epoch_s = Some(esp_soc::net::parse_epoch(v).unwrap_or_else(|e| usage_error(&format!("--net: {e}")))),
-            Some(("station", v)) => cfgs[0].sta_ip = Some(esp_soc::net::parse_station(v).unwrap_or_else(|e| usage_error(&format!("--net: {e}")))),
-            _ => usage_error(&format!("--net: unknown option {kv:?} (epoch=UNIX_SECONDS, station=A.B.C.D)")),
-        }
-    }
-    let nat = mode == "nat" || mode == "user";
+    let NetSpec { nat, epoch_s, station } = NetSpec::parse(net).unwrap_or_else(|e| usage_error(&e));
+    if epoch_s.is_some() { cfgs[0].epoch_s = epoch_s; }
+    cfgs[0].sta_ip = station;
     for cfg in &cfgs {
         eprintln!("[emu] virtual AP '{}' bssid {} channel {} ({})", cfg.ssid, esp_soc::wifi::mac_str(&cfg.bssid), cfg.channel, if cfg.psk.is_some() { "WPA2-PSK" } else { "open" });
     }
@@ -773,8 +799,11 @@ fn hostfwd_nat(mut transport: esp_soc::nat::StdTransport, hostfwd: &[String], de
         let proto = if parsed.udp { "udp" } else { "tcp" };
         let to_ap = default_guest == esp_soc::nat::HostFwdSpec::TO_ACCESS_POINT && parsed.guest_ip == default_guest;
         let guest = if to_ap { "the guest's access point".to_string() } else { std::net::Ipv4Addr::from(parsed.guest_ip).to_string() };
-        if net_log { eprintln!("[nat] hostfwd {proto} {} -> {}:{}", bound, guest, parsed.guest_port); }
-        eprintln!("[emu] hostfwd {proto} {} -> {}:{}", bound, guest, parsed.guest_port);
+        // a DHCP guest has only the station's address, so one off its /24 is likely a slip (10.0.2.15
+        // on a network `station=` moved); a guest with a static address may still answer there
+        let off = if default_guest != esp_soc::nat::HostFwdSpec::TO_ACCESS_POINT && parsed.guest_ip[..3] != default_guest[..3] { " (not on the station's /24)" } else { "" };
+        if net_log { eprintln!("[nat] hostfwd {proto} {} -> {}:{}{off}", bound, guest, parsed.guest_port); }
+        eprintln!("[emu] hostfwd {proto} {} -> {}:{}{off}", bound, guest, parsed.guest_port);
     }
     let mut nat = esp_soc::nat::Nat::with_transport(net_log, Box::new(transport));
     nat.hostfwd = hostfwd.len() as u64;

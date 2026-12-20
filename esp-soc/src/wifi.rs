@@ -47,8 +47,8 @@ pub struct ApConfig {
     /// at the first SNTP answer
     pub epoch_s: Option<u64>,
     /// the station's address on the network, its gateway and DNS server beside it on the /24
-    /// (`--net station=`, `VirtualNet::set_station_ip`); without it 10.0.2.15. Like `epoch_s`, the
-    /// network's: only the first access point's counts
+    /// (`--net nat,station=`, `VirtualNet::set_station_ip`); without it 10.0.2.15. Like `epoch_s`,
+    /// the network's: only the first access point's counts
     pub sta_ip: Option<[u8; 4]>,
 }
 

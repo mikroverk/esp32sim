@@ -587,7 +587,7 @@ fn accepted_flows_past_the_bound_and_on_abort_all_are_closed() {
     assert!(nat.poll(1).is_empty(), "nothing left to forward");
 }
 
-/// On a network `--net station=` moved, a forward comes from that network's gateway, on the
+/// On a network `--net nat,station=` moved, a forward comes from that network's gateway, on the
 /// station's /24, and the guest's answer to it finds the flow: with the NAT the access point came
 /// with (`StationLink::attach_new`) and with one that replaced it (`StationLink::set_nat`).
 #[test]

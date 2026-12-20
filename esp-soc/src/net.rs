@@ -5,7 +5,7 @@
 //!   10.0.2.2  gateway / DHCP server  (MAC 02:53:49:4d:00:02)
 //!   10.0.2.3  DNS
 //!   10.0.2.15 the station
-//! `--net station=` moves this layout onto another station address's /24 (`set_station_ip`).
+//! `--net nat,station=` moves this layout onto another station address's /24 (`set_station_ip`).
 //! Outbound traffic to the real world needs a NAT backend (docs/networking-plan.md); until then this
 //! answers everything on the local subnet.
 
@@ -65,15 +65,15 @@ impl VirtualNet {
                      log, nat: None, local_ntp: false, dhcp_acks: 0, dns_answers: 0, ntp_answers: 0, tcp_rejects: 0, arp_replies: 0, pings: 0, unhandled: 0, sta_mac: [0; 6], now_us: 0, epoch_us: None }
     }
 
-    /// Lease the station `ip` (`--net station=`, `parse_station`): the gateway and the DNS server
-    /// keep the default layout's host numbers on its /24, .2 and .3, or .1 and .4 where the station
-    /// is one of those, so `10.0.2.15` is the default layout. The gateway still answers ARP for
-    /// every other address, so the guest's traffic to the rest of the /24 goes through the gateway
-    /// like any other. Call it before the guest's first lease.
+    /// Lease the station `ip` (`--net nat,station=`, `parse_station`): the gateway and the DNS
+    /// server keep the default layout's host numbers on its /24, .2 and .3, or .1 and .4 where the
+    /// station is one of those, so `10.0.2.15` is the default layout. The gateway still answers ARP
+    /// for every other address, so the guest's traffic to the rest of the /24 goes through the
+    /// gateway like any other. Call it before the NAT (`set_nat`, which hands it the gateway) and
+    /// before the guest's first lease.
     pub fn set_station_ip(&mut self, ip: [u8; 4]) {
         let host = |n: u8| [ip[0], ip[1], ip[2], n];
         (self.sta_ip, self.gw_ip, self.dns_ip) = (ip, host(if ip[3] == 2 { 1 } else { 2 }), host(if ip[3] == 3 { 4 } else { 3 }));
-        if let Some(n) = self.nat.as_mut() { n.set_gateway(self.gw_ip); }
     }
 
     /// Put `nat` behind the network, with its forwarded flows coming from this gateway
@@ -322,7 +322,7 @@ mod tests {
         }
     }
 
-    /// `--net station=`: the DHCP answer leases that address, with the gateway (server id and
+    /// `--net nat,station=`: the DHCP answer leases that address, with the gateway (server id and
     /// router) and the DNS server on its /24, .2 and .3 as in the default layout.
     #[test]
     fn a_station_address_moves_the_lease_with_the_gateway_and_dns_beside_it() {

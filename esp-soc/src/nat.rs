@@ -350,7 +350,7 @@ impl Nat {
         (self.gw_ip, self.gw_mac, self.sta_mac, self.guest_ap, self.forwards_only) = (local_ip, local_mac, guest_mac, guest_ap, true);
     }
     /// Behind `--wifi`'s access point: forwarded connections and datagrams come from `ip`, the
-    /// network's gateway (`VirtualNet::set_nat`), 10.0.2.2 unless `--net station=` moved it.
+    /// network's gateway (`VirtualNet::set_nat`), 10.0.2.2 unless `--net nat,station=` moved it.
     pub fn set_gateway(&mut self, ip: [u8; 4]) { self.gw_ip = ip; }
     /// The virtual station has no lease: forwarded connections and datagrams wait for the next.
     pub fn clear_peer(&mut self) { self.sta_mac = [0; 6]; }
