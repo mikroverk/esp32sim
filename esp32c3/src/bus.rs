@@ -869,7 +869,7 @@ mod tests {
         use esp_soc::wifi::{AirFrame, ApConfig, VirtualAp};
         let mut bus = SocBus::new(4 << 20, [0; 6]);
         bus.periph.wifi.link.attach(Some(VirtualAp::new(ApConfig {
-            ssid: "test".into(), bssid: [2, 0, 0, 0, 0, 1], channel: 1, psk: None, epoch_s: None,
+            ssid: "test".into(), bssid: [2, 0, 0, 0, 0, 1], channel: 1, psk: None, epoch_s: None, sta_ip: None,
         }, false)), None);
         for &marker in frames {
             bus.periph.wifi.link.ap_mut().unwrap().queue.push(AirFrame { at_us: 0, frame: vec![marker; 24] });

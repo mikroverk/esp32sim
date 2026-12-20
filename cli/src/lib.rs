@@ -386,8 +386,9 @@ pub fn parse(args: &[String], default_chip: &str) -> Opts {
     }
     // through the virtual station the forwards have a NAT of their own, whatever `--wifi`'s network is
     if !o.hostfwd.is_empty() && o.wifi_sta.is_none() && !matches!(o.net.split(',').next(), Some("nat" | "user")) { usage_error("--hostfwd requires --net nat"); }
+    // the syntax only: what an empty guest address means depends on the network (`hostfwd_nat`)
     for spec in &o.hostfwd {
-        if let Err(e) = hostfwd_spec(spec, o.wifi_sta.is_some()) { usage_error(&format!("--hostfwd: {e}")); }
+        if let Err(e) = esp_soc::nat::HostFwdSpec::parse(spec) { usage_error(&format!("--hostfwd: {e}")); }
     }
     if o.exit_on.as_deref() == Some("") || o.inject_ons.iter().any(String::is_empty) { usage_error("--exit-on and --inject-on need a non-empty string"); }
     if o.inject_ons.len() > o.injects.len() { usage_error("each --inject-on needs an --inject: they pair up in the order given"); }
@@ -716,8 +717,10 @@ fn fault_label(f: &cosim::Fault) -> String {
     }
 }
 
-/// `--wifi` and `--net MODE[,epoch=UNIX_SECONDS]`: the access point, and the NAT for `nat` (or
-/// `user`); `epoch` fixes the virtual network's clock (its SNTP answers) at power-on.
+/// `--wifi` and `--net MODE[,epoch=UNIX_SECONDS][,station=A.B.C.D]`: the access point, and the NAT
+/// for `nat` (or `user`); `epoch` fixes the virtual network's clock (its SNTP answers) at power-on,
+/// and `station` the station's lease, with the gateway and DNS server beside it on its /24 and
+/// the `--hostfwd` forwards that name no guest address going to it.
 /// Each `--wifi` spec is one joinable access point; the first one's `epoch` (or `--net`'s) is the
 /// network's clock.
 fn wifi_config(specs: &[String], net: &str, net_log: bool, hostfwd: &[String]) -> (Vec<esp_soc::wifi::ApConfig>, Option<esp_soc::nat::Nat>) {
@@ -726,21 +729,23 @@ fn wifi_config(specs: &[String], net: &str, net_log: bool, hostfwd: &[String]) -
     for kv in opts.split(',').filter(|kv| !kv.is_empty()) {
         match kv.split_once('=') {
             Some(("epoch", v)) => cfgs[0].epoch_s = Some(esp_soc::net::parse_epoch(v).unwrap_or_else(|e| usage_error(&format!("--net: {e}")))),
-            _ => usage_error(&format!("--net: unknown option {kv:?} (epoch=UNIX_SECONDS)")),
+            Some(("station", v)) => cfgs[0].sta_ip = Some(esp_soc::net::parse_station(v).unwrap_or_else(|e| usage_error(&format!("--net: {e}")))),
+            _ => usage_error(&format!("--net: unknown option {kv:?} (epoch=UNIX_SECONDS, station=A.B.C.D)")),
         }
     }
     let nat = mode == "nat" || mode == "user";
     for cfg in &cfgs {
         eprintln!("[emu] virtual AP '{}' bssid {} channel {} ({})", cfg.ssid, esp_soc::wifi::mac_str(&cfg.bssid), cfg.channel, if cfg.psk.is_some() { "WPA2-PSK" } else { "open" });
     }
+    let mut net = esp_soc::net::VirtualNet::new(false);   // its addresses, for the forwards and the line below
+    if let Some(ip) = cfgs[0].sta_ip { net.set_station_ip(ip); }
     // `--hostfwd` listens on the host sockets, so the NAT takes a `StdTransport` that already listens.
     let nat = nat.then(|| {
         let transport = esp_soc::nat::StdTransport::new();
         let r = esp_soc::nat::NatTransport::resolver(&transport);
         eprintln!("[emu] NAT to the host network enabled (DNS via {}.{}.{}.{})", r[0], r[1], r[2], r[3]);
-        hostfwd_nat(transport, hostfwd, false, net_log)
+        hostfwd_nat(transport, hostfwd, net.sta_ip, net_log)
     });
-    let net = esp_soc::net::VirtualNet::new(false);   // its fixed addresses, for the line below
     eprintln!("[emu] virtual network: station {}.{}.{}.{}, gateway {}.{}.{}.{} (DHCP, ARP, ICMP, DNS, NTP)", net.sta_ip[0], net.sta_ip[1], net.sta_ip[2], net.sta_ip[3], net.gw_ip[0], net.gw_ip[1], net.gw_ip[2], net.gw_ip[3]);
     (cfgs, nat)
 }
@@ -757,19 +762,16 @@ fn attach_wifi<B: SocBus>(bus: &mut B, o: &Opts, net_log: bool) {
     for cfg in cfgs { bus.add_wifi_ap(cfg).unwrap_or_else(|e| { eprintln!("--wifi: {e}"); std::process::exit(2) }); }
 }
 
-/// `--hostfwd SPEC`; through the virtual station (`--wifi-sta`) an empty guest address, or
-/// 0.0.0.0, is the guest's own access point (`HostFwdSpec::TO_ACCESS_POINT`).
-fn hostfwd_spec(spec: &str, to_station: bool) -> Result<esp_soc::nat::HostFwdSpec, String> {
-    if to_station { esp_soc::nat::HostFwdSpec::parse_to(spec, esp_soc::nat::HostFwdSpec::TO_ACCESS_POINT) } else { esp_soc::nat::HostFwdSpec::parse(spec) }
-}
-
-/// The NAT over `transport`, listening for every `--hostfwd`.
-fn hostfwd_nat(mut transport: esp_soc::nat::StdTransport, hostfwd: &[String], to_station: bool, net_log: bool) -> esp_soc::nat::Nat {
+/// The NAT over `transport`, listening for every `--hostfwd`. A forward without a guest address
+/// goes to `default_guest`: the station's lease on `--wifi`'s network, or through the virtual
+/// station (`--wifi-sta`) `HostFwdSpec::TO_ACCESS_POINT`, the guest's own access point, which
+/// 0.0.0.0 given means there too.
+fn hostfwd_nat(mut transport: esp_soc::nat::StdTransport, hostfwd: &[String], default_guest: [u8; 4], net_log: bool) -> esp_soc::nat::Nat {
     for spec in hostfwd {
-        let parsed = hostfwd_spec(spec, to_station).unwrap_or_else(|e| usage_error(&format!("--hostfwd: {e}")));
+        let parsed = esp_soc::nat::HostFwdSpec::parse_to(spec, default_guest).unwrap_or_else(|e| usage_error(&format!("--hostfwd: {e}")));
         let bound = transport.listen(&parsed).unwrap_or_else(|e| usage_error(&format!("--hostfwd {spec}: {e}")));
         let proto = if parsed.udp { "udp" } else { "tcp" };
-        let to_ap = to_station && parsed.guest_ip == esp_soc::nat::HostFwdSpec::TO_ACCESS_POINT;
+        let to_ap = default_guest == esp_soc::nat::HostFwdSpec::TO_ACCESS_POINT && parsed.guest_ip == default_guest;
         let guest = if to_ap { "the guest's access point".to_string() } else { std::net::Ipv4Addr::from(parsed.guest_ip).to_string() };
         if net_log { eprintln!("[nat] hostfwd {proto} {} -> {}:{}", bound, guest, parsed.guest_port); }
         eprintln!("[emu] hostfwd {proto} {} -> {}:{}", bound, guest, parsed.guest_port);
@@ -790,7 +792,7 @@ fn attach_wifi_station<B: SocBus>(bus: &mut B, o: &Opts, net_log: bool) {
     bus.attach_wifi_station(cfg).unwrap_or_else(|e| usage_error(&format!("--wifi-sta: {e}")));
     eprintln!("{line}");
     if o.hostfwd.is_empty() { return; }
-    let nat = hostfwd_nat(esp_soc::nat::StdTransport::new(), &o.hostfwd, true, net_log);
+    let nat = hostfwd_nat(esp_soc::nat::StdTransport::new(), &o.hostfwd, esp_soc::nat::HostFwdSpec::TO_ACCESS_POINT, net_log);
     bus.attach_nat(Some(nat), false).unwrap_or_else(|e| usage_error(&format!("--hostfwd: {e}")));
 }
 
