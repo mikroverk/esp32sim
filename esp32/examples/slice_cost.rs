@@ -20,7 +20,9 @@ use std::time::Instant;
 
 fn read(p: &str) -> Vec<u8> { std::fs::read(p).unwrap_or_else(|e| panic!("{p}: {e}")) }
 
-/// This thread's CPU time in seconds.
+/// This thread's CPU time in seconds (64-bit macOS and Linux; elsewhere 0, and only wall time
+/// means anything).
+#[cfg(all(any(target_os = "macos", target_os = "linux"), target_pointer_width = "64"))]
 fn cpu_s() -> f64 {
     #[repr(C)] struct Ts { s: i64, ns: i64 }
     unsafe extern "C" { fn clock_gettime(id: i32, t: *mut Ts) -> i32; }
@@ -30,6 +32,8 @@ fn cpu_s() -> f64 {
     unsafe { clock_gettime(id, &mut t) };
     t.s as f64 + t.ns as f64 * 1e-9
 }
+#[cfg(not(all(any(target_os = "macos", target_os = "linux"), target_pointer_width = "64")))]
+fn cpu_s() -> f64 { 0.0 }
 
 /// The machine's own controller, with the cycle of each packet the guest sends noted and, when
 /// `stop` is set, a stop asked for there.

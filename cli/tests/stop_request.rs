@@ -223,8 +223,9 @@ fn every_path<S: Chip>(cores: usize, modes: &[Mode], bound: fn(Mode) -> u64) {
 }
 
 /// One scheduling round (64 instructions natively at one cycle each, the approximate paths at
-/// CPI 1 with a 64-instruction quantum), one priced instruction under a cost model.
-fn bound(mode: Mode) -> u64 { if matches!(mode, Mode::CostModel) { 1 } else { 64 } }
+/// CPI 1 with a 64-instruction quantum); none on the paths that settle after each priced event
+/// (a cost model) or batch (frontiers).
+fn bound(mode: Mode) -> u64 { if matches!(mode, Mode::CostModel | Mode::Frontiers) { 0 } else { 64 } }
 const MODES: [Mode; 4] = [Mode::Rounds, Mode::CostModel, Mode::Approximate, Mode::Frontiers];
 
 #[test]
@@ -233,6 +234,7 @@ fn classic_esp32_both_cores_stop_at_board_events() { every_path::<esp32::Esp32>(
 fn s3_both_cores_stop_at_board_events() {
     every_path::<esp32s3::S3>(2, &MODES, bound);
     every_path::<esp32s3::S3>(2, &[Mode::Batched], bound);
+    std::env::remove_var("ESP32SIM_VQ_NATIVE");
 }
 #[test]
 fn c3_stops_at_board_events() { every_path::<esp32c3::C3>(1, &MODES, bound); }
@@ -254,10 +256,11 @@ fn a_request_between_runs_ends_the_next_at_once() {
     assert!(!stop.is_requested());
 }
 
-/// `run_until_cycle` (single core, as the C6's Cooja bridge runs it) yields at the end of the round
-/// in which a callback asked, and the run is the one that never yielded.
+/// `run_until_cycle` (single core, as the C6's Cooja bridge runs it) returns `Requested`, not a
+/// host event's `Yield`, at the end of the round in which a callback asked, and the run is the one
+/// that never returned; a request made before a call ends it at once.
 #[test]
-fn run_until_cycle_yields_at_a_request() {
+fn run_until_cycle_returns_at_a_request() {
     fn go(ask: bool) -> (usize, u64, State) {
         let (mut m, log) = recorder::<esp32c6::C6>(if ask { &[Kind::Uart] } else { &[] });
         let target = end::<esp32c6::C6>();
@@ -265,7 +268,8 @@ fn run_until_cycle_yields_at_a_request() {
         loop {
             match m.run_until_cycle(target) {
                 esp_soc::RunUntil::Reached => break,
-                esp_soc::RunUntil::Yield => {
+                esp_soc::RunUntil::Yield => panic!("a host event with no radio"),
+                esp_soc::RunUntil::Requested => {
                     let &(_, t) = log.borrow()[seen..].iter().rev().find(|(k, _)| *k == Kind::Uart).expect("a yield with no event");
                     seen = log.borrow().len();
                     late = late.max(m.bus.cpu_cycles_for_bus(m.bus.cycles() - t));
@@ -282,6 +286,11 @@ fn run_until_cycle_yields_at_a_request() {
     assert!(yields >= 5, "{yields}");
     assert!(late <= 64, "{late}");
     assert_eq!(asked, free);
+    let (mut m, _) = recorder::<esp32c6::C6>(&[]);
+    m.stop_request().request();
+    let at = (m.bus.cycles(), m.cores[0].insn_count());
+    assert!(matches!(m.run_until_cycle(end::<esp32c6::C6>()), esp_soc::RunUntil::Requested));
+    assert_eq!((m.bus.cycles(), m.cores[0].insn_count()), at, "a request before the call runs nothing");
 }
 
 /// The browser's externally run quantum ends its run at a request too.
@@ -331,7 +340,7 @@ fn a_request_from_a_tick_ends_an_idle_skip() {
         let mut stops = Vec::new();
         loop {
             let asked = if until {
-                match m.run_until_cycle(target) { esp_soc::RunUntil::Reached => break, esp_soc::RunUntil::Yield => true, esp_soc::RunUntil::Stop(s) => panic!("{s:?}") }
+                match m.run_until_cycle(target) { esp_soc::RunUntil::Reached => break, esp_soc::RunUntil::Requested => true, esp_soc::RunUntil::Yield => panic!("a host event with no radio"), esp_soc::RunUntil::Stop(s) => panic!("{s:?}") }
             } else {
                 match m.run(u64::MAX) { Stop::Halted => break, Stop::Requested => true, s => panic!("{s:?}") }
             };
@@ -340,5 +349,30 @@ fn a_request_from_a_tick_ends_an_idle_skip() {
         assert!(m.cores[0].waiting(), "the core sleeps");
         assert_eq!(stops.len(), 30, "until={until}: {stops:?}");
         assert_eq!(stops, *fired.borrow(), "until={until}: each stop at the tick that asked");
+    }
+}
+
+/// A request made in the round that reaches `max_cycles` is returned after `Halted`, by the next
+/// run before it runs anything, on the round path and on the cost-model path alike.
+#[test]
+fn max_cycles_in_the_same_round_comes_first() {
+    for cost in [false, true] {
+        let fired = Rc::new(RefCell::new(Vec::new()));
+        let mut m = esp32c6::machine([0x24, 0x6f, 0x28, 0, 0, 4], 4 << 20);
+        m.console.capture = true;
+        m.bus.board = Box::new(Alarm { at: 10_000, stop: m.stop_request(), fired: fired.clone() });
+        m.bus.attach_board_devices();
+        m.bus.load_bytes(0x4080_0000, &RV_WFI).unwrap();
+        m.cores[0].pc = 0x4080_0000;
+        if cost { m.set_cost_model(Box::new(UnitCost)).unwrap(); }
+        m.max_cycles = 10_000;
+        assert!(matches!(m.run(u64::MAX), Stop::Halted), "cost={cost}");
+        assert_eq!(*fired.borrow(), [10_000], "cost={cost}");
+        let at = m.bus.cycles();
+        m.max_cycles = 20_000;
+        assert!(matches!(m.run(u64::MAX), Stop::Requested), "cost={cost}");
+        assert_eq!(m.bus.cycles(), at, "cost={cost}: the request ends the next run at once");
+        assert!(matches!(m.run(u64::MAX), Stop::Requested), "cost={cost}: the next alarm");
+        assert_eq!(m.bus.cycles(), 13_000, "cost={cost}");
     }
 }

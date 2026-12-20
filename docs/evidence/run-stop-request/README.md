@@ -89,9 +89,10 @@ multiplied by the calls just the same, so the calls are what to remove.
 - `event100` meets the same 100 µs answer bound as `slice100` with a tenth of the calls: 20 000
   (one per millisecond, no packets while idle), and 21 600 with traffic (one per millisecond and
   two per packet: the stop and the answer's due time).
-- esp32sim's own CPU: idle −7.5 %, traffic −3.5 %, `event100` against `slice100`. `event100` and
-  `slice1000` do the same work when idle (no packet, the same calls), and differ by 4 % here: that
-  is the noise of these series.
+- esp32sim's own CPU, `event100` against `slice100`: idle −7.5 %, faster in 5 of 5 triplets;
+  traffic −3.5 %, faster in 4 of 5, which is within the noise. `event100` and `slice1000` do the
+  same work when idle (no packet, the same calls), and differ by 4 % here: that is the noise of
+  these series.
 
 ## The cost when nothing asks (main `150539ed` against this branch)
 
@@ -115,6 +116,20 @@ every pair.
 C3 series 1 ran while the load average rose from 9 to 16; series 2 is the same comparison again.
 Together (12 pairs): 4.235 against 4.24, the branch slower in 5.
 
+At the branch's last revision (`cpu-main-branch-last.txt`, 7 pairs each, load average 5 to 19,
+instructions and console identical in every pair):
+
+| Workload | main | branch | Change | Branch slower |
+| --- | ---: | ---: | ---: | ---: |
+| classic hello 30 s | 0.20 | 0.20 | 0.0 % | 2/7 |
+| S3 hello | 0.37 | 0.37 | 0.0 % | 2/7 |
+| C3 hello | 4.11 | 4.11 | 0.0 % | 3/7 |
+| C6 hello | 2.43 | 2.36 | −2.9 % | 2/7 |
+
+The C6 series ran while the load average rose from 5 to 18; its first pairs spread by 0.6 s.
+Pocket-tank was not run again: the fixes change no native S3 path it takes (virtual quanta are off
+natively).
+
 ## Correctness
 
 `cli/tests/stop_request.rs` and a test in each of `esp32`, `esp32s3`, `esp32c3`, `esp32c6`
@@ -131,12 +146,18 @@ Together (12 pairs): 4.235 against 4.24, the branch slower in 5.
   the same run as without the request.
 - A board asks from `advance_to` at its own deadline while the core sleeps in `wfi` (C6), through
   `run` and `run_until_cycle`: each stop at the tick that asked.
-- `run_until_cycle` yields at a request; the browser's external quantum returns it; a request made
-  between runs ends the next before it runs anything, and `clear` withdraws one.
+- `run_until_cycle` returns `RunUntil::Requested` at a request, never a host event's `Yield`, and a
+  request made before a call ends it before it runs anything; the browser's external quantum
+  returns it; a request made between runs ends the next before it runs anything, and `clear`
+  withdraws one.
+- A request made in the round that reaches `max_cycles` (C6, rounds and a cost model): the run
+  returns `Halted`, and the next returns `Requested` at the same cycle.
 
 Mutations, each check removed once: the top of `run_unmodeled`'s loop, the virtual-quantum break,
-the round-batch break, `settle_modeled_time`, `run_until_cycle`'s idle and busy yields, the external
-quantum. Each fails at least one of these tests.
+the round-batch break, `settle_modeled_time`, `run_until_cycle`'s check, the external quantum; and
+the request checked before `max_cycles` in `settle_modeled_time`. Each fails at least one of these
+tests. Not caught: a virtual quantum broken by a request counted against virtual quanta
+(`vq_penalty`), which changes only CPU time, not the run.
 
 ## Limits
 
@@ -146,6 +167,9 @@ quantum. Each fails at least one of these tests.
   measured here.
 - The noise of these series is about 4 % (above); the main/branch comparison shows no cost beyond
   it, not that there is none.
+- The first CPU table was measured at the branch's first revision; the second, at its last (the
+  request moved after `max_cycles`, `run_until_cycle` given its own `Requested`).
+- `slice_cost` reads thread CPU time on 64-bit macOS and Linux only.
 - A stop lands at the end of the round: up to 64 CPU cycles after the event natively, 256 on
   wasm32. A host that needs the guest stopped at the event's own instruction still needs
   `run_until_cycle`'s host events (the C6 radio).

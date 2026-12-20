@@ -628,5 +628,6 @@ mod tests {
             assert!(stops[0] <= round, "stopped {} CPU cycles after the packet, more than one round", stops[0]);
             assert_eq!((cycles2, insns2, pc2), (cycles, insns, pc), "the stopped run is the same run");
         }
+        std::env::remove_var("ESP32SIM_VQ_NATIVE");
     }
 }

@@ -34,22 +34,25 @@ pub enum Stop {
 /// must act on before the guest runs much further; `run` returns `Stop::Requested` at the end of
 /// the scheduling round in which the request was made (one quantum of 64 instructions per core,
 /// 256 on wasm32), or after the instruction or tick that made it on the paths that schedule one
-/// event at a time. A request made between runs ends the next run before it executes anything,
-/// and so does one still pending when a run ends for another reason first (`max_cycles` reached at
-/// the same round's end, a reset); [`clear`](Self::clear) withdraws it. The machine clears the
-/// request when it returns for it. A run that is stopped and run again goes
-/// on with the same schedule, instruction for instruction, as one that was not.
+/// event at a time; `run_until_cycle` returns `RunUntil::Requested`. A request made between runs
+/// ends the next run before it executes anything. When the run reaches `max_cycles` at the same
+/// round's end, or resets, that stop is returned first and the request ends the next run (once
+/// `max_cycles` allows one) before it executes anything; [`clear`](Self::clear) withdraws it. The
+/// machine clears the request when it returns for it. A run that is stopped and run again goes on
+/// with the same schedule, instruction for instruction, as one that was not. `request` releases
+/// and the machine's `take` acquires, so what another thread wrote before `request` is visible to
+/// the host once the run returns for it.
 #[derive(Clone, Default, Debug)]
 pub struct StopRequest(std::sync::Arc<std::sync::atomic::AtomicBool>);
 impl StopRequest {
     /// Ask the run to end at its next round boundary.
-    pub fn request(&self) { self.0.store(true, std::sync::atomic::Ordering::Relaxed); }
+    pub fn request(&self) { self.0.store(true, std::sync::atomic::Ordering::Release); }
     /// Whether a request is pending.
     #[inline]
     pub fn is_requested(&self) -> bool { self.0.load(std::sync::atomic::Ordering::Relaxed) }
     /// Whether a request was pending; clears it.
     #[inline]
-    pub fn take(&self) -> bool { self.is_requested() && self.0.swap(false, std::sync::atomic::Ordering::Relaxed) }
+    pub fn take(&self) -> bool { self.is_requested() && self.0.swap(false, std::sync::atomic::Ordering::Acquire) }
     /// Withdraw a pending request.
     pub fn clear(&self) { self.0.store(false, std::sync::atomic::Ordering::Relaxed); }
 }
@@ -60,8 +63,11 @@ pub enum RunUntil {
     /// device time is at (or, by the last instruction, just past) the target cycle
     Reached,
     /// the bus flagged a host event (`SocBus::take_host_event`): time stands at the instruction that
-    /// caused it; or a [`StopRequest`] was made in the round that ended here
+    /// caused it
     Yield,
+    /// a [`StopRequest`] was made in the round that ended here, or before the call; a host event in
+    /// the same round is returned first as `Yield`, and the request then ends the next call at once
+    Requested,
     Stop(Stop),
 }
 

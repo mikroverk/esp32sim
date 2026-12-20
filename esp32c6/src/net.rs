@@ -141,7 +141,7 @@ impl Network {
         let streams = n.m.bus.console_take();
         if let Some(uart0) = streams.get(1) { n.console.extend_from_slice(uart0); }
         match r {
-            RunUntil::Reached => None,
+            RunUntil::Reached | RunUntil::Requested => None,
             RunUntil::Yield => {
                 let radio = &n.m.bus.periph.radio;
                 let (ch, frame) = (radio.channel(), radio.tx_frame.clone());

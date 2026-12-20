@@ -699,8 +699,8 @@ impl<S: Soc> Machine<S> {
     pub fn finish_browser_external_quantum(&mut self) -> Option<Stop> {
         self.after_round(self.quantum);
         if self.bus.sw_reset() { self.drain_console(); return Some(Stop::SwReset); }
-        if self.stop.take() { self.drain_console(); return Some(Stop::Requested); }
         if self.bus.cycles() >= self.max_cycles { self.drain_console(); return Some(Stop::Halted); }
+        if self.stop.take() { self.drain_console(); return Some(Stop::Requested); }
         self.drain_console();
         None
     }
@@ -732,10 +732,10 @@ impl<S: Soc> Machine<S> {
             self.apply_script_events();
             self.refresh_irq();
             if self.bus.sw_reset() { self.drain_console(); return Stop::SwReset; }
+            if self.bus.cycles() >= self.max_cycles { self.drain_console(); return Stop::Halted; }
             // Every round, idle skip, virtual-quantum run and round batch ends here, so a request a
             // callback made in one ends the run within that round; no round is cut short for it.
             if self.stop.take() { self.drain_console(); return Stop::Requested; }
-            if self.bus.cycles() >= self.max_cycles { self.drain_console(); return Stop::Halted; }
             for (i, state) in on.iter_mut().enumerate().take(S::CORES).skip(1) {
                 *state = match S::core_state(&self.bus, i) {
                     CoreState::Reset => { self.core_held[i] = true; false }
@@ -782,7 +782,7 @@ impl<S: Soc> Machine<S> {
                 if k > 1 {
                     let total = (k * self.quantum) as u32;
                     let mut left = total;
-                    let mut stop = None;
+                    let (mut stop, mut asked) = (None, false);
                     self.bus.set_defer(true);
                     while left > 0 {
                         let (used, s) = self.step_blocks(busy, left);
@@ -792,12 +792,13 @@ impl<S: Soc> Machine<S> {
                         if self.cores[busy].waiting() { self.vq_stats[3] += 1; break; }
                         // a VHCI hook can request a stop here (device writes are deferred out of the
                         // run); the rest of the round then finishes the ordinary way
-                        if self.stop.is_requested() { break; }
+                        if self.stop.is_requested() { asked = true; break; }
                     }
                     self.bus.set_defer(false);
                     let pos = (total - left) as u64;
                     self.vq_stats[0] += 1; self.vq_stats[1] += pos / self.quantum;
-                    if pos < 2 * self.quantum { self.vq_penalty = (self.vq_penalty * 2 + 1).min(255); self.vq_skip = self.vq_penalty; } else { self.vq_penalty = 0; }
+                    // a stop request is the host's, not a sign that virtual quanta do not pay here
+                    if pos < 2 * self.quantum && !asked { self.vq_penalty = (self.vq_penalty * 2 + 1).min(255); self.vq_skip = self.vq_penalty; } else { self.vq_penalty = 0; }
                     // A stopping instruction belongs to the unfinished round, even when it
                     // consumes its last slot. Preserve the ordinary path's pre-tick return.
                     let completed = if stop.is_some() { pos.saturating_sub(1) / self.quantum } else { pos / self.quantum };
@@ -1093,7 +1094,7 @@ impl<S: Soc> Machine<S> {
     /// core is not scheduled here), and the unmodeled path only: a cost model is not consulted.
     /// Nothing else about a run changes: stubs, probes, observers, scripts and the console work
     /// as in `run`; `max_cycles` is not consulted. A [`StopRequest`] ends the round it is made in
-    /// with `RunUntil::Yield` too.
+    /// with `RunUntil::Requested`, after a host event of the same round has been returned.
     pub fn run_until_cycle(&mut self, target: u64) -> RunUntil {
         let quantum = if self.bus.board_ref().uses_gpio_waveform() {
             if self.has_timing_model() { return RunUntil::Stop(Stop::CostModelLifecycle { kind: LifecycleKind::Attach, reason: GPIO_WAVEFORM_TIMING_ERROR.into() }); }
@@ -1110,6 +1111,9 @@ impl<S: Soc> Machine<S> {
         let blocks = !self.probes.contains(Wants::INSN);
         let no_skip = self.probes.contains(Wants::NO_IDLE_SKIP);
         loop {
+            // after any host event of the round: the host forwards that first, and the request
+            // ends the next call before it runs anything
+            if self.stop.take() { self.drain_console(); return RunUntil::Requested; }
             let now = self.bus.cycles();
             if now >= target { return RunUntil::Reached; }
             if self.apply_script_events() { self.drain_console(); return RunUntil::Stop(Stop::Halted); }
@@ -1122,7 +1126,7 @@ impl<S: Soc> Machine<S> {
                 let chunk = self.idle_budget(left, &[true]);
                 self.cores[0].idle_advance(chunk as u32);
                 if self.after_round(chunk) { self.drain_console(); return RunUntil::Stop(Stop::Halted); }
-                if self.bus.take_host_event() || self.stop.take() { return RunUntil::Yield; }
+                if self.bus.take_host_event() { return RunUntil::Yield; }
             } else {
                 let mut deadline = self.bus.next_deadline().unwrap_or(u64::MAX).max(1);
                 if let Some((at, _)) = self.script.events.get(self.script.pos) {
@@ -1141,7 +1145,7 @@ impl<S: Soc> Machine<S> {
                 let script_stopped = self.after_round(used_total);
                 if let Some(s) = stop { self.drain_console(); return RunUntil::Stop(s); }
                 if script_stopped { self.drain_console(); return RunUntil::Stop(Stop::Halted); }
-                if yielded || self.bus.take_host_event() || self.stop.take() { return RunUntil::Yield; }
+                if yielded || self.bus.take_host_event() { return RunUntil::Yield; }
             }
             if self.bus.sw_reset() { self.drain_console(); return RunUntil::Stop(Stop::SwReset); }
         }

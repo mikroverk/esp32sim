@@ -113,7 +113,7 @@ impl Coproc {
             let r = self.m.run_until_cycle(self.m.bus.sdio_next_due().map_or(end, |d| d.min(end)));
             self.collect_console();
             match r {
-                RunUntil::Reached | RunUntil::Yield => {}
+                RunUntil::Reached | RunUntil::Yield | RunUntil::Requested => {}
                 RunUntil::Stop(Stop::SwReset) if self.reboot => { self.m.reboot(); self.resets += 1; }
                 RunUntil::Stop(s) => self.halted = Some(format!("{s:?}")),
             }

@@ -409,9 +409,11 @@ opted into so ordinary trap analysis need not pay their fragmentation cost.
   thread calls `request()` on; `run` returns `Stop::Requested`. It is read where a run can already
   end: the top of `run_unmodeled`'s loop, which every round, idle skip, virtual-quantum run (EX133)
   and round batch (EX177) reaches, `settle_modeled_time` on the cost-model and frontier paths,
-  `run_until_cycle`'s `Yield` and the browser's external quantum. Inside a virtual-quantum run and a
+  `run_until_cycle` (its own `RunUntil::Requested`, so a caller never takes it for a host event's
+  `Yield`) and the browser's external quantum. Inside a virtual-quantum run and a
   round batch it only breaks them where a deferred access or a sleep already does, so the rest of
-  the round finishes the ordinary way.
+  the round finishes the ordinary way; a virtual quantum broken by a request does not count
+  against virtual quanta (`vq_penalty`).
 - **A stop never cuts a round.** A `max_cycles` cut ends the round early and so changes the
   interleaving of two busy cores; a request waits for the round's end, so a run that is stopped
   and run again is the run that was not stopped, instruction for instruction. The price is the
@@ -424,10 +426,12 @@ opted into so ordinary trap analysis need not pay their fragmentation cost.
   beside `max_cycles` must be read at the ten places `max_cycles` bounds work, and cuts rounds. A
   callback return value changes every board's signature. The handle needs no trait, bus or JIT
   change and covers every callback, including tick-time ones, on every chip and core.
-- **Requests are sticky.** A request pending when a run ends for another reason (`max_cycles`
-  reached at the same round's end, a reset) ends the next run before it executes anything; a host
-  that does not want that calls `clear()`. `Stop` gained a variant, so an exhaustive `match`
-  outside this repository needs an arm for it.
+- **Requests are sticky; `max_cycles` and resets come first.** A request made in the round that
+  reaches `max_cycles` or resets is returned by the next run, once `max_cycles` allows it, before it
+  executes anything, on every path; a host event in the same round is returned first by `run_until_cycle`. A host that does not
+  want a pending request calls `clear()`. `request` releases and `take` acquires, so data another
+  thread wrote before asking is visible when the run returns for it. `Stop` and `RunUntil` gained a
+  variant, so an exhaustive `match` outside this repository needs an arm for it.
 
 ## BLE controller substitution
 
