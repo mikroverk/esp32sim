@@ -262,6 +262,7 @@ impl esp_soc::SocBus for SocBus {
         let before = u.irq();
         u.host_input_queued(data);   // paced by the bus tick (`pace_uart_input`)
         self.irq_dirty |= before != u.irq();
+        self.uart_busy = true;
         self.refresh_tick_budget();
     }
     fn uart_input_room(&self, n: usize) -> usize { self.periph.uart.get(n).map_or(0, |u| u.input_room()) }
