@@ -428,10 +428,12 @@ opted into so ordinary trap analysis need not pay their fragmentation cost.
   change and covers every callback, including tick-time ones, on every chip and core.
 - **Requests are sticky; `max_cycles` and resets come first.** A request made in the round that
   reaches `max_cycles` or resets is returned by the next run, once `max_cycles` allows it, before it
-  executes anything, on every path; a host event in the same round is returned first by `run_until_cycle`. A host that does not
-  want a pending request calls `clear()`. `request` releases and `take` acquires, so data another
-  thread wrote before asking is visible when the run returns for it. `Stop` and `RunUntil` gained a
-  variant, so an exhaustive `match` outside this repository needs an arm for it.
+  executes anything, on every path; a host event in the same round is returned first by
+  `run_until_cycle`. A host that does not want a pending request calls `clear()`. `request`
+  releases and `take` acquires, so data another thread wrote before asking is visible when the run
+  returns for it. The C6 network and the Cooja bridge ask for nothing and run a node on to its
+  slice's end past a request. `Stop` and `RunUntil` gained a variant, so an exhaustive `match`
+  outside this repository needs an arm for it.
 
 ## BLE controller substitution
 

@@ -124,7 +124,7 @@ instructions and console identical in every pair):
 | classic hello 30 s | 0.20 | 0.20 | 0.0 % | 2/7 |
 | S3 hello | 0.37 | 0.37 | 0.0 % | 2/7 |
 | C3 hello | 4.11 | 4.11 | 0.0 % | 3/7 |
-| C6 hello | 2.43 | 2.36 | −2.9 % | 2/7 |
+| C6 hello | 2.43 | 2.36 | −2.9 % (noise) | 2/7 |
 
 The C6 series ran while the load average rose from 5 to 18; its first pairs spread by 0.6 s.
 Pocket-tank was not run again: the fixes change no native S3 path it takes (virtual quanta are off
@@ -151,13 +151,17 @@ natively).
   returns it; a request made between runs ends the next before it runs anything, and `clear`
   withdraws one.
 - A request made in the round that reaches `max_cycles` (C6, rounds and a cost model): the run
-  returns `Halted`, and the next returns `Requested` at the same cycle.
+  returns `Halted`, so does a run started with `max_cycles` still reached, and the first run with
+  room returns `Requested` at the same cycle.
+- The C6 network (`esp32c6/tests/net.rs`): a node whose board asks every 3 000 cycles still runs to
+  each slice's end.
 
 Mutations, each check removed once: the top of `run_unmodeled`'s loop, the virtual-quantum break,
 the round-batch break, `settle_modeled_time`, `run_until_cycle`'s check, the external quantum; and
-the request checked before `max_cycles` in `settle_modeled_time`. Each fails at least one of these
+the request checked before `max_cycles` at the top of `run_unmodeled`'s loop and in
+`settle_modeled_time`; the C6 network taking a request for the slice's end. Each fails at least one of these
 tests. Not caught: a virtual quantum broken by a request counted against virtual quanta
-(`vq_penalty`), which changes only CPU time, not the run.
+(`vq_penalty`, neither raised nor cleared by it), which changes only CPU time, not the run.
 
 ## Limits
 

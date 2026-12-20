@@ -798,7 +798,7 @@ impl<S: Soc> Machine<S> {
                     let pos = (total - left) as u64;
                     self.vq_stats[0] += 1; self.vq_stats[1] += pos / self.quantum;
                     // a stop request is the host's, not a sign that virtual quanta do not pay here
-                    if pos < 2 * self.quantum && !asked { self.vq_penalty = (self.vq_penalty * 2 + 1).min(255); self.vq_skip = self.vq_penalty; } else { self.vq_penalty = 0; }
+                    if !asked { if pos < 2 * self.quantum { self.vq_penalty = (self.vq_penalty * 2 + 1).min(255); self.vq_skip = self.vq_penalty; } else { self.vq_penalty = 0; } }
                     // A stopping instruction belongs to the unfinished round, even when it
                     // consumes its last slot. Preserve the ordinary path's pre-tick return.
                     let completed = if stop.is_some() { pos.saturating_sub(1) / self.quantum } else { pos / self.quantum };

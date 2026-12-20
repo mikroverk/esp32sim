@@ -369,6 +369,8 @@ fn max_cycles_in_the_same_round_comes_first() {
         assert!(matches!(m.run(u64::MAX), Stop::Halted), "cost={cost}");
         assert_eq!(*fired.borrow(), [10_000], "cost={cost}");
         let at = m.bus.cycles();
+        assert!(matches!(m.run(u64::MAX), Stop::Halted), "cost={cost}: max_cycles still comes first");
+        assert_eq!(m.bus.cycles(), at, "cost={cost}");
         m.max_cycles = 20_000;
         assert!(matches!(m.run(u64::MAX), Stop::Requested), "cost={cost}");
         assert_eq!(m.bus.cycles(), at, "cost={cost}: the request ends the next run at once");
