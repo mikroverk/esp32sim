@@ -232,6 +232,11 @@ pocket-tank's run 2 medians differ by 1.5 %, but the branch was slower in only t
 and the mean pair difference is 0.0 % (pairs from -4.6 % to +2.4 %, under a load average rising from
 4 to 6); run 1 gave -0.1 %. No cost is resolved at this noise level.
 
+Run 3 (main `cbbc7a7b`, load average 6-10) is after the S3 moved its per-tick check to a `uart_busy`
+flag: testing `needs_time()` on its three UARTs every tick had cost pocket-tank about 0.8 %. S3 hello 0.39
+→ 0.38 s, slower 1/7; pocket-tank over 14 pairs 59.41 → 59.70 s median, slower 8/14, median pair
+difference +0.07 %, mean −0.05 % (−2.3 % to +3.4 %). Instruction counts and console hashes identical.
+
 Run 2's branch had the S3 bus refresh its tick budget after a UART write while a count ran; that hook
 was later removed as redundant (the S3's register-write path refreshes the budget after every write), so
 the branch is run 1's again there. The REF_TICK unit, the fresh count on enable and the classic UART's
