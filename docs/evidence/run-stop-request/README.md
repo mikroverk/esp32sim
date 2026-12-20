@@ -1,0 +1,159 @@
+# EX281: a callback ends `Machine::run` at a round boundary (`StopRequest`)
+
+A host that links esp32sim and must answer the guest's events within a latency (a peer process
+behind a board or a BLE controller) cannot learn of an event before `run` returns: callbacks have
+no way to end it. Such a host cuts every run into slices no longer than its latency. This receipt
+measures what a slice costs esp32sim, and what `Machine::stop_request` changes.
+
+Base: upstream main `150539ed`. Apple M2 Pro (10 cores), macOS, rustc 1.100.1, release builds.
+The machine was shared with other work during every series; the load average is in each
+`cpu-main-branch.txt` line (4 to 17). All series alternate their arms, so the arms share the load.
+
+## The workload
+
+ESP-IDF v5.5.4 `examples/bluetooth/bluedroid/ble/gatt_server`, unchanged, built for the classic
+ESP32 (`idf.py set-target esp32`, default sdkconfig: BLE only, 160 MHz, `CONFIG_FREERTOS_HZ=100`).
+It runs with the VHCI controller (`enable_ble`, as `--ble`), from the mask ROM.
+
+| File | SHA-256 |
+| --- | --- |
+| `gatt_server_demos.bin` | `4620772096ec82d3e9804b230212775f3c25a3cdbe3178b2b0afcf31ae0d59d9` |
+| `gatt_server_demos.elf` | `e5ab40b612a52440a834d5d1836843d0d1464b51817831d7e8bdbb3ba0c75364` |
+| `bootloader.bin` | `e1f05c8f36cafc90be873d07d6838da4537d9bc5b92f9961304aadda8fca16fa` |
+| `partition-table.bin` | `7f00b6c042a89b15b0cac534f82ed988caf29278ff5700b0c511eb1b5bb7c820` |
+| `esp32_rev300_rom.elf` (esp-rom-elfs 20241011) | `920b70635440517866aab2230964a570d2cf2b676658d93c52fbac108c1cca31` |
+
+The same three images, written by an ESP32-D0WD-V3 (revision v3.1) farm board's flasher with those
+hashes, boot on silicon and log the same application lines in the same order as in the emulator
+(`GATTS_DEMO` and `main_task`, 18 lines). Silicon logs three `BTDM_INIT` lines more, from the
+controller the emulator substitutes, and starts advertising at 941 ms against the emulator's 350 ms:
+the board calibrates its PHY first, which the emulator does not model. The board's Bluetooth MAC
+line is left out of this receipt.
+
+## The harness
+
+`esp32/examples/slice_cost.rs`:
+
+```sh
+cargo build --release -p esp32 --example slice_cost
+target/release/examples/slice_cost esp32_rev300_rom.elf BUILD_DIR gatt_server_demos MODE 1 20 [traffic]
+```
+
+It boots in 1 ms slices to t = 1 s (advertising starts at 0.35 s), then times 20 emulated seconds
+of this thread's CPU (`CLOCK_THREAD_CPUTIME_ID`):
+
+- `slice100`, `slice1000`: `max_cycles` stepped by 100 µs or 1 ms, `run(u64::MAX)` each time. A
+  host that cannot be told about an event must use slices as short as its latency.
+- `event100`: slices end at each whole emulated millisecond. The controller (the machine's own,
+  wrapped) asks for a stop when the guest sends a packet; the host then ends the next slice at the
+  packet's cycle + 100 µs, where a peer's answer would be due.
+- `empty<N>`: N calls with nothing to run.
+- `traffic`: the virtual peer connects at 1 s and reads handle 0x002a every 50 ms (800 packets
+  from the guest in 20 s). Without it the guest only advertises.
+
+## Before: what a slice costs (`150539ed` plus the harness)
+
+`slice-cost-before.txt`, 5 alternating pairs, CPU seconds per 20 emulated seconds:
+
+| Slices | Calls | Runs | Median |
+| --- | ---: | --- | ---: |
+| 100 µs | 200 000 | 0.1646 0.1620 0.1613 0.1604 0.1613 | 0.1613 |
+| 1 ms | 20 000 | 0.1473 0.1491 0.1465 0.1454 0.1444 | 0.1465 |
+
+Both: instructions `[5848579, 2345254]` (core 0, core 1), console 4 177 bytes, FNV-1a
+`d3b30a4907799372`. The 180 000 extra calls cost 0.0148 s, about 82 ns each, +10 % on this idle
+image. A call with nothing to run costs about 39 ns (`empty-run.txt`, 3 × 200 000 calls); sampling
+60 million of them (`sample`, 1 ms) put about 58 % in `drain_console`, 15 % in rebuilding
+`stub_bloom`/`probe_bloom` and `set_boundaries` on both cores and 6 % in `web_poll_input`. The rest
+of a slice's cost is, by inference and not profiled separately, the extra loop iteration a slice
+end forces (an idle skip cut short, one more `after_round`). A cheaper `run` entry would save a
+few tens of ns of that per call; a host's own per-call work is not measured here, and it is
+multiplied by the calls just the same, so the calls are what to remove.
+
+## After: stop on the event (this branch)
+
+`slice-cost-stop.txt`, 5 alternating triplets:
+
+| Workload | Mode | Calls | Runs | Median |
+| --- | --- | ---: | --- | ---: |
+| idle | `slice100` | 200 000 | 0.1700 0.1645 0.1592 0.1599 0.1895 | 0.1645 |
+| idle | `slice1000` | 20 000 | 0.1593 0.1573 0.1438 0.1427 0.1460 | 0.1460 |
+| idle | `event100` | 20 000 | 0.1597 0.1555 0.1427 0.1521 0.1507 | 0.1521 |
+| traffic | `slice100` | 200 000 | 0.7233 0.7250 0.7247 0.7208 0.7390 | 0.7247 |
+| traffic | `slice1000` | 20 000 | 0.6970 0.7052 0.7014 0.7187 0.7091 | 0.7052 |
+| traffic | `event100` | 21 600 | 0.7147 0.7666 0.6995 0.6961 0.6960 | 0.6995 |
+
+- Every run of a workload has the same instructions and console in all three modes: idle
+  `[5848579, 2345254]`, `d3b30a4907799372`; traffic `[43628012, 2376342]`, 52 003 bytes,
+  `dd26766fc8139cbd`.
+- `event100` meets the same 100 µs answer bound as `slice100` with a tenth of the calls: 20 000
+  (one per millisecond, no packets while idle), and 21 600 with traffic (one per millisecond and
+  two per packet: the stop and the answer's due time).
+- esp32sim's own CPU: idle −7.5 %, traffic −3.5 %, `event100` against `slice100`. `event100` and
+  `slice1000` do the same work when idle (no packet, the same calls), and differ by 4 % here: that
+  is the noise of these series.
+
+## The cost when nothing asks (main `150539ed` against this branch)
+
+`cpu-main-branch.txt`, `/usr/bin/time -p` user seconds, 30 emulated seconds (classic also 300 s),
+alternating pairs. The commands are CONTRIBUTING.md's, with `--board none` on the S3 and C6
+(`web/wasm/fw/*.json`), `--chip esp32 --board esp32dev --console uart0` and the
+`classic-hello-*` images for the classic ESP32, and pocket-tank as `web/wasm/fw/pocket-tank.json`
+(model from `tools/fetch-pocket-tank.sh`). Instruction counts and console SHA-256 are identical in
+every pair.
+
+| Workload | Pairs | main | branch | Change | Branch slower |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| classic hello 30 s | 5 | 0.20 | 0.21 | (one 10 ms tick) | 2/5 |
+| classic hello 300 s | 7 | 2.02 | 2.02 | 0.0 % | 3/7 |
+| S3 hello | 5 | 0.37 | 0.37 | 0.0 % | 0/5 |
+| C3 hello, series 1 | 5 | 4.25 | 4.33 | +1.9 % | 3/5 |
+| C3 hello, series 2 | 7 | 4.22 | 4.19 | −0.7 % | 2/7 |
+| C6 hello | 7 | 2.38 | 2.36 | −0.8 % | 1/7 |
+| pocket-tank (S3) | 5 | 59.24 | 59.05 | −0.3 % | 2/5 |
+
+C3 series 1 ran while the load average rose from 9 to 16; series 2 is the same comparison again.
+Together (12 pairs): 4.235 against 4.24, the branch slower in 5.
+
+## Correctness
+
+`cli/tests/stop_request.rs` and a test in each of `esp32`, `esp32s3`, `esp32c3`, `esp32c6`
+`src/ble.rs`:
+
+- A board asks for a stop from `gpio_output_at`, from `uart_tx`, from both, on the classic ESP32 and
+  the S3 with both cores busy and on the C3 and C6, on five schedules: rounds, a cost model,
+  approximate timing, approximate timing with frontiers, and (S3) EX177 round batches with EX133
+  virtual quanta. Each stop is at most 64 CPU cycles after the event that asked (0 on the cost-model
+  and frontier paths), every event keeps its cycle, and the run stopped at every request is the run
+  never stopped: cycle, each core's instructions and pc, every event and its cycle.
+- A controller asks from `send_h4` (the guest's `esp_vhci_host_send_packet`) on the four chips, and
+  on the S3 inside a virtual-quantum run too: one stop, within one round of the packet's cycle,
+  the same run as without the request.
+- A board asks from `advance_to` at its own deadline while the core sleeps in `wfi` (C6), through
+  `run` and `run_until_cycle`: each stop at the tick that asked.
+- `run_until_cycle` yields at a request; the browser's external quantum returns it; a request made
+  between runs ends the next before it runs anything, and `clear` withdraws one.
+
+Mutations, each check removed once: the top of `run_unmodeled`'s loop, the virtual-quantum break,
+the round-batch break, `settle_modeled_time`, `run_until_cycle`'s idle and busy yields, the external
+quantum. Each fails at least one of these tests.
+
+## Limits
+
+- One image, idle and with one kind of traffic, on the classic ESP32. The S3, C3 and C6 have the
+  same checks (the tests above), not a slicing measurement.
+- The harness measures esp32sim's CPU only. What a host spends per call is its own and is not
+  measured here.
+- The noise of these series is about 4 % (above); the main/branch comparison shows no cost beyond
+  it, not that there is none.
+- A stop lands at the end of the round: up to 64 CPU cycles after the event natively, 256 on
+  wasm32. A host that needs the guest stopped at the event's own instruction still needs
+  `run_until_cycle`'s host events (the C6 radio).
+- main was built in a second worktree (another path); EX276 saw such a main make the C3 look up to
+  0.9 % slower. The C3 here is within that.
+
+## Redactions
+
+The silicon run's log and lease record are not committed: they name the farm board and carry its
+Bluetooth MAC. Only the image hashes, the chip revision and the compared log lines are kept. Paths
+under the home directory are left out of the commands.

@@ -24,6 +24,34 @@ pub enum Stop {
     CostModel { core: usize, pc: u32, reason: String },
     /// A timing configuration or lifecycle event was rejected.
     CostModelLifecycle { kind: LifecycleKind, reason: String },
+    /// The host asked for the run to end ([`StopRequest`]): at the end of the scheduling round in
+    /// which it asked, or sooner. Run again to go on; the run continues as if it had not stopped.
+    Requested,
+}
+
+/// A host's request to end `Machine::run` (`Machine::stop_request`). A board or BLE controller
+/// callback holds a clone and calls [`request`](Self::request) when it records something the host
+/// must act on before the guest runs much further; `run` returns `Stop::Requested` at the end of
+/// the scheduling round in which the request was made (one quantum of 64 instructions per core,
+/// 256 on wasm32), or after the instruction or tick that made it on the paths that schedule one
+/// event at a time. A request made between runs ends the next run before it executes anything,
+/// and so does one still pending when a run ends for another reason first (`max_cycles` reached at
+/// the same round's end, a reset); [`clear`](Self::clear) withdraws it. The machine clears the
+/// request when it returns for it. A run that is stopped and run again goes
+/// on with the same schedule, instruction for instruction, as one that was not.
+#[derive(Clone, Default, Debug)]
+pub struct StopRequest(std::sync::Arc<std::sync::atomic::AtomicBool>);
+impl StopRequest {
+    /// Ask the run to end at its next round boundary.
+    pub fn request(&self) { self.0.store(true, std::sync::atomic::Ordering::Relaxed); }
+    /// Whether a request is pending.
+    #[inline]
+    pub fn is_requested(&self) -> bool { self.0.load(std::sync::atomic::Ordering::Relaxed) }
+    /// Whether a request was pending; clears it.
+    #[inline]
+    pub fn take(&self) -> bool { self.is_requested() && self.0.swap(false, std::sync::atomic::Ordering::Relaxed) }
+    /// Withdraw a pending request.
+    pub fn clear(&self) { self.0.store(false, std::sync::atomic::Ordering::Relaxed); }
 }
 
 /// Why `Machine::run_until_cycle` returned.
@@ -31,7 +59,8 @@ pub enum Stop {
 pub enum RunUntil {
     /// device time is at (or, by the last instruction, just past) the target cycle
     Reached,
-    /// the bus flagged a host event (`SocBus::take_host_event`): time stands at the instruction that caused it
+    /// the bus flagged a host event (`SocBus::take_host_event`): time stands at the instruction that
+    /// caused it; or a [`StopRequest`] was made in the round that ended here
     Yield,
     Stop(Stop),
 }

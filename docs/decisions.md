@@ -402,6 +402,33 @@ The native performance follow-up changes no goldens; exact-PC observers are now 
 opted into so ordinary trap analysis need not pay their fragmentation cost.
 
 
+## Host stop requests (December 2026)
+
+- **A callback ends `run` through a shared handle, at a round boundary.** `Machine::stop_request`
+  returns a `StopRequest` (an `Arc<AtomicBool>`) that a board, a BLE controller or another host
+  thread calls `request()` on; `run` returns `Stop::Requested`. It is read where a run can already
+  end: the top of `run_unmodeled`'s loop, which every round, idle skip, virtual-quantum run (EX133)
+  and round batch (EX177) reaches, `settle_modeled_time` on the cost-model and frontier paths,
+  `run_until_cycle`'s `Yield` and the browser's external quantum. Inside a virtual-quantum run and a
+  round batch it only breaks them where a deferred access or a sleep already does, so the rest of
+  the round finishes the ordinary way.
+- **A stop never cuts a round.** A `max_cycles` cut ends the round early and so changes the
+  interleaving of two busy cores; a request waits for the round's end, so a run that is stopped
+  and run again is the run that was not stopped, instruction for instruction. The price is the
+  bound: a stop lands up to one quantum (64 CPU cycles natively, 256 on wasm32) after the event,
+  zero on the paths that schedule one priced event at a time. A host that must answer within a
+  latency of microseconds needs no more.
+- **Why not trait methods or a stop cycle.** `BoardModel::take_stop` and `HciController::take_stop`
+  would be polled each round (two virtual calls per round on every chip) or after each callback
+  (a line at 13 call sites over six chip buses, easy to miss in the next one). A stop cycle read
+  beside `max_cycles` must be read at the ten places `max_cycles` bounds work, and cuts rounds. A
+  callback return value changes every board's signature. The handle needs no trait, bus or JIT
+  change and covers every callback, including tick-time ones, on every chip and core.
+- **Requests are sticky.** A request pending when a run ends for another reason (`max_cycles`
+  reached at the same round's end, a reset) ends the next run before it executes anything; a host
+  that does not want that calls `clear()`. `Stop` gained a variant, so an exhaustive `match`
+  outside this repository needs an arm for it.
+
 ## BLE controller substitution
 
 BLE currently substitutes the guest controller API behind opt-in `--ble`. The

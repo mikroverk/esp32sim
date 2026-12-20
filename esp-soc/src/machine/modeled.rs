@@ -239,6 +239,8 @@ impl<S: Soc> Machine<S> {
             self.after_round_rest();
             self.refresh_irq();
             if self.bus.sw_reset() { return Err(Stop::SwReset); }
+            // settled after every priced event (and every approximate-frontier batch)
+            if self.stop.take() { return Err(Stop::Requested); }
             let now = self.bus.cycles();
             if now >= self.max_cycles { return Err(Stop::Halted); }
 

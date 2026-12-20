@@ -3,7 +3,7 @@
 //! function stubs and probes, tracing and watchpoints, the web UI protocol, real-time pacing,
 //! image loading, reboot.
 use crate::observe::{Ctx, Observer, Wants};
-use crate::soc::{CoreState, RunUntil, Soc, SocBus, Stop};
+use crate::soc::{CoreState, RunUntil, Soc, SocBus, Stop, StopRequest};
 use crate::web::WebServer;
 use crate::{elf, png};
 use emu_core::core::pc_bit;
@@ -174,6 +174,8 @@ pub struct Machine<S: Soc> {
     /// at waiti, batches that ran the whole grant, granted rounds, batches the bound refused, reserved.
     pub bb_stats: [u64; 8],
     run_steps: u64,
+    /// The host's request to end the run (`stop_request`), read where a run can end.
+    stop: StopRequest,
 }
 
 /// Default scheduling quantum; `Machine::quantum` can change it (not bit-exact with the default). q256: 256 on wasm32,
@@ -207,6 +209,7 @@ impl<S: Soc> Machine<S> {
             camera_input: None, net_tap: None, web: None, host: HostIo::default(), ws: WebState { last_push_cycles: 0, push_interval: 0, audio_sent: 0, ring_updates: 0, grid_updates: Vec::new(), px_pending: 0, px_sent: 0, px_deferred: false, px_sent_extra: Vec::new(), panels_announced: 0, cam_pushed: u64::MAX, cam_sent: false, gpio_trace: None, trace_gen: 0, trace_sent: 0, trace_state: false },
             rt: Realtime { enabled: false, wall_start: None, last_check: 0, behind: 0.0, resyncs: 0, speed: None, speed_mark: None, log: false, log_last: None, log_insns: (0, 0) },
             debug_rom: false, cost: None, model_accesses: Vec::new(), approximate_jit_timing: None, approximate_jit_frontiers: false, model_ready_at: vec![0; S::CORES], model_stop: None, model_attach_error: None,
+            stop: StopRequest::default(),
         }
     }
 
@@ -217,6 +220,9 @@ impl<S: Soc> Machine<S> {
     /// Scheduling steps consumed by `run`, including idle skips, retained across reboots.
     /// This is the budget unit accepted by `run`, not the sum of retired core instructions.
     pub fn run_steps(&self) -> u64 { self.run_steps }
+    /// A handle a board, a BLE controller or another host thread can use to end `run` early
+    /// ([`StopRequest`]); every clone is the same request.
+    pub fn stop_request(&self) -> StopRequest { self.stop.clone() }
     /// Whether the chip reset that just stopped the run was the board's reset button (the page's
     /// Restart), not the firmware's doing. Reading it clears it.
     pub fn take_button_reset(&mut self) -> bool { std::mem::take(&mut self.button_reset) }
@@ -693,6 +699,7 @@ impl<S: Soc> Machine<S> {
     pub fn finish_browser_external_quantum(&mut self) -> Option<Stop> {
         self.after_round(self.quantum);
         if self.bus.sw_reset() { self.drain_console(); return Some(Stop::SwReset); }
+        if self.stop.take() { self.drain_console(); return Some(Stop::Requested); }
         if self.bus.cycles() >= self.max_cycles { self.drain_console(); return Some(Stop::Halted); }
         self.drain_console();
         None
@@ -725,6 +732,9 @@ impl<S: Soc> Machine<S> {
             self.apply_script_events();
             self.refresh_irq();
             if self.bus.sw_reset() { self.drain_console(); return Stop::SwReset; }
+            // Every round, idle skip, virtual-quantum run and round batch ends here, so a request a
+            // callback made in one ends the run within that round; no round is cut short for it.
+            if self.stop.take() { self.drain_console(); return Stop::Requested; }
             if self.bus.cycles() >= self.max_cycles { self.drain_console(); return Stop::Halted; }
             for (i, state) in on.iter_mut().enumerate().take(S::CORES).skip(1) {
                 *state = match S::core_state(&self.bus, i) {
@@ -780,6 +790,9 @@ impl<S: Soc> Machine<S> {
                         if s.is_some() { stop = s; break; }
                         if self.bus.take_deferred() { self.vq_stats[2] += 1; break; }
                         if self.cores[busy].waiting() { self.vq_stats[3] += 1; break; }
+                        // a VHCI hook can request a stop here (device writes are deferred out of the
+                        // run); the rest of the round then finishes the ordinary way
+                        if self.stop.is_requested() { break; }
                     }
                     self.bus.set_defer(false);
                     let pos = (total - left) as u64;
@@ -1010,6 +1023,8 @@ impl<S: Soc> Machine<S> {
             }
             done += 1;
             if sleep { self.bb_stats[3] += 1; break; }
+            // a stop request ends the batch at this round's end, as a sleep does
+            if self.stop.is_requested() { break; }
             if open {
                 // batch-s1: the accesses may have moved a device deadline or a core's run state. Re-bound
                 // from this round's start (core 0 already counted it in `n`); the loop top would re-plan.
@@ -1077,7 +1092,8 @@ impl<S: Soc> Machine<S> {
     /// interrupt is never delivered late by the skip. Single-core chips only (the S3's second
     /// core is not scheduled here), and the unmodeled path only: a cost model is not consulted.
     /// Nothing else about a run changes: stubs, probes, observers, scripts and the console work
-    /// as in `run`; `max_cycles` is not consulted.
+    /// as in `run`; `max_cycles` is not consulted. A [`StopRequest`] ends the round it is made in
+    /// with `RunUntil::Yield` too.
     pub fn run_until_cycle(&mut self, target: u64) -> RunUntil {
         let quantum = if self.bus.board_ref().uses_gpio_waveform() {
             if self.has_timing_model() { return RunUntil::Stop(Stop::CostModelLifecycle { kind: LifecycleKind::Attach, reason: GPIO_WAVEFORM_TIMING_ERROR.into() }); }
@@ -1106,7 +1122,7 @@ impl<S: Soc> Machine<S> {
                 let chunk = self.idle_budget(left, &[true]);
                 self.cores[0].idle_advance(chunk as u32);
                 if self.after_round(chunk) { self.drain_console(); return RunUntil::Stop(Stop::Halted); }
-                if self.bus.take_host_event() { return RunUntil::Yield; }
+                if self.bus.take_host_event() || self.stop.take() { return RunUntil::Yield; }
             } else {
                 let mut deadline = self.bus.next_deadline().unwrap_or(u64::MAX).max(1);
                 if let Some((at, _)) = self.script.events.get(self.script.pos) {
@@ -1125,7 +1141,7 @@ impl<S: Soc> Machine<S> {
                 let script_stopped = self.after_round(used_total);
                 if let Some(s) = stop { self.drain_console(); return RunUntil::Stop(s); }
                 if script_stopped { self.drain_console(); return RunUntil::Stop(Stop::Halted); }
-                if yielded || self.bus.take_host_event() { return RunUntil::Yield; }
+                if yielded || self.bus.take_host_event() || self.stop.take() { return RunUntil::Yield; }
             }
             if self.bus.sw_reset() { self.drain_console(); return RunUntil::Stop(Stop::SwReset); }
         }

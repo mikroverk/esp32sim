@@ -56,6 +56,12 @@ impl std::str::FromStr for PowerInput {
 }
 
 /// What a board does with the SoC's pin-level activity.
+///
+/// Callbacks have no bus access and cannot end a run themselves. A board that must hand an event
+/// to its host before the guest runs much further holds a clone of `Machine::stop_request` and
+/// calls [`StopRequest::request`](crate::StopRequest::request) in the callback: `run` returns
+/// `Stop::Requested` at the end of that scheduling round, and the cycle the callback was given is
+/// unchanged.
 pub trait BoardModel {
     fn name(&self) -> &'static str;
     /// GPIO output level changes, in order.
