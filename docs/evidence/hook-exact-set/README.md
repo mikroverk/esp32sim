@@ -371,7 +371,7 @@ pin what ran.
   instructions. No placement tried leaves the S3 hello unmoved (above).
 - The cores' block boundaries still come from the 64-bit bloom, so a block still ends before every
   pc that collides with a hook. Ending blocks only at exact hook pcs needs the cores' block code
-  (`xtensa-lx7/src/block.rs` and the JIT, which open pull request #503 changes, and
+  (`xtensa-lx7/src/block.rs` and the JIT, and
   `riscv-rv32/src/block.rs`), so it is left out; its gain is not measured. At most it concerns the
   36-87% of block starts at bloom pcs, some of which are block starts anyway.
 - The "busy" workload is BLE traffic: 100 writes a second keep the classic and S3 guests at 3-4%
