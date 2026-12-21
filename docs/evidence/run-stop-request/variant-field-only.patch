@@ -1,0 +1,20 @@
+diff --git a/esp-soc/src/machine.rs b/esp-soc/src/machine.rs
+index 7385487c..58e3f43f 100644
+--- a/esp-soc/src/machine.rs
++++ b/esp-soc/src/machine.rs
+@@ -174,6 +174,7 @@ pub struct Machine<S: Soc> {
+     /// at waiti, batches that ran the whole grant, granted rounds, batches the bound refused, reserved.
+     pub bb_stats: [u64; 8],
+     run_steps: u64,
++    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+ }
+ 
+ /// Default scheduling quantum; `Machine::quantum` can change it (not bit-exact with the default). q256: 256 on wasm32,
+@@ -207,6 +208,7 @@ impl<S: Soc> Machine<S> {
+             camera_input: None, net_tap: None, web: None, host: HostIo::default(), ws: WebState { last_push_cycles: 0, push_interval: 0, audio_sent: 0, ring_updates: 0, grid_updates: Vec::new(), px_pending: 0, px_sent: 0, px_deferred: false, px_sent_extra: Vec::new(), panels_announced: 0, cam_pushed: u64::MAX, cam_sent: false, gpio_trace: None, trace_gen: 0, trace_sent: 0, trace_state: false },
+             rt: Realtime { enabled: false, wall_start: None, last_check: 0, behind: 0.0, resyncs: 0, speed: None, speed_mark: None, log: false, log_last: None, log_insns: (0, 0) },
+             debug_rom: false, cost: None, model_accesses: Vec::new(), approximate_jit_timing: None, approximate_jit_frontiers: false, model_ready_at: vec![0; S::CORES], model_stop: None, model_attach_error: None,
++            stop: Default::default(),
+         }
+     }
+ 

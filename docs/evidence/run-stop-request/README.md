@@ -117,7 +117,7 @@ every pair.
 C3 series 1 ran while the load average rose from 9 to 16; series 2 is the same comparison again.
 Together (12 pairs): 4.235 against 4.24, the branch slower in 5.
 
-At the branch's last revision (`cpu-main-branch-last.txt`, 7 pairs each, load average 5 to 19,
+Before the rebase, on `150539ed` (`cpu-main-branch-last.txt`, 7 pairs each, load average 5 to 19,
 instructions and console identical in every pair):
 
 | Workload | main | branch | Change | Branch slower |
@@ -145,7 +145,10 @@ pair, load average 4 to 13:
 | pocket-tank (S3) | 5 | 63.16 | 58.38 | −7.6 % (noise: 57.5 to 65.8 s) | 3/5 |
 
 The C6 and C3 were then run more, against a main built in the branch's own path as well, and
-against three variants, to tell a cost of the checks from a cost of the layout (11 pairs each):
+against three variants, to tell a cost of the checks from a cost of the layout (11 pairs each).
+The variants are kept as patches: `variant-no-loop-check.patch` and `variant-hostio.patch` apply to
+this branch, `variant-field-only.patch` to `cbbc7a7b`; each was built with
+`cargo build --release --bins` in the branch's own path and run with the commands above:
 
 | Arms | C6 | C3 |
 | --- | --- | --- |
@@ -204,8 +207,10 @@ tests. Not caught: a virtual quantum broken by a request counted against virtual
 - The noise of the harness series is about 4 % (above). Against main, the C6 and C3 are slower by
   0.9 % and 0.5 % at `cbbc7a7b`, consistently; the variants above put this on `Machine`'s layout,
   not on the checks, but a layout cost is still a cost of this change for these two chips.
-- The first CPU table was measured at the branch's first revision; the second, at its last (the
-  request moved after `max_cycles`, `run_until_cycle` given its own `Requested`).
+- Of the two tables against `150539ed`, the first was measured on an earlier form of the code (the
+  request checked before `max_cycles`, `run_until_cycle` returning `Yield` for it). The second
+  lacks only the C6 network's loop and `vq_penalty` left as it is on a request, neither on a path
+  the hello demos take natively. The table against `cbbc7a7b` is of the code this branch has.
 - `slice_cost` reads thread CPU time on 64-bit macOS and Linux only.
 - A stop lands at the end of the round: up to 64 CPU cycles after the event natively, 256 on
   wasm32. A host that needs the guest stopped at the event's own instruction still needs
