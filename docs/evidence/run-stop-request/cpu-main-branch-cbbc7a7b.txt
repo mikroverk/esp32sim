@@ -253,3 +253,19 @@ c3 main user=4.04 insns=4800000000 30.000s console=3b9d8d3eb053 load=4.39
 c3 branch user=4.11 insns=4800000000 30.000s console=3b9d8d3eb053 load=4.39
 c3 main user=4.02 insns=4800000000 30.000s console=3b9d8d3eb053 load=4.60
 c3 branch user=4.11 insns=4800000000 30.000s console=3b9d8d3eb053 load=4.63
+
+# pocket-tank again, main cbbc7a7b built in the branch's own path, 7 pairs
+pocket main user=60.92 insns=[emu] stop: Halted — core0 4391915504 + core1 6139361632 insns in 62.7s wall = 168.0 Minsn/s; emulated 30.000s (7200000000 cycles); 1050578 exceptions, 100352 interrupts console=305dfcc60e96 load=6.18
+pocket branch user=58.80 insns=[emu] stop: Halted — core0 4391915504 + core1 6139361632 insns in 59.7s wall = 176.3 Minsn/s; emulated 30.000s (7200000000 cycles); 1050578 exceptions, 100352 interrupts console=305dfcc60e96 load=5.69
+pocket main user=60.25 insns=[emu] stop: Halted — core0 4391915504 + core1 6139361632 insns in 62.5s wall = 168.5 Minsn/s; emulated 30.000s (7200000000 cycles); 1050578 exceptions, 100352 interrupts console=305dfcc60e96 load=5.77
+pocket branch user=58.55 insns=[emu] stop: Halted — core0 4391915504 + core1 6139361632 insns in 59.4s wall = 177.2 Minsn/s; emulated 30.000s (7200000000 cycles); 1050578 exceptions, 100352 interrupts console=305dfcc60e96 load=4.89
+pocket main user=57.73 insns=[emu] stop: Halted — core0 4391915504 + core1 6139361632 insns in 58.3s wall = 180.7 Minsn/s; emulated 30.000s (7200000000 cycles); 1050578 exceptions, 100352 interrupts console=305dfcc60e96 load=5.13
+pocket branch user=57.16 insns=[emu] stop: Halted — core0 4391915504 + core1 6139361632 insns in 57.7s wall = 182.6 Minsn/s; emulated 30.000s (7200000000 cycles); 1050578 exceptions, 100352 interrupts console=305dfcc60e96 load=5.58
+pocket main user=59.69 insns=[emu] stop: Halted — core0 4391915504 + core1 6139361632 insns in 61.4s wall = 171.5 Minsn/s; emulated 30.000s (7200000000 cycles); 1050578 exceptions, 100352 interrupts console=305dfcc60e96 load=8.22
+pocket branch user=59.39 insns=[emu] stop: Halted — core0 4391915504 + core1 6139361632 insns in 60.8s wall = 173.2 Minsn/s; emulated 30.000s (7200000000 cycles); 1050578 exceptions, 100352 interrupts console=305dfcc60e96 load=13.41
+pocket main user=59.47 insns=[emu] stop: Halted — core0 4391915504 + core1 6139361632 insns in 60.3s wall = 174.7 Minsn/s; emulated 30.000s (7200000000 cycles); 1050578 exceptions, 100352 interrupts console=305dfcc60e96 load=9.76
+pocket branch user=58.18 insns=[emu] stop: Halted — core0 4391915504 + core1 6139361632 insns in 59.2s wall = 177.9 Minsn/s; emulated 30.000s (7200000000 cycles); 1050578 exceptions, 100352 interrupts console=305dfcc60e96 load=7.68
+pocket main user=59.10 insns=[emu] stop: Halted — core0 4391915504 + core1 6139361632 insns in 61.5s wall = 171.4 Minsn/s; emulated 30.000s (7200000000 cycles); 1050578 exceptions, 100352 interrupts console=305dfcc60e96 load=7.03
+pocket branch user=60.36 insns=[emu] stop: Halted — core0 4391915504 + core1 6139361632 insns in 61.4s wall = 171.6 Minsn/s; emulated 30.000s (7200000000 cycles); 1050578 exceptions, 100352 interrupts console=305dfcc60e96 load=6.23
+pocket main user=59.00 insns=[emu] stop: Halted — core0 4391915504 + core1 6139361632 insns in 60.3s wall = 174.7 Minsn/s; emulated 30.000s (7200000000 cycles); 1050578 exceptions, 100352 interrupts console=305dfcc60e96 load=6.62
+pocket branch user=57.82 insns=[emu] stop: Halted — core0 4391915504 + core1 6139361632 insns in 58.9s wall = 178.8 Minsn/s; emulated 30.000s (7200000000 cycles); 1050578 exceptions, 100352 interrupts console=305dfcc60e96 load=4.57

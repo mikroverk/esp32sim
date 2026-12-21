@@ -143,6 +143,7 @@ pair, load average 4 to 13:
 | C3 hello | 7 | 4.09 | 4.11 | +0.5 % | 5/7 |
 | C6 hello | 7 | 2.33 | 2.39 | +2.6 % | 5/7 |
 | pocket-tank (S3) | 5 | 63.16 | 58.38 | −7.6 % (noise: 57.5 to 65.8 s) | 3/5 |
+| pocket-tank, again, main built in the same path | 7 | 59.47 | 58.55 | −1.5 % | 1/7 |
 
 The C6 and C3 were then run more, against a main built in the branch's own path as well, and
 against three variants, to tell a cost of the checks from a cost of the layout (11 pairs each).
