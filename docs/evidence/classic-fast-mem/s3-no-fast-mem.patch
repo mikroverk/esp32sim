@@ -1,0 +1,13 @@
+diff --git a/esp32s3/src/bus.rs b/esp32s3/src/bus.rs
+index c6626adc..f5bae303 100644
+--- a/esp32s3/src/bus.rs
++++ b/esp32s3/src/bus.rs
+@@ -867,7 +867,7 @@ impl Bus for SocBus {
+     fn note_code_page(&mut self, vidx: u32) { self.watch_code_page(vidx); }
+     #[inline(always)]
+     fn note_pc(&mut self, pc: u32) { self.periph.misc.cur_pc = pc; }
+-    fn fast_mem(&mut self) -> Option<FastMem> { if self.approximate_cache.is_some() && !self.approximate_cache_fast_internal { None } else { Some(FastMem { tlb: self.tlb.as_ptr(), page_ver: self.page_ver.as_mut_ptr() }) } }
++    fn fast_mem(&mut self) -> Option<FastMem> { static OFF: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var_os("ESP32SIM_NO_FAST_MEM").is_some()); if *OFF { return None; } if self.approximate_cache.is_some() && !self.approximate_cache_fast_internal { None } else { Some(FastMem { tlb: self.tlb.as_ptr(), page_ver: self.page_ver.as_mut_ptr() }) } }
+     fn read_bulk(&mut self, addr: u32, out: &mut [u8]) -> bool {
+         // Only a range inside one mapped entry with no peripheral behind it: exactly what the
+         // per-word reads would return, without their per-word lookups or fault reporting.
