@@ -77,7 +77,7 @@ FW=web/wasm/fw/public                       # demo firmware included in the repo
 ```
 
 This boots the Atech synth firmware, plays a short script, and saves the audio to `out.wav` and
-the display to `tft.png`. Use `esp32sim-c3`, `esp32sim-c6`, `esp32sim-p4`, `esp32sim-s31` or `--chip esp32` for the other chips.
+the display to `tft.png`. Use `esp32sim-c3`, `esp32sim-c5`, `esp32sim-c6`, `esp32sim-p4`, `esp32sim-s31` or `--chip esp32` for the other chips.
 
 [Getting started](docs/getting-started.md) covers the rest: your own ESP-IDF builds, each chip,
 WiFi, scripts, the browser build and debugging.
