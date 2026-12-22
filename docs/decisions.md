@@ -72,6 +72,22 @@ Things that cost real time to find out, recorded so they do not have to be found
   async-signal-safe; declare `signal(2)` directly — the workspace has no dependencies), and the run is split
   into ~16 M-instruction chunks in which the flag is read. A run without `--flash-file` keeps a single
   `Machine::run` call, so instruction counts and goldens are unchanged.
+- **UART RXFIFO_TOUT waits for the idle line** ([EX279](experiments.md#ex279)). Raising it as soon
+  as a byte arrived made a driver take one interrupt per byte of paced host input (873 for a
+  1000-byte burst; silicon takes 9). Choices the boards leave open: the classic chip's count runs on
+  a free-running divide-by-eight, so silicon fires 0-8 bit times before 8 x rx_tout_thrhd; the model
+  fires at 8 x rx_tout_thrhd. From REF_TICK (CONF0.tick_ref_always_on clear) the unit is neither
+  the APB rule's eight bit times nor the eighth of a bit time IDF's `uart_ll_set_rx_tout` assumes
+  (it stores bits x 8): two boards show a tenth of CLKDIV's integer part in REF_TICK cycles, and
+  the model takes that formula, fitted to thr 8-128 at 9600-115200 baud after one byte (the
+  formula within 0.1 bit time; rounded to an eighth of a bit time, the model within 0.13). After a
+  burst the boards fire about 0.6 bit time earlier (thr 80 at 115200: 6.8, not 7.4). It matters
+  because Arduino-ESP32 3.x clocks every classic UART at or below 250000 baud from
+  REF_TICK: `Serial`'s one-symbol timeout writes 80, which is 7.4 bit times at 115200 (the APB rule
+  would give 640). The count runs only while rx_tout_en is set, so enabling it while bytes wait
+  starts a fresh count (not measured).
+  The S31 keeps the old level, raised while the FIFO holds bytes: its UART has no device tick to
+  count on.
 
 ## Boards and firmware
 - **Atech's own Pocket Synth build drives the ST7735 over hardware SPI2 and reads the encoder

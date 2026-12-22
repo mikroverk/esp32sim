@@ -46,6 +46,10 @@ pub struct ApConfig {
     /// the network's clock at power-on, seconds since 1970 (`epoch=`); without it the host's clock
     /// at the first SNTP answer
     pub epoch_s: Option<u64>,
+    /// the station's address on the network, its gateway and DNS server beside it on the /24
+    /// (`--net nat,station=`, `VirtualNet::set_station_ip`); without it 10.0.2.15. Like `epoch_s`,
+    /// the network's: only the first access point's counts
+    pub sta_ip: Option<[u8; 4]>,
 }
 
 impl ApConfig {
@@ -57,7 +61,7 @@ impl ApConfig {
     fn parse_spec(spec: &str) -> Result<(Self, bool), String> {
         let mut given = false;
         let mut cfg = Self {
-            ssid: "esp32sim".into(), bssid: [0x02, 0x53, 0x49, 0x4d, 0x00, 0x01], channel: 6, psk: None, epoch_s: None,
+            ssid: "esp32sim".into(), bssid: [0x02, 0x53, 0x49, 0x4d, 0x00, 0x01], channel: 6, psk: None, epoch_s: None, sta_ip: None,
         };
         if spec.is_empty() { return Ok((cfg, false)); }
         for entry in spec.split(',') {
@@ -690,7 +694,8 @@ impl StationLink {
     /// `attach` with a fresh access point for `cfg` and network, logging as `debug` says.
     pub fn attach_new(&mut self, cfg: ApConfig, nat: Option<crate::nat::Nat>, debug: &crate::DebugFlags) {
         let mut net = crate::net::VirtualNet::new(debug.has("net"));
-        net.nat = nat;
+        if let Some(ip) = cfg.sta_ip { net.set_station_ip(ip); }
+        net.set_nat(nat);
         net.epoch_us = cfg.epoch_s.map(|s| s.saturating_mul(1_000_000));
         self.attach(Some(VirtualAp::new(cfg, debug.has("wifi-frames"))), Some(net));
     }
@@ -712,7 +717,7 @@ impl StationLink {
         }
         let net = self.net.as_mut().ok_or("no virtual network: attach the access point or a station first")?;
         if let Some(old) = net.nat.as_mut() { old.abort_all(); }
-        net.nat = nat;
+        net.set_nat(nat);
         net.local_ntp = local_ntp;
         Ok(())
     }

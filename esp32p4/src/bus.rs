@@ -383,6 +383,8 @@ impl SocBus {
             Some(i) => { if self.ena_latency.on_write(old_ena, self.periph.uart[i].int_ena) { self.irq_dirty = true; } else { self.uart_busy = true; } }
             None => self.irq_dirty = true,
         }
+        // A write that enables the receive timeout while bytes wait starts its count (`Uart::needs_time`).
+        if let Some(i) = UART_FIFOS.iter().position(|&f| f == a & !0xfff) { if self.periph.uart[i].needs_time() { self.uart_busy = true; } }
     }
 
     /// The board's I2C devices on I2C1 (bus 0 of `BoardModel::i2c_devices`).
@@ -568,14 +570,14 @@ impl SocBus {
     fn pace_uart_input(&mut self, cycles: u32) {
         let bauds = self.periph.uart.each_ref().map(|u| u.baud(3 << 20, 0));
         self.irq_dirty |= esp_periph::uart::pace_input(self.periph.uart.iter_mut().zip(bauds), cycles as u64, crate::periph::CPU_HZ);
-        self.uart_busy = self.ena_latency.pending() || self.periph.uart.iter().any(|u| u.has_queued());
+        self.uart_busy = self.ena_latency.pending() || self.periph.uart.iter().any(|u| u.needs_time());
     }
-    /// Cycles an idle core may skip before queued UART input or a pending INT_ENA level is due.
+    /// Cycles an idle core may skip before queued UART input, a receive timeout or a pending INT_ENA level is due.
     #[cold]
     #[inline(never)]
     pub(crate) fn uart_deadline(&self) -> Option<u64> {
         if !self.uart_busy { return None; }
-        let input = if self.periph.uart.iter().any(|u| u.has_queued()) {
+        let input = if self.periph.uart.iter().any(|u| u.needs_time()) {
             esp_periph::uart::input_deadline(self.periph.uart.iter().map(|u| (u, u.baud(3 << 20, 0))), crate::periph::CPU_HZ)
         } else { None };
         input.into_iter().chain(self.ena_latency.deadline()).min()
