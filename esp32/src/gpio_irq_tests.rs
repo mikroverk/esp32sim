@@ -278,7 +278,7 @@ fn gpio_irq_restore_takeover_and_live_other_sources() {
         p.write32(0x3ff0_0000 + base + 4 * SRC_UART0 as u32, 8);
         p.write32(0x3ff0_0000 + base + 4 * SRC_TG0_T0 as u32, 9);
     }
-    p.write32(0x3ff4_000c, 1 << 8);
+    p.write32(0x3ff4_000c, 1 << 0);   // RXFIFO_FULL: a received byte raises it at once (RXFIFO_TOUT waits for the idle line)
     check(&mut p);
     p.uart[0].host_input(b"x"); // Host mutation, without GPIO invalidation.
     let mut lines = [0; 2];
