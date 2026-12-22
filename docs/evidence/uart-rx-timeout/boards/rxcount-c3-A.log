@@ -1,0 +1,7 @@
+RXSTAT round=1 port=1 tout=1 sent=1000 bytes=1000 events=9 tout_events=1 other=0
+I (456) uart: queue free spaces: 64
+RXSTAT round=2 port=1 tout=10 sent=1000 bytes=1000 events=9 tout_events=1 other=0
+I (836) uart: queue free spaces: 64
+RXSTAT round=3 port=1 tout=10 sent=2 bytes=2 events=1 tout_events=1 other=0
+DONE
+I (1136) main_task: Returned from app_main()

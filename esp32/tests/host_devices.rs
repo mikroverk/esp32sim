@@ -59,7 +59,9 @@ fn uart_matrix_receive_does_not_require_gpio_output_mux() {
     for _ in 0..esp32::bus::ENA_HOLD { esp_soc::SocBus::refresh_irq(&mut b); } // the newly enabled interrupt's hold
     assert_eq!(b.periph.uart_route(1).rx_pin, Some(4));
     assert_ne!(b.periph.cpu_lines(0) & (1 << 6), 0);
-    assert_ne!(b.read32(0x3ff5_0008).unwrap() & (1 << 8), 0);
+    assert_ne!(b.read32(0x3ff5_0008).unwrap() & 1, 0, "RXFIFO_FULL, threshold 1");
+    // CONF1 asks for RXFIFO_TOUT after 0x50 units of eight bit times: it waits for the idle line.
+    assert_eq!(b.read32(0x3ff5_0008).unwrap() & (1 << 8), 0);
     assert_eq!((b.read32(0x3ff5_0060).unwrap() >> 13) & 0x7ff, 2);
     assert_eq!(b.read32(0x3ff5_0000), Ok(b'$' as u32));
     assert_eq!(b.read32(0x3ff5_0000), Ok(b'G' as u32));
@@ -442,4 +444,77 @@ fn i2s_eof_words_span_descriptors_and_reject_unrepresentable_counts() {
             assert_ne!(b.read32(desc).unwrap() & (1 << 31), 0);
         }
     }
+}
+
+/// RXFIFO_TOUT through the classic bus, without firmware: the bus ticks UART1 while its timeout counts and an idle
+/// core stops at the expiry, which reaches CPU line 6. The CPU runs at its reset clock, 40 MHz; the UART's line time
+/// counts in the bus's 240 MHz reference cycles whatever that clock is.
+#[test]
+fn uart_rx_timeout_rises_after_the_idle_threshold_through_the_bus() {
+    struct Wire(Arc<Mutex<Vec<u8>>>);
+    impl BoardModel for Wire {
+        fn name(&self) -> &'static str { "uart-tout" }
+        fn uses_uart_pins(&self) -> bool { true }
+        fn uart_rx(&mut self, _: u64) -> Vec<esp_soc::uart::UartInput> {
+            let data = std::mem::take(&mut *self.0.lock().unwrap());
+            if data.is_empty() { Vec::new() } else { vec![esp_soc::uart::UartInput::new(4, 9600, data)] }
+        }
+    }
+    const CPU_HZ: u64 = 40_000_000;
+    let wire = Arc::new(Mutex::new(Vec::new()));
+    let mut b = bus();
+    b.board = Box::new(Wire(wire.clone())); b.attach_board_devices();
+    b.write32(0x3ff4_9048, 1 << 9).unwrap();             // GPIO4: input enabled
+    b.write32(0x3ff4_4174, 0x80 | 4).unwrap();           // U1RXD from GPIO4
+    b.write32(0x3ff0_0190, 6).unwrap();                  // UART1's source to CPU line 6
+    b.write32(0x3ff5_000c, 1 << 8).unwrap();             // INT_ENA: RXFIFO_TOUT
+    for _ in 0..esp32::bus::ENA_HOLD { b.tick(1); esp_soc::SocBus::refresh_irq(&mut b); }
+    // Run as an idle core does, to the next deadline but at most `step` cycles at a time, until CPU line 6 rises or
+    // `limit` cycles have passed. Short steps check the count itself, long ones the deadline that ends them.
+    let idle = |b: &mut SocBus, step: u64, limit: u64| {
+        let mut ran = 0;
+        while ran < limit {
+            let d = b.next_deadline().unwrap_or(step).clamp(1, step).min(limit - ran);
+            b.tick(d as u32); ran += d;
+            esp_soc::SocBus::refresh_irq(b);
+            if b.periph.cpu_lines(0) & (1 << 6) != 0 { break; }
+        }
+        ran
+    };
+    let drain = |b: &mut SocBus| { while b.periph.uart[1].rx_pending() > 0 { b.read32(0x3ff5_0000).unwrap(); } b.write32(0x3ff5_0010, u32::MAX).unwrap(); };
+
+    // From APB (CONF0.tick_ref_always_on, set at reset), 115273 baud: 2 units of eight bit times, what
+    // uart_set_rx_timeout(1) writes. Host bytes below rxfifo_full_thrhd (120).
+    b.write32(0x3ff5_0014, 694).unwrap();
+    let sixteen_bits = 16 * CPU_HZ * 694 / 80_000_000;
+    b.write32(0x3ff5_0024, 120 | 1 << 31 | 2 << 24).unwrap();
+    for step in [1 << 20, 64] {
+        b.uart_input(1, b"ab");
+        let ran = idle(&mut b, step, 100 * sixteen_bits);
+        assert!((sixteen_bits - 2..=sixteen_bits + 64).contains(&ran), "steps of {step}: TOUT after {ran} cycles, 16 bit times are {sixteen_bits}");
+        drain(&mut b);
+        esp_soc::SocBus::refresh_irq(&mut b);
+        assert_eq!(b.periph.cpu_lines(0) & (1 << 6), 0);
+    }
+
+    // Enabled while bytes wait: a fresh count from the write.
+    b.write32(0x3ff5_0024, 120).unwrap();
+    b.uart_input(1, b"cd");
+    assert_eq!(idle(&mut b, 4096, 50 * sixteen_bits), 50 * sixteen_bits, "no timeout while rx_tout_en is clear");
+    b.write32(0x3ff5_0024, 120 | 1 << 31 | 2 << 24).unwrap();
+    let ran = idle(&mut b, 1 << 20, 100 * sixteen_bits);
+    assert!((sixteen_bits - 2..=sixteen_bits + 2).contains(&ran), "TOUT {ran} cycles after the enable, 16 bit times are {sixteen_bits}");
+    drain(&mut b);
+
+    // Arduino-ESP32 3.x's Serial1 at 9600: REF_TICK (tick_ref_always_on clear), CLKDIV 104 + 2/16, rx_tout_thrhd 80 (one
+    // symbol, x 8). The boards: 80 x 104 / 10 us; the model rounds to an eighth of a bit time, 64 eighths = 8 bits.
+    b.write32(0x3ff5_0020, 0x1c).unwrap();
+    b.write32(0x3ff5_0014, 2 << 20 | 104).unwrap();
+    b.write32(0x3ff5_0024, 120 | 1 << 31 | 80 << 24).unwrap();
+    *wire.lock().unwrap() = b"$".to_vec();
+    b.tick(1);
+    assert_eq!(b.periph.uart[1].rx_pending(), 1, "the wire byte arrived");
+    let eight_bits = 8 * CPU_HZ * 1666 / 16_000_000;
+    let ran = idle(&mut b, 1 << 20, 100 * eight_bits);
+    assert!((eight_bits - 2..=eight_bits + 2).contains(&ran), "TOUT {ran} cycles after the wire byte, 8 bit times are {eight_bits}");
 }
