@@ -1,0 +1,75 @@
+ets Jun  8 2016 00:22:57
+
+rst:0x1 (POWERON_RESET),boot:0x13 (SPI_FAST_FLASH_BOOT)
+configsip: 0, SPIWP:0xee
+clk_drv:0x00,q_drv:0x00,d_drv:0x00,cs0_drv:0x00,hd_drv:0x00,wp_drv:0x00
+mode:DIO, clock div:2
+load:0x3fff0030,len:6280
+load:0x40078000,len:15836
+ho 0 tail 12 room 4
+load:0x40080400,len:3920
+entry 0x40080644
+I (28) boot: ESP-IDF v5.5.5 2nd stage bootloader
+I (29) boot: compile time Dec 17 2026 08:46:47
+I (29) boot: Multicore bootloader
+I (30) boot: chip revision: v1.0
+I (33) boot.esp32: SPI Speed      : 40MHz
+I (36) boot.esp32: SPI Mode       : DIO
+I (40) boot.esp32: SPI Flash Size : 2MB
+I (43) boot: Enabling RNG early entropy source...
+I (48) boot: Partition Table:
+I (51) boot: ## Label            Usage          Type ST Offset   Length
+I (57) boot:  0 nvs              WiFi data        01 02 00009000 00006000
+I (63) boot:  1 phy_init         RF data          01 01 0000f000 00001000
+I (70) boot:  2 factory          factory app      00 00 00010000 00100000
+I (76) boot: End of partition table
+I (80) esp_image: segment 0: paddr=00010020 vaddr=3f400020 size=0a0b8h ( 41144) map
+I (101) esp_image: segment 1: paddr=0001a0e0 vaddr=3ffb0000 size=02834h ( 10292) load
+I (105) esp_image: segment 2: paddr=0001c91c vaddr=40080000 size=036fch ( 14076) load
+I (111) esp_image: segment 3: paddr=00020020 vaddr=400d0020 size=117cch ( 71628) map
+I (137) esp_image: segment 4: paddr=000317f4 vaddr=400836fc size=0a8f4h ( 43252) load
+I (154) esp_image: segment 5: paddr=0003c0f0 vaddr=50000000 size=00020h (    32) load
+I (162) boot: Loaded app from partition at offset 0x10000
+I (162) boot: Disabling RNG early entropy source...
+I (173) cpu_start: Multicore app
+I (181) cpu_start: GPIO 3 and 1 are used as console UART I/O pins
+I (181) cpu_start: Pro cpu start user code
+I (181) cpu_start: cpu freq: 160000000 Hz
+I (183) app_init: Application information:
+I (187) app_init: Project name:     uart_rxcount
+I (191) app_init: App version:      v0.4.0-607-g150539ed-dirty
+I (197) app_init: Compile time:     Dec 17 2026 08:46:38
+I (202) app_init: ELF file SHA256:  0afb9596c...
+I (206) app_init: ESP-IDF:          v5.5.5
+I (210) efuse_init: Min chip rev:     v0.0
+I (214) efuse_init: Max chip rev:     v3.99 
+I (218) efuse_init: Chip rev:         v1.0
+I (222) heap_init: Initializing. RAM available for dynamic allocation:
+I (228) heap_init: At 3FFAE6E0 len 00001920 (6 KiB): DRAM
+I (233) heap_init: At 3FFB38F0 len 0002C710 (177 KiB): DRAM
+I (238) heap_init: At 3FFE0440 len 00003AE0 (14 KiB): D/IRAM
+I (244) heap_init: At 3FFE4350 len 0001BCB0 (111 KiB): D/IRAM
+I (249) heap_init: At 4008E000 len 00012000 (72 KiB): IRAM
+I (256) spi_flash: detected chip: generic
+I (258) spi_flash: flash io: dio
+W (261) spi_flash: Detected size(4096k) larger than the size in the binary image header(2048k). Using the size in the binary image header.
+I (274) main_task: Started on CPU0
+I (274) main_task: Calling app_main()
+RXCOUNT target=esp32
+I (274) uart: queue free spaces: 64
+RXSTAT round=1 port=1 tout=1 sent=1000 bytes=1000 events=9 tout_events=1 other=0
+I (664) uart: queue free spaces: 64
+RXSTAT round=2 port=1 tout=10 sent=1000 bytes=1000 events=9 tout_events=1 other=0
+I (1044) uart: queue free spaces: 64
+RXSTAT round=3 port=1 tout=10 sent=2 bytes=2 events=1 tout_events=1 other=0
+I (1344) uart: queue free spaces: 64
+READY4
+RXSTAT round=4 port=0 tout=1 sent=1000 bytes=1000 events=9 tout_events=1 other=0
+I (1784) uart: queue free spaces: 64
+READY5
+RXSTAT round=5 port=0 tout=10 sent=1000 bytes=1000 events=9 tout_events=1 other=0
+I (2194) uart: queue free spaces: 64
+READY6
+RXSTAT round=6 port=0 tout=10 sent=2 bytes=2 events=1 tout_events=1 other=0
+DONE
+I (2514) main_task: Returned from app_main()

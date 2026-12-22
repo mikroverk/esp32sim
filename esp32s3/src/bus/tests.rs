@@ -2094,3 +2094,24 @@ fn gpspi_rx_dma_without_an_in_channel_completes_and_drops_the_bytes() {
     assert_eq!(bus.read32(SPI2 + 0x98).unwrap(), 0, "W0 untouched");
     assert!(bus.periph.spi2.dma_rx.is_none());
 }
+
+/// `uart_busy` keeps a tick with no UART in use to one flag test: it is set when host bytes arrive and cleared again
+/// once nothing is queued and no receive timeout counts, so a bus that has served a console line stops paying for it.
+#[test]
+fn uart_busy_clears_once_the_fifo_is_drained() {
+    use emu_core::Bus as _;
+    let mut bus = SocBus::new(1024, 1024, [0; 6]);
+    assert!(!bus.uart_busy);
+    bus.write32(0x6001_0078, 3 << 20 | 1 << 12).unwrap();     // UART1: XTAL / 2
+    bus.write32(0x6001_0014, 2083 | 5 << 20).unwrap();        // 9600 baud
+    bus.write32(0x6001_0024, 120 | 1 << 23).unwrap();         // rxfifo_full_thrhd 120, rx_tout_en (thrhd 10 at reset)
+    esp_soc::SocBus::uart_input(&mut bus, 1, b"ab");
+    assert!(bus.uart_busy);
+    bus.tick(1);
+    assert!(bus.uart_busy, "the timeout counts");
+    bus.tick(10 * crate::periph::CPU_HZ as u32 / 9600 + 10);
+    assert_ne!(bus.read32(0x6001_0004).unwrap() & 1 << 8, 0, "RXFIFO_TOUT");
+    let _ = (bus.read32(0x6001_0000).unwrap(), bus.read32(0x6001_0000).unwrap());
+    bus.tick(1);
+    assert!(!bus.uart_busy, "drained and expired: nothing needs time");
+}

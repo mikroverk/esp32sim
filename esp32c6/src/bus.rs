@@ -288,6 +288,8 @@ impl SocBus {
             Some(i) => { if self.ena_latency.on_write(old_ena, self.periph.uart[i].int_ena) { self.irq_dirty = true; } else { self.uart_busy = true; } }
             None => self.irq_dirty = true,
         }
+        // A write that enables the receive timeout while bytes wait starts its count (`Uart::needs_time`).
+        if let Some(i) = match a & !0xfff { 0x6000_0000 => Some(0), 0x6000_1000 => Some(1), _ => None } { if self.periph.uart[i].needs_time() { self.uart_busy = true; } }
     }
 
     /// Deep sleep. IDF v5.5.5 `pmu_sleep_start` (esp_hw_support/port/esp32c6/pmu_sleep.c:363-386)
@@ -693,20 +695,20 @@ impl SocBus {
 
     /// Each UART's configured baud rate, for pacing queued host input.
     fn uart_bauds(&self) -> [Option<u32>; 2] { std::array::from_fn(|port| self.periph.uart_route(port).baud) }
-    /// Release host bytes queued by `uart_input` at the configured baud rate.
+    /// Release host bytes queued by `uart_input` at the configured baud rate, and count receive timeouts.
     #[cold]
     #[inline(never)]
     fn pace_uart_input(&mut self, cycles: u32) {
         let bauds = self.uart_bauds();
         self.irq_dirty |= esp_periph::uart::pace_input(self.periph.uart.iter_mut().zip(bauds), cycles as u64, crate::periph::CPU_HZ);
-        self.uart_busy = self.ena_latency.pending() || self.periph.uart.iter().any(|u| u.has_queued());
+        self.uart_busy = self.ena_latency.pending() || self.periph.uart.iter().any(|u| u.needs_time());
     }
-    /// Cycles an idle core may skip before queued UART input or a pending INT_ENA level is due.
+    /// Cycles an idle core may skip before queued UART input, a receive timeout or a pending INT_ENA level is due.
     #[cold]
     #[inline(never)]
     pub(crate) fn uart_deadline(&self) -> Option<u64> {
         if !self.uart_busy { return None; }
-        let input = if self.periph.uart.iter().any(|u| u.has_queued()) {
+        let input = if self.periph.uart.iter().any(|u| u.needs_time()) {
             esp_periph::uart::input_deadline(self.periph.uart.iter().zip(self.uart_bauds()), crate::periph::CPU_HZ)
         } else { None };
         input.into_iter().chain(self.ena_latency.deadline()).min()
@@ -738,6 +740,7 @@ impl SocBus {
             for input in self.board.uart_rx(self.cycles) {
                 self.periph.uart_pin_input(&input);
                 self.irq_dirty = true;
+                self.uart_busy = true;   // the receive timeout counts from these bytes
             }
         }
         if self.periph.radio.rx_write.is_some() { self.radio_rx_store(); }
