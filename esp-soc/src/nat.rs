@@ -2,9 +2,10 @@
 //! natively `StdTransport`, ordinary host sockets, which also carries `--hostfwd` inbound TCP
 //! connections and UDP datagrams to the station.
 //!
-//! Behind `--wifi`'s access point the NAT is the gateway, 10.0.2.2. Behind `--wifi-sta`'s virtual
-//! station (`set_peer`) it carries `--hostfwd` only: the forwarded connections and datagrams come
-//! from the station's leased address and MAC, to the guest's own access point.
+//! Behind `--wifi`'s access point the NAT is the gateway, 10.0.2.2 by default (`set_gateway`).
+//! Behind `--wifi-sta`'s virtual station (`set_peer`) it carries `--hostfwd` only: the forwarded
+//! connections and datagrams come from the station's leased address and MAC, to the guest's own
+//! access point.
 //!
 //! TCP uses bounded buffers in both directions. SYN, data and FIN share one retransmission queue,
 //! so a dropped virtual-air frame cannot discard acknowledged guest bytes or strand a handshake.
@@ -348,6 +349,9 @@ impl Nat {
     pub fn set_peer(&mut self, local_ip: [u8; 4], local_mac: [u8; 6], guest_mac: [u8; 6], guest_ap: [u8; 4]) {
         (self.gw_ip, self.gw_mac, self.sta_mac, self.guest_ap, self.forwards_only) = (local_ip, local_mac, guest_mac, guest_ap, true);
     }
+    /// Behind `--wifi`'s access point: forwarded connections and datagrams come from `ip`, the
+    /// network's gateway (`VirtualNet::set_nat`), 10.0.2.2 unless `--net nat,station=` moved it.
+    pub fn set_gateway(&mut self, ip: [u8; 4]) { self.gw_ip = ip; }
     /// The virtual station has no lease: forwarded connections and datagrams wait for the next.
     pub fn clear_peer(&mut self) { self.sta_mac = [0; 6]; }
 

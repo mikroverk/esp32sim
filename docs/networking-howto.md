@@ -54,6 +54,24 @@ with the guest's own flows but never push those out: on a full table a new sende
 the least recently active sender the guest has never answered, or, with none, is turned away and
 its datagram lost (`inbound turned away` in the `[emu] nat:` line).
 
+Firmware that tells another device where to find it (in a QR code, over BLE, in a pairing message)
+announces its own address, 10.0.2.15, which nothing outside the emulator reaches. `--net
+nat,station=192.168.1.50` leases the station that address instead, with the gateway and resolver
+beside it on its /24: .2 and .3 as by default, or .1 and .4 where the station is one of those.
+Give it the host's own address on the LAN and forward the announced port on that address:
+`--net nat,station=192.168.1.50 --hostfwd tcp:192.168.1.50:8080-:8080`. The address and port the
+firmware announces are then the ones a device on that LAN connects to. The guest now has the
+host's address as its own, so a connection it opens to that address stays in its own network
+stack: it reaches servers on the host at another of the host's addresses. Where it needs that
+one, give the station a free address on the LAN instead, add that address to the host's interface
+as a second address, and forward on it. A forward without a guest address goes to the station's
+address, and one to an address off the station's /24 says so on its `[emu] hostfwd` line. The
+gateway still answers ARP for every other address on the /24, so the guest's connections to other
+hosts on the LAN go through the NAT as before. The address is a unicast IPv4 address whose last
+byte is 1 to 254; `station=10.0.2.15` is the default layout. `--net` refuses a mode other than
+`nat`, `user` or `none` and a key other than `epoch=` or `station=`, so `--net station=…` without
+`nat,` is an error, not the default network.
+
 With the guest as the access point (`--wifi-sta`), `--hostfwd` reaches the guest's servers through
 the virtual station: `--wifi-sta ssid=yourAP,psk=yourPassword --hostfwd tcp:127.0.0.1:8080-:80`,
 and a browser on the host opens the firmware's own pages at `http://127.0.0.1:8080/`, a captive

@@ -587,6 +587,32 @@ fn accepted_flows_past_the_bound_and_on_abort_all_are_closed() {
     assert!(nat.poll(1).is_empty(), "nothing left to forward");
 }
 
+/// On a network `--net nat,station=` moved, a forward comes from that network's gateway, on the
+/// station's /24, and the guest's answer to it finds the flow: with the NAT the access point came
+/// with (`StationLink::attach_new`) and with one that replaced it (`StationLink::set_nat`).
+#[test]
+fn a_forward_on_a_moved_network_comes_from_its_gateway() {
+    let (station, gateway) = ([192, 168, 1, 50], [192, 168, 1, 2]);
+    let forward = |link: &mut crate::wifi::StationLink, mock: &Mock, id: FlowId| {
+        mock.s().incoming.push_back((id, station, 80));
+        let net = link.net_mut().unwrap();
+        net.sta_mac = [2; 6];
+        let syn = net.poll(1).remove(0);
+        assert_eq!((flags(&syn), &syn[26..30], &syn[30..34]), (SYN, &gateway[..], &station[..]));
+        let eph = u16::from_be_bytes([syn[34], syn[35]]);
+        let syn_ack = segment_ports(80, eph, 1000, seq_of(&syn) + 1, SYN | ACK, &[]);
+        let ack = net.handle(&ethernet(&GATEWAY_MAC, &[2; 6], 0x0800, &ip_packet(6, &station, &gateway, &syn_ack)), 2);
+        assert_eq!((ack.len(), flags(&ack[0])), (1, ACK), "the guest's SYN-ACK to the gateway is the flow's");
+    };
+    let cfg = crate::wifi::ApConfig { sta_ip: Some(station), ..crate::wifi::ApConfig::parse("").unwrap() };
+    let (first, second) = (Mock::default(), Mock::default());
+    let mut link = crate::wifi::StationLink::default();
+    link.attach_new(cfg, Some(first.nat()), &crate::DebugFlags::default());
+    forward(&mut link, &first, 40);
+    link.set_nat(Some(second.nat()), false).unwrap();
+    forward(&mut link, &second, 41);
+}
+
 fn dns_query_msg(txid: u16, name: &str, qtype: u16) -> Vec<u8> {
     let mut q = txid.to_be_bytes().to_vec();
     q.extend_from_slice(&[0x01, 0x00, 0, 1, 0, 0, 0, 0, 0, 0]);
