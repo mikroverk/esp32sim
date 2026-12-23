@@ -157,8 +157,8 @@ A socket has no DTR and RTS, so esptool cannot reset the chip into the bootloade
 `--before no-reset --after no-reset` (`no_reset` in esptool 4.x). With esptool v5 the stub it uploads
 keeps running between commands, and the next command finds it ("Stub flasher is already running"). The
 emulator holds emulated time to wall time while the socket is open (as `--realtime`), so the
-UART runs at its baud rate in real time. Flash written this way lasts as long as the run: nothing
-writes it back to a file at exit.
+UART runs at its baud rate in real time. Flash written this way lasts as long as the run,
+unless `--flash-file F` keeps the flash in a file.
 
 Checked with stock esptool v5.6.0 on all five chips (`chip-id`, `flash-id`, `write-flash` of 8 KiB
 of random data with its hash verified, `verify-flash`, `read-flash` compared byte for byte), and
@@ -232,7 +232,7 @@ Pads, units and the voltage curve are in [peripherals.md](peripherals.md#host-ad
 
 Environment: `ESP_EMU_DEBUG=wifi,spi,net` is `--debug` for every run (the older
 `ESP_EMU_DEBUG_SPI`, `ESP_EMU_DEBUG_NET`, `ESP_EMU_LOG_ALL`, `ESP_EMU_RT_LOG`... still work as aliases).
-`RV32_JIT=0` keeps the RISC-V chips' decoded blocks (C3, C6, P4 and S31) but runs them through the interpreter
+`RV32_JIT=0` keeps the RISC-V chips' decoded blocks (C3, C5, C6, P4 and S31) but runs them through the interpreter
 (`--no-jit` runs no blocks either), and `RV32_JIT_HOT=N` compiles a block after N whole runs instead of 32.
 Both are read once per process. The RV32 JIT has AArch64 and WebAssembly backends; on other hosts the blocks run
 without it. The Xtensa JIT (classic ESP32, S3) also has an x86-64 backend. There, `XTENSA_JIT_HOT=N`

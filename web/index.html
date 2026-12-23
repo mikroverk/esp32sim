@@ -7,7 +7,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <script>try{const t=localStorage.getItem('esp32sim-theme');if(t==='dark'||t==='light')document.documentElement.dataset.theme=t}catch(e){}</script>
 <title>esp32sim — real ESP32 firmware in your browser, and a test bench for coding agents</title>
-<meta name="description" content="An instruction-level emulator for the ESP32, S3, C3, C6, P4 and S31 in Rust. Boots the real mask ROM, the real bootloader and unmodified firmware — in this browser tab, or on the command line as a deterministic hardware test bench for coding agents.">
+<meta name="description" content="An instruction-level emulator for the ESP32, S3, C3, C5, C6, P4 and S31 in Rust. Boots the real mask ROM, the real bootloader and unmodified firmware — in this browser tab (all but the C5), or on the command line as a deterministic hardware test bench for coding agents.">
 <meta property="og:title" content="esp32sim — real ESP32 firmware in your browser">
 <meta property="og:description" content="Boot unmodified ESP32, S3, C3, C6, P4 and S31 firmware in a browser tab, or give a coding agent a deterministic board on the command line.">
 <meta property="og:type" content="website">
@@ -238,9 +238,9 @@
 <main>
 <section class="wrap hero" style="border-top:0">
   <div>
-    <span class="kicker">ESP32 · S3 · C3 · C6 · P4 · S31 — Xtensa and RISC-V</span>
+    <span class="kicker">ESP32 · S3 · C3 · C5 · C6 · P4 · S31 — Xtensa and RISC-V</span>
     <h1>Real ESP32 firmware.<br><span>In your browser.</span></h1>
-    <p class="lede">esp32sim is an instruction-level emulator for Espressif's ESP32-S3, C3, C6, P4, S31 and the classic ESP32, written in Rust. It boots the real mask ROM, the real bootloader and an unmodified application image — here in this tab, or on your command line as a hardware test bench that a coding agent can drive.</p>
+    <p class="lede">esp32sim is an instruction-level emulator for Espressif's ESP32-S3, C3, C5, C6, P4, S31 and the classic ESP32, written in Rust. It boots the real mask ROM, the real bootloader and an unmodified application image — here in this tab (the C5 on the command line only), or on your command line as a hardware test bench that a coding agent can drive.</p>
     <div class="actions">
       <a class="button primary" href="run.html?wasm&amp;fw=panel">Run the touch panel →</a>
       <a class="button secondary" href="#demos">All demos</a>
@@ -425,7 +425,7 @@ $ esp32sim <b>--board</b> waveshare-lcd4b <b>--boot</b> rom \
 <section id="inside"><div class="wrap">
   <div class="sec-head">
     <div><span class="kicker">What's inside</span><h2>Software that behaves like the chip.</h2></div>
-    <p>Six SoCs across both of Espressif's CPU architectures. Most of the SoC model is shared; only the CPU crates are separate. The numbers are from the README and its tests.</p>
+    <p>Seven SoCs across both of Espressif's CPU architectures. Most of the SoC model is shared; only the CPU crates are separate. The numbers are from the README and its tests.</p>
   </div>
   <div class="chips">
     <div class="chip"><h3>ESP32-S3 <small>mature</small></h3><dl>
@@ -433,7 +433,7 @@ $ esp32sim <b>--board</b> waveshare-lcd4b <b>--boot</b> rom \
       <dt>Boots</dt><dd>ROM → bootloader → FreeRTOS → app</dd>
       <dt>Boards</dt><dd>ST7735, ST7701S 480×480 + touch, AMOLED 1.8, M5Stack StopWatch, WS2812, camera, I²S audio</dd>
       <dt>Wi-Fi</dt><dd>virtual APs and networks around them, WPA2, DHCP/DNS/NTP, NAT to the real network, HTTPS, pcap</dd>
-      <dt>Speed</dt><dd>block interpreter + AArch64 JIT, ~150–240 Minsn/s</dd>
+      <dt>Speed</dt><dd>block interpreter + AArch64 and x86-64 JIT, ~150–240 Minsn/s on Apple silicon</dd>
       <dt>vs silicon</dt><dd>JTAG lock-step, 8000 steps, 0 PC divergences</dd>
     </dl></div>
     <div class="chip"><h3>ESP32 (classic) <small>early</small></h3><dl>
@@ -451,6 +451,13 @@ $ esp32sim <b>--board</b> waveshare-lcd4b <b>--boot</b> rom \
       <dt>Wi-Fi</dt><dd>the same virtual APs and networks around them: scan, WPA2, DHCP, NAT</dd>
       <dt>Decoder</dt><dd>161 k instructions vs objdump, 0 mismatches</dd>
       <dt>vs silicon</dt><dd>console diff, 205/208 lines identical</dd>
+    </dl></div>
+    <div class="chip"><h3>ESP32-C5 <small>early</small></h3><dl>
+      <dt>CPU</dt><dd>1 × RISC-V RV32IMAC @ 240 MHz, the standard CLIC</dd>
+      <dt>Boots</dt><dd>ROM → bootloader → FreeRTOS → app</dd>
+      <dt>Boards</dt><dd>Waveshare ESP32-C5-MINI-KIT: WS2812 over the RMT, BOOT button; command line only, not on this page yet</dd>
+      <dt>Wi-Fi</dt><dd>not yet: Wi-Fi 6, BLE and 802.15.4 are to come</dd>
+      <dt>vs silicon</dt><dd>console diff: identical but for the USB reset cause and the saved PC, timestamps aside</dd>
     </dl></div>
     <div class="chip"><h3>ESP32-C6 <small>draft</small></h3><dl>
       <dt>CPU</dt><dd>1 × RISC-V RV32IMAC @ 160 MHz</dd>
@@ -484,6 +491,7 @@ $ esp32sim <b>--board</b> waveshare-lcd4b <b>--boot</b> rom \
     <a href="https://github.com/mikroverk/esp32sim/blob/main/docs/wasm.md">WebAssembly build</a>
     <a href="https://github.com/mikroverk/esp32sim/blob/main/docs/esp32.md">classic ESP32 status</a>
     <a href="https://github.com/mikroverk/esp32sim/blob/main/docs/esp32c3.md">C3 status</a>
+    <a href="https://github.com/mikroverk/esp32sim/blob/main/docs/esp32c5.md">C5 status</a>
     <a href="https://github.com/mikroverk/esp32sim/blob/main/docs/esp32c6.md">C6 status</a>
     <a href="https://github.com/mikroverk/esp32sim/blob/main/docs/esp32p4.md">P4 status</a>
     <a href="https://github.com/mikroverk/esp32sim/blob/main/docs/esp32s31.md">S31 status</a>
