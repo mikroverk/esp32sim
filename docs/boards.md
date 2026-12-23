@@ -667,6 +667,7 @@ Models, and where they answer:
 | `lis3dh`, `lis2dw12` | I2C 0x18 or 0x19 | Three-axis accelerometers; follow `--imu-motion` |
 | `ft5x06` | I2C 0x38 to 0x3E | touch panel points |
 | `sh1106` | I2C 0x3C or 0x3D | 128×64 monochrome OLED; the glass shows GDDRAM columns 2..129 |
+| `st7920` | `SCLK:MOSI:CS:st7920`, three output pins | 128×64 graphic LCD in serial mode (below); GDRAM only, no text |
 | `ws2812` | any output pin | addressable strip on an RMT channel |
 | `st7735` / `ili9341` | three output pins + D/C | 160×80 / 240×320 panel |
 | `ili9486` / `ili9488` | three output pins + D/C | 320×480 panel; SPI uses three-byte RGB666 even if COLMOD 0x55 is requested (ILI9486_SPEC_V001 §7.7.2; ILI9488_IDT_V100_20121128 §4.7.2.2); SPI-to-16-bit front ends are not modelled |
@@ -690,6 +691,19 @@ a `co5300` a GP-SPI host in quad mode.
 samples the shared script at `cycle / CPU_HZ`, so a run is deterministic and a driver polling at any
 rate sees the same motion. `--buslog FILE` records the GPIO edges, the GP-SPI transactions and the
 decoded bytes of each CS pulse; without it nothing is recorded and no `[buslog]` line is printed.
+
+**ST7920 in serial mode.** `SCLK:MOSI:CS:st7920` wires the module's E (SCLK), R/W (SID) and RS (CS)
+pins, PSB low. It has no D/C line and its CS is active high, so a GP-SPI host's own select never
+reaches it: the board follows the CS GPIO itself, and takes the bits when it is high, toggled by
+software (U8g2's `_SW_SPI` constructors) or clocked by a GP-SPI host routed onto SCLK and MOSI (its
+`_HW_SPI` ones). Each transfer opens with 0xF8 (instruction) or 0xFA (data), then every byte as two,
+high nibble first (Sitronix ST7920 V4.0, "Serial interface", p. 26). Modelled: the basic and extended
+instruction sets (Function Set's RE, Extended Function Set's G, taken only while RE is already set,
+Display Control, Entry Mode, standby) and Set Graphic RAM Address, vertical then horizontal, with
+16-bit GDRAM writes (pp. 16-24). The glass shows GDRAM rows 0..31, words 0..7 on its upper half and
+8..15 on its lower half (Table 7, p. 15), while the display and graphics are both on. DDRAM, CGRAM and
+the character ROMs are not modelled, so text-mode writes show nothing; scroll and line reverse are
+ignored. `examples/custom-st7920-spi` draws with U8g2 either way.
 
 ## `none` — bare module
 
