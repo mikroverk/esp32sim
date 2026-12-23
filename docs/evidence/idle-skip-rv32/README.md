@@ -109,22 +109,24 @@ one, the machine keeps the chunk and main's speed. `--net nat` with nothing open
 
 ## Correctness
 
-Two builds with `census.patch` (it counts idle rounds and hashes the bus cycle, line and instruction
-count of every interrupt and exception) ran each workload once, main against the branch. Instructions,
-idle and busy cycles, the trap hash, the exception and interrupt counts and the console SHA-256 are
-identical in all of them; only the number of idle rounds differs.
+Main `df873fe5` and `b32e8232`, both with `census.patch`, ran each workload once (`cmp.sh`). The patch
+counts idle rounds and hashes, for every interrupt and exception, its bus cycle, its line and the number of
+instructions executed so far. That number is the RISC-V core's `retired_count`: the CLI's own `insns` cannot
+show a difference there, as it counts the cycles slept as well and so always equals the cycle count.
+Instructions executed, idle and busy cycles, the trap hash, the exception and interrupt counts and the console SHA-256 are
+identical in all of them (`census.txt`); only the number of idle rounds differs.
 
-| Workload, 20 emulated seconds | Interrupts | Idle rounds, main | Idle rounds, branch |
-| --- | --- | --- | --- |
-| C3 hello | 2,019 | 49,906,690 | 10,020 |
-| C3 `gatt_server` | 4,149 | 49,836,306 | 6,113 |
-| C3 `http_request` | 2,893 | 49,599,514 | 131,198 |
-| C3 CoreMark | 2,001 | 21,834,207 | 6,121 |
-| C6 hello | 2,019 | 49,897,448 | 10,087 |
-| C6 `gatt_server` | 4,145 | 49,805,476 | 6,066 |
-| C6 `http_request` | 2,891 | 49,468,086 | 130,753 |
-| C6 CoreMark | 2,001 | 21,826,388 | 6,116 |
-| S3 `http_request` (unchanged chip) | 5,080 | 18,659,243 | 18,659,243 |
+| Workload, 20 emulated seconds | Instructions executed | Interrupts | Idle rounds, main | Idle rounds, branch |
+| --- | --- | --- | --- | --- |
+| C3 hello | 6,373,692 | 2,019 | 49,906,690 | 10,020 |
+| C3 `gatt_server` | 10,927,700 | 4,149 | 49,836,306 | 6,113 |
+| C3 `http_request` | 26,083,820 | 2,893 | 49,599,514 | 131,198 |
+| C3 CoreMark | 1,802,811,708 | 2,001 | 21,834,207 | 6,121 |
+| C6 hello | 6,985,204 | 2,019 | 49,897,448 | 10,087 |
+| C6 `gatt_server` | 12,904,219 | 4,145 | 49,805,476 | 6,066 |
+| C6 `http_request` | 34,499,457 | 2,891 | 49,468,086 | 130,753 |
+| C6 CoreMark | 1,803,317,691 | 2,001 | 21,826,388 | 6,116 |
+| S3 `http_request` (unchanged chip) | 29,694,905 + 4,328,465 | 5,080 | 18,659,243 | 18,659,243 |
 
 The same comparison over 9 s, with the CLI's reports on stderr compared too, agrees on sixteen more
 (`more-workloads.txt`): Wi-Fi station, soft-AP (alone and with the virtual station), AP + station and
@@ -205,14 +207,14 @@ web UI. On main the C3 and C6 answered with the constant 0. Host instructions re
 | C6 Wi-Fi station, `--net nat --hostfwd` | +2.1 % | +2.8 % |
 
 The same holds for `--web`, `--realtime` and the browser build by reading the code; they were not measured. The
-second column is a change to `esp-soc/src/machine.rs` that is not part of this branch. For a NAT that the host
+second column is a small change to `esp-soc/src/machine.rs` that is not part of this branch: #507, #511 and #514,
+open at the time, change that file. None of them touches `idle_chunk`. For a NAT that the host
 may answer, the bus tests that first; before it did, the cost was +7.4 % on the C3 and +9.9 % on the C6.
 The CPU table above was measured on `330f5d60`, before that reordering; the next section checks the later code.
 
 ### `b32e8232`
 
-After that reordering all 24 C3 and C6 workloads above ran for 9 s against main (`same.sh`,
-`later-code.txt`): console, stderr reports, instructions and interrupt counts are identical. User CPU, main
+The "Correctness" section is about this code. User CPU, main
 against `b32e8232`, 7 alternating pairs of 9 s (`ab-later-code.txt`; load average 25 to 42): C3 hello 1.40 → 0.03 s,
 C3 station 1.81 → 0.27, C6 hello 0.84 → 0.03, C6 station 1.23 → 0.27, C6 `gatt_server` 0.96 → 0.16; slower in no pair.
 
