@@ -671,7 +671,7 @@ Models, and where they answer:
 | `ft5x06` | I2C 0x38 to 0x3E | touch panel points |
 | `sh1106` | I2C 0x3C or 0x3D | 128×64 monochrome OLED; the glass shows GDDRAM columns 2..129 |
 | `ws2812` | any output pin | addressable strip on an RMT channel |
-| `st7735` / `ili9341` | three output pins + D/C | 160×80 / 240×320 panel |
+| `st7735` / `ili9341` | three output pins + D/C | 160×80 / 240×320 panel; the `ili9341` glass shows the RAM's columns reversed, as the 2.4"/2.8" modules are wired, so Adafruit_ILI9341's and TFT_eSPI's rotation 0 (MADCTL 0x48, MX \| BGR) is upright |
 | `ili9486` / `ili9488` | three output pins + D/C | 320×480 panel; SPI uses three-byte RGB666 even if COLMOD 0x55 is requested (ILI9486_SPEC_V001 §7.7.2; ILI9488_IDT_V100_20121128 §4.7.2.2); SPI-to-16-bit front ends are not modelled |
 | `nt7534` | three output pins + RS | 128×64 monochrome LCD; the glass shows GDDRAM columns 1..128 |
 | `co5300` | GP-SPI host | QSPI panel with its geometry; the report prints sleep, display on/off and brightness |
