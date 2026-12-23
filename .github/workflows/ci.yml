@@ -88,6 +88,7 @@ jobs:
           node --test tools/webble-adapter.test.mjs tools/webble-worker.test.mjs
           node --test tools/gpio-trace-ui-test.mjs
           node --test tools/display-state-ui-test.mjs
+          node --test tools/display-rotate-ui-test.mjs
       - name: Cardputer hardware comparison checker
         run: python3 -m unittest discover -s examples/cardputer-adv-check
       - name: Browser benchmark verdict, configuration and receipt tests

@@ -185,6 +185,7 @@ Where esp32sim differs from Espressif's esp-emu, whose flag names these follow:
 | --- | --- |
 | `--wav F` | audio captured from I2S (whichever controller played) |
 | `--tft-png F`, `--gram-png F` | display frame (visible, scaled) / raw GRAM |
+| `--display-rotate 0\|90\|180\|270` | for a panel mounted turned: `--tft-png` saves the view turned that many degrees clockwise, a script's `touch` is a point of that view, and the `--web` page starts with it, as with its `?rotate=` (which still wins). `--gram-png` and the frames and touches on the web socket stay the panel's own. It is about the panel `--tft-png` saves, the first of several on `--board custom`. The page draws the Atech kit's TFT in a layout of its own, which does not turn. A board without a display refuses the option |
 | `--no-dump` | skip the register dump at exit |
 | `--adc PIN` | (repeatable) last completed ADC conversion on that GPIO: 12-bit raw count and generation |
 | `--adc-raw PIN=COUNT` | (repeatable) a post-attenuation 12-bit count (0..4095) on that pad, before the first instruction |
@@ -258,6 +259,10 @@ One action per line, `<seconds> <cmd> [args]`; buttons/encoder are active low.
 5.2  power battery 3700 40 #   `power battery <mV> <percent>` and `power battery none`
 5.5  stop
 ```
+
+`touch` takes panel coordinates, pixels of the unscaled `--tft-png` frame. With `--display-rotate` they
+are pixels of the turned view: with 90 on a 368×448 panel, `touch 0 0 1` presses the panel at (0, 447).
+A point beyond the turned view's edge counts as on it.
 
 `power` is for boards whose power management chip reports the battery, USB power and its key
 (`waveshare-amoled175`, [boards.md](boards.md#power-on-the-amoled-175)). On any other board the
