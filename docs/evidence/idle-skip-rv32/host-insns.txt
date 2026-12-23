@@ -6,3 +6,7 @@ c3-wifi 3s --irq-latency main=10997990562 first=11766185327 branch=11926888244 r
 c6-wifi 3s --irq-latency main=7688452801 first=8441897722 branch=8592052044 reordered=7733888523
 c3-hostfwd 3s  main=10611454023 first=11399417178 branch=10795484013 reordered=10842352777
 c6-hostfwd 3s  main=7498143415 first=8240827377 branch=7657383787 reordered=7711392199
+# the S3, whose scheduler shares Machine::idle_chunk: main against cfb1f800
+s3-hello 10s  main=2506243379 reordered=2506501157
+s3-http 10s  main=16303670241 reordered=16325340720
+s3-tank 5s  main=175164948998 reordered=175506322419

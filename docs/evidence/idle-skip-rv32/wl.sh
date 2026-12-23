@@ -20,6 +20,7 @@ case $what in
   http)     echo "$base $(img http_request http_request) --wifi $ap --net none";;
   coremark) echo "$base $(img coremark coremark_bench)";;
   wifi)     echo "$base --bootloader $F/${hello}wifi-bootloader.bin --ptable $F/${hello}wifi-ptable.bin --app $F/${hello}wifi_station.bin --wifi ssid=esp32sim,psk=esp32sim-pass --net none";;
+  tank)     echo "$base --flash-mb 16 --psram-mb 8 --board waveshare-amoled18-v2 --bootloader $F/pocket-tank-bootloader.bin --ptable $F/pocket-tank-ptable.bin --app $F/pocket-tank.bin --flash-at 0x290000=$F/../local/model_q4.bin";;
   hostfwd)  echo "$base --bootloader $F/${hello}wifi-bootloader.bin --ptable $F/${hello}wifi-ptable.bin --app $F/${hello}wifi_station.bin --wifi ssid=esp32sim,psk=esp32sim-pass --net nat --hostfwd tcp:127.0.0.1:0-:80";;
   softap)   echo "$base $(fw softap wifi_softap)";;
   softapsta) echo "$base $(fw softap wifi_softap) --wifi-sta ssid=esp32sim-ap,psk=esp32sim-pass";;

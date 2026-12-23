@@ -188,7 +188,7 @@ small differences mean little here.
 | S3 `http_request`, second series | 10 | 0.88 | 0.88 | +0.1 % | 12/25 |
 
 The first S3 `http_request` series had four branch runs above 1.9 s and one main run, so it was repeated
-with 25 pairs on a quieter machine: no difference. The S3 core is not touched, so pocket-tank was not run.
+with 25 pairs on a quieter machine: no difference.
 
 ### Where the chunk stays
 
@@ -216,6 +216,11 @@ above was measured on `330f5d60`, before both changes; the next section checks t
 The "Correctness" section is about `b32e8232`; `cfb1f800` changes only which test comes first. User CPU, main
 against `b32e8232`, 7 alternating pairs of 9 s (`ab-later-code.txt`; load average 25 to 42): C3 hello 1.40 → 0.03 s,
 C3 station 1.81 → 0.27, C6 hello 0.84 → 0.03, C6 station 1.23 → 0.27, C6 `gatt_server` 0.96 → 0.16; slower in no pair.
+
+The S3 runs the reordered `Machine::idle_chunk` too, so pocket-tank was measured on `cfb1f800` (`ab-pocket-tank.txt`,
+7 pairs of 10 s, load average 2 to 13): 19.24 → 19.04 s, -1.1 %, slower in 2 of 7. Host instructions retired: pocket-tank
++0.19 % (5 s), S3 hello +0.01 % and S3 `http_request` +0.13 % (10 s). The guest's instructions on each core, exceptions
+and interrupts are the same as on main in all three.
 
 ## Reproduce
 
