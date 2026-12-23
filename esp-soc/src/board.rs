@@ -240,7 +240,7 @@ impl BoardModel for NoBoard {
 ///
 /// Parsed from `--device SPEC`, where the trailing field is always the model:
 /// `BUS:ADDR:MODEL` (I2C, addr `0x76` or decimal `118`), `PIN:LEDS:ws2812`,
-/// `SCLK:MOSI:CS:DC:st7735`, `HOST:WIDTH:HEIGHT:XOFF:co5300`.
+/// `SCLK:MOSI:CS:DC:st7735`, `HOST:WIDTH:HEIGHT:XOFF:co5300`, `SCLK:CS:SO:max6675`.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum DeviceSpec {
     I2c { bus: u8, addr: u8, model: String },
@@ -263,6 +263,9 @@ pub enum DeviceSpec {
     /// A 128×64 ST7920 module in serial mode: SCLK, SID (MOSI) and an active-high CS, no D/C.
     St7920 { sclk: u8, mosi: u8, cs: u8 },
     Co5300 { host: u8, width: usize, height: usize, x_offset: u16 },
+    /// A read-only device on GPIOs: the guest toggles SCLK and CS and reads SO, which the device
+    /// drives (the MAX6675).
+    ShiftOut { sclk: u8, cs: u8, so: u8, model: String },
 }
 
 impl DeviceSpec {
@@ -346,7 +349,13 @@ impl DeviceSpec {
                 let x_offset = u16::try_from(n[3]).map_err(|_| format!("--device: x offset {} too large", n[3]))?;
                 Ok(DeviceSpec::Co5300 { host: byte(n[0], "host")?, width: n[1] as usize, height: n[2] as usize, x_offset })
             }
-            _ => Err(format!("--device: unknown model {kind:?} (tmp102, max30205, adxl345, ina226, amg8833, ms5611, ms5837, max30100, bmp180, bmp280, bmp388, bmp390, bma400, bmi160, bmi270, bmm150, qmc5883l, qmc5883p, lis2mdl, lsm303dlhc-accel, lsm303dlhc-mag, ft5x06, aht10, aht20, aht21, lsm6ds3, mpu6500, mpu6886, mpu9250, lis3dh, lis2dw12, sh1106, tcs34725, htu21d, sht21, si7021, max30102, vl6180x, cardkb2, pn532, serlcd, pcf8523, pcf8574, pcf8574a, mcp23008, mcp23017, drv2605l, rda5807m, ws2812, st7735, ili9341, ili9486, ili9488, ili9225, gc9b72, nt7534, st7920, co5300)")),
+            "max6675" => {
+                let n = numbers(3)?;
+                let (sclk, cs, so) = (byte(n[0], "sclk")?, byte(n[1], "cs")?, byte(n[2], "so")?);
+                if sclk == cs || sclk == so || cs == so { return Err(format!("--device: {kind} needs three different pins, got {s:?}")); }
+                Ok(DeviceSpec::ShiftOut { sclk, cs, so, model: kind })
+            }
+            _ => Err(format!("--device: unknown model {kind:?} (tmp102, max30205, adxl345, ina226, amg8833, ms5611, ms5837, max30100, bmp180, bmp280, bmp388, bmp390, bma400, bmi160, bmi270, bmm150, qmc5883l, qmc5883p, lis2mdl, lsm303dlhc-accel, lsm303dlhc-mag, ft5x06, aht10, aht20, aht21, lsm6ds3, mpu6500, mpu6886, mpu9250, lis3dh, lis2dw12, sh1106, tcs34725, htu21d, sht21, si7021, max30102, vl6180x, cardkb2, pn532, serlcd, pcf8523, pcf8574, pcf8574a, mcp23008, mcp23017, drv2605l, rda5807m, ws2812, st7735, ili9341, ili9486, ili9488, ili9225, gc9b72, nt7534, st7920, co5300, max6675)")),
         }
     }
 }
@@ -357,6 +366,7 @@ impl DeviceSpec {
 pub fn validate_specs(specs: &[DeviceSpec]) -> Result<(), String> {
     let mut addrs: Vec<(u8, u8)> = Vec::new();
     let mut panels: Vec<&'static str> = Vec::new();
+    let mut selects: Vec<u8> = Vec::new();
     for spec in specs {
         let panel = match spec {
             DeviceSpec::St7735 { .. } | DeviceSpec::Ili9341 { .. } | DeviceSpec::Ili9486 { .. } | DeviceSpec::Ili9488 { .. } | DeviceSpec::Ili9225 { .. } | DeviceSpec::Gc9b72 { .. } => Some("a TFT panel (st7735/ili9341/ili9486/ili9488/ili9225/gc9b72)"),
@@ -364,6 +374,12 @@ pub fn validate_specs(specs: &[DeviceSpec]) -> Result<(), String> {
             DeviceSpec::St7920 { .. } => Some("an st7920 panel"),
             DeviceSpec::Co5300 { .. } => Some("a co5300 panel"),
             DeviceSpec::Ws2812 { .. } => None,
+            // Several may share SCLK and SO, as on a breadboard; CS is what tells them apart.
+            DeviceSpec::ShiftOut { cs, .. } => {
+                if selects.contains(cs) { return Err(format!("--device: another device already uses pin {cs} as its CS")); }
+                selects.push(*cs);
+                None
+            }
             DeviceSpec::I2c { bus, addr, model } => {
                 if addrs.contains(&(*bus, *addr)) {
                     return Err(format!("--device: another device already answers on bus {bus} at address {addr:#04x}"));
@@ -435,6 +451,14 @@ pub struct ConfigurableBoard {
     /// Whether `--buslog` asked for the decoded bus activity. Off means nothing is recorded and
     /// nothing is printed, which is what keeps a plain run's memory and stderr flat.
     buslog: bool,
+    /// Read-only devices on GPIOs (SCLK, CS, SO), and the MAX6675s among them by CS pin.
+    shift_outs: Vec<crate::devices::shift_out::ShiftOut>,
+    max6675: Vec<(u8, crate::devices::max6675::Max6675Shared)>,
+    /// What those devices drive onto SO since the bus last drained it, and the SO pins they let go.
+    edges: Vec<BoardEdge>,
+    released: Vec<u8>,
+    /// The bus cycle of the GPIO write being decoded, for the edges it causes.
+    cycle: VirtualCycle,
 }
 
 /// Monochrome panel RAM shared between a device (which writes it) and the board (which shows it).
@@ -493,6 +517,7 @@ impl ConfigurableBoard {
             sh1106: None, serlcd: Vec::new(), nt7534: None, nt7534_driver: None, nt7534_spi: None, nt7534_rs: None,
             st7920: None,
             strips: Vec::new(), ft5x06: None, gpio_events: 0, spi_tx_log: Vec::new(), clock_hz, buslog: false,
+            shift_outs: Vec::new(), max6675: Vec::new(), edges: Vec::new(), released: Vec::new(), cycle: 0,
         };
         for spec in board.specs.clone() {
             match spec {
@@ -562,11 +587,26 @@ impl ConfigurableBoard {
                     }
                     if model == "ft5x06" { board.ft5x06.get_or_insert_with(Default::default); }
                 }
+                DeviceSpec::ShiftOut { sclk, cs, so, model } => {
+                    let device: Box<dyn crate::devices::shift_out::ShiftOutDevice> = match model.as_str() {
+                        "max6675" => {
+                            let max = crate::devices::max6675::Max6675Shared::default();
+                            board.max6675.push((cs, max.clone()));
+                            Box::new(max)
+                        }
+                        other => unreachable!("model {other} validated in DeviceSpec::parse"),
+                    };
+                    board.shift_outs.push(crate::devices::shift_out::ShiftOut::new(sclk, cs, so, device));
+                }
             }
         }
         board
     }
     pub fn specs(&self) -> &[DeviceSpec] { &self.specs }
+    /// The MAX6675 selected by this CS pin, to set its thermocouple temperature or open it.
+    pub fn max6675(&self, cs: u8) -> Option<crate::devices::max6675::Max6675Shared> {
+        self.max6675.iter().find(|(pin, _)| *pin == cs).map(|(_, max)| max.clone())
+    }
     /// Shared display state, selected by its initial bus and address.
     pub fn serlcd(&self, bus: u8, address: u8) -> Option<crate::devices::serlcd::SerLcdShared> {
         self.serlcd.iter().find(|(b, a, _)| *b == bus && *a == address).map(|(_, _, lcd)| lcd.lock().unwrap().state.clone())
@@ -650,7 +690,7 @@ impl BoardModel for ConfigurableBoard {
     /// attach. A board whose only sensor sits on I2C therefore still needs it, or `--imu-motion`
     /// never leaves the first frame — the clock stays at 0 for the whole run.
     fn uses_gpio_edges(&self) -> bool {
-        self.bitbang.is_some() || self.nt7534_spi.is_some() || self.has_motion_sensor()
+        self.bitbang.is_some() || self.nt7534_spi.is_some() || !self.shift_outs.is_empty() || self.has_motion_sensor()
             || self.specs.iter().any(|s| matches!(s, DeviceSpec::I2c { model, .. } if model == "drv2605l"))
             || self.specs.iter().any(|s| matches!(s, DeviceSpec::I2c { model, .. } if model == "pcf8523")) || self.st7920.is_some()
     }
@@ -660,6 +700,20 @@ impl BoardModel for ConfigurableBoard {
         // I2C sensor on a bare board move like the same part on a preset board; without it the
         // clock stayed at 0 and mode 1 never left its first frame.
         self.motion.cycle.store(cycle, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    fn gpio_output_at(&mut self, cycle: VirtualCycle, changes: &[(u8, bool)], _enabled: u64, _output: u64) {
+        self.cycle = cycle;
+        if !changes.is_empty() { self.gpio_changes(changes); }
+    }
+    /// What a read-only device put on its SO pin: the next GPIO read drains it, with no time passing.
+    fn take_edges(&mut self) -> Vec<BoardEdge> { std::mem::take(&mut self.edges) }
+    fn released_inputs(&mut self) -> Vec<u8> { std::mem::take(&mut self.released) }
+    /// A read-only device whose CS was low lets go of SO: the chip's pins are inputs again.
+    fn guest_reset(&mut self, _cycle: VirtualCycle, _cause: u32) {
+        for so in &mut self.shift_outs {
+            if so.reset() && !self.released.contains(&so.out_pin) { self.released.push(so.out_pin); }
+        }
     }
 
     fn gpio_changes(&mut self, changes: &[(u8, bool)]) {
@@ -675,6 +729,18 @@ impl BoardModel for ConfigurableBoard {
             // The monochrome panel (NT7534) does the same with RS.
             if let (Some(rs), Some(drv), Some(spi)) = (self.nt7534_rs, self.nt7534_driver.as_mut(), self.nt7534_spi.as_mut()) {
                 if pin == rs { drv.set_rs(level); } else if let Some(b) = spi.pin(pin, level) { drv.byte(b); }
+            }
+            // A read-only device answers on SO. The bus applies the edges before the releases, so a
+            // pin driven again after its release is taken off the release list.
+            for so in &mut self.shift_outs {
+                match so.pin(pin, level) {
+                    Some(crate::devices::shift_out::Drive::Level(out)) => {
+                        self.released.retain(|&p| p != so.out_pin);
+                        self.edges.push(BoardEdge { cycle: self.cycle, pin: so.out_pin, level: out });
+                    }
+                    Some(crate::devices::shift_out::Drive::Release) if !self.released.contains(&so.out_pin) => self.released.push(so.out_pin),
+                    _ => {}
+                }
             }
         }
     }
@@ -1970,5 +2036,114 @@ mod configurable_tests {
         board.advance_to(10_000_000_000);
         let late = read(&mut mag);
         assert_ne!(early, late, "10 s of guest time must turn the field: {early:?} vs {late:?}");
+    }
+
+    /// SO as the guest's GPIO read sees it: what the board drove last, or None once released.
+    fn so_level(board: &mut ConfigurableBoard, so: u8, level: &mut Option<bool>) {
+        for e in board.take_edges() { if e.pin == so { *level = Some(e.level); } }
+        if board.released_inputs().contains(&so) { *level = None; }
+    }
+
+    /// Adafruit MAX6675-library 1.1.2 `readCelsius`: CS low; per bit SCLK low, read SO, SCLK high;
+    /// CS high. Returns the word and whether SO was let go after CS rose.
+    fn read_max6675(board: &mut ConfigurableBoard, (sclk, cs, so): (u8, u8, u8)) -> (u16, bool) {
+        let mut level = None;
+        let write = |board: &mut ConfigurableBoard, pin: u8, high: bool, level: &mut Option<bool>| {
+            board.gpio_output_at(7, &[(pin, high)], 0, 0);
+            so_level(board, so, level);
+        };
+        write(board, cs, false, &mut level);
+        let mut word = 0u16;
+        for _ in 0..16 {
+            write(board, sclk, false, &mut level);
+            word = word << 1 | u16::from(level.expect("SO driven while CS is low"));
+            write(board, sclk, true, &mut level);
+        }
+        write(board, cs, true, &mut level);
+        (word, level.is_none())
+    }
+
+    #[test]
+    fn max6675_spec_takes_three_distinct_pins_and_one_device_per_cs() {
+        assert_eq!(DeviceSpec::parse("18:5:19:max6675").unwrap(), DeviceSpec::ShiftOut { sclk: 18, cs: 5, so: 19, model: "max6675".into() });
+        for bad in ["18:5:max6675", "18:5:19:4:max6675", "18:18:19:max6675", "18:5:5:max6675", "18:5:256:max6675", "a:5:19:max6675"] {
+            assert!(DeviceSpec::parse(bad).is_err(), "{bad}");
+        }
+        let specs = |list: &[&str]| list.iter().map(|s| DeviceSpec::parse(s).unwrap()).collect::<Vec<_>>();
+        assert!(validate_specs(&specs(&["18:5:19:max6675", "18:6:19:max6675"])).is_ok(), "two on one SCLK and SO, told apart by CS");
+        assert!(validate_specs(&specs(&["18:5:19:max6675", "17:5:16:max6675"])).is_err(), "one CS selects one device");
+    }
+
+    #[test]
+    fn a_gpio_reader_sees_the_max6675_word_msb_first() {
+        let mut board = ConfigurableBoard::new(vec![DeviceSpec::parse("18:5:19:max6675").unwrap()], 1_000_000_000);
+        assert!(board.uses_gpio_edges(), "SO answers through the GPIO edge path");
+        assert!(!board.uses_spi_pins(), "hardware SPI routes are not decoded for it");
+        assert_eq!(read_max6675(&mut board, (18, 5, 19)), (100 << 3, true), "25 °C, then SO three-state");
+        let max = board.max6675(5).expect("the MAX6675 on CS 5");
+        assert!(board.max6675(18).is_none());
+        max.lock().unwrap().set_temperature(1023.75);
+        assert_eq!(read_max6675(&mut board, (18, 5, 19)).0, 0x7ff8, "D15 0, then every reading bit; SCLK was left high");
+        max.lock().unwrap().set_temperature(200.5);
+        assert_eq!(read_max6675(&mut board, (18, 5, 19)).0 >> 3, 802);
+        max.lock().unwrap().set_open(true);
+        assert_eq!(read_max6675(&mut board, (18, 5, 19)).0 & 4, 4, "D2: open thermocouple");
+        let edge = { board.gpio_output_at(42, &[(5, false)], 0, 0); board.take_edges() };
+        assert_eq!(edge, [BoardEdge { cycle: 42, pin: 19, level: false }], "at the cycle of the CS write");
+    }
+
+    #[test]
+    fn cs_restarts_the_max6675_frame() {
+        let mut board = ConfigurableBoard::new(vec![DeviceSpec::parse("18:5:19:max6675").unwrap()], 1_000_000_000);
+        board.max6675(5).unwrap().lock().unwrap().set_temperature(1023.75);
+        board.gpio_changes(&[(5, false)]);
+        for _ in 0..5 { board.gpio_changes(&[(18, true), (18, false)]); }
+        board.take_edges();
+        board.gpio_changes(&[(5, true), (5, false)]);
+        assert_eq!(board.take_edges().last().map(|e| e.level), Some(false), "D15 again");
+        assert!(board.released_inputs().is_empty(), "driven again after the release in the same batch");
+        board.gpio_changes(&[(18, true), (18, false)]);
+        assert_eq!(board.take_edges().last().map(|e| e.level), Some(true), "then D14");
+        // A chip reset mid-frame lets go of SO and starts over at D15.
+        board.guest_reset(0, 1);
+        assert_eq!(board.released_inputs(), [19]);
+        assert_eq!(read_max6675(&mut board, (18, 5, 19)), (0x7ff8, true));
+    }
+
+    #[test]
+    fn unrelated_pins_and_a_panel_on_the_same_clock_do_not_advance_it() {
+        // The panel shares SCLK 18 and has its own CS 41; the second MAX6675 shares SCLK and SO.
+        let specs = ["18:23:41:40:st7735", "18:5:19:max6675", "18:6:19:max6675"].map(|s| DeviceSpec::parse(s).unwrap()).to_vec();
+        let mut board = ConfigurableBoard::new(specs, 1_000_000_000);
+        board.max6675(5).unwrap().lock().unwrap().set_temperature(1.0);
+        board.max6675(6).unwrap().lock().unwrap().set_temperature(2.0);
+        board.gpio_changes(&[(41, false), (40, false)]);
+        for bit in 0..8 { board.gpio_changes(&[(23, 0x29u8 & (0x80 >> bit) != 0), (18, true), (18, false)]); }
+        board.gpio_changes(&[(41, true), (2, true), (2, false), (19, true), (40, true)]);
+        assert!(board.take_edges().is_empty() && board.released_inputs().is_empty(), "nothing selects a MAX6675");
+        assert!(board.tft.as_ref().unwrap().on, "the panel still took DISPON");
+        assert_eq!(read_max6675(&mut board, (18, 5, 19)).0, 4 << 3, "CS 5 selects 1 °C");
+        board.gpio_changes(&[(5, false)]);
+        for _ in 0..3 { board.gpio_changes(&[(18, true), (18, false), (12, true), (12, false), (6, true)]); }
+        board.take_edges();
+        board.gpio_changes(&[(5, true), (6, false)]);
+        assert_eq!(board.take_edges().last().map(|e| e.level), Some(false), "CS 6 drives its own D15");
+        assert!(board.released_inputs().is_empty(), "SO stays driven by the device now selected");
+        let mut word = 0u16; let mut level = Some(false);
+        for _ in 0..16 {
+            board.gpio_changes(&[(18, false)]); so_level(&mut board, 19, &mut level);
+            word = word << 1 | u16::from(level.unwrap()); board.gpio_changes(&[(18, true)]);
+        }
+        assert_eq!(word, 8 << 3, "2 °C from the second device");
+    }
+
+    #[test]
+    fn boards_without_one_drive_no_inputs() {
+        let mut board = ConfigurableBoard::new(vec![DeviceSpec::parse("18:23:41:40:st7735").unwrap()], 1_000_000_000);
+        board.gpio_output_at(5, &[(41, false), (18, true), (18, false), (41, true)], 0, 0);
+        assert!(board.take_edges().is_empty() && board.released_inputs().is_empty());
+        board.guest_reset(0, 1);
+        assert!(board.released_inputs().is_empty());
+        assert!(!ConfigurableBoard::new(vec![DeviceSpec::parse("8:12:ws2812").unwrap()], 1_000_000_000).uses_gpio_edges());
     }
 }

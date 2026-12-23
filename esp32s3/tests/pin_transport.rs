@@ -379,3 +379,41 @@ fn legacy_gpio_callback_still_receives_only_level_changes() {
     m.bus.write32(0x6000_4028, 16).unwrap();
     assert_eq!(*changes.lock().unwrap(), [(4, true), (4, false)]);
 }
+
+/// Adafruit MAX6675-library 1.1.2 `readCelsius` on SCLK 18, CS 5, SO 19 of a `--board custom`:
+/// digitalWrite and digitalRead through the GPIO registers, the bits arriving on GPIO_IN with no
+/// time passing. IDF v5.5.4 components/soc/esp32s3/register/soc: gpio_reg.h (OUT_W1TS 0x08,
+/// OUT_W1TC 0x0c, ENABLE_W1TS 0x24, IN 0x3c, FUNC18_OUT_SEL_CFG 0x554 + 4n), io_mux_reg.h (MCU_SEL
+/// at bit 12, FUN_IE bit 9); SIG_GPIO_OUT_IDX 256 from include/soc/gpio_sig_map.h.
+#[test]
+fn gpio_reads_take_a_bit_banged_max6675_word() {
+    use esp_soc::board::{ConfigurableBoard, DeviceSpec};
+    let mut m = esp32s3::machine([0; 6]);
+    let board = ConfigurableBoard::new(vec![DeviceSpec::parse("18:5:19:max6675").unwrap()], 1_000_000_000);
+    let max = board.max6675(5).unwrap();
+    max.lock().unwrap().set_temperature(200.5);
+    m.bus.board = Box::new(board);
+    m.bus.attach_board_devices();
+    let bus = &mut m.bus;
+    for pin in [5, 18, 19] { bus.write32(0x6000_9004 + 4 * pin, 1 << 12 | 1 << 9).unwrap(); }
+    for pin in [5, 18] { bus.write32(0x6000_4554 + 4 * pin, 256).unwrap(); }
+    bus.write32(0x6000_4024, 1 << 5 | 1 << 18).unwrap();
+    bus.write32(0x6000_4008, 1 << 5).unwrap();
+    let so = |bus: &mut esp32s3::bus::SocBus| bus.read32(0x6000_403c).unwrap() >> 19 & 1 != 0;
+    let read = |bus: &mut esp32s3::bus::SocBus| -> (u16, bool) {
+        let cycles = bus.cycles;
+        bus.write32(0x6000_400c, 1 << 5).unwrap();
+        let mut word = 0u16;
+        for _ in 0..16 {
+            bus.write32(0x6000_400c, 1 << 18).unwrap();
+            word = word << 1 | u16::from(so(bus));
+            bus.write32(0x6000_4008, 1 << 18).unwrap();
+        }
+        bus.write32(0x6000_4008, 1 << 5).unwrap();
+        assert_eq!(bus.cycles, cycles, "the bits need no time to pass");
+        (word, so(bus))
+    };
+    assert_eq!(read(bus), (802 << 3, true), "200.5 °C; SO floats high once CS rises");
+    max.lock().unwrap().set_open(true);
+    assert_eq!(read(bus).0 & 4, 4, "D2: open thermocouple");
+}

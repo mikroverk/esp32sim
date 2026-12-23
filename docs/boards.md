@@ -627,7 +627,8 @@ Not a board of its own: `--board custom --device SPEC` (repeatable) starts from 
 preset peripherals and attaches exactly the devices named. Every spec is `BUS:ADDR:MODEL` for I2C
 (bus 0 or 1, address 0x08 to 0x77, decimal or `0x` hex), `PIN:LEDS:ws2812`,
 `SCLK:MOSI:CS:DC:st7735`, `ili9341`, `ili9486` or `ili9488`, `SCLK:MOSI:CS:RS:nt7534`, or
-`HOST:WIDTH:HEIGHT:XOFF:co5300` for a QSPI panel.
+`HOST:WIDTH:HEIGHT:XOFF:co5300` for a QSPI panel, or `SCLK:CS:SO:max6675` for a read-only part on three
+GPIOs.
 
 Models, and where they answer:
 
@@ -678,6 +679,7 @@ Models, and where they answer:
 | `ili9225` | three output pins + RS | 176×220 panel (the 2.2" module TFT_22_ILI9225 drives): RS low bytes pick the register, RS high bytes are 16-bit words, R22h's are RGB565 pixels placed by the entry mode and window (ILI9225B_DS_V05 §7.3.3, §8.2); the page shows the GRAM as addressed, R01h's SS/GS and R03h's BGR are not applied, and nothing is read back |
 | `nt7534` | three output pins + RS | 128×64 monochrome LCD; the glass shows GDDRAM columns 1..128 |
 | `co5300` | GP-SPI host | QSPI panel with its geometry; the report prints sleep, display on/off and brightness |
+| `max6675` | SCLK and CS outputs, SO input | K-thermocouple converter, 25 °C until set through `ConfigurableBoard::max6675(cs)` (`set_temperature`, `set_open` for D2); software SPI only (below) |
 
 Two rules the CLI enforces, because the board has one slot for each: no two devices may share a
 (bus, address), and no second panel of a kind (a second `st7735`, `ili9341`, `ili9486`, `ili9488`, `ili9225`, `gc9b72`, `nt7534`, `sh1106` or
@@ -691,6 +693,13 @@ whether the controller drives CS or the sketch does with a GPIO. D/C (RS) is alw
 delivers its edges before each transaction. Nothing is read back on MISO.
 `examples/custom-ili9341-spi` draws on an `ili9341` over SPI2, `examples/custom-ili9225-spi` on an `ili9225` and `examples/custom-gc9b72-spi` on a `gc9b72`. A strip still needs an RMT channel and
 a `co5300` a GP-SPI host in quad mode.
+
+**Read-only parts on GPIOs.** A `max6675` answers a sketch that toggles SCLK and CS with
+`digitalWrite` and reads SO with `digitalRead` (Adafruit's MAX6675-library does): CS falling puts D15
+on SO, each SCLK falling edge after a rising one the next bit, MSB first, and CS rising lets SO float
+again (19-2235 Rev 1, Figures 1b and 2). The bits arrive through the board's GPIO input edges, so a
+read right after a write sees them with no time passing. Clocks while CS is high, and other pins, do
+nothing; several may share SCLK and SO with a CS each. A GP-SPI host reading it is not decoded yet.
 
 `--imu-motion 1` works on a bare board: the board stores the guest clock, and the sensor model
 samples the shared script at `cycle / CPU_HZ`, so a run is deterministic and a driver polling at any
