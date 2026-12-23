@@ -8,6 +8,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import unicodedata
 import unittest
 
 TOOL = Path(__file__).with_name('make-sd-image.py')
@@ -56,7 +57,8 @@ class Card:
         assert (lead, struc, trail) == (0x4161_5252, 0x6141_7272, 0xaa55_0000)
         assert self.used == {n for n, v in enumerate(self.fat) if v} - {0, 1}, 'no cluster is lost'
         assert free == self.fat.count(0), 'FSInfo has the free clusters'
-        assert following not in self.used and following - 1 in self.used, 'and the one after the last used'
+        if free: assert following == max(self.used) + 1 < len(self.fat), 'and the one after the last used'
+        else: assert following == 0xffff_ffff, 'and no hint without one'
 
     def chain(self, cluster):
         out = []
@@ -69,6 +71,7 @@ class Card:
 
     def walk(self, path, cluster, parent):
         data, long, seen = self.chain(cluster), [], []
+        assert parent is None or data[:11] + data[32:43] == b'.          ..         ', 'a subdirectory starts with its dot entries'
         for at in range(0, len(data), 32):
             e = data[at:at + 32]
             if e[0] == 0:
@@ -208,6 +211,18 @@ class CardTests(Case):
         self.put('cafe\u0301.txt')
         self.assertEqual(list(self.make()[0].files), ['/caf\u00e9.txt'])
 
+    def test_the_form_of_an_accent_does_not_change_the_card(self):
+        """With the accents apart, café sorts before cafz, and ő before ü: their aliases differ in the number alone."""
+        images = []
+        for form in ('NFC', 'NFD'):
+            self.folder = self.tmp / form
+            for name in ('caf\u00e9.txt', 'cafz.txt', '\u0151.txt', '\u00fc.txt'): self.put(unicodedata.normalize(form, name), name.encode())
+            card, _ = self.make()
+            images.append(self.image.read_bytes())
+            self.assertEqual(list(card.alias.items()), [('/cafz.txt', 'CAFZ.TXT'), ('/caf\u00e9.txt', 'CAF_~1.TXT'),
+                                                        ('/\u00fc.txt', '_~1.TXT'), ('/\u0151.txt', '_~2.TXT')], form)
+        self.assertTrue(images[0] == images[1], 'the same bytes')
+
     def test_aliases(self):
         """hello.txt has to be HELLO.TXT: a FatFs without long names looks for that."""
         want = {'hello.txt': 'HELLO   TXT', 'data': 'DATA       ', 'READ-ME.1': 'READ-ME 1  ', 'ABCDEFGH.IJK': 'ABCDEFGHIJK',
@@ -269,15 +284,9 @@ class RefusalTests(Case):
         """The last cluster counts: 34 MiB have 66504, one of them the root directory's."""
         clusters = tool.layout(34)[3]
         with self.put('big').open('wb') as f: f.truncate((clusters - 1) * 512)
-        self.assertEqual(len(self.make_full(34).used), clusters)
+        self.assertEqual(len(self.make(34)[0].used), clusters)
         with self.put('big').open('wb') as f: f.truncate((clusters - 1) * 512 + 1)
-        self.image.unlink()
         self.refused('does not fit on a card of 34 MiB', 34)
-
-    def make_full(self, size_mib):
-        """A card without a free cluster: FSInfo's next one is past the end."""
-        tool.make(self.image, tool.scan(self.folder, []), size_mib)
-        return Card(self.image)
 
     def test_a_file_of_4_gib(self):
         for size, message in ((1 << 32, 'smaller than 4 GiB'), ((1 << 32) - 1, 'does not fit')):

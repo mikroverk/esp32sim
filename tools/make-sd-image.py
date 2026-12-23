@@ -35,11 +35,11 @@ class Node:
 
 
 def scan(folder, skipped):
-    """The nodes for what `folder` holds, in the order of their names."""
+    """The nodes for what `folder` holds, in the order of their names. Those are in NFC, before they are
+    sorted too: macOS may keep an accent as a character of its own."""
     nodes = []
-    for p in sorted(folder.iterdir(), key=lambda p: p.name):
+    for name, p in sorted((unicodedata.normalize('NFC', p.name), p) for p in folder.iterdir()):
         if p.name == '.DS_Store' or p.name.startswith('._'): skipped.append(p); continue
-        name = unicodedata.normalize('NFC', p.name)  # macOS may keep an accent as a character of its own
         if p.is_dir() and not p.is_symlink(): nodes.append(Node(p, name, scan(p, skipped)))
         elif p.is_file(): nodes.append(Node(p, name, size=p.stat().st_size))
         else: raise ValueError(f'{p}: neither a file nor a directory (a link to a directory is not followed)')
@@ -132,8 +132,9 @@ def make(image, children, size_mib):
     # "Boot Sector and BPB", then the FAT32 fields from offset 36. No label: "NO NAME" here and no entry in the root.
     boot = struct.pack('<3s8sHBHBHHBHHHII', b'\xeb\x58\x90', b'ESP32SIM', SECTOR, spc, RESERVED, 2, 0, 0, 0xf8, 0, 63, 255, PARTITION, total)
     boot += struct.pack('<IHHIHH12xBBBI11s8s420xH', fat, 0, 0, root.cluster, 1, 6, 0x80, 0, 0x29, 0x5d1c_0b17, b'NO NAME    ', b'FAT32   ', 0xaa55)
-    # "FAT32 FSInfo Sector Structure and Backup Boot Sector"
-    info = struct.pack('<I480xIII12xI', 0x4161_5252, 0x6141_7272, clusters + 2 - len(table), len(table), 0xaa55_0000)
+    # "FAT32 FSInfo Sector Structure and Backup Boot Sector": how many clusters are free and the first, or no hint
+    free = clusters + 2 - len(table)
+    info = struct.pack('<I480xIII12xI', 0x4161_5252, 0x6141_7272, free, len(table) if free else 0xffff_ffff, 0xaa55_0000)
     mbr = struct.pack('<440xI2x4s4sII48xH', 0x5d1c_0b17, b'\0\xfe\xff\xff', b'\x0c\xfe\xff\xff', PARTITION, total, 0xaa55)
     f = open(image, 'xb')
     def put(sector, data): f.seek(sector * SECTOR); f.write(data)
