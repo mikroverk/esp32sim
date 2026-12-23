@@ -1,0 +1,4 @@
+3.0 press a 150
+3.4 press b 150
+3.8 press c 150
+4.2 press a 150

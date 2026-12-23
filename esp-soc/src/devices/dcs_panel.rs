@@ -16,6 +16,8 @@ pub struct DcsPanel {
     /// ILI9486 and ILI9488 SPI use three bytes per pixel, including after an unsupported 0x55 COLMOD.
     spi_rgb666: bool,
     pixel_green: Option<u8>,
+    /// RAMRD bytes before the first pixel: 2 on the ST7789, 1 on the ILI9342C.
+    read_dummy: u8,
     /// the D/C line: low = command, high = parameter or pixel data. Idles low, as the GPIO does.
     pub dc: bool,
     cmd: u8, args: [u8; 4], argn: u8,
@@ -38,13 +40,16 @@ impl DcsPanel {
     /// 18-bit colour, the window the whole RAM).
     pub fn new(cols: usize, rows: usize) -> Self {
         DcsPanel { cols, rows, gram: vec![0; cols * rows], madctl: 0, colmod: 0x66, inverted: false, sleeping: true, on: false, dc: false,
-                   little_endian: false, ramctrl: false, spi_rgb666: false, pixel_green: None, cmd: 0, args: [0; 4], argn: 0, x0: 0, x1: cols as u16 - 1, y0: 0, y1: rows as u16 - 1, xc: 0, yc: 0,
+                   little_endian: false, ramctrl: false, spi_rgb666: false, pixel_green: None, read_dummy: 2, cmd: 0, args: [0; 4], argn: 0, x0: 0, x1: cols as u16 - 1, y0: 0, y1: rows as u16 - 1, xc: 0, yc: 0,
                    pixel_hi: None, read_phase: 0, frames: 0, pixels_written: 0, resets: 0, state_changes: 0 }
     }
     /// ST7735: 132 × 162 of RAM behind the 0.96" and 1.8" modules.
     pub fn st7735() -> Self { Self::new(132, 162) }
     /// ST7789: 240 × 320 of RAM behind the 1.47", 1.69" and 2.0" modules.
     pub fn st7789() -> Self { let mut p = Self::new(240, 320); p.ramctrl = true; p }
+    /// ILI9342C: 320 × 240 of RAM, landscape without MADCTL.MV. M5GFX 0.3.1 reads it after one dummy
+    /// byte (`dummy_read_pixel = 8`, `Panel_Device.hpp`), which returns the pixels on an M5Stack Basic.
+    pub fn ili9342() -> Self { let mut p = Self::new(320, 240); p.read_dummy = 1; p }
     /// ILI9486_SPEC_V001 §7.7.2: SPI RGB666, one component per byte.
     pub fn ili9486() -> Self { let mut p = Self::new(320, 480); p.spi_rgb666 = true; p }
     /// ILI9488_IDT_V100_20121128 §4.7.2.2: SPI RGB666, one component per byte.
@@ -52,10 +57,10 @@ impl DcsPanel {
 
     /// A hardware or software reset: every register back to power-on, the RAM kept (as on silicon).
     pub fn reset(&mut self) {
-        let (gram, resets, dc, ramctrl, spi_rgb666) = (std::mem::take(&mut self.gram), self.resets + 1, self.dc, self.ramctrl, self.spi_rgb666);
+        let (gram, resets, dc, ramctrl, spi_rgb666, read_dummy) = (std::mem::take(&mut self.gram), self.resets + 1, self.dc, self.ramctrl, self.spi_rgb666, self.read_dummy);
         let (shown, state_changes) = (self.shown(), self.state_changes);
         *self = Self::new(self.cols, self.rows);
-        self.gram = gram; self.resets = resets; self.dc = dc; self.ramctrl = ramctrl; self.spi_rgb666 = spi_rgb666;
+        self.gram = gram; self.resets = resets; self.dc = dc; self.ramctrl = ramctrl; self.spi_rgb666 = spi_rgb666; self.read_dummy = read_dummy;
         self.state_changes = state_changes + u64::from(self.shown() != shown);
     }
 
@@ -124,17 +129,18 @@ impl DcsPanel {
         self.advance_pixel();
     }
 
-    /// Cardputer ST7789 RAMRD returns two dummy bytes followed by RGB666, matching
+    /// RAMRD returns the dummy bytes followed by RGB666. The Cardputer's ST7789 has two, matching
     /// `dummy_read_pixel = 16` in [M5GFX 0.3.1's `Panel_ST7789.hpp`](https://github.com/m5stack/M5GFX/blob/0.3.1/src/lgfx/v1/panel/Panel_ST7789.hpp#L30-L35).
     pub fn read_gram_byte(&mut self) -> u8 {
-        if self.read_phase < 2 { self.read_phase += 1; return 0; }
+        if self.read_phase < self.read_dummy { self.read_phase += 1; return 0; }
         let pixel = self.pixel_index().map_or(0, |i| self.gram[i]);
-        let value = match self.read_phase {
-            2 => ((pixel >> 11) << 3) as u8,
-            3 => (((pixel >> 5) & 63) << 2) as u8,
+        let component = self.read_phase - self.read_dummy;
+        let value = match component {
+            0 => ((pixel >> 11) << 3) as u8,
+            1 => (((pixel >> 5) & 63) << 2) as u8,
             _ => ((pixel & 31) << 3) as u8,
         };
-        if self.read_phase == 4 { self.advance_pixel(); self.read_phase = 2; }
+        if component == 2 { self.advance_pixel(); self.read_phase = self.read_dummy; }
         else { self.read_phase += 1; }
         value
     }
@@ -183,6 +189,16 @@ mod tests {
         cmd(&mut p, 0x2e, &[]);
         let bytes: Vec<_> = (0..11).map(|_| p.read_gram_byte()).collect();
         assert_eq!(bytes, [0, 0, 248, 0, 8, 0, 252, 24, 248, 0, 8]);
+    }
+
+    #[test]
+    fn ili9342_ramrd_has_one_dummy_byte_also_after_a_reset() {
+        let mut p = DcsPanel::ili9342();
+        cmd(&mut p, 0x01, &[]);
+        cmd(&mut p, 0x2c, &[0xf8, 0x01, 0x07, 0xe3]);
+        cmd(&mut p, 0x2e, &[]);
+        let bytes: Vec<_> = (0..7).map(|_| p.read_gram_byte()).collect();
+        assert_eq!((p.cols, p.rows, bytes), (320, 240, vec![0, 248, 0, 8, 0, 252, 24]));
     }
 
     #[test]

@@ -37,6 +37,7 @@
     'ai-thinker-cam': { soc: 'ESP32-D0WD rev 3', cpu: '2× Xtensa LX6 @ 240 MHz', board: 'AI-Thinker ESP32-CAM', peripherals: 'OV2640 on SCCB · DVP over I²S0 · raw RGB565/YUV422' },
     cyd: { soc: 'ESP32-D0WD', cpu: '2× Xtensa LX6 @ 240 MHz', board: 'ESP32-2432S028 Cheap Yellow Display', peripherals: 'ILI9341 320×240 · XPT2046 touch' },
     'ttgo-tdisplay': { soc: 'ESP32-D0WD rev 3', cpu: '2× Xtensa LX6 @ 240 MHz', board: 'LilyGO TTGO T-Display', peripherals: 'ST7789 135×240 · VSPI · two buttons' },
+    'm5stack-basic': { soc: 'ESP32-D0WD rev 3', cpu: '2× Xtensa LX6 @ 240 MHz', board: 'M5Stack Basic', peripherals: 'ILI9342C 320×240 · VSPI · three buttons · IP5306' },
     'ulanzi-tc001': { soc: 'ESP32-D0WD rev 3', cpu: '2× Xtensa LX6 @ 240 MHz', board: 'Ulanzi TC001', peripherals: '256 WS2812 32×8 · RMT · three buttons' },
     esp32p4: { soc: 'ESP32-P4 rev < 3 (v1.0)', cpu: '2× RISC-V RV32IMAFC @ 360 MHz', board: 'Bare ESP32-P4', peripherals: 'UART · USB-Serial/JTAG · timers · SDMMC · flash' },
     'esp32p4-rev3': { soc: 'ESP32-P4 rev ≥ 3 (v3.1)', cpu: '2× RISC-V RV32IMAFC @ 360 MHz', board: 'Bare ESP32-P4', peripherals: 'UART · USB-Serial/JTAG · timers · flash' },
@@ -69,7 +70,7 @@
     'c6-wifi': ['The scan lists two access points and three networks', 'Click a frame in the Network panel to dissect it', 'Download the pcap for Wireshark'],
     'c6-xiao': ['The user LED blinks on GPIO 15', 'Press BOOT: the firmware reads GPIO 9', 'The script presses it at 2 s'],
   };
-  const CHIP = { esp32c3: 'c3', esp32c6: 'c6', 'waveshare-c6-lcd147': 'c6', 'xiao-esp32c6': 'c6', esp32: 'esp32', wroom32: 'esp32', 'esp32-wroom-32': 'esp32', 'ttgo-tdisplay': 'esp32', cyd: 'esp32', 'ulanzi-tc001': 'esp32', 'ai-thinker-cam': 'esp32', esp32p4: 'p4', 'esp32p4-rev3': 'p4', 'esp32p4-c6': 'p4', 'esp32p4-rev3-c6': 'p4', 'esp32p4+c6': 'p4', 'esp32p4-rev3+c6': 'p4', 'waveshare-p4-lcd35': 'p4', esp32s31: 's31', mosaico: 's31' };
+  const CHIP = { esp32c3: 'c3', esp32c6: 'c6', 'waveshare-c6-lcd147': 'c6', 'xiao-esp32c6': 'c6', esp32: 'esp32', wroom32: 'esp32', 'esp32-wroom-32': 'esp32', 'ttgo-tdisplay': 'esp32', cyd: 'esp32', 'm5stack-basic': 'esp32', 'ulanzi-tc001': 'esp32', 'ai-thinker-cam': 'esp32', esp32p4: 'p4', 'esp32p4-rev3': 'p4', 'esp32p4-c6': 'p4', 'esp32p4-rev3-c6': 'p4', 'esp32p4+c6': 'p4', 'esp32p4-rev3+c6': 'p4', 'waveshare-p4-lcd35': 'p4', esp32s31: 's31', mosaico: 's31' };
   // The board the running machine announced (run.html's `board` message): a native --web run has no
   // manifest or Configure form, and a board picked in Configure can change after the rail is built.
   let liveBoard = null, renderMachine = null;

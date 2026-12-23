@@ -26,7 +26,7 @@ fn help(chip: &str, code: i32) -> ! {
     eprintln!("                        (Espressif's, not in the tarball: tools/fetch-rom-elfs.sh DIR downloads all of them)");
     eprintln!("  --board NAME          board model (S3: atech14, waveshare-lcd4b, waveshare-amoled18-v2, waveshare-amoled175, waveshare-cam, stopwatch, cardputer-adv, none;");
     eprintln!("                        C5: waveshare-c5-mini, none; C6: waveshare-c6-lcd147, xiao-esp32c6, none; P4: waveshare-p4-lcd35, none; S31: mosaico, none;");
-    eprintln!("                        classic: ttgo-tdisplay, cyd, ulanzi-tc001, ai-thinker-cam, waveshare-ros-driver, wroom32, esp32dev, none;");
+    eprintln!("                        classic: ttgo-tdisplay, cyd, m5stack-basic, ulanzi-tc001, ai-thinker-cam, waveshare-ros-driver, wroom32, esp32dev, none;");
     eprintln!("                        waveshare-ros-driver,sim=HOST:PORT links a physics simulation and implies --realtime;");
     eprintln!("                        classic, S3, C6: socket:PATH or tcp:HOST:PORT, a board in another process: docs/socket-board.md)");
     eprintln!("  --device SPEC         (S3) with --board custom, wire one device onto the bare module; repeatable.");
@@ -860,8 +860,9 @@ fn validate_esp32_psram(board_name: &str, mb: usize) -> Result<usize, &'static s
 }
 
 fn setup_esp32(o: &Opts) -> esp32::Machine {
-    let mut m = esp32::machine(o.mac.unwrap_or([0x24, 0x6f, 0x28, 0x00, 0x11, 0x22]), o.flash_mb.unwrap_or(4) << 20);
-    m.bus.set_flash_size(o.flash_mb.unwrap_or(4) << 20);
+    let flash_mb = o.flash_mb.unwrap_or(if matches!(o.board.as_str(), "m5stack-basic" | "m5stack-core") { 16 } else { 4 });
+    let mut m = esp32::machine(o.mac.unwrap_or([0x24, 0x6f, 0x28, 0x00, 0x11, 0x22]), flash_mb << 20);
+    m.bus.set_flash_size(flash_mb << 20);
     // refused before the board is made: a socket board would already have its peer's `hello`
     for (flag, on) in [("--flash-octal", o.flash_octal), ("--efuse-regs", o.efuse_regs.is_some()), ("--regs-init", o.regs_init.is_some()), ("--regstat", o.regstat.is_some())] {
         if on { eprintln!("{} is not available on the classic ESP32", flag); std::process::exit(2); }
@@ -875,7 +876,7 @@ fn setup_esp32(o: &Opts) -> esp32::Machine {
             let sim = esp32::board::sim_addr(board).unwrap_or_else(|e| usage_error(&format!("--board {board}: {e}")));
             // a physics simulation integrates its own clock: hold the run to 1x, as --uart-tcp does
             if sim.is_some() { m.rt.enabled = true; }
-            esp32::board::make_board(board).unwrap_or_else(|| usage_error(&format!("unknown classic ESP32 board '{board}' (none, bare, esp32dev, wroom32, ttgo-tdisplay, cyd, ai-thinker-cam, ulanzi-tc001, waveshare-ros-driver, socket:PATH, tcp:HOST:PORT)")))
+            esp32::board::make_board(board).unwrap_or_else(|| usage_error(&format!("unknown classic ESP32 board '{board}' (none, bare, esp32dev, wroom32, ttgo-tdisplay, cyd, m5stack-basic, ai-thinker-cam, ulanzi-tc001, waveshare-ros-driver, socket:PATH, tcp:HOST:PORT)")))
         }
     };
     m.bus.attach_board_devices();

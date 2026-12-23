@@ -2,6 +2,7 @@
 //!
 //! - `TtgoTDisplay` — the LilyGO TTGO T-Display: an ST7789 135×240 on VSPI, two buttons
 //! - `UlanziTc001` — the Ulanzi TC001 pixel clock: a 32×8 WS2812 matrix on RMT, three buttons
+//! - `M5StackBasic` — the M5Stack Basic: an ILI9342C 320×240 on VSPI, three buttons, an IP5306
 //! - `Wroom32` — the bare Espressif ESP32-WROOM-32 module (`wroom32`, `esp32-wroom-32`, ESP32-D0WDQ6, 4 MB flash, no PSRAM)
 //! - `RosDriver` — Waveshare's ROS Driver for Robots (UGV Rover): motors, encoders, OLED, INA219, pan-tilt servos
 //! - `NoBoard` — a bare module (`none`, `bare`, `esp32dev`): nothing on the pins, console only
@@ -10,6 +11,7 @@ pub mod tdisplay;
 pub mod aithinker;
 pub mod ulanzi;
 pub mod cyd;
+pub mod m5stack_basic;
 pub mod ros_driver;
 pub mod rover_sim;
 
@@ -49,6 +51,7 @@ pub fn make_board(name: &str) -> Option<esp_soc::Board> {
         "ttgo-tdisplay" | "tdisplay" => Some(Box::new(TtgoTDisplay::new())),
         "ai-thinker-cam" | "esp32cam" => Some(Box::new(aithinker::AiThinkerCam::default())),
         "cyd" | "esp32-2432s028" => Some(Box::new(cyd::Cyd::new())),
+        "m5stack-basic" | "m5stack-core" => Some(Box::new(m5stack_basic::M5StackBasic::new())),
         "ulanzi-tc001" | "tc001" => Some(Box::new(ulanzi::UlanziTc001::new())),
         "waveshare-ros-driver" | "ros-driver" | "ugv-rover" => Some(Box::new(ros_driver::RosDriver::new())),
         _ => crate::spi::make_board(name),
@@ -59,7 +62,7 @@ pub fn make_board(name: &str) -> Option<esp_soc::Board> {
 mod tests {
     #[test]
     fn classic_boards_reject_s3_names() {
-        for name in ["none", "bare", "esp32dev", "wroom32", "esp32-wroom-32", "ttgo-tdisplay", "tdisplay", "ulanzi-tc001", "tc001", "waveshare-ros-driver"] { assert!(super::make_board(name).is_some()); }
+        for name in ["none", "bare", "esp32dev", "wroom32", "esp32-wroom-32", "ttgo-tdisplay", "tdisplay", "ulanzi-tc001", "tc001", "m5stack-basic", "m5stack-core", "waveshare-ros-driver"] { assert!(super::make_board(name).is_some()); }
         for alias in ["wroom32", "esp32-wroom-32"] {
             let b = super::make_board(alias).unwrap();
             assert_eq!(b.name(), "wroom32");

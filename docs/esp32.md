@@ -81,6 +81,8 @@ The default board option also selects the bare module for this chip.
 `ttgo-tdisplay` (alias `tdisplay`) is the LilyGO TTGO T-Display, see below.
 `ulanzi-tc001` (alias `tc001`) is the Ulanzi TC001 pixel clock, a 32×8 WS2812 matrix on RMT
 ([boards.md](boards.md#ulanzi-tc001--ulanzi-tc001-pixel-clock-classic-esp32)).
+`m5stack-basic` (alias `m5stack-core`) is the M5Stack Basic
+([boards.md](boards.md#m5stack-basic--m5stack-basic-classic-esp32)).
 `cyd` (alias `esp32-2432s028`) and `ai-thinker-cam` (alias `esp32cam`) are described below.
 `waveshare-ros-driver` (aliases `ros-driver`, `ugv-rover`) is the Waveshare UGV Rover's ROS Driver
 for Robots, see below; `waveshare-ros-driver,sim=HOST:PORT` links it to a physics simulation.
