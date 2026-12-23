@@ -381,6 +381,9 @@ pub struct ConfigurableBoard {
     tft: Option<crate::devices::DcsPanel>,
     /// What that panel is, for the page's caption: ST7735 and ILI9341 share the pixel path.
     tft_label: &'static str,
+    /// The glass shows the RAM's columns reversed: the 2.4"/2.8" ILI9341 modules, where
+    /// Adafruit_ILI9341 1.6.2's and TFT_eSPI's rotation 0, MADCTL 0x48 (MX | BGR), is upright.
+    tft_columns_reversed: bool,
     bitbang: Option<crate::devices::SpiBitBang>,
     dc_pin: Option<u8>,
     /// A QSPI panel driven by a GP-SPI host.
@@ -460,7 +463,7 @@ impl ConfigurableBoard {
     pub fn new(specs: Vec<DeviceSpec>, clock_hz: u64) -> Self {
         let mut board = ConfigurableBoard {
             specs, motion: std::sync::Arc::new(crate::devices::imu_motion::ImuMotion::default()), pn532_tags: Default::default(),
-            tft: None, tft_label: "ST7735 (SPI)", bitbang: None, dc_pin: None, panel: None, panel_host: None,
+            tft: None, tft_label: "ST7735 (SPI)", tft_columns_reversed: false, bitbang: None, dc_pin: None, panel: None, panel_host: None,
             sh1106: None, serlcd: Vec::new(), nt7534: None, nt7534_driver: None, nt7534_spi: None, nt7534_rs: None,
             strips: Vec::new(), ft5x06: None, gpio_events: 0, spi_tx_log: Vec::new(), clock_hz, buslog: false,
         };
@@ -476,6 +479,7 @@ impl ConfigurableBoard {
                     // The 2.4" module's RAM is 240×320; the DCS pixel path is identical.
                     board.tft = Some(crate::devices::DcsPanel::new(240, 320));
                     board.tft_label = "ILI9341 240×320 (SPI)";
+                    board.tft_columns_reversed = true;
                     board.bitbang = Some(crate::devices::SpiBitBang::new(sclk, mosi, cs));
                     board.dc_pin = Some(dc);
                 }
@@ -546,6 +550,13 @@ impl ConfigurableBoard {
         }
     }
 
+    /// What the DCS panel's glass shows: its RAM, with the columns reversed on a module wired that
+    /// way. MADCTL MX/MY/MV are already in the RAM: `DcsPanel` applies them as it writes.
+    fn tft_glass(&self, t: &crate::devices::DcsPanel) -> Vec<u16> {
+        if !self.tft_columns_reversed { return t.gram.clone(); }
+        t.gram.chunks(t.cols).flat_map(|row| row.iter().rev().copied()).collect()
+    }
+
     /// One slot's frame. `full` false gives the geometry and change counter only, so a poll for
     /// "did this panel move" does not copy a framebuffer.
     fn slot_frame(&self, slot: PanelSlot, full: bool) -> Option<(u32, u32, Vec<u16>, u64)> {
@@ -554,7 +565,7 @@ impl ConfigurableBoard {
                 (p.width() as u32, p.height() as u32, if full { p.visible() } else { Vec::new() }, p.frames + p.state_changes())
             }),
             PanelSlot::Tft => self.tft.as_ref().map(|t| {
-                (t.cols as u32, t.rows as u32, if full { t.gram.clone() } else { Vec::new() }, t.pixels_written + t.state_changes)
+                (t.cols as u32, t.rows as u32, if full { self.tft_glass(t) } else { Vec::new() }, t.pixels_written + t.state_changes)
             }),
             PanelSlot::Nt7534 | PanelSlot::Sh1106 => {
                 let ram = if slot == PanelSlot::Nt7534 { self.nt7534.as_ref() } else { self.sh1106.as_ref() }?;
@@ -739,7 +750,7 @@ impl BoardModel for ConfigurableBoard {
         if let Some(panel) = &self.panel {
             Some((panel.width() as u32, panel.height() as u32, panel.visible(), panel.frames + panel.state_changes()))
         } else if let Some(tft) = &self.tft {
-            Some((tft.cols as u32, tft.rows as u32, tft.gram.clone(), tft.pixels_written + tft.state_changes))
+            Some((tft.cols as u32, tft.rows as u32, self.tft_glass(tft), tft.pixels_written + tft.state_changes))
         } else if let Some(ram) = &self.nt7534 {
             Some(mono_display(ram))
         } else {
@@ -1080,6 +1091,55 @@ mod configurable_tests {
     }
 
     #[test]
+    fn ili9341_glass_shows_adafruit_rotations_over_both_spi_paths() {
+        // Adafruit_ILI9341 1.6.2 setRotation: MX|BGR, MV|BGR, MY|BGR, MX|MY|MV|BGR.
+        for (madctl, first, second) in [(0x48, (0, 0), (1, 0)), (0x28, (239, 0), (239, 1)),
+                                        (0x88, (239, 319), (238, 319)), (0xe8, (0, 319), (0, 318))] {
+            for hardware in [false, true] {
+                let mut board = ConfigurableBoard::new(vec![DeviceSpec::parse("2:1:41:40:ili9341").unwrap()], 1_000_000_000);
+                board.gpio_changes(&[(41, false)]);
+                let send = |board: &mut ConfigurableBoard, dc: bool, bytes: &[u8]| {
+                    board.gpio_changes(&[(40, dc)]);
+                    if hardware { board.spi_transfer_pins(2, routed(1 << 41), bytes, 0); }
+                    else { for &byte in bytes { for bit in 0..8 {
+                        board.gpio_changes(&[(1, byte & (0x80 >> bit) != 0), (2, true), (2, false)]);
+                    } } }
+                };
+                send(&mut board, false, &[0x36]); send(&mut board, true, &[madctl]);
+                send(&mut board, false, &[0x2a]); send(&mut board, true, &[0, 0, 0, 1]);
+                send(&mut board, false, &[0x2b]); send(&mut board, true, &[0, 0, 0, 0]);
+                send(&mut board, false, &[0x2c]); send(&mut board, true, &[0xf8, 0, 0x07, 0xe0]);
+                let (w, h, pixels, version) = board.display().unwrap();
+                assert_eq!((w, h), (240, 320));
+                assert_eq!(pixels[first.1 * 240 + first.0], 0xf800, "MADCTL {madctl:#x}, hardware {hardware}");
+                assert_eq!(pixels[second.1 * 240 + second.0], 0x07e0, "MADCTL {madctl:#x}, hardware {hardware}");
+                let slot = board.slot_frame(PanelSlot::Tft, true).unwrap();
+                assert_eq!(version, slot.3);
+                assert_eq!(pixels, slot.2);
+            }
+        }
+    }
+
+    /// Only the ILI9341 module's glass reverses the columns: the other DCS panels show their RAM.
+    #[test]
+    fn other_dcs_panels_show_their_ram_as_written() {
+        for model in ["st7735", "ili9486", "ili9488"] {
+            let mut board = ConfigurableBoard::new(vec![DeviceSpec::parse(&format!("2:1:41:40:{model}")).unwrap()], 1_000_000_000);
+            let send = |board: &mut ConfigurableBoard, dc: bool, bytes: &[u8]| {
+                board.gpio_changes(&[(40, dc)]);
+                board.spi_transfer_pins(2, routed(1 << 41), bytes, 0);
+            };
+            send(&mut board, false, &[0x36]); send(&mut board, true, &[0x48]);
+            send(&mut board, false, &[0x2a]); send(&mut board, true, &[0, 0, 0, 0]);
+            send(&mut board, false, &[0x2b]); send(&mut board, true, &[0, 0, 0, 0]);
+            send(&mut board, false, &[0x2c]); send(&mut board, true, &[0xf8, 0, 0xfc, 0]);
+            let (w, _, pixels, _) = board.display().unwrap();
+            let lit: Vec<usize> = (0..pixels.len()).filter(|&i| pixels[i] != 0).collect();
+            assert_eq!(lit, [w as usize - 1], "{model}: MX puts column 0 at the RAM's last column, and the glass shows the RAM");
+        }
+    }
+
+    #[test]
     fn ili9341_panel_is_the_240x320_module() {
         let specs = vec![DeviceSpec::parse("2:1:41:40:ili9341").unwrap()];
         let mut board = ConfigurableBoard::new(specs, 1_000_000_000);
@@ -1144,7 +1204,7 @@ mod configurable_tests {
         send(&mut board, false, 1 << 41, &[0x2c]);
         send(&mut board, true, 1 << 41, &[0xf8, 0x00, 0x07, 0xe0]);
         let d = board.display().unwrap();
-        assert_eq!(&d.2[..2], [0xf800, 0x07e0], "two pixels from one transaction");
+        assert_eq!(&board.tft.as_ref().unwrap().gram[..2], [0xf800, 0x07e0], "two pixels from one transaction");
         assert_eq!(d.3, 2);
 
         // The same bytes with CS released, or on other wires, select nothing.
