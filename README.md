@@ -119,6 +119,8 @@ Third-party code, data and demo files keep their own licenses:
 - pocket-tank ([mediacutlet/pocket-tank](https://github.com/mediacutlet/pocket-tank), MIT). Its
   bootloader, partition table and app are in `web/wasm/fw/public/` with `pocket-tank-LICENSE.txt`;
   its model is downloaded.
+- ORRERY ([joakimeriksson/esp32](https://github.com/joakimeriksson/esp32), GPL-3.0): its Cardputer ADV
+  build is in `web/wasm/fw/public/` with `orrery-NOTICE.txt`.
 - MicroPython ([micropython.org](https://micropython.org/download/ESP32_GENERIC/), MIT): the
   official ESP32_GENERIC v1.29.0 image used by the T-Display demo, downloaded by
   `tools/fetch-micropython.sh` and not in the repo. The demo's app and filesystem are in

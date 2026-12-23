@@ -201,3 +201,15 @@ test('board replacement hides Cardputer controls and preserves the selected cons
   assert.equal(element('#lcdpanel').style.display, '');
   assert.equal(element('#lcdstat').textContent, 'default panel');
 });
+
+test("ORRERY's guide names every key of the keyboard, and its manifest loads it", () => {
+  const guide = readFileSync(new URL('../web/guides/orrery.js', import.meta.url), 'utf8');
+  const context = vm.createContext({});
+  vm.runInContext(guide.slice(guide.indexOf('const KEYS ='), guide.indexOf('  // [name, keys that open it')) + '\nglobalThis.keys = Object.keys(KEYS);', context);
+  const labels = keyboard().box.children.slice(1, 5).flatMap(row => row.children.map(key => key.textContent));
+  assert.equal(labels.length, 56);
+  assert.deepEqual([...context.keys].sort(), [...labels].sort());
+  const manifest = JSON.parse(readFileSync(new URL('../web/wasm/fw/orrery.json', import.meta.url), 'utf8'));
+  assert.equal(manifest.guide, 'guides/orrery.js');
+  assert.match(emu, /man\.guide/);
+});
