@@ -78,6 +78,7 @@ hear the emulated I²S output. For test scripts, `keypad A down` presses A
 and `keypad A up` releases it. The commands take case-insensitive physical key
 labels, including `Fn`, `Aa` (Shift), `Enter`, `Space`, and punctuation as printed
 on the keys. Use `press g0` for the separate G0 button.
+The page demo `orrery` is a synthesizer played from these keys.
 See the [hardware-check sketch](../examples/cardputer-adv-check/) for a pinned
 build and scripts that compare the same firmware on the emulator and a device.
 Host input supplies debounced switch transitions. The TCA8418 model queues the
@@ -233,14 +234,16 @@ at `54816190`).
 | microSD socket | SDMMC with one data line: CLK 2, CMD 1, D0 3 | `--sd` or `--sd-rw`: a card behind the S3's SD/MMC host ([peripherals.md](peripherals.md)). The pins are not checked: the card answers on the slot whose clock the firmware routes to a pin |
 
 The display, `--tft-png` (466×466) and `--gram-png` (932×932, the same memory at 2×) show the
-panel's own RAM orientation, as Arduino_GFX draws it at rotation 0. A firmware that mounts the
-panel turned can be viewed with the page's `?rotate=90`.
+panel's own RAM orientation, as Arduino_GFX draws it at rotation 0. For a device that mounts the
+panel turned, `--display-rotate 90` turns `--tft-png`, the points a script touches and the page's
+view a quarter clockwise ([cli.md](cli.md#outputs)). The page's `?rotate=90` turns the page alone.
 
 The touch sensor is half a turn from the panel. Waveshare's LVGL sketches undo that with
 `setMaxCoordinates(466, 466)` and `setMirrorXY(true, true)` (`06_LVGL_Widgets.ino`), and its ESP-IDF
 BSP with `mirror_x = 1, mirror_y = 1`. A touch at panel (x, y), from a script's `touch x y 1` or a
-click on the page, is reported as raw (465 − x, 465 − y). (SensorLib's mirror computes 466 − raw, so
-those sketches see the touch one pixel right and down of where it was made.)
+click on the page (either one mapped back to the panel first where the view is turned), is reported
+as raw (465 − x, 465 − y). (SensorLib's mirror computes 466 − raw, so those sketches see the touch
+one pixel right and down of where it was made.)
 
 Limits:
 - Two contacts: a script's `touch x y 1 1` is the second (the fourth field is the contact, 0 when
@@ -667,8 +670,9 @@ Models, and where they answer:
 | `lis3dh`, `lis2dw12` | I2C 0x18 or 0x19 | Three-axis accelerometers; follow `--imu-motion` |
 | `ft5x06` | I2C 0x38 to 0x3E | touch panel points |
 | `sh1106` | I2C 0x3C or 0x3D | 128×64 monochrome OLED; the glass shows GDDRAM columns 2..129 |
+| `st7920` | `SCLK:MOSI:CS:st7920`, three output pins | 128×64 graphic LCD in serial mode (below); GDRAM only, no text |
 | `ws2812` | any output pin | addressable strip on an RMT channel |
-| `st7735` / `ili9341` | three output pins + D/C | 160×80 / 240×320 panel |
+| `st7735` / `ili9341` | three output pins + D/C | 160×80 / 240×320 panel; the `ili9341` glass shows the RAM's columns reversed, as the 2.4"/2.8" modules are wired, so Adafruit_ILI9341's and TFT_eSPI's rotation 0 (MADCTL 0x48, MX \| BGR) is upright |
 | `ili9486` / `ili9488` | three output pins + D/C | 320×480 panel; SPI uses three-byte RGB666 even if COLMOD 0x55 is requested (ILI9486_SPEC_V001 §7.7.2; ILI9488_IDT_V100_20121128 §4.7.2.2); SPI-to-16-bit front ends are not modelled |
 | `gc9b72` | three output pins + D/C | 360×360 round panel on the same DCS commands (GC9B71 DataSheet V1.1 §5.2; no GC9B72 datasheet is public); the page shows the square RAM, corners included |
 | `ili9225` | three output pins + RS | 176×220 panel (the 2.2" module TFT_22_ILI9225 drives): RS low bytes pick the register, RS high bytes are 16-bit words, R22h's are RGB565 pixels placed by the entry mode and window (ILI9225B_DS_V05 §7.3.3, §8.2); the page shows the GRAM as addressed, R01h's SS/GS and R03h's BGR are not applied, and nothing is read back |
@@ -692,6 +696,19 @@ a `co5300` a GP-SPI host in quad mode.
 samples the shared script at `cycle / CPU_HZ`, so a run is deterministic and a driver polling at any
 rate sees the same motion. `--buslog FILE` records the GPIO edges, the GP-SPI transactions and the
 decoded bytes of each CS pulse; without it nothing is recorded and no `[buslog]` line is printed.
+
+**ST7920 in serial mode.** `SCLK:MOSI:CS:st7920` wires the module's E (SCLK), R/W (SID) and RS (CS)
+pins, PSB low. It has no D/C line and its CS is active high, so a GP-SPI host's own select never
+reaches it: the board follows the CS GPIO itself, and takes the bits when it is high, toggled by
+software (U8g2's `_SW_SPI` constructors) or clocked by a GP-SPI host routed onto SCLK and MOSI (its
+`_HW_SPI` ones). Each transfer opens with 0xF8 (instruction) or 0xFA (data), then every byte as two,
+high nibble first (Sitronix ST7920 V4.0, "Serial interface", p. 26). Modelled: the basic and extended
+instruction sets (Function Set's RE, Extended Function Set's G, taken only while RE is already set,
+Display Control, Entry Mode, standby) and Set Graphic RAM Address, vertical then horizontal, with
+16-bit GDRAM writes (pp. 16-24). The glass shows GDRAM rows 0..31, words 0..7 on its upper half and
+8..15 on its lower half (Table 7, p. 15), while the display and graphics are both on. DDRAM, CGRAM and
+the character ROMs are not modelled, so text-mode writes show nothing; scroll and line reverse are
+ignored. `examples/custom-st7920-spi` draws with U8g2 either way.
 
 ## `none` — bare module
 
