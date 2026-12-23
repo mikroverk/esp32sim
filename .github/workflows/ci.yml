@@ -90,6 +90,8 @@ jobs:
           node --test tools/display-state-ui-test.mjs
       - name: Cardputer hardware comparison checker
         run: python3 -m unittest discover -s examples/cardputer-adv-check
+      - name: Card images for --sd (tools/make-sd-image.py)
+        run: python3 -m unittest discover -s tools -p 'test_*.py'
       - name: Browser benchmark verdict, configuration and receipt tests
         run: |
           node --test tools/wasm-build-policy.test.mjs
