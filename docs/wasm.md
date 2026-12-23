@@ -73,6 +73,14 @@ motion (`cardputer-adv`, `waveshare-amoled18-v2`, `waveshare-amoled175`, `mosaic
 console-only — so the wasm layer turns its console into the same `{"t":"serial"}` messages the
 S3 sends, and `esp32sim_cpu_hz` tells the worker which clock to pace against (240 MHz vs 160).
 
+A board whose device models live in another crate runs without a fork: that crate's cdylib
+depends on `esp32sim-wasm`, re-exports it (`pub use esp32sim_wasm::*;` keeps every `esp32sim_*`
+export) and adds its own constructor, which builds the machine with
+`Emu::new_with_board(chip, Box::new(MyBoard), flash_mb, psram_mb)` for `esp32`, `esp32s3` or
+`esp32c6` and returns `Box::into_raw(Box::new(emu))`. The machine is the bare module
+`esp32sim_new` builds for that chip, with the caller's board in place of the bare one; the
+worker calls that constructor instead of `esp32sim_new` and drives the result as before.
+
 ```
 web/run.html     the UI, unchanged; `link` is either a WebSocket or the worker
 web/emu.js       page side: firmware panel, manifest loading, window.EmuLink
