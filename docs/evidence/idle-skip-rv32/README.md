@@ -1,6 +1,7 @@
 # EX283: the C3 and C6 skip idle time to the next deadline; the S3 keeps the chunk
 
-[EX283](../../experiments.md#ex283). Base: main `df873fe5`. Measured code: `330f5d60`. This is
+[EX283](../../experiments.md#ex283). Base: main `df873fe5`. Measured code: `330f5d60`; `b32e8232` later
+reordered one test, see "Where the chunk stays". This is
 [EX274](../../experiments.md#ex274) (the classic ESP32) on two more buses, with one thing EX274 did
 not need: a bound for work that a scheduling round does when it finds it due.
 
@@ -71,7 +72,7 @@ the first round that finds it due, so the skip is bounded in whole chunks. "Chun
 | UART host input at the line rate, receive timeout (EX279), INT_ENA latency | esp32c3/src/bus.rs:603 | esp32c6/src/bus.rs:711 | deadline |
 | USB Serial/JTAG start of frame | esp-periph/src/usb_serial_jtag.rs:42 | same | round while its interrupt is enabled; otherwise only a status bit |
 | LEDC | esp-periph/src/ledc.rs:331, 244 | same | a fade's end: deadline; overflow or plain-duty interrupt enabled: chunk; otherwise caught up in one tick |
-| RMT | esp32c3/src/soc.rs:301 (31 cycles) | esp-periph/src/rmt_compact.rs:67 (32) | deadline, shorter than the chunk |
+| RMT | esp32c3/src/soc.rs:302 (31 cycles) | esp-periph/src/rmt_compact.rs:67 (32) | deadline, shorter than the chunk |
 | I2C | esp-periph/src/i2c.rs:288 | same | deadline |
 | I2S receive | esp32c3/src/bus.rs:552 | esp32c6/src/bus.rs:668 | chunk: the round feeds the DMA. `next_deadline` says 256 there, more than the chunk, so it cannot stand in |
 | SPI0/1/2, AES, SHA, RSA, GDMA | esp32c3/src/bus.rs:612 | esp32c6/src/bus.rs:730 | no time: done in the round of the write |
@@ -81,9 +82,9 @@ the first round that finds it due, so the skip is bounded in whole chunks. "Chun
 | 802.15.4 radio | - | esp32c6/src/radio.rs:647 | deadline: air time, ACK, energy scan and both timers. The energy scene steps every 100 ms inside a long tick |
 | BLE through HCI (`--ble`) | the guest's own task polls it | same | no time |
 | BLE link controller (`--ble full`) | esp32c3/src/ble_lc.rs:784, 117 | - | deadline; chunk while an event entry waits behind the one in progress, because its due time is read only when it is taken up |
-| Wi-Fi access points, virtual station, NAT | esp-soc/src/wifi.rs:960, wifi/sta.rs:237 | same | round: the next beacon, handshake, DHCP or keep-alive timer, or look at the NAT's sockets (500 us). 0 while a frame waits |
-| A NAT with a flow, a DNS query or a `--hostfwd` listener, or one behind `--wifi-sta` | esp-soc/src/nat.rs:391 | same | chunk, see below |
-| The board | esp32c3/src/soc.rs:301 | esp32c6/src/soc.rs:89 | deadline (`BoardModel::next_deadline` reports every autonomous transition). C3 board with UART pins but no edges: chunk, as `next_deadline` does not ask it |
+| Wi-Fi access points, virtual station, NAT | esp-soc/src/wifi.rs:967, wifi/sta.rs:237 | same | round: the next beacon, handshake, DHCP or keep-alive timer, or look at the NAT's sockets (500 us). 0 while a frame waits |
+| A NAT with a flow, a DNS query or a `--hostfwd` listener, or one behind `--wifi-sta` | esp-soc/src/nat.rs:391, wifi.rs:957 | same | chunk, see below |
+| The board | esp32c3/src/soc.rs:302 | esp32c6/src/soc.rs:89 | deadline (`BoardModel::next_deadline` reports every autonomous transition). C3 board with UART pins but no edges: chunk, as `next_deadline` does not ask it |
 | Script events | `Machine::idle_budget` | same | cut there already |
 
 One model had to change. `UsbSerialJtag::tick` took a single start-of-frame period (250 us) off its
@@ -150,13 +151,15 @@ cycles and instructions:
 - an LEDC overflow interrupt, which holds the skip at the chunk;
 - the C3's RTC watchdog, which resets at its timeout to the slow tick.
 
-`devices_without_a_deadline_keep_the_chunk` starts each "chunk" row above. Unit tests cover
+`devices_without_a_deadline_keep_the_chunk` starts the "chunk" rows above one by one, a NAT with and without
+a listener included; the LEDC has its own scenario, and NAT flows, DNS queries and a NAT behind `--wifi-sta`
+are tested on `StationLink` alone. Unit tests cover
 `whole_chunks_before`, `Ledc::untimed_interrupt`, `BleLc::event_queued`, the start-of-frame phase,
 `StationLink::quiet_until` and `VirtualSta::idle_until`.
 
-Mutants (`mutants.sh`, `mutants.txt`): fourteen on the C3 and nine on the C6, each dropping one guard,
+Mutants (`mutants.sh`, `mutants.txt`): sixteen on the C3 and ten on the C6, each dropping one guard,
 one bound or the grid, or setting the limit to 0. All fail a test. The start-of-frame backlog passes
-`idle_skip` on both chips and fails only the unit test in `esp-periph`, run on its own.
+`idle_skip` on both chips; the unit test in `esp-periph` catches it.
 
 ## CPU time
 
@@ -185,6 +188,34 @@ small differences mean little here.
 The first S3 `http_request` series had four branch runs above 1.9 s and one main run, so it was repeated
 with 25 pairs on a quieter machine: no difference. The S3 core is not touched, so pocket-tank was not run.
 
+### Where the chunk stays
+
+A machine that keeps the chunk still asks the bus for its limit in every idle round, because
+`Machine::idle_chunk` (`esp-soc/src/machine.rs`) asks before it looks at observers, real-time pacing and the
+web UI. On main the C3 and C6 answered with the constant 0. Host instructions retired (`insns.sh`,
+`host-insns.txt`; the load of the machine hardly moves them), 3 emulated seconds, against main:
+
+| Workload | Branch | Branch, `idle_chunk` asking the bus last |
+| --- | --- | --- |
+| C3 hello, `--irq-latency` (an observer) | +2.9 % | -0.5 % |
+| C6 hello, `--irq-latency` | +4.0 % | +0.9 % |
+| C3 Wi-Fi station, `--irq-latency` | +8.4 % | -0.2 % |
+| C6 Wi-Fi station, `--irq-latency` | +11.8 % | +0.6 % |
+| C3 Wi-Fi station, `--net nat --hostfwd` | +1.7 % | +2.2 % |
+| C6 Wi-Fi station, `--net nat --hostfwd` | +2.1 % | +2.8 % |
+
+The same holds for `--web`, `--realtime` and the browser build by reading the code; they were not measured. The
+second column is a change to `esp-soc/src/machine.rs` that is not part of this branch. For a NAT that the host
+may answer, the bus tests that first; before it did, the cost was +7.4 % on the C3 and +9.9 % on the C6.
+The CPU table above was measured on `330f5d60`, before that reordering; the next section checks the later code.
+
+### `b32e8232`
+
+After that reordering all 24 C3 and C6 workloads above ran for 9 s against main (`same.sh`,
+`later-code.txt`): console, stderr reports, instructions and interrupt counts are identical. User CPU, main
+against `b32e8232`, 7 alternating pairs of 9 s (`ab-later-code.txt`; load average 25 to 42): C3 hello 1.40 → 0.03 s,
+C3 station 1.81 → 0.27, C6 hello 0.84 → 0.03, C6 station 1.23 → 0.27, C6 `gatt_server` 0.96 → 0.16; slower in no pair.
+
 ## Reproduce
 
 ```sh
@@ -206,6 +237,7 @@ component at 160 MHz. The rest is in `web/wasm/fw/public`. SHA-256 of every inpu
 
 - Native CLI only: `--web`, `--realtime` (and what implies it), an observer and the browser build keep the chunk.
 - One AArch64 machine; no x86-64 machine was at hand.
+- Modes that keep the chunk (observers, `--realtime`, `--web`, the browser) pay 3 to 12 % more host instructions, see above.
 - An app that leaves the C3's RTC watchdog on, receives over I2S or holds a NAT flow open gains nothing.
 - The C5, P4 and S31 keep the chunk: nobody has audited their buses, and there was no silicon to check against.
 - A board that changes inputs on its own without reporting `next_deadline` would be seen late. That breaks the

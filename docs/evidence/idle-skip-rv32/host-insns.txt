@@ -1,0 +1,8 @@
+# insns.sh, 3 emulated seconds, smallest of 3 runs, host instructions retired. main: df873fe5. first: 330f5d60.
+# branch: with the NAT test first in idle_skip_limit. reordered: branch, with Machine::idle_chunk asking the bus last.
+c3-hello 3s --irq-latency main=8489415284 first=8749878166 branch=8735465469 reordered=8443668354
+c6-hello 3s --irq-latency main=5327395325 first=5561404527 branch=5541165575 reordered=5375307906
+c3-wifi 3s --irq-latency main=10997990562 first=11766185327 branch=11926888244 reordered=10976991823
+c6-wifi 3s --irq-latency main=7688452801 first=8441897722 branch=8592052044 reordered=7733888523
+c3-hostfwd 3s  main=10611454023 first=11399417178 branch=10795484013 reordered=10842352777
+c6-hostfwd 3s  main=7498143415 first=8240827377 branch=7657383787 reordered=7711392199
