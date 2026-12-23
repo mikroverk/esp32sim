@@ -169,4 +169,12 @@ fn devices_without_a_deadline_keep_the_chunk() {
         assert_eq!(m.bus.idle_skip_limit(), 0, "{name}");
         assert_eq!(m.idle_chunk(), CHUNK, "{name}");
     }
+    // A NAT skips to its next look at the host until the host may answer: here, a listener.
+    for listeners in [0, 1] {
+        let mut m = chip::machine([0; 6], 4 << 20);
+        let mut nat = esp_soc::nat::Nat::with_transport(false, Box::new(esp_soc::nat::QueueTransport::new().0));
+        nat.hostfwd = listeners;
+        m.bus.attach_wifi(esp_soc::wifi::ApConfig::parse("").unwrap(), Some(nat)).unwrap();
+        assert_eq!(m.idle_chunk() == CHUNK, listeners != 0, "{listeners} NAT listeners");
+    }
 }

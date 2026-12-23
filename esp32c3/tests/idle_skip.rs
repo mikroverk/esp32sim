@@ -49,6 +49,8 @@ mod chip {
         // I2S_RX_CONF 0x20 RX_START bit 2: i2s_reg.h
         ("I2S RX", |b| b.write32(0x6002_d020, 1 << 2).unwrap()),
         ("UART pins of a board without edges", |b| { b.board = Box::new(Pins); b.attach_board_devices(); }),
+        // the link controller out of reset, then its event request, 0x100 bit 31 (r_sch_prog_ble_push_hack)
+        ("queued BLE event", |b| { b.periph.enable_ble_full(false); b.write32(0x6002_6014, 0xffff_ffdf).unwrap(); b.write32(0x6003_1100, 1 << 31).unwrap(); }),
     ];
 
     /// The RTC watchdog has no deadline: an idle machine reaches its reset within a chunk of the

@@ -528,7 +528,6 @@ mod tests {
         assert!(ledc.read(0xa4) < 2, "the counter is back inside the period");
     }
 
-    /// CONF1's single range (S3/C3): DUTY_NUM 4, DUTY_CYCLE 0 (one period), DUTY_SCALE 1, down.
     /// An overflow or the end of a plain update raises an enabled interrupt with no deadline; a fade's
     /// end has one, and a timer nobody waits for raises none.
     #[test]
@@ -555,6 +554,7 @@ mod tests {
         assert!(!ledc.untimed_interrupt() && ledc.next_deadline().is_some(), "channel 0's fade");
     }
 
+    /// CONF1's single range (S3/C3): DUTY_NUM 4, DUTY_CYCLE 0 (one period), DUTY_SCALE 1, down.
     #[test]
     fn conf1_fade_steps_each_wrap_and_ends_with_the_interrupt() {
         for batch in [false, true] {

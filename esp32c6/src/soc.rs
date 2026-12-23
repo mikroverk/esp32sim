@@ -103,9 +103,10 @@ impl esp_soc::SocBus for SocBus {
     /// finds it. `cycles_until_timer` reads `u32::MAX` cycles as no timer: the skip stays below.
     fn idle_skip_limit(&self) -> u64 {
         let p = &self.periph;
-        if p.untimed_activity() { return 0; }
+        let air = p.wifi_mac.link.on_air();
+        if air && p.wifi_mac.link.host_may_answer() || p.untimed_activity() { return 0; }
         let mut limit = u64::from(u32::MAX >> 1);
-        if p.wifi_mac.link.on_air() { limit = limit.min(self.cycles_until_us(p.wifi_mac.link.quiet_until())); }
+        if air { limit = limit.min(self.cycles_until_us(p.wifi_mac.link.quiet_until())); }
         if let Some(due) = p.usb.sof_due() { limit = limit.min(due); }
         esp_periph::whole_chunks_before(limit, <crate::soc::C6 as Soc>::IDLE_CHUNK)
     }
