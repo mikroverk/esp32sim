@@ -192,29 +192,28 @@ with 25 pairs on a quieter machine: no difference. The S3 core is not touched, s
 
 ### Where the chunk stays
 
-A machine that keeps the chunk still asks the bus for its limit in every idle round, because
-`Machine::idle_chunk` (`esp-soc/src/machine.rs`) asks before it looks at observers, real-time pacing and the
-web UI. On main the C3 and C6 answered with the constant 0. Host instructions retired (`insns.sh`,
-`host-insns.txt`; the load of the machine hardly moves them), 3 emulated seconds, against main:
+An observer, real-time pacing and the web UI keep the chunk, and so does a NAT that the host may answer. On main
+the C3 and C6 answered `idle_skip_limit` with the constant 0; now they work it out, so those modes must not pay
+for it in every idle round. `Machine::idle_chunk` (`esp-soc/src/machine.rs`) asked the bus first and looked at the
+modes afterwards; since `cfb1f800` it asks last. For the NAT, the bus tests that first since `b32e8232`. Host
+instructions retired (`insns.sh`, `host-insns.txt`; the load of the machine hardly moves them), 3 emulated
+seconds, against main:
 
-| Workload | Branch | Branch, `idle_chunk` asking the bus last |
-| --- | --- | --- |
-| C3 hello, `--irq-latency` (an observer) | +2.9 % | -0.5 % |
-| C6 hello, `--irq-latency` | +4.0 % | +0.9 % |
-| C3 Wi-Fi station, `--irq-latency` | +8.4 % | -0.2 % |
-| C6 Wi-Fi station, `--irq-latency` | +11.8 % | +0.6 % |
-| C3 Wi-Fi station, `--net nat --hostfwd` | +1.7 % | +2.2 % |
-| C6 Wi-Fi station, `--net nat --hostfwd` | +2.1 % | +2.8 % |
+| Workload | `330f5d60` | `b32e8232` | `cfb1f800` |
+| --- | --- | --- | --- |
+| C3 hello, `--irq-latency` (an observer) | +3.1 % | +2.9 % | -0.5 % |
+| C6 hello, `--irq-latency` | +4.4 % | +4.0 % | +0.9 % |
+| C3 Wi-Fi station, `--irq-latency` | +7.0 % | +8.4 % | -0.2 % |
+| C6 Wi-Fi station, `--irq-latency` | +9.8 % | +11.8 % | +0.6 % |
+| C3 Wi-Fi station, `--net nat --hostfwd` | +7.4 % | +1.7 % | +2.2 % |
+| C6 Wi-Fi station, `--net nat --hostfwd` | +9.9 % | +2.1 % | +2.8 % |
 
-The same holds for `--web`, `--realtime` and the browser build by reading the code; they were not measured. The
-second column is a small change to `esp-soc/src/machine.rs` that is not part of this branch: #507, #511 and #514,
-open at the time, change that file. None of them touches `idle_chunk`. For a NAT that the host
-may answer, the bus tests that first; before it did, the cost was +7.4 % on the C3 and +9.9 % on the C6.
-The CPU table above was measured on `330f5d60`, before that reordering; the next section checks the later code.
+`--realtime`, `--web` and the browser build take the same early return; they were not measured. The CPU table
+above was measured on `330f5d60`, before both changes; the next section checks the later code.
 
-### `b32e8232`
+### The later code
 
-The "Correctness" section is about this code. User CPU, main
+The "Correctness" section is about `b32e8232`; `cfb1f800` changes only which test comes first. User CPU, main
 against `b32e8232`, 7 alternating pairs of 9 s (`ab-later-code.txt`; load average 25 to 42): C3 hello 1.40 → 0.03 s,
 C3 station 1.81 → 0.27, C6 hello 0.84 → 0.03, C6 station 1.23 → 0.27, C6 `gatt_server` 0.96 → 0.16; slower in no pair.
 
@@ -239,7 +238,7 @@ component at 160 MHz. The rest is in `web/wasm/fw/public`. SHA-256 of every inpu
 
 - Native CLI only: `--web`, `--realtime` (and what implies it), an observer and the browser build keep the chunk.
 - One AArch64 machine; no x86-64 machine was at hand.
-- Modes that keep the chunk (observers, `--realtime`, `--web`, the browser) pay 3 to 12 % more host instructions, see above.
+- A NAT with a flow or a `--hostfwd` listener costs 2 to 3 % more host instructions than main.
 - An app that leaves the C3's RTC watchdog on, receives over I2S or holds a NAT flow open gains nothing.
 - The C5, P4 and S31 keep the chunk: nobody has audited their buses, and there was no silicon to check against.
 - A board that changes inputs on its own without reporting `next_deadline` would be seen late. That breaks the
