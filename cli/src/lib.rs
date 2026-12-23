@@ -35,7 +35,8 @@ fn help(chip: &str, code: i32) -> ! {
     eprintln!("                        mpu9250 includes an AK8963 at 0x0c, enabled by INT_PIN_CFG.BYPASS_EN");
     eprintln!("                                                 (e.g. 0:0x76:bmp280, 0:0x38:aht20, 0:0x3c:sh1106)");
     eprintln!("                        WS2812  PIN:LEDS:ws2812  an addressable strip on an RMT data pin");
-    eprintln!("                        SPI     SCLK:MOSI:CS:DC:st7735|ili9341|ili9486|ili9488  a bit-banged DCS panel");
+    eprintln!("                        SPI     SCLK:MOSI:CS:DC:st7735|ili9341|ili9486|ili9488|gc9b72  a bit-banged DCS panel");
+    eprintln!("                        SPI     SCLK:MOSI:CS:RS:ili9225  a 176x220 panel with its own index/data registers");
     eprintln!("                        SPI     SCLK:MOSI:CS:RS:nt7534|st7565  a 128x64 monochrome panel");
     eprintln!("                        QSPI    HOST:WIDTH:HEIGHT:XOFF:co5300  a panel on a GP-SPI host");
     eprintln!("  --flash-mb N, --psram-mb N   memory sizes (S3 default 8 / 2, C3, C5, C6 and classic 4 / 0, P4 16 / 0, S31 2, mosaico 16 / 16)");

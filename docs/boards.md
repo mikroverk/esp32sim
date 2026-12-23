@@ -670,20 +670,22 @@ Models, and where they answer:
 | `ws2812` | any output pin | addressable strip on an RMT channel |
 | `st7735` / `ili9341` | three output pins + D/C | 160×80 / 240×320 panel |
 | `ili9486` / `ili9488` | three output pins + D/C | 320×480 panel; SPI uses three-byte RGB666 even if COLMOD 0x55 is requested (ILI9486_SPEC_V001 §7.7.2; ILI9488_IDT_V100_20121128 §4.7.2.2); SPI-to-16-bit front ends are not modelled |
+| `gc9b72` | three output pins + D/C | 360×360 round panel on the same DCS commands (GC9B71 DataSheet V1.1 §5.2; no GC9B72 datasheet is public); the page shows the square RAM, corners included |
+| `ili9225` | three output pins + RS | 176×220 panel (the 2.2" module TFT_22_ILI9225 drives): RS low bytes pick the register, RS high bytes are 16-bit words, R22h's are RGB565 pixels placed by the entry mode and window (ILI9225B_DS_V05 §7.3.3, §8.2); the page shows the GRAM as addressed, R01h's SS/GS and R03h's BGR are not applied, and nothing is read back |
 | `nt7534` | three output pins + RS | 128×64 monochrome LCD; the glass shows GDDRAM columns 1..128 |
 | `co5300` | GP-SPI host | QSPI panel with its geometry; the report prints sleep, display on/off and brightness |
 
 Two rules the CLI enforces, because the board has one slot for each: no two devices may share a
-(bus, address), and no second panel of a kind (a second `st7735`, `ili9341`, `ili9486`, `ili9488`, `nt7534`, `sh1106` or
+(bus, address), and no second panel of a kind (a second `st7735`, `ili9341`, `ili9486`, `ili9488`, `ili9225`, `gc9b72`, `nt7534`, `sh1106` or
 `co5300`) — a duplicate used to replace the first silently.
 
-**Software or hardware SPI, on the same wires.** `st7735`, `ili9341`, `ili9486`, `ili9488` and `nt7534` take their
+**Software or hardware SPI, on the same wires.** `st7735`, `ili9341`, `ili9486`, `ili9488`, `ili9225`, `gc9b72` and `nt7534` take their
 SCLK/MOSI/CS wires toggled by software, or a GP-SPI host routed onto them through the GPIO matrix or
 IO_MUX (Adafruit's two-pin hardware-SPI constructors, for one): a transaction
 reaches the panel when the host's clock and data land on its SCLK and MOSI and its CS is asserted,
 whether the controller drives CS or the sketch does with a GPIO. D/C (RS) is always a GPIO; the bus
 delivers its edges before each transaction. Nothing is read back on MISO.
-`examples/custom-ili9341-spi` draws on an `ili9341` over SPI2. A strip still needs an RMT channel and
+`examples/custom-ili9341-spi` draws on an `ili9341` over SPI2, `examples/custom-ili9225-spi` on an `ili9225` and `examples/custom-gc9b72-spi` on a `gc9b72`. A strip still needs an RMT channel and
 a `co5300` a GP-SPI host in quad mode.
 
 `--imu-motion 1` works on a bare board: the board stores the guest clock, and the sensor model
