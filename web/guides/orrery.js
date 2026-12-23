@@ -88,7 +88,8 @@
   function install() {
     const panel = document.getElementById('lcdpanel'), keys = keyboard();
     if (!panel || !keys || document.querySelector('.oh')) return;
-    document.head.append(Object.assign(document.createElement('style'), { textContent: css }));
+    const style = Object.assign(document.createElement('style'), { textContent: css });
+    document.head.append(style);
     for (const b of keys.querySelectorAll('button')) {
       const key = b.dataset.key = b.textContent, does = KEYS[key];
       if (!does) continue;
@@ -134,13 +135,14 @@
       e.target.textContent = 'Sound is on'; e.target.setAttribute('aria-pressed', 'true');
       focusKeys();
     };
-    document.getElementById('audioBtn').addEventListener('click', focusKeys);
+    const audio = document.getElementById('audioBtn');
+    audio.addEventListener('click', focusKeys);
     const more = box.querySelector('.more');
     document.body.classList.add('oh-simple');
     more.onclick = () => { more.textContent = document.body.classList.toggle('oh-simple') ? "Show the emulator's console" : "Hide the emulator's console"; };
     // Emulated seconds against real ones, from the time the page's header shows.
     let last = null;
-    setInterval(() => {
+    const speed = setInterval(() => {
       const t = parseFloat(/t = ([\d.]+) s/.exec(document.getElementById('stat')?.textContent || '')?.[1]), now = performance.now() / 1000;
       if (last && t > last.t && now > last.now) {
         const pct = Math.min(100, Math.round(100 * (t - last.t) / (now - last.now)));
@@ -148,6 +150,14 @@
       }
       if (t >= 0) last = { t, now };
     }, 3000);
+    // Other firmware booted from the dialog, without a page load: these instructions are not its.
+    window.addEventListener('esp32sim-board-replacing', () => {
+      clearInterval(speed); audio.removeEventListener('click', focusKeys);
+      for (const b of keys.querySelectorAll('button[data-key]')) {
+        b.querySelector('small')?.remove(); b.removeAttribute('title'); b.classList.remove(...[...b.classList].filter(c => c.startsWith('k-')));
+      }
+      start.remove(); box.remove(); style.remove(); document.body.classList.remove('oh-simple');
+    }, { once: true });
     focusKeys();
   }
 
@@ -161,9 +171,12 @@
     if (e.code === 'CapsLock' && (e.target === keys || e.target === document.body)) {
       e.preventDefault(); e.stopImmediatePropagation(); if (!e.repeat) caps(); focusKeys(); return;
     }
+    // Ctrl with another key is the browser's (reload, find); with Alt it is a Windows AltGr, the Opt key.
+    if (e.ctrlKey && !e.altKey && !/^Control/.test(e.code) && (e.target === keys || e.target === document.body)) { e.stopImmediatePropagation(); return; }
     if (e.target !== document.body || e.metaKey) return;
+    const copy = new KeyboardEvent('keydown', { code: e.code, key: e.key, repeat: e.repeat, shiftKey: e.shiftKey, bubbles: true, cancelable: true });
+    if (keys.dispatchEvent(copy)) return;   // not one of the Cardputer's: F5, Page Down and the like stay the browser's
     focusKeys();
-    keys.dispatchEvent(new KeyboardEvent('keydown', { code: e.code, key: e.key, repeat: e.repeat, shiftKey: e.shiftKey, bubbles: true, cancelable: true }));
     e.preventDefault();
   }, true);
   window.addEventListener('keyup', e => {

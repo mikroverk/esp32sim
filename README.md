@@ -55,6 +55,7 @@ These run on the [demo site](https://mikroverk.github.io/esp32sim/):
   in the page's Network panel.
 - The Seeed Studio XIAO ESP32-C6's user LED and BOOT button.
 - The Scintilla synth on the ESP32-P4 Touch-LCD-3.5, and the P4 reaching WiFi through an ESP32-C6 co-processor.
+- ORRERY, a synthesizer band on the M5Stack Cardputer ADV, played from its 56 keys.
 - A compass on the ESP32-S31 ESP-Mosaico's round AMOLED, with touch, the keys and the motor.
 - MicroPython, and a Schematik Arduino sketch, on a classic ESP32 T-Display.
 
