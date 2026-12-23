@@ -234,14 +234,16 @@ at `54816190`).
 | microSD socket | SDMMC with one data line: CLK 2, CMD 1, D0 3 | `--sd` or `--sd-rw`: a card behind the S3's SD/MMC host ([peripherals.md](peripherals.md)). The pins are not checked: the card answers on the slot whose clock the firmware routes to a pin |
 
 The display, `--tft-png` (466×466) and `--gram-png` (932×932, the same memory at 2×) show the
-panel's own RAM orientation, as Arduino_GFX draws it at rotation 0. A firmware that mounts the
-panel turned can be viewed with the page's `?rotate=90`.
+panel's own RAM orientation, as Arduino_GFX draws it at rotation 0. For a device that mounts the
+panel turned, `--display-rotate 90` turns `--tft-png`, the points a script touches and the page's
+view a quarter clockwise ([cli.md](cli.md#outputs)). The page's `?rotate=90` turns the page alone.
 
 The touch sensor is half a turn from the panel. Waveshare's LVGL sketches undo that with
 `setMaxCoordinates(466, 466)` and `setMirrorXY(true, true)` (`06_LVGL_Widgets.ino`), and its ESP-IDF
 BSP with `mirror_x = 1, mirror_y = 1`. A touch at panel (x, y), from a script's `touch x y 1` or a
-click on the page, is reported as raw (465 − x, 465 − y). (SensorLib's mirror computes 466 − raw, so
-those sketches see the touch one pixel right and down of where it was made.)
+click on the page (either one mapped back to the panel first where the view is turned), is reported
+as raw (465 − x, 465 − y). (SensorLib's mirror computes 466 − raw, so those sketches see the touch
+one pixel right and down of where it was made.)
 
 Limits:
 - Two contacts: a script's `touch x y 1 1` is the second (the fourth field is the contact, 0 when
