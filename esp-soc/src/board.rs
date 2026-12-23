@@ -256,6 +256,8 @@ pub enum DeviceSpec {
     Ili9488 { sclk: u8, mosi: u8, cs: u8, dc: u8 },
     /// A 128×64 monochrome NT7534 LCD on SPI; RS high selects command or data.
     Nt7534 { sclk: u8, mosi: u8, cs: u8, rs: u8 },
+    /// A 128×64 ST7920 module in serial mode: SCLK, SID (MOSI) and an active-high CS, no D/C.
+    St7920 { sclk: u8, mosi: u8, cs: u8 },
     Co5300 { host: u8, width: usize, height: usize, x_offset: u16 },
     /// A read-only device on GPIOs: the guest toggles SCLK and CS and reads SO, which the device
     /// drives (the MAX6675).
@@ -303,6 +305,14 @@ impl DeviceSpec {
                 }
                 Ok(DeviceSpec::I2c { bus: byte(bus, "bus")?, addr, model: kind })
             }
+            "st7920" => {
+                // Three GPIOs: CS is active high, so the board follows it from the pin itself, for
+                // software SPI and for a GP-SPI host on SCLK and MOSI alike.
+                let n = numbers(3)?;
+                if n.iter().any(|&p| p > 48) { return Err(format!("--device: {kind} takes three GPIOs 0..48, got {s:?}")); }
+                if n[0] == n[1] || n[0] == n[2] || n[1] == n[2] { return Err(format!("--device: {kind} needs three different pins, got {s:?}")); }
+                Ok(DeviceSpec::St7920 { sclk: n[0] as u8, mosi: n[1] as u8, cs: n[2] as u8 })
+            }
             "ws2812" | "sk6812" | "neopixel" => {
                 let n = numbers(2)?;
                 if n[1] == 0 || n[1] > 2048 {
@@ -336,7 +346,7 @@ impl DeviceSpec {
                 if sclk == cs || sclk == so || cs == so { return Err(format!("--device: {kind} needs three different pins, got {s:?}")); }
                 Ok(DeviceSpec::ShiftOut { sclk, cs, so, model: kind })
             }
-            _ => Err(format!("--device: unknown model {kind:?} (tmp102, max30205, adxl345, ina226, amg8833, ms5611, ms5837, max30100, bmp180, bmp280, bmp388, bmp390, bma400, bmi160, bmi270, bmm150, qmc5883l, qmc5883p, lis2mdl, lsm303dlhc-accel, lsm303dlhc-mag, ft5x06, aht10, aht20, aht21, lsm6ds3, mpu6500, mpu6886, mpu9250, lis3dh, lis2dw12, sh1106, tcs34725, htu21d, sht21, si7021, max30102, vl6180x, cardkb2, pn532, serlcd, pcf8523, pcf8574, pcf8574a, mcp23008, mcp23017, drv2605l, rda5807m, ws2812, st7735, ili9341, ili9486, ili9488, nt7534, co5300, max6675)")),
+            _ => Err(format!("--device: unknown model {kind:?} (tmp102, max30205, adxl345, ina226, amg8833, ms5611, ms5837, max30100, bmp180, bmp280, bmp388, bmp390, bma400, bmi160, bmi270, bmm150, qmc5883l, qmc5883p, lis2mdl, lsm303dlhc-accel, lsm303dlhc-mag, ft5x06, aht10, aht20, aht21, lsm6ds3, mpu6500, mpu6886, mpu9250, lis3dh, lis2dw12, sh1106, tcs34725, htu21d, sht21, si7021, max30102, vl6180x, cardkb2, pn532, serlcd, pcf8523, pcf8574, pcf8574a, mcp23008, mcp23017, drv2605l, rda5807m, ws2812, st7735, ili9341, ili9486, ili9488, nt7534, st7920, co5300, max6675)")),
         }
     }
 }
@@ -352,6 +362,7 @@ pub fn validate_specs(specs: &[DeviceSpec]) -> Result<(), String> {
         let panel = match spec {
             DeviceSpec::St7735 { .. } | DeviceSpec::Ili9341 { .. } | DeviceSpec::Ili9486 { .. } | DeviceSpec::Ili9488 { .. } => Some("a DCS panel (st7735/ili9341/ili9486/ili9488)"),
             DeviceSpec::Nt7534 { .. } => Some("an nt7534 panel"),
+            DeviceSpec::St7920 { .. } => Some("an st7920 panel"),
             DeviceSpec::Co5300 { .. } => Some("a co5300 panel"),
             DeviceSpec::Ws2812 { .. } => None,
             // Several may share SCLK and SO, as on a breadboard; CS is what tells them apart.
@@ -397,6 +408,9 @@ pub struct ConfigurableBoard {
     tft: Option<crate::devices::DcsPanel>,
     /// What that panel is, for the page's caption: ST7735 and ILI9341 share the pixel path.
     tft_label: &'static str,
+    /// The glass shows the RAM's columns reversed: the 2.4"/2.8" ILI9341 modules, where
+    /// Adafruit_ILI9341 1.6.2's and TFT_eSPI's rotation 0, MADCTL 0x48 (MX | BGR), is upright.
+    tft_columns_reversed: bool,
     bitbang: Option<crate::devices::SpiBitBang>,
     dc_pin: Option<u8>,
     /// A QSPI panel driven by a GP-SPI host.
@@ -410,6 +424,8 @@ pub struct ConfigurableBoard {
     nt7534_driver: Option<crate::devices::Nt7534>,
     nt7534_spi: Option<crate::devices::SpiBitBang>,
     nt7534_rs: Option<u8>,
+    /// A 128×64 ST7920 in serial mode, decoding its own wires (active-high CS, no D/C).
+    st7920: Option<crate::devices::st7920::St7920>,
     /// Addressable LED strips, each on the data pin its RMT channel drives.
     strips: Vec<(u8, crate::devices::Ws2812Chain)>,
     /// The fingers an FT5x06 reports, placed by `touch` and `touch_contact`. Kept here so they reach the controller
@@ -438,7 +454,7 @@ pub type MonoRam = std::sync::Arc<std::sync::Mutex<crate::devices::MonoPanel>>;
 
 /// A display a bare board can show, in the order the page lays the panels out.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum PanelSlot { Co5300, Tft, Nt7534, Sh1106 }
+enum PanelSlot { Co5300, Tft, Nt7534, Sh1106, St7920 }
 
 fn mono_ram(panel: crate::devices::MonoPanel) -> MonoRam {
     std::sync::Arc::new(std::sync::Mutex::new(panel))
@@ -484,8 +500,9 @@ impl ConfigurableBoard {
     pub fn new(specs: Vec<DeviceSpec>, clock_hz: u64) -> Self {
         let mut board = ConfigurableBoard {
             specs, motion: std::sync::Arc::new(crate::devices::imu_motion::ImuMotion::default()), pn532_tags: Default::default(),
-            tft: None, tft_label: "ST7735 (SPI)", bitbang: None, dc_pin: None, panel: None, panel_host: None,
+            tft: None, tft_label: "ST7735 (SPI)", tft_columns_reversed: false, bitbang: None, dc_pin: None, panel: None, panel_host: None,
             sh1106: None, serlcd: Vec::new(), nt7534: None, nt7534_driver: None, nt7534_spi: None, nt7534_rs: None,
+            st7920: None,
             strips: Vec::new(), ft5x06: None, gpio_events: 0, spi_tx_log: Vec::new(), clock_hz, buslog: false,
             shift_outs: Vec::new(), max6675: Vec::new(), edges: Vec::new(), released: Vec::new(), cycle: 0,
         };
@@ -501,6 +518,7 @@ impl ConfigurableBoard {
                     // The 2.4" module's RAM is 240×320; the DCS pixel path is identical.
                     board.tft = Some(crate::devices::DcsPanel::new(240, 320));
                     board.tft_label = "ILI9341 240×320 (SPI)";
+                    board.tft_columns_reversed = true;
                     board.bitbang = Some(crate::devices::SpiBitBang::new(sclk, mosi, cs));
                     board.dc_pin = Some(dc);
                 }
@@ -528,6 +546,7 @@ impl ConfigurableBoard {
                     board.nt7534_spi = Some(crate::devices::SpiBitBang::new(sclk, mosi, cs));
                     board.nt7534_rs = Some(rs);
                 }
+                DeviceSpec::St7920 { sclk, mosi, cs } => board.st7920 = Some(crate::devices::st7920::St7920::new(sclk, mosi, cs)),
                 DeviceSpec::Ws2812 { pin, leds } => {
                     board.strips.push((pin, crate::devices::Ws2812Chain::new(leds)));
                 }
@@ -574,6 +593,7 @@ impl ConfigurableBoard {
         if self.tft.is_some() { slots.push(PanelSlot::Tft); }
         if self.nt7534.is_some() { slots.push(PanelSlot::Nt7534); }
         if self.sh1106.is_some() { slots.push(PanelSlot::Sh1106); }
+        if self.st7920.is_some() { slots.push(PanelSlot::St7920); }
         slots
     }
 
@@ -583,7 +603,15 @@ impl ConfigurableBoard {
             PanelSlot::Tft => self.tft_label,
             PanelSlot::Nt7534 => "NT7534 3.5\" (SPI)",
             PanelSlot::Sh1106 => "SH1106 1.3\" (I2C)",
+            PanelSlot::St7920 => "ST7920 128×64 (serial)",
         }
+    }
+
+    /// What the DCS panel's glass shows: its RAM, with the columns reversed on a module wired that
+    /// way. MADCTL MX/MY/MV are already in the RAM: `DcsPanel` applies them as it writes.
+    fn tft_glass(&self, t: &crate::devices::DcsPanel) -> Vec<u16> {
+        if !self.tft_columns_reversed { return t.gram.clone(); }
+        t.gram.chunks(t.cols).flat_map(|row| row.iter().rev().copied()).collect()
     }
 
     /// One slot's frame. `full` false gives the geometry and change counter only, so a poll for
@@ -594,7 +622,7 @@ impl ConfigurableBoard {
                 (p.width() as u32, p.height() as u32, if full { p.visible() } else { Vec::new() }, p.frames + p.state_changes())
             }),
             PanelSlot::Tft => self.tft.as_ref().map(|t| {
-                (t.cols as u32, t.rows as u32, if full { t.gram.clone() } else { Vec::new() }, t.pixels_written + t.state_changes)
+                (t.cols as u32, t.rows as u32, if full { self.tft_glass(t) } else { Vec::new() }, t.pixels_written + t.state_changes)
             }),
             PanelSlot::Nt7534 | PanelSlot::Sh1106 => {
                 let ram = if slot == PanelSlot::Nt7534 { self.nt7534.as_ref() } else { self.sh1106.as_ref() }?;
@@ -603,6 +631,7 @@ impl ConfigurableBoard {
                 let pixels = if full { panel.visible().2 } else { Vec::new() };
                 Some((w, h, pixels, panel.pixels_written + panel.state_changes))
             }
+            PanelSlot::St7920 => self.st7920.as_ref().map(|lcd| (128, 64, if full { lcd.visible() } else { Vec::new() }, lcd.words_written + lcd.state_changes)),
         }
     }
 }
@@ -636,7 +665,7 @@ impl BoardModel for ConfigurableBoard {
     fn uses_gpio_edges(&self) -> bool {
         self.bitbang.is_some() || self.nt7534_spi.is_some() || !self.shift_outs.is_empty() || self.has_motion_sensor()
             || self.specs.iter().any(|s| matches!(s, DeviceSpec::I2c { model, .. } if model == "drv2605l"))
-            || self.specs.iter().any(|s| matches!(s, DeviceSpec::I2c { model, .. } if model == "pcf8523"))
+            || self.specs.iter().any(|s| matches!(s, DeviceSpec::I2c { model, .. } if model == "pcf8523")) || self.st7920.is_some()
     }
 
     fn advance_to(&mut self, cycle: VirtualCycle) {
@@ -661,6 +690,7 @@ impl BoardModel for ConfigurableBoard {
     }
 
     fn gpio_changes(&mut self, changes: &[(u8, bool)]) {
+        if let Some(lcd) = self.st7920.as_mut() { for &(pin, level) in changes { lcd.pin(pin, level); } }
         self.gpio_events += changes.len() as u64;
         for &(pin, level) in changes {
             // The DCS panel (ST7735/ILI9341) keeps its D/C line out of the SPI model.
@@ -711,7 +741,7 @@ impl BoardModel for ConfigurableBoard {
     /// A panel wired by `SCLK:MOSI:CS:DC` takes those wires from software or from a GP-SPI host
     /// routed onto them, as on a breadboard: Adafruit's hardware-SPI constructors and TFT_eSPI use
     /// the host. The routes are decoded only when such a panel is wired.
-    fn uses_spi_pins(&self) -> bool { self.bitbang.is_some() || self.nt7534_spi.is_some() }
+    fn uses_spi_pins(&self) -> bool { self.bitbang.is_some() || self.nt7534_spi.is_some() || self.st7920.is_some() }
     /// D/C (RS) is a GPIO: the bus flushes its edges to `gpio_changes` before the transaction, so
     /// the panel already holds the level these bytes are sent with.
     fn spi_transfer_pins(&mut self, host: u8, pins: SpiPins, tx: &[u8], rx_len: usize) -> Vec<u8> {
@@ -722,6 +752,8 @@ impl BoardModel for ConfigurableBoard {
         if let (Some(drv), Some(spi)) = (self.nt7534_driver.as_mut(), self.nt7534_spi.as_ref()) {
             if spi.wired_to(pins) { for &b in tx { drv.byte(b); } }
         }
+        // The ST7920's CS is a GPIO held high, which the board has followed from `gpio_changes`.
+        if let Some(lcd) = self.st7920.as_mut() { if lcd.wired_to(pins) { lcd.spi_bytes(tx); } }
         rx
     }
 
@@ -805,11 +837,11 @@ impl BoardModel for ConfigurableBoard {
         if let Some(panel) = &self.panel {
             Some((panel.width() as u32, panel.height() as u32, panel.visible(), panel.frames + panel.state_changes()))
         } else if let Some(tft) = &self.tft {
-            Some((tft.cols as u32, tft.rows as u32, tft.gram.clone(), tft.pixels_written + tft.state_changes))
+            Some((tft.cols as u32, tft.rows as u32, self.tft_glass(tft), tft.pixels_written + tft.state_changes))
         } else if let Some(ram) = &self.nt7534 {
             Some(mono_display(ram))
         } else {
-            self.sh1106.as_ref().map(mono_display)
+            self.sh1106.as_ref().map(mono_display).or_else(|| self.st7920.as_ref().map(|lcd| (128, 64, lcd.visible(), lcd.words_written + lcd.state_changes)))
         }
     }
     fn display_version(&self) -> u64 {
@@ -822,7 +854,7 @@ impl BoardModel for ConfigurableBoard {
             let panel = mono_lock(ram);
             panel.pixels_written + panel.state_changes
         } else {
-            0
+            self.st7920.as_ref().map_or(0, |lcd| lcd.words_written + lcd.state_changes)
         }
     }
     fn display_label(&self, i: usize) -> &'static str {
@@ -847,7 +879,8 @@ impl BoardModel for ConfigurableBoard {
             // A whole 128x64 frame is 1024 bytes; pixels_written counts bits, eight per byte.
             mono_lock(ram).pixels_written / 8192
         } else {
-            0
+            // 512 GDRAM words make one 128x64 frame.
+            self.st7920.as_ref().map_or(0, |lcd| lcd.words_written / 512)
         }
     }
     fn display_state(&self) -> Option<(bool, bool, u8)> {
@@ -908,6 +941,10 @@ impl BoardModel for ConfigurableBoard {
         if let Some(ram) = &self.sh1106 {
             let p = mono_lock(ram);
             out.push_str(&format!("[emu] mono sh1106: {} bytes written, on={}, contrast={:#x}\n", p.pixels_written / 8, p.is_on(), p.contrast));
+        }
+        if let Some(lcd) = &self.st7920 {
+            out.push_str(&format!("[emu] st7920: {} GDRAM words, display {}, graphics {}{}\n", lcd.words_written,
+                                  if lcd.display_on() { "on" } else { "off" }, if lcd.graphic_on() { "on" } else { "off" }, if lcd.standby() { ", standby" } else { "" }));
         }
         for (pin, chain) in &self.strips {
             out.push_str(&format!("[emu] ws2812 on pin {pin}: {} updates, {} leds\n", chain.updates, chain.leds.len()));
@@ -1146,6 +1183,55 @@ mod configurable_tests {
     }
 
     #[test]
+    fn ili9341_glass_shows_adafruit_rotations_over_both_spi_paths() {
+        // Adafruit_ILI9341 1.6.2 setRotation: MX|BGR, MV|BGR, MY|BGR, MX|MY|MV|BGR.
+        for (madctl, first, second) in [(0x48, (0, 0), (1, 0)), (0x28, (239, 0), (239, 1)),
+                                        (0x88, (239, 319), (238, 319)), (0xe8, (0, 319), (0, 318))] {
+            for hardware in [false, true] {
+                let mut board = ConfigurableBoard::new(vec![DeviceSpec::parse("2:1:41:40:ili9341").unwrap()], 1_000_000_000);
+                board.gpio_changes(&[(41, false)]);
+                let send = |board: &mut ConfigurableBoard, dc: bool, bytes: &[u8]| {
+                    board.gpio_changes(&[(40, dc)]);
+                    if hardware { board.spi_transfer_pins(2, routed(1 << 41), bytes, 0); }
+                    else { for &byte in bytes { for bit in 0..8 {
+                        board.gpio_changes(&[(1, byte & (0x80 >> bit) != 0), (2, true), (2, false)]);
+                    } } }
+                };
+                send(&mut board, false, &[0x36]); send(&mut board, true, &[madctl]);
+                send(&mut board, false, &[0x2a]); send(&mut board, true, &[0, 0, 0, 1]);
+                send(&mut board, false, &[0x2b]); send(&mut board, true, &[0, 0, 0, 0]);
+                send(&mut board, false, &[0x2c]); send(&mut board, true, &[0xf8, 0, 0x07, 0xe0]);
+                let (w, h, pixels, version) = board.display().unwrap();
+                assert_eq!((w, h), (240, 320));
+                assert_eq!(pixels[first.1 * 240 + first.0], 0xf800, "MADCTL {madctl:#x}, hardware {hardware}");
+                assert_eq!(pixels[second.1 * 240 + second.0], 0x07e0, "MADCTL {madctl:#x}, hardware {hardware}");
+                let slot = board.slot_frame(PanelSlot::Tft, true).unwrap();
+                assert_eq!(version, slot.3);
+                assert_eq!(pixels, slot.2);
+            }
+        }
+    }
+
+    /// Only the ILI9341 module's glass reverses the columns: the other DCS panels show their RAM.
+    #[test]
+    fn other_dcs_panels_show_their_ram_as_written() {
+        for model in ["st7735", "ili9486", "ili9488"] {
+            let mut board = ConfigurableBoard::new(vec![DeviceSpec::parse(&format!("2:1:41:40:{model}")).unwrap()], 1_000_000_000);
+            let send = |board: &mut ConfigurableBoard, dc: bool, bytes: &[u8]| {
+                board.gpio_changes(&[(40, dc)]);
+                board.spi_transfer_pins(2, routed(1 << 41), bytes, 0);
+            };
+            send(&mut board, false, &[0x36]); send(&mut board, true, &[0x48]);
+            send(&mut board, false, &[0x2a]); send(&mut board, true, &[0, 0, 0, 0]);
+            send(&mut board, false, &[0x2b]); send(&mut board, true, &[0, 0, 0, 0]);
+            send(&mut board, false, &[0x2c]); send(&mut board, true, &[0xf8, 0, 0xfc, 0]);
+            let (w, _, pixels, _) = board.display().unwrap();
+            let lit: Vec<usize> = (0..pixels.len()).filter(|&i| pixels[i] != 0).collect();
+            assert_eq!(lit, [w as usize - 1], "{model}: MX puts column 0 at the RAM's last column, and the glass shows the RAM");
+        }
+    }
+
+    #[test]
     fn ili9341_panel_is_the_240x320_module() {
         let specs = vec![DeviceSpec::parse("2:1:41:40:ili9341").unwrap()];
         let mut board = ConfigurableBoard::new(specs, 1_000_000_000);
@@ -1210,7 +1296,7 @@ mod configurable_tests {
         send(&mut board, false, 1 << 41, &[0x2c]);
         send(&mut board, true, 1 << 41, &[0xf8, 0x00, 0x07, 0xe0]);
         let d = board.display().unwrap();
-        assert_eq!(&d.2[..2], [0xf800, 0x07e0], "two pixels from one transaction");
+        assert_eq!(&board.tft.as_ref().unwrap().gram[..2], [0xf800, 0x07e0], "two pixels from one transaction");
         assert_eq!(d.3, 2);
 
         // The same bytes with CS released, or on other wires, select nothing.
@@ -1550,6 +1636,112 @@ mod configurable_tests {
         }
         let d = board.display().expect("the mono panel");
         assert_ne!(d.2[0], 0, "GDDRAM column 1 is the left edge of this glass");
+    }
+
+    #[test]
+    fn st7920_takes_three_distinct_gpios_and_its_own_slot() {
+        assert_eq!(DeviceSpec::parse("18:23:5:ST7920").unwrap(), DeviceSpec::St7920 { sclk: 18, mosi: 23, cs: 5 });
+        assert_eq!(DeviceSpec::parse("48:47:46:st7920").unwrap(), DeviceSpec::St7920 { sclk: 48, mosi: 47, cs: 46 });
+        for bad in ["18:23:st7920", "18:23:5:4:st7920", "18:18:5:st7920", "18:23:23:st7920", "2:10:255:st7920", "49:23:5:st7920", "18:x:5:st7920"] {
+            assert!(DeviceSpec::parse(bad).is_err(), "{bad}");
+        }
+        let specs = |list: &[&str]| list.iter().map(|s| DeviceSpec::parse(s).unwrap()).collect::<Vec<_>>();
+        assert!(validate_specs(&specs(&["18:23:5:st7920", "12:11:10:st7920"])).is_err(), "one ST7920 slot");
+        let bare = ConfigurableBoard::new(Vec::new(), 1_000_000_000);
+        assert!(!bare.uses_gpio_edges() && !bare.uses_spi_pins());
+        let board = ConfigurableBoard::new(specs(&["18:23:5:st7920"]), 1_000_000_000);
+        assert!(board.uses_gpio_edges() && board.uses_spi_pins(), "software or hardware SPI");
+        assert_eq!(board.report(), "[emu] st7920: 0 GDRAM words, display off, graphics off\n");
+        let board = ConfigurableBoard::new(specs(&["2:1:41:40:nt7534", "18:23:5:st7920"]), 1_000_000_000);
+        assert_eq!((board.display_label(1), board.extra_displays()), ("ST7920 128×64 (serial)", 1));
+        assert_eq!(board.extra_display(0, u64::MAX).map(|d| (d.0, d.1, d.2.len(), d.3)), Some((128, 64, 128 * 64, 0)));
+        assert!(board.extra_display(0, 0).is_none(), "an idle panel copies nothing");
+    }
+
+    /// U8g2 2.36.18 `U8G2_ST7920_128X64_F_SW_SPI(clock 18, data 23, cs 5)` and `_HW_SPI(cs 5)`:
+    /// `begin()` (`u8x8_d_st7920_init_seq`, `clearDisplay`'s blank frame, `powersave0_seq`), then
+    /// `sendBuffer()` of a drawn buffer. Each instruction goes out as `u8x8_cad_st7920_spi` sends it
+    /// (0xF8, high nibble, low nibble; data after one 0xFA), each `DRAW_TILE` as
+    /// `u8x8_d_st7920_common` does (0x3E twice, then per row Y and X, rows 32..63 at Y - 32 and
+    /// X + 8). Bit-banged as `u8x8_byte_4wire_sw_spi` at spi_mode 3 (data, SCLK low, SCLK high), or
+    /// with SPI2 on SCLK 18 / MOSI 23; CS is a GPIO held high for every transfer.
+    fn u8g2_st7920(board: &mut ConfigurableBoard, hardware: bool, cs_level: bool, buf: &[u8; 1024]) {
+        let routes = SpiPins { sclk: 1 << 18, mosi: 1 << 23, miso: None, cs: 0 };
+        let send = |board: &mut ConfigurableBoard, bytes: &[u8]| {
+            if hardware { board.spi_transfer_pins(2, routes, bytes, 0); return; }
+            for &b in bytes { for i in 0..8 { board.gpio_changes(&[(23, b & (0x80 >> i) != 0), (18, false), (18, true)]); } }
+        };
+        let cmd = |board: &mut ConfigurableBoard, c: u8| send(board, &[0xf8, c & 0xf0, c << 4]);
+        let data = |board: &mut ConfigurableBoard, d: &[u8]| send(board, &[&[0xfa][..], &d.iter().flat_map(|b| [b & 0xf0, b << 4]).collect::<Vec<_>>()].concat());
+        let frame = |board: &mut ConfigurableBoard, buf: &[u8; 1024]| for tile_row in 0..8usize {
+            let (y, x) = if tile_row * 8 >= 32 { (tile_row * 8 - 32, 8) } else { (tile_row * 8, 0) };
+            board.gpio_changes(&[(5, cs_level)]);
+            cmd(board, 0x3e); cmd(board, 0x3e);
+            for i in 0..8 {
+                cmd(board, 0x80 | (y + i) as u8); cmd(board, 0x80 | x);
+                data(board, &buf[(tile_row * 8 + i) * 16..][..16]);
+            }
+            board.gpio_changes(&[(5, false)]);
+        };
+        board.gpio_changes(&[(5, false), (18, true)]);
+        board.gpio_changes(&[(5, cs_level)]);
+        for c in [0x38, 0x08, 0x06, 0x02, 0x01] { cmd(board, c); }
+        board.gpio_changes(&[(5, false)]);
+        frame(board, &[0; 1024]);
+        board.gpio_changes(&[(5, cs_level)]);
+        for c in [0x38, 0x0c] { cmd(board, c); }
+        board.gpio_changes(&[(5, false)]);
+        frame(board, buf);
+    }
+
+    /// The pixels of `u8g2_ll_hvline_horizontal_right_lsb`'s buffer: row y at y * 16, x MSB first.
+    fn u8g2_buffer(pixels: &[(usize, usize)]) -> [u8; 1024] {
+        let mut buf = [0u8; 1024];
+        for &(x, y) in pixels { buf[y * 16 + x / 8] |= 0x80 >> (x % 8); }
+        buf
+    }
+
+    #[test]
+    fn u8g2_draws_on_an_st7920_bit_banged_and_over_hardware_spi() {
+        // Corners, a line along row 31 and the first pixel of row 32: the halves meet there.
+        let mut pixels = vec![(0, 0), (127, 0), (64, 32), (0, 63), (127, 63)];
+        pixels.extend((10..=20).map(|x| (x, 31)));
+        pixels.sort_by_key(|&(x, y)| (y, x));
+        for hardware in [false, true] {
+            let mut board = ConfigurableBoard::new(vec![DeviceSpec::parse("18:23:5:st7920").unwrap()], 1_000_000_000);
+            u8g2_st7920(&mut board, hardware, true, &u8g2_buffer(&pixels));
+            let (w, h, px, version) = board.display().unwrap();
+            let lit: Vec<(usize, usize)> = px.iter().enumerate().filter(|p| *p.1 != 0).map(|(i, _)| (i % 128, i / 128)).collect();
+            assert_eq!((w, h, lit), (128, 64, pixels.clone()), "hardware {hardware}");
+            assert_eq!((version, board.display_version()), (2 * 512 + 2, 2 * 512 + 2), "two whole frames, display on and graphics on");
+            assert_eq!(board.display_frames(), 2);
+            assert!(board.report().contains("[emu] st7920: 1024 GDRAM words, display on, graphics on\n"), "{}", board.report());
+        }
+    }
+
+    /// CS is active high: the same stream with CS left low, or a host on other wires, draws nothing.
+    #[test]
+    fn an_st7920_ignores_a_low_cs_and_other_wires() {
+        let buf = u8g2_buffer(&[(0, 0)]);
+        for hardware in [false, true] {
+            let mut board = ConfigurableBoard::new(vec![DeviceSpec::parse("18:23:5:st7920").unwrap()], 1_000_000_000);
+            u8g2_st7920(&mut board, hardware, false, &buf);
+            assert_eq!(board.display().unwrap().3, 0, "hardware {hardware}");
+        }
+        let mut board = ConfigurableBoard::new(vec![DeviceSpec::parse("12:11:5:st7920").unwrap()], 1_000_000_000);
+        u8g2_st7920(&mut board, true, true, &buf);
+        assert_eq!(board.display().unwrap().3, 0, "SPI2 on SCLK 18 / MOSI 23 is not this panel's wires");
+    }
+
+    /// Behind another panel the ST7920 is an extra display whose counter moves with its writes.
+    #[test]
+    fn an_st7920_behind_another_panel_moves_its_slots_counter() {
+        let specs = ["2:1:41:40:nt7534", "18:23:5:st7920"].map(|s| DeviceSpec::parse(s).unwrap()).to_vec();
+        let mut board = ConfigurableBoard::new(specs, 1_000_000_000);
+        u8g2_st7920(&mut board, false, true, &u8g2_buffer(&[(3, 40)]));
+        let (w, h, px, version) = board.extra_display(0, 0).expect("the ST7920 slot moved");
+        assert_eq!((w, h, version, board.display_version()), (128, 64, 2 * 512 + 2, 0), "the NT7534 in slot 0 did not");
+        assert_eq!(px.iter().position(|&p| p != 0), Some(40 * 128 + 3));
     }
 
     /// The GP-SPI transaction log is `--buslog`-only. A CO5300 panel clocks megabytes of pixels

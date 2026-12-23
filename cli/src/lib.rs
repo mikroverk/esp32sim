@@ -37,6 +37,7 @@ fn help(chip: &str, code: i32) -> ! {
     eprintln!("                        WS2812  PIN:LEDS:ws2812  an addressable strip on an RMT data pin");
     eprintln!("                        SPI     SCLK:MOSI:CS:DC:st7735|ili9341|ili9486|ili9488  a bit-banged DCS panel");
     eprintln!("                        SPI     SCLK:MOSI:CS:RS:nt7534|st7565  a 128x64 monochrome panel");
+    eprintln!("                        SPI     SCLK:MOSI:CS:st7920  a 128x64 ST7920 in serial mode (CS active high)");
     eprintln!("                        QSPI    HOST:WIDTH:HEIGHT:XOFF:co5300  a panel on a GP-SPI host");
     eprintln!("                        GPIO    SCLK:CS:SO:max6675  a thermocouple converter read by toggling SCLK and CS");
     eprintln!("  --flash-mb N, --psram-mb N   memory sizes (S3 default 8 / 2, C3, C5, C6 and classic 4 / 0, P4 16 / 0, S31 2, mosaico 16 / 16)");
@@ -59,6 +60,8 @@ fn help(chip: &str, code: i32) -> ! {
     eprintln!("  --uart-tcp H:P        UART0 bytes over TCP: esptool --port socket://H:P (with --strap for download mode);");
     eprintln!("                        --uart1-tcp H:P the same for UART1");
     eprintln!("  --tft-png F, --wav F  save the display / the audio at the end of the run");
+    eprintln!("  --display-rotate N    the panel is mounted turned: --tft-png and script touches are of the view turned N degrees");
+    eprintln!("                        clockwise (0, 90, 180, 270), and the --web page starts with it, as with its ?rotate=N");
     eprintln!("  --mic-wav [PORT:]F    play a 16-bit PCM WAV once into I2S RX (default controller 0), resampled");
     eprintln!("  --web PORT            serve the board UI at http://127.0.0.1:PORT/ in real time");
     eprintln!("  --elf F               symbols for logs, traces and profiles (repeatable)");
@@ -236,6 +239,8 @@ pub struct Opts {
     pub i2s_tone: Vec<String>,
     pub mic_wav: Vec<String>,
     pub wav: Option<String>, pub tft_png: Option<String>, pub gram_png: Option<String>, pub dump: bool,
+    /// `--display-rotate N`: the view turned N degrees clockwise, for `--tft-png`, a script's touches and the page's start
+    pub display_rotate: Option<esp_soc::rotate::Rotation>,
     pub trace: bool, pub trace_from: u64, pub breaks: Vec<u32>, pub watch: Option<u32>, pub peeks: Vec<(u32, usize)>, pub pwm_pins: Vec<u8>, pub adc_pins: Vec<u8>, pub adc_raw: Vec<(u8, u16)>, pub disasms: Vec<(u32, usize)>,
     pub profile: bool, pub profile_blocks: bool, pub coverage: Option<Option<String>>, pub irq_latency: bool, pub vcd: Option<String>, pub buslog: Option<String>,
     pub regstat: Option<String>, pub regtrace: Option<String>, pub regtrace_max: u64, pub regtrace_from_pc: Option<u32>,
@@ -328,6 +333,7 @@ pub fn parse(args: &[String], default_chip: &str) -> Opts {
             "--wav" => o.wav = Some(next()),
             "--tft-png" => o.tft_png = Some(next()),
             "--gram-png" => o.gram_png = Some(next()),
+            "--display-rotate" => o.display_rotate = Some(next().parse().unwrap_or_else(|e| usage_error(&format!("--display-rotate: {e}")))),
             "--no-dump" => o.dump = false,
             "--trace" => o.trace = true,
             "--trace-from" => { o.trace = true; o.trace_from = next().replace('_', "").parse().expect("trace-from") }
@@ -402,7 +408,7 @@ pub fn parse(args: &[String], default_chip: &str) -> Opts {
         if !matches!(o.chip.as_str(), "esp32" | "s3" | "esp32s3" | "c6" | "esp32c6") { usage_error("--board socket:/tcp: the classic ESP32, the S3 and the C6 so far (--chip esp32, s3 or c6)"); }
         if o.cooja { usage_error("--board socket:/tcp: not with --cooja"); }
         // flags for a board model in the emulator: refused before the peer gets its `hello`
-        for (flag, on) in [("--cam-image", o.cam_image.is_some()), ("--imu-motion", o.imu_motion.is_some()), ("--rtc-epoch", o.rtc_epoch.is_some()), ("--measured-te", o.measured_te)] {
+        for (flag, on) in [("--cam-image", o.cam_image.is_some()), ("--imu-motion", o.imu_motion.is_some()), ("--rtc-epoch", o.rtc_epoch.is_some()), ("--measured-te", o.measured_te), ("--display-rotate", o.display_rotate.is_some())] {
             if on { usage_error(&format!("{flag}: needs a board model in the emulator, not --board socket:/tcp:")); }
         }
     }
@@ -1023,6 +1029,12 @@ fn set_rtc_epoch(board: &mut dyn esp_soc::BoardModel, o: &Opts) {
     if !board.set_rtc_epoch(seconds) { usage_error(&format!("--rtc-epoch: board '{}' has no clock model it can set (waveshare-amoled175 on the S3)", board.name())); }
 }
 
+/// `--display-rotate`: how the board's panel is mounted, or refuse on a board without one.
+fn set_display_rotate<S: Soc>(m: &mut Machine<S>, o: &Opts) {
+    if o.display_rotate.is_some() && m.bus.board_ref().display().is_none() { usage_error(&format!("--display-rotate: board '{}' has no display", m.bus.board_ref().name())); }
+    m.display_rotate = o.display_rotate;
+}
+
 /// Everything after the chip is set up: images, boot, observers, the run, the reports.
 fn run<S: Soc>(mut m: Machine<S>, o: &Opts) {
     let approximate = o.approximate_timing.then(|| {
@@ -1221,6 +1233,7 @@ fn prepare<S: Soc>(m: &mut Machine<S>, o: &Opts) -> String {
     let rom_boot = S::ROM_BOOT_DEFAULT;
     let boot = o.boot.clone().unwrap_or_else(|| if rom_boot { "rom".into() } else { "app".into() });
     let console = o.console.clone().unwrap_or_else(|| if rom_boot { "uart0".into() } else { "both".into() });
+    set_display_rotate(m, o);
     m.bus.misc().log_unknown = o.log_periph;
     if !o.breaks.is_empty() { m.add_observer(Box::new(Breakpoints { pcs: o.breaks.clone() })); }
     if o.trace { m.add_observer(Box::new(Trace { from: o.trace_from })); }

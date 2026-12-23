@@ -158,7 +158,8 @@ fn spi_registers_drive_custom_panel_via_matrix_and_iomux() {
             bus.write32(0x6002_4000, 1 << 24).unwrap();
         }
         let display = bus.board.display().unwrap();
-        assert_eq!(display.2[0], 0xf800, "native={native}");
+        // MADCTL is 0, so RAM column 0 is the right edge of this module's glass.
+        assert_eq!(display.2[239], 0xf800, "native={native}");
         assert_eq!(display.3, 1);
     }
 }

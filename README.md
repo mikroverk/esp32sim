@@ -55,6 +55,7 @@ These run on the [demo site](https://mikroverk.github.io/esp32sim/):
   in the page's Network panel.
 - The Seeed Studio XIAO ESP32-C6's user LED and BOOT button.
 - The Scintilla synth on the ESP32-P4 Touch-LCD-3.5, and the P4 reaching WiFi through an ESP32-C6 co-processor.
+- ORRERY, a synthesizer band on the M5Stack Cardputer ADV, played from its 56 keys.
 - A compass on the ESP32-S31 ESP-Mosaico's round AMOLED, with touch, the keys and the motor.
 - MicroPython, and a Schematik Arduino sketch, on a classic ESP32 T-Display.
 
@@ -119,6 +120,8 @@ Third-party code, data and demo files keep their own licenses:
 - pocket-tank ([mediacutlet/pocket-tank](https://github.com/mediacutlet/pocket-tank), MIT). Its
   bootloader, partition table and app are in `web/wasm/fw/public/` with `pocket-tank-LICENSE.txt`;
   its model is downloaded.
+- ORRERY ([joakimeriksson/esp32](https://github.com/joakimeriksson/esp32), GPL-3.0): its Cardputer ADV
+  build is in `web/wasm/fw/public/` with `orrery-NOTICE.txt`.
 - MicroPython ([micropython.org](https://micropython.org/download/ESP32_GENERIC/), MIT): the
   official ESP32_GENERIC v1.29.0 image used by the T-Display demo, downloaded by
   `tools/fetch-micropython.sh` and not in the repo. The demo's app and filesystem are in

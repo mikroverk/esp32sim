@@ -201,3 +201,36 @@ test('board replacement hides Cardputer controls and preserves the selected cons
   assert.equal(element('#lcdpanel').style.display, '');
   assert.equal(element('#lcdstat').textContent, 'default panel');
 });
+
+test("ORRERY's guide names every key of the keyboard, and its manifest loads it", () => {
+  const guide = readFileSync(new URL('../web/guides/orrery.js', import.meta.url), 'utf8');
+  const context = vm.createContext({});
+  vm.runInContext(guide.slice(guide.indexOf('const KEYS ='), guide.indexOf('  // [name, keys that open it')) + '\nglobalThis.keys = Object.keys(KEYS);', context);
+  const labels = keyboard().box.children.slice(1, 5).flatMap(row => row.children.map(key => key.textContent));
+  assert.equal(labels.length, 56);
+  assert.deepEqual([...context.keys].sort(), [...labels].sort());
+  const manifest = JSON.parse(readFileSync(new URL('../web/wasm/fw/orrery.json', import.meta.url), 'utf8'));
+  assert.equal(manifest.guide, 'guides/orrery.js');
+  assert.match(emu, /man\.guide/);
+});
+
+test("ORRERY's guide plays the Cardputer's keys from the bare page and leaves the browser its own", () => {
+  const listeners = {}, body = {}, sent = [];
+  const keys = { focus() {}, dispatchEvent(e) { sent.push(e.code); return !['KeyZ', 'Digit1'].includes(e.code); } };   // false: the keyboard took it
+  const document = { body, documentElement: {}, querySelector: s => s === '.cardputer-keys' ? keys : {} };
+  vm.runInNewContext(readFileSync(new URL('../web/guides/orrery.js', import.meta.url), 'utf8'), {
+    document, window: { addEventListener: (type, f) => { listeners[type] = f; } }, performance, setTimeout,
+    MutationObserver: class { observe() {} }, KeyboardEvent: class { constructor(type, init) { Object.assign(this, init); } },
+  });
+  const press = (code, target, more = {}) => {
+    const e = { code, target, prevented: false, stopped: false, preventDefault() { this.prevented = true; }, stopImmediatePropagation() { this.stopped = true; }, ...more };
+    sent.length = 0; listeners.keydown(e); return e;
+  };
+  assert.equal(press('KeyZ', body).prevented, true);
+  for (const code of ['F5', 'F12', 'PageDown', 'ArrowDown']) assert.equal(press(code, body).prevented, false, code);
+  for (const target of [body, keys]) {   // Ctrl+R: neither played nor kept from the browser
+    const e = press('KeyR', target, { ctrlKey: true });
+    assert.deepEqual([e.prevented, e.stopped, sent.length], [false, true, 0]);
+  }
+  assert.equal(press('Digit1', body, { ctrlKey: true, altKey: true }).prevented, true);   // AltGr is the Opt key
+});
