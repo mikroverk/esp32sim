@@ -104,6 +104,8 @@
   .latest li a b { color: var(--ink); font-weight: 750; }
   .latest li a:hover, .latest li a:focus-visible { color: var(--ink); text-decoration: underline; }
   .latest .all { display: inline-block; margin: 8px 16px 0 0; font-size: 14px; font-weight: 700; color: var(--ink); }
+  .built { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 28px; margin-top: 18px; padding: 18px 22px; background: var(--card); border: 1px solid var(--line); border-radius: 16px; }
+  .built div { flex: 1 1 420px; min-width: 0; } .built h3 { margin: 4px 0; } .built p { margin: 0; font-size: 15px; color: var(--text-2); } .built > a { font-weight: 700; text-decoration: none; }
   .news { display: grid; margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--line-2); }
   .news li { display: grid; grid-template-columns: 170px minmax(0, 1fr); gap: 6px 32px; padding: 22px 0; border-bottom: 1px solid var(--line); }
   .news li > div { min-width: 0; }
@@ -376,6 +378,11 @@ Password:
         <div class="go"><a href="run.html?wasm&amp;fw=c6-xiao">Run →</a><a class="src" href="https://github.com/mikroverk/esp32sim/tree/main/examples/xiao-esp32c6">source · MIT ↗</a></div></div>
     </article>
   </div>
+  <aside class="built">
+    <div><span class="kicker">Built with esp32sim</span><h3>Schematik's online simulator</h3>
+      <p>More ESP32 projects to play with in the browser, including a handheld game console and a virtual pet. Four builds run without an account.</p></div>
+    <a href="https://www.schematik.io/simulator">Open Schematik's simulator ↗</a>
+  </aside>
   <div class="all" id="alldemos"><noscript><p><a href="run.html?wasm">Every demo is listed on the emulator page.</a></p></noscript></div>
 </div></section>
 
