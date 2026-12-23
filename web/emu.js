@@ -199,6 +199,7 @@
   if (fw) {
     (async () => {
       const man = await (await fetch(`wasm/fw/${fw}.json`, { cache: 'no-cache' })).json();   // manifests are tiny: always revalidate, so a removed demo disappears at once
+      if (/^guides\/[\w-]+\.js$/.test(man.guide || '')) document.head.append(Object.assign(document.createElement('script'), { src: man.guide }));   // the demo's instructions
       const board = man.board || 'none';
       const flashMb = man.flash_mb || 8;
       const psramMb = man.psram_mb ?? (board === 'cardputer-adv' ? MEMORY[board][1] : 2);

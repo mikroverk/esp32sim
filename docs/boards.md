@@ -78,6 +78,7 @@ hear the emulated I²S output. For test scripts, `keypad A down` presses A
 and `keypad A up` releases it. The commands take case-insensitive physical key
 labels, including `Fn`, `Aa` (Shift), `Enter`, `Space`, and punctuation as printed
 on the keys. Use `press g0` for the separate G0 button.
+The page demo `orrery` is a synthesizer played from these keys.
 See the [hardware-check sketch](../examples/cardputer-adv-check/) for a pinned
 build and scripts that compare the same firmware on the emulator and a device.
 Host input supplies debounced switch transitions. The TCA8418 model queues the
