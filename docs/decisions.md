@@ -245,6 +245,17 @@ Things that cost real time to find out, recorded so they do not have to be found
   after that point is sample-identical. The Atech WAV, whose script is what the regression
   checks, is bit-identical. Lengthening the *idle* step from 512 to 2048 cycles (+3 %) did change
   the Atech WAV, so it was rejected: bit-identical regression output is the bar.
+- **An idle skip must end on the rounds the chunk would have made** ([EX283](experiments.md#ex283)).
+  Alarms fire at their own cycle whatever the step, because `next_deadline` lands on them. But some
+  work is done by the first scheduling round that finds it due: a beacon carries that round's time in
+  its timestamp, so skipping straight to its due cycle would change the frame. Giving it a deadline
+  would have changed `run_until_cycle` as well. On the C3 and C6 it bounds `idle_skip_limit` instead,
+  in whole chunks and at least one chunk short (`whole_chunks_before`), and the last steps are the
+  ones main takes: the cycle of every trap is unchanged. What has no bound at all keeps the chunk
+  while it runs: the C3's RTC watchdog, I2S RX, MCPWM, the deep-sleep wake timers, LEDC overflow and
+  plain-duty interrupts, a BLE event queued behind another, and a NAT the host may still answer.
+  The S3 stayed at the chunk: its steps are already 512 cycles (256 with Wi-Fi), so an idle second
+  costs about 20 ms of host CPU, or 66 ms with Wi-Fi.
 - **Cache the instruction-fetch *mapping*, never the bytes.** Superseded by the TLB above, but the
   rule stands: code rewritten in place must fetch fresh, and every MMU change must invalidate.
 - **`lto = "fat"`, `codegen-units = 1`**: 11 % for a 7-second build. `-C target-cpu=native` gains

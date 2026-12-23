@@ -201,10 +201,17 @@ with nothing pending costs nothing. When both cores are idle, each advance is at
 `IDLE_CHUNK` cycles (512 on the S3 and classic ESP32, 64 on the others) and is shortened to the
 earliest enabled-core wakeup, bus deadline, script event, cycle limit or remaining instruction
 allowance. A bus may lift the chunk while its deadline covers every device that keeps time
-(`SocBus::idle_skip_limit`): the classic ESP32 does, unless I2S DMA, MCPWM, the Wi-Fi MAC with
-an access point, station, network or relay attached, the RTC watchdog or deep sleep runs, and
-nothing watches the rounds in between (observers, real-time pacing, the web UI, so never in the
-browser build); time then goes to the deadline in one step ([EX274](experiments.md#ex274)). The S3 bus deadline also bounds idle steps to
+(`SocBus::idle_skip_limit`) and nothing watches the rounds in between (observers, real-time pacing,
+the web UI, so never in the browser build); time then goes to the deadline in one step. The classic
+ESP32 does so unless I2S DMA, MCPWM, the Wi-Fi MAC with an access point, station, network or relay
+attached, the RTC watchdog or deep sleep runs ([EX274](experiments.md#ex274)). The C3 and C6 do so
+unless the C3's RTC watchdog, I2S RX, the C6's MCPWM, deep sleep, an LEDC interrupt other than a
+fade's end or a queued BLE event waits ([EX283](experiments.md#ex283)). What their rounds do when they
+find it due (a Wi-Fi frame or timer, a look at the NAT's sockets, an enabled USB start of frame) has no
+`next_deadline`, as it lands on a round and not on its own cycle; it bounds the skip in whole chunks
+instead, so the same round finds it. A NAT with an open flow or a `--hostfwd` listener keeps the
+chunk: the host answers in real time, and idle time must not race past the guest's timeouts. The S3,
+C5, P4 and S31 keep the chunk. The S3 bus deadline also bounds idle steps to
 its pending device-time flush. On the S3, device models see time lazily: cycles accumulate in the bus and are delivered in one
 batch when a timer alarm is due, when a peripheral register is accessed (so registers always
 read exact time), or after 256 cycles at most. The classic ESP32, C3, C6 and P4 deliver device
