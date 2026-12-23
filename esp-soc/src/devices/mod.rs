@@ -28,6 +28,7 @@ pub mod gpio_expander;
 pub mod icm20948;
 pub mod imu_motion;
 pub mod ina219;
+pub mod ili9225;
 pub mod lis2mdl;
 pub mod lsm303dlhc;
 pub mod ina226;

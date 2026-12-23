@@ -254,6 +254,10 @@ pub enum DeviceSpec {
     Ili9486 { sclk: u8, mosi: u8, cs: u8, dc: u8 },
     /// A 320×480 ILI9488 panel on SPI.
     Ili9488 { sclk: u8, mosi: u8, cs: u8, dc: u8 },
+    /// A 176×220 ILI9225 module on SPI (the 2.2" one TFT_22_ILI9225 drives); RS is its D/C.
+    Ili9225 { sclk: u8, mosi: u8, cs: u8, rs: u8 },
+    /// A 360×360 GC9B72 round panel on SPI.
+    Gc9b72 { sclk: u8, mosi: u8, cs: u8, dc: u8 },
     /// A 128×64 monochrome NT7534 LCD on SPI; RS high selects command or data.
     Nt7534 { sclk: u8, mosi: u8, cs: u8, rs: u8 },
     Co5300 { host: u8, width: usize, height: usize, x_offset: u16 },
@@ -319,6 +323,11 @@ impl DeviceSpec {
                     _ => DeviceSpec::St7735 { sclk, mosi, cs, dc: fourth },
                 })
             }
+            "ili9225" | "gc9b72" => {
+                let n = numbers(4)?;
+                let (sclk, mosi, cs, fourth) = (byte(n[0], "sclk")?, byte(n[1], "mosi")?, byte(n[2], "cs")?, byte(n[3], "dc/rs")?);
+                Ok(if kind == "ili9225" { DeviceSpec::Ili9225 { sclk, mosi, cs, rs: fourth } } else { DeviceSpec::Gc9b72 { sclk, mosi, cs, dc: fourth } })
+            }
             "co5300" => {
                 let n = numbers(4)?;
                 if n[1] == 0 || n[1] > 1024 || n[2] == 0 || n[2] > 1024 {
@@ -327,7 +336,7 @@ impl DeviceSpec {
                 let x_offset = u16::try_from(n[3]).map_err(|_| format!("--device: x offset {} too large", n[3]))?;
                 Ok(DeviceSpec::Co5300 { host: byte(n[0], "host")?, width: n[1] as usize, height: n[2] as usize, x_offset })
             }
-            _ => Err(format!("--device: unknown model {kind:?} (tmp102, max30205, adxl345, ina226, amg8833, ms5611, ms5837, max30100, bmp180, bmp280, bmp388, bmp390, bma400, bmi160, bmi270, bmm150, qmc5883l, qmc5883p, lis2mdl, lsm303dlhc-accel, lsm303dlhc-mag, ft5x06, aht10, aht20, aht21, lsm6ds3, mpu6500, mpu6886, mpu9250, lis3dh, lis2dw12, sh1106, tcs34725, htu21d, sht21, si7021, max30102, vl6180x, cardkb2, pn532, serlcd, pcf8523, pcf8574, pcf8574a, mcp23008, mcp23017, drv2605l, rda5807m, ws2812, st7735, ili9341, ili9486, ili9488, nt7534, co5300)")),
+            _ => Err(format!("--device: unknown model {kind:?} (tmp102, max30205, adxl345, ina226, amg8833, ms5611, ms5837, max30100, bmp180, bmp280, bmp388, bmp390, bma400, bmi160, bmi270, bmm150, qmc5883l, qmc5883p, lis2mdl, lsm303dlhc-accel, lsm303dlhc-mag, ft5x06, aht10, aht20, aht21, lsm6ds3, mpu6500, mpu6886, mpu9250, lis3dh, lis2dw12, sh1106, tcs34725, htu21d, sht21, si7021, max30102, vl6180x, cardkb2, pn532, serlcd, pcf8523, pcf8574, pcf8574a, mcp23008, mcp23017, drv2605l, rda5807m, ws2812, st7735, ili9341, ili9486, ili9488, ili9225, gc9b72, nt7534, co5300)")),
         }
     }
 }
@@ -340,7 +349,7 @@ pub fn validate_specs(specs: &[DeviceSpec]) -> Result<(), String> {
     let mut panels: Vec<&'static str> = Vec::new();
     for spec in specs {
         let panel = match spec {
-            DeviceSpec::St7735 { .. } | DeviceSpec::Ili9341 { .. } | DeviceSpec::Ili9486 { .. } | DeviceSpec::Ili9488 { .. } => Some("a DCS panel (st7735/ili9341/ili9486/ili9488)"),
+            DeviceSpec::St7735 { .. } | DeviceSpec::Ili9341 { .. } | DeviceSpec::Ili9486 { .. } | DeviceSpec::Ili9488 { .. } | DeviceSpec::Ili9225 { .. } | DeviceSpec::Gc9b72 { .. } => Some("a TFT panel (st7735/ili9341/ili9486/ili9488/ili9225/gc9b72)"),
             DeviceSpec::Nt7534 { .. } => Some("an nt7534 panel"),
             DeviceSpec::Co5300 { .. } => Some("a co5300 panel"),
             DeviceSpec::Ws2812 { .. } => None,
@@ -379,6 +388,9 @@ pub struct ConfigurableBoard {
     pn532_tags: std::collections::HashMap<(u8, u8), crate::devices::pn532::SharedTag>,
     /// A DCS panel on SPI, with its D/C line kept out of the SPI model.
     tft: Option<crate::devices::DcsPanel>,
+    /// The ILI9225's own index/data registers, when that is the panel: they take the TFT bytes
+    /// in place of the DCS decoder and write the same GRAM.
+    ili9225: Option<crate::devices::ili9225::Ili9225>,
     /// What that panel is, for the page's caption: ST7735 and ILI9341 share the pixel path.
     tft_label: &'static str,
     bitbang: Option<crate::devices::SpiBitBang>,
@@ -459,6 +471,7 @@ impl ConfigurableBoard {
     /// seconds, so a sensor on this board moves on guest time like a preset board's does.
     pub fn new(specs: Vec<DeviceSpec>, clock_hz: u64) -> Self {
         let mut board = ConfigurableBoard {
+            ili9225: None,
             specs, motion: std::sync::Arc::new(crate::devices::imu_motion::ImuMotion::default()), pn532_tags: Default::default(),
             tft: None, tft_label: "ST7735 (SPI)", bitbang: None, dc_pin: None, panel: None, panel_host: None,
             sh1106: None, serlcd: Vec::new(), nt7534: None, nt7534_driver: None, nt7534_spi: None, nt7534_rs: None,
@@ -488,6 +501,20 @@ impl ConfigurableBoard {
                 DeviceSpec::Ili9488 { sclk, mosi, cs, dc } => {
                     board.tft = Some(crate::devices::DcsPanel::ili9488());
                     board.tft_label = "ILI9488 320×480 (SPI)";
+                    board.bitbang = Some(crate::devices::SpiBitBang::new(sclk, mosi, cs));
+                    board.dc_pin = Some(dc);
+                }
+                DeviceSpec::Ili9225 { sclk, mosi, cs, rs } => {
+                    board.tft = Some(crate::devices::ili9225::Ili9225::gram());
+                    board.ili9225 = Some(crate::devices::ili9225::Ili9225::new());
+                    board.tft_label = "ILI9225 176×220 (SPI)";
+                    board.bitbang = Some(crate::devices::SpiBitBang::new(sclk, mosi, cs));
+                    board.dc_pin = Some(rs);
+                }
+                DeviceSpec::Gc9b72 { sclk, mosi, cs, dc } => {
+                    // GC9B71 DataSheet V1.1 (the GC9B72 has no public one): 360RGB×360 of frame memory.
+                    board.tft = Some(crate::devices::DcsPanel::new(360, 360));
+                    board.tft_label = "GC9B72 360×360 (SPI)";
                     board.bitbang = Some(crate::devices::SpiBitBang::new(sclk, mosi, cs));
                     board.dc_pin = Some(dc);
                 }
@@ -609,9 +636,11 @@ impl BoardModel for ConfigurableBoard {
     fn gpio_changes(&mut self, changes: &[(u8, bool)]) {
         self.gpio_events += changes.len() as u64;
         for &(pin, level) in changes {
-            // The DCS panel (ST7735/ILI9341) keeps its D/C line out of the SPI model.
+            // The TFT keeps its D/C line out of the SPI model; an ILI9225's registers take its bytes.
             if let (Some(dc), Some(tft), Some(spi)) = (self.dc_pin, self.tft.as_mut(), self.bitbang.as_mut()) {
-                if pin == dc { tft.dc = level; } else if let Some(b) = spi.pin(pin, level) { tft.byte(b); }
+                if pin == dc { tft.dc = level; } else if let Some(b) = spi.pin(pin, level) {
+                    if let Some(regs) = self.ili9225.as_mut() { regs.byte(tft, b) } else { tft.byte(b) }
+                }
             }
             // The monochrome panel (NT7534) does the same with RS.
             if let (Some(rs), Some(drv), Some(spi)) = (self.nt7534_rs, self.nt7534_driver.as_mut(), self.nt7534_spi.as_mut()) {
@@ -651,7 +680,9 @@ impl BoardModel for ConfigurableBoard {
     fn spi_transfer_pins(&mut self, host: u8, pins: SpiPins, tx: &[u8], rx_len: usize) -> Vec<u8> {
         let rx = self.spi_transfer(host, tx, rx_len);
         if let (Some(tft), Some(spi)) = (self.tft.as_mut(), self.bitbang.as_ref()) {
-            if spi.wired_to(pins) { for &b in tx { tft.byte(b); } }
+            if spi.wired_to(pins) {
+                match self.ili9225.as_mut() { Some(regs) => for &b in tx { regs.byte(tft, b) }, None => for &b in tx { tft.byte(b) } }
+            }
         }
         if let (Some(drv), Some(spi)) = (self.nt7534_driver.as_mut(), self.nt7534_spi.as_ref()) {
             if spi.wired_to(pins) { for &b in tx { drv.byte(b); } }
@@ -1187,6 +1218,134 @@ mod configurable_tests {
         for spec in ["0:0x3c:sh1106", "2:368:448:16:co5300", "8:12:ws2812"] {
             let board = ConfigurableBoard::new(vec![DeviceSpec::parse(spec).unwrap()], 1_000_000_000);
             assert!(!board.uses_spi_pins(), "{spec} has no SCLK/MOSI/CS wires");
+        }
+    }
+
+    /// How a library puts bytes on the panel's wires (SCLK 2, MOSI 1, CS 41, D/C or RS 40): toggling
+    /// them itself, or with a GP-SPI host routed onto SCLK and MOSI while CS is a GPIO held low.
+    fn wire_write(board: &mut ConfigurableBoard, hardware: bool, dc: bool, bytes: &[u8]) {
+        board.gpio_changes(&[(40, dc), (41, false)]);
+        if hardware { board.spi_transfer_pins(2, routed(1 << 41), bytes, 0); }
+        else { for &b in bytes { for bit in 0..8 { board.gpio_changes(&[(1, b & (0x80 >> bit) != 0), (2, true), (2, false)]); } } }
+        board.gpio_changes(&[(41, true)]);
+    }
+
+    /// TFT_22_ILI9225 1.4.5 `_writeRegister`: `_writeCommand16(reg)` with RS low, then
+    /// `_writeData16(data)` with RS high, each its own CS pulse, upper byte first.
+    fn ili9225_reg(board: &mut ConfigurableBoard, hardware: bool, reg: u16, data: &[u16]) {
+        wire_write(board, hardware, false, &reg.to_be_bytes());
+        for w in data { wire_write(board, hardware, true, &w.to_be_bytes()); }
+    }
+
+    #[test]
+    fn ili9225_and_gc9b72_take_the_tft_slot() {
+        assert_eq!(DeviceSpec::parse("2:1:41:40:ili9225").unwrap(), DeviceSpec::Ili9225 { sclk: 2, mosi: 1, cs: 41, rs: 40 });
+        assert_eq!(DeviceSpec::parse("12:11:10:9:GC9B72").unwrap(), DeviceSpec::Gc9b72 { sclk: 12, mosi: 11, cs: 10, dc: 9 });
+        for bad in ["2:1:41:ili9225", "2:1:41:40:39:gc9b72", "2:1:256:40:ili9225", "2:x:41:40:gc9b72"] { assert!(DeviceSpec::parse(bad).is_err(), "{bad}"); }
+        for (model, label, size) in [("ili9225", "ILI9225 176×220 (SPI)", (176, 220)), ("gc9b72", "GC9B72 360×360 (SPI)", (360, 360))] {
+            let board = ConfigurableBoard::new(vec![DeviceSpec::parse(&format!("2:1:41:40:{model}")).unwrap()], 1_000_000_000);
+            assert_eq!((board.display_label(0), board.display().map(|d| (d.0, d.1))), (label, Some(size)));
+            assert!(board.uses_spi_pins() && board.uses_gpio_edges(), "{model} takes software or hardware SPI");
+            for other in ["st7735", "ili9341", "ili9225", "gc9b72"] {
+                let specs = [model, other].map(|m| DeviceSpec::parse(&format!("2:1:41:40:{m}")).unwrap());
+                assert!(validate_specs(&specs).is_err(), "{model} and {other} share one TFT slot");
+            }
+        }
+    }
+
+    /// TFT_22_ILI9225 1.4.5 `begin()`'s register writes (its delays, reset pin and closing `clear()`
+    /// left out), then `fillRectangle(10, 20, 12, 21, COLOR_RED)`, `drawPixel(5, 6, COLOR_GREEN)` and, at
+    /// orientation 1, `drawPixel(0, 0, COLOR_BLUE)`: the software-SPI constructor and the
+    /// hardware-SPI one (`SPI.write16`) give the same GRAM.
+    #[test]
+    fn tft_22_ili9225_draws_bit_banged_and_over_hardware_spi() {
+        const BEGIN: [(u16, u16); 44] = [(0x10, 0), (0x11, 0), (0x12, 0), (0x13, 0), (0x14, 0), (0x11, 0x0018), (0x12, 0x6121), (0x13, 0x006f), (0x14, 0x495f),
+            (0x10, 0x0800), (0x11, 0x103b), (0x01, 0x011c), (0x02, 0x0100), (0x03, 0x1038), (0x07, 0), (0x08, 0x0808), (0x0b, 0x1100), (0x0c, 0),
+            (0x0f, 0x0d01), (0x15, 0x0020), (0x20, 0), (0x21, 0), (0x30, 0), (0x31, 0x00db), (0x32, 0), (0x33, 0), (0x34, 0x00db), (0x35, 0),
+            (0x36, 0x00af), (0x37, 0), (0x38, 0x00db), (0x39, 0), (0x50, 0), (0x51, 0x0808), (0x52, 0x080a), (0x53, 0x000a), (0x54, 0x0a08),
+            (0x55, 0x0808), (0x56, 0), (0x57, 0x0a00), (0x58, 0x0710), (0x59, 0x0710), (0x07, 0x0012), (0x07, 0x1017)];
+        for hardware in [false, true] {
+            let mut board = ConfigurableBoard::new(vec![DeviceSpec::parse("2:1:41:40:ili9225").unwrap()], 1_000_000_000);
+            board.gpio_changes(&[(41, true)]);
+            for (reg, value) in BEGIN { ili9225_reg(&mut board, hardware, reg, &[value]); }
+            assert_eq!(board.display_version(), 1, "R07h 1017h turned the display on, hardware {hardware}");
+            // `_setWindow(10, 20, 12, 21, TopDown_L2R)`, six `_writeData16`, `_resetWindow()`.
+            for (reg, value) in [(0x03, 0x1038), (0x36, 12), (0x37, 10), (0x38, 21), (0x39, 20), (0x20, 10), (0x21, 20)] { ili9225_reg(&mut board, hardware, reg, &[value]); }
+            ili9225_reg(&mut board, hardware, 0x22, &[0xf800; 6]);
+            for (reg, value) in [(0x36, 0xaf), (0x37, 0), (0x38, 0xdb), (0x39, 0)] { ili9225_reg(&mut board, hardware, reg, &[value]); }
+            // `drawPixel`: R20h, R21h, then R22h with the colour.
+            for (x, y, colour) in [(5, 6, 0x07e0), (175, 0, 0x001f)] {
+                for (reg, value) in [(0x20, x), (0x21, y), (0x22, colour)] { ili9225_reg(&mut board, hardware, reg, &[value]); }
+            }
+            let (w, h, pixels, version) = board.display().unwrap();
+            let lit: Vec<(usize, u16)> = pixels.iter().enumerate().filter(|e| *e.1 != 0).map(|(i, &p)| (i, p)).collect();
+            let red = |x: usize, y: usize| (y * 176 + x, 0xf800);
+            assert_eq!((w, h), (176, 220));
+            assert_eq!(lit, [(175, 0x001f), (6 * 176 + 5, 0x07e0), red(10, 20), red(11, 20), red(12, 20), red(10, 21), red(11, 21), red(12, 21)], "hardware {hardware}");
+            assert_eq!(version, 8 + 1, "eight pixels and the display turned on");
+        }
+    }
+
+    /// The same register writes with CS released, on other wires, or as DCS commands reach no pixel.
+    #[test]
+    fn an_ili9225_ignores_writes_it_is_not_selected_for_and_dcs_commands() {
+        let mut board = ConfigurableBoard::new(vec![DeviceSpec::parse("2:1:41:40:ili9225").unwrap()], 1_000_000_000);
+        let words = [0x0000u16, 0x0022, 0xf800];
+        for (i, w) in words.into_iter().enumerate() {
+            board.gpio_changes(&[(40, i == 2)]);
+            board.spi_transfer_pins(2, routed(0), &w.to_be_bytes(), 0);
+            board.spi_transfer_pins(2, SpiPins { sclk: 1 << 12, ..routed(1 << 41) }, &w.to_be_bytes(), 0);
+            for bit in 0..16 { board.gpio_changes(&[(1, w & (0x8000 >> bit) != 0), (2, true), (2, false)]); }
+        }
+        // Adafruit-style CASET/RASET/RAMWR: index 2Ah, 2Bh and 2Ch are not GRAM writes on this controller.
+        for (dc, bytes) in [(false, &[0x2a][..]), (true, &[0, 0, 0, 1]), (false, &[0x2b]), (true, &[0, 0, 0, 0]), (false, &[0x2c]), (true, &[0xf8, 0, 0x07, 0xe0])] {
+            wire_write(&mut board, true, dc, bytes);
+        }
+        assert_eq!(board.display().unwrap().3, 0, "nothing reached the GRAM");
+    }
+
+    /// Arduino_GC9B72 1.0.0 (GFX Library for Arduino) `tftInit()`, init list ported from xboot's
+    /// fb-gc9b72.c, then `setRotation(0)` and `fillRect` through `writeAddrWindow`: CASET and RASET as
+    /// two 16-bit values each, RAMWR, RGB565 high byte first. One CS-low batch per call, as
+    /// Arduino_ESP32SPI (hardware) and Arduino_SWSPI (bit-banged) send it.
+    #[test]
+    fn arduino_gc9b72_draws_bit_banged_and_over_hardware_spi() {
+        const INIT: &[(u8, &[u8])] = &[(0xfe, &[]), (0xef, &[]), (0x80, &[0x19]), (0x82, &[0x09]), (0x83, &[0x03]), (0x88, &[0x00]), (0x89, &[0x38]),
+            (0x8a, &[0x40]), (0x8b, &[0x0a]), (0x8c, &[0x00]), (0x81, &[0xff]), (0x84, &[0xff]), (0x85, &[0xff]), (0x86, &[0xff]), (0x87, &[0xff]),
+            (0x8e, &[0xff]), (0x8f, &[0xff]), (0x98, &[0x3e]), (0x99, &[0x3e]), (0x7d, &[0x72]), (0x70, &[0x02, 0x03, 0x03, 0x06, 0x03, 0x03, 0x09, 0x07, 0x09, 0x03]),
+            (0x90, &[0x06, 0x06, 0x01, 0x01]), (0x93, &[0x02, 0xff, 0x00]), (0xcb, &[0x02]), (0xfb, &[0x00, 0x00]), (0xf6, &[0xc0]),
+            (0x6c, &[0x00, 0x00, 0x22, 0x00, 0xcc, 0x04, 0x58]), (0xaa, &[0x0b, 0x00]), (0xec, &[0x07]), (0xf9, &[0x40]), (0xeb, &[0x01, 0x67]),
+            (0x74, &[0x01, 0x60, 0x00, 0x00, 0x00, 0x00]), (0xb5, &[0x14, 0x14, 0x14]),
+            (0x6e, &[0x0b, 0x0b, 0x09, 0x09, 0x13, 0x13, 0x11, 0x11, 0x16, 0x15, 0x01, 0x04, 0x00, 0x0d, 0x1d, 0x00,
+                     0x00, 0x1d, 0x0d, 0x00, 0x04, 0x08, 0x15, 0x16, 0x12, 0x12, 0x14, 0x14, 0x0a, 0x0a, 0x0c, 0x0c]),
+            (0x60, &[0x38, 0x1c, 0x13, 0x56]), (0x61, &[0xf8, 0x0a, 0x13, 0x56]), (0x62, &[0xf8, 0x0b, 0x13, 0x56]), (0x63, &[0x38, 0x1c, 0x13, 0x56]),
+            (0x64, &[0x38, 0x20, 0x72, 0xf8, 0x13, 0x56]), (0x65, &[0x78, 0x1a, 0x70, 0x0b, 0x56, 0x13]), (0x66, &[0x38, 0x24, 0x72, 0xfc, 0x13, 0x56]),
+            (0x68, &[0xb3, 0x08, 0x0e, 0x08, 0x0e, 0x0a, 0x0a]), (0x69, &[0xb3, 0x08, 0x0e, 0x08, 0x0e, 0x0a, 0x0a]), (0x6a, &[0x00, 0x00]),
+            (0x3a, &[0x05]), (0x36, &[0x00]), (0x7c, &[0xb6, 0x29]), (0xac, &[0x40]), (0xc3, &[0x1a]), (0xc4, &[0x24]), (0xc9, &[0x2f]),
+            (0xf0, &[0x11, 0x17, 0x08, 0x06, 0x05, 0x38]), (0xf1, &[0x4d, 0x72, 0x72, 0x2d, 0x34, 0x8f]), (0xf2, &[0x11, 0x17, 0x08, 0x06, 0x05, 0x38]),
+            (0xf3, &[0x4d, 0x72, 0x72, 0x2d, 0x34, 0x8f]), (0xb4, &[0x0a]), (0x35, &[0x00]), (0xfe, &[]), (0xee, &[]), (0x11, &[])];
+        for hardware in [false, true] {
+            let mut board = ConfigurableBoard::new(vec![DeviceSpec::parse("2:1:41:40:gc9b72").unwrap()], 1_000_000_000);
+            let batch = |board: &mut ConfigurableBoard, cmds: &[(u8, &[u8])]| for (cmd, params) in cmds {
+                wire_write(board, hardware, false, &[*cmd]);
+                if !params.is_empty() { wire_write(board, hardware, true, params); }
+            };
+            batch(&mut board, INIT);
+            batch(&mut board, &[(0x29, &[]), (0x36, &[0x00])]);
+            assert_eq!(board.display_version(), 1, "DISPON after SLPOUT, hardware {hardware}");
+            // fillRect(10, 10, 2, 2, RED), then fillRect(359, 359, 1, 1, GREEN).
+            for (x, y, w, h, colour) in [(10u16, 10u16, 2u16, 2u16, 0xf800u16), (359, 359, 1, 1, 0x07e0)] {
+                let (x1, y1) = (x + w - 1, y + h - 1);
+                let caset = [x.to_be_bytes(), x1.to_be_bytes()].concat();
+                let raset = [y.to_be_bytes(), y1.to_be_bytes()].concat();
+                let pixels: Vec<u8> = (0..w * h).flat_map(|_| colour.to_be_bytes()).collect();
+                batch(&mut board, &[(0x2a, &caset), (0x2b, &raset), (0x2c, &pixels)]);
+            }
+            let (w, h, pixels, version) = board.display().unwrap();
+            let lit: Vec<(usize, u16)> = pixels.iter().enumerate().filter(|e| *e.1 != 0).map(|(i, &p)| (i, p)).collect();
+            assert_eq!((w, h), (360, 360));
+            assert_eq!(lit, [(3610, 0xf800), (3611, 0xf800), (3970, 0xf800), (3971, 0xf800), (360 * 360 - 1, 0x07e0)], "hardware {hardware}");
+            assert_eq!(version, 5 + 1);
         }
     }
 
