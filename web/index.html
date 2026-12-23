@@ -257,13 +257,13 @@
       <a class="run" href="run.html?wasm&amp;fw=panel">▶ Run it</a>
     </figure>
     <aside class="latest" aria-labelledby="latest-h">
-      <h2 id="latest-h">New in v0.4.0 <time datetime="2026-11-15">15 Nov 2026</time></h2>
+      <h2 id="latest-h">New in v0.5.0 <time datetime="2026-12-23">23 Dec 2026</time></h2>
       <ul>
-        <li><a href="run.html?wasm&amp;fw=s31-mosaico"><b>ESP32-S31 on Espressif's ESP-Mosaico:</b> the newest chip, its round AMOLED, touch and sensors, here in the browser</a></li>
-        <li><a href="run.html?wasm&amp;fw=p4-c6-hosted"><b>ESP32-P4:</b> two RISC-V cores, and WiFi through an emulated ESP32-C6 running ESP-Hosted</a></li>
-        <li><a href="https://github.com/mikroverk/esp32sim/blob/main/docs/cli.md"><b>esptool</b> flashes the S3, C3, C6 and P4 through the ROM, as on a real board</a></li>
+        <li><a href="run.html?wasm&amp;fw=orrery"><b>M5Stack Cardputer ADV:</b> play ORRERY, a synthesizer band, from its keys, here in the browser</a></li>
+        <li><a href="https://github.com/mikroverk/esp32sim/blob/main/docs/esp32c5.md"><b>ESP32-C5:</b> the seventh chip, on the command line for now and without its radios</a></li>
+        <li><a href="https://github.com/mikroverk/esp32sim/blob/main/docs/cli.md"><b>More than 40 new device models:</b> sensors, displays, clocks and more, wired up with <code>--device</code></a></li>
       </ul>
-      <a class="all" href="https://github.com/mikroverk/esp32sim/releases/tag/v0.4.0">Release notes</a> <a class="all" href="#releases">Release history</a>
+      <a class="all" href="https://github.com/mikroverk/esp32sim/releases/tag/v0.5.0">Release notes</a> <a class="all" href="#releases">Release history</a>
     </aside>
   </div>
 </section>
@@ -519,6 +519,14 @@ $ esp32sim <b>--board</b> waveshare-lcd4b <b>--boot</b> rom \
     <p>Every release has ready-to-run downloads for Linux (x86-64 and ARM64) and macOS (Apple silicon).</p>
   </div>
   <ol class="news">
+    <li>
+      <time datetime="2026-12-23">23 December 2026</time>
+      <div>
+        <span class="tag">v0.5.0</span>
+        <p>A seventh chip, the ESP32-C5, on the command line and without its radios so far. New boards, among them the M5Stack Cardputer ADV and Waveshare's AMOLED 1.75, and more than 40 new device models to wire up with <code>--device</code>. The RISC-V chips get a JIT on ARM64 computers and in the browser, and the Xtensa chips one on x86-64. The emulated chip can be a WiFi access point, and the S3, C3 and C6 wake from deep sleep on a timer.</p>
+        <div class="go"><a href="https://github.com/mikroverk/esp32sim/releases/tag/v0.5.0">Release notes and downloads</a></div>
+      </div>
+    </li>
     <li>
       <time datetime="2026-11-15">15 November 2026</time>
       <div>
