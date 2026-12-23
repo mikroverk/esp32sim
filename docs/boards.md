@@ -627,7 +627,8 @@ Not a board of its own: `--board custom --device SPEC` (repeatable) starts from 
 preset peripherals and attaches exactly the devices named. Every spec is `BUS:ADDR:MODEL` for I2C
 (bus 0 or 1, address 0x08 to 0x77, decimal or `0x` hex), `PIN:LEDS:ws2812`,
 `SCLK:MOSI:CS:DC:st7735`, `ili9341`, `ili9486` or `ili9488`, `SCLK:MOSI:CS:RS:nt7534`, or
-`HOST:WIDTH:HEIGHT:XOFF:co5300` for a QSPI panel.
+`HOST:WIDTH:HEIGHT:XOFF:co5300` for a QSPI panel, or `SCLK:CS:SO:max6675` for a read-only part on three
+GPIOs.
 
 Models, and where they answer:
 
@@ -677,6 +678,7 @@ Models, and where they answer:
 | `nt7534` | three output pins + RS | 128×64 monochrome LCD; the glass shows GDDRAM columns 1..128 |
 | `ili9341` / `ili9486` / `ili9488` on 8080 | eleven output pins: `WR:RS:CS:D0:…:D7` | the same panels on an 8-bit 8080 bus; COLMOD picks two or three bytes per pixel |
 | `co5300` | GP-SPI host | QSPI panel with its geometry; the report prints sleep, display on/off and brightness |
+| `max6675` | SCLK and CS outputs, SO input | K-thermocouple converter, 25 °C until set through `ConfigurableBoard::max6675(cs)` (`set_temperature`, `set_open` for D2); software SPI only (below) |
 
 Two rules the CLI enforces, because the board has one slot for each: no two devices may share a
 (bus, address), and no second panel of a kind (a second `st7735`, `ili9341`, `ili9486`, `ili9488`, `nt7534`, `sh1106` or
@@ -698,6 +700,13 @@ with RS as D/C, from the GPIO output and enable words after each register write;
 high only while it is an enabled output. That is what TFT_eSPI's `TFT_PARALLEL_8_BIT` does on the
 S3, writing the GPIO set and clear registers. Reads (RD) are not modelled. `esp_lcd`'s i80 driver
 goes through LCD_CAM's i80 mode, which is not modelled, so it does not reach this panel.
+
+**Read-only parts on GPIOs.** A `max6675` answers a sketch that toggles SCLK and CS with
+`digitalWrite` and reads SO with `digitalRead` (Adafruit's MAX6675-library does): CS falling puts D15
+on SO, each SCLK falling edge after a rising one the next bit, MSB first, and CS rising lets SO float
+again (19-2235 Rev 1, Figures 1b and 2). The bits arrive through the board's GPIO input edges, so a
+read right after a write sees them with no time passing. Clocks while CS is high, and other pins, do
+nothing; several may share SCLK and SO with a CS each. A GP-SPI host reading it is not decoded yet.
 
 `--imu-motion 1` works on a bare board: the board stores the guest clock, and the sensor model
 samples the shared script at `cycle / CPU_HZ`, so a run is deterministic and a driver polling at any
