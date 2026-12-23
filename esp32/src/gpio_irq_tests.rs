@@ -328,3 +328,27 @@ fn the_shared_router_sees_a_pad_left_at_function_0_as_gpio_before_any_io_mux_wri
     assert_eq!(g.routes().software_output(23), Some(true));
     assert_eq!(g.routes().software_output(15), None); // MTDO at function 0, io_mux_reg.h
 }
+
+/// An open-drain output with its latch high reads what the board puts on the line, a push-pull one
+/// its own level; a low output wins either way, and without a board drive the line reads high.
+#[test]
+fn an_open_drain_pad_released_high_reads_the_board() {
+    let mut p = Peripherals::new([0; 6]);
+    mux(&mut p, 23, (2 << 12) | (1 << 9));
+    p.write32(0x3ff4_4530 + 4 * 23, 256);
+    p.write32(0x3ff4_4008, 1 << 23);
+    p.write32(0x3ff4_4024, 1 << 23);
+    let read = |p: &mut Peripherals| p.read32(0x3ff4_403c) & (1 << 23) != 0;
+    p.write32(0x3ff4_4088 + 4 * 23, 1 << 2);
+    assert!(read(&mut p), "nothing else on the line");
+    p.gpio.set_input(23, false);
+    assert!(!read(&mut p), "released: the board's low");
+    p.gpio.set_input(23, true);
+    assert!(read(&mut p));
+    p.write32(0x3ff4_400c, 1 << 23);
+    assert!(!read(&mut p), "the pad pulls the line low");
+    p.write32(0x3ff4_4008, 1 << 23);
+    p.gpio.set_input(23, false);
+    p.write32(0x3ff4_4088 + 4 * 23, 0);
+    assert!(read(&mut p), "push-pull: the pad's own high");
+}

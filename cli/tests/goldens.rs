@@ -596,6 +596,21 @@ fn external_awtrix_tc001() {
     assert!(n(" matrix frames") >= 100 && n(" of 256 LEDs lit") >= 40, "{tc}");
 }
 
+/// `examples/m5stack-basic` (M5Unified 0.3.1 on Arduino-ESP32 3.3.8): `M5STACK_BASIC_DIR` is its
+/// `arduino-cli --output-dir`. The board number, the IP5306's registers and the pixels are what an M5Stack
+/// Basic printed; then the three buttons.
+#[test] #[ignore = "set M5STACK_BASIC_DIR=/path/to/build of examples/m5stack-basic; needs the ESP32 ECO3 mask ROM ELF"]
+fn external_m5stack_basic() {
+    let dir = std::env::var("M5STACK_BASIC_DIR").expect("M5STACK_BASIC_DIR=/path/to/build of examples/m5stack-basic is required for this test");
+    let file = |suffix: &str| format!("{dir}/m5stack-basic.ino.{suffix}");
+    let (rom, examples) = (rom("esp32_rev300"), concat!(env!("CARGO_MANIFEST_DIR"), "/../examples/m5stack-basic"));
+    let r = run(BIN, &["--chip", "esp32", "--rom", rom.to_str().unwrap(), "--board", "m5stack-basic", "--boot", "rom", "--no-dump",
+        "--bootloader", &file("bootloader.bin"), "--ptable", &file("partitions.bin"), "--app", &file("bin"),
+        "--script", &format!("{examples}/buttons.txt"), "--max-seconds", "5"]);
+    let sketch: String = r.stdout.lines().skip_while(|l| !l.starts_with("board=")).map(|l| format!("{l}\n")).collect();
+    assert_eq!(sketch, std::fs::read_to_string(format!("{examples}/expected.txt")).unwrap(), "{}", r.stderr);
+}
+
 /// Espressif's factory ESP-AT v2.0.0.0 image for ESP32-WROOM-32 (built on ESP-IDF v3.3, not in
 /// this repository): `WROOM32_AT_FLASH` points at the 4 MiB `factory_WROOM-32.bin` image. Boots
 /// from the ECO3 mask ROM through the v3.3 bootloader into `ota_0` at `0x100000` (using legacy

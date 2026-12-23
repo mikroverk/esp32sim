@@ -1,0 +1,20 @@
+board=1 size=320x240 battery=100 charging=1 ip5306=1
+ip5306 00=31
+ip5306 01=1d
+ip5306 02=6c
+ip5306 20=00
+ip5306 21=09
+ip5306 22=02
+ip5306 23=ae
+ip5306 24=c1
+ip5306 70=99
+ip5306 71=70
+ip5306 72=61
+ip5306 77=80
+ip5306 78=00
+readback f800 07e0 001f ffff
+ready
+button A
+button B
+button C
+button A

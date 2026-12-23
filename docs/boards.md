@@ -559,6 +559,24 @@ Selected with `--chip esp32 --board cyd` (alias `esp32-2432s028`); [esp32.md](es
 Only the original single-USB ESP32-2432S028 (ILI9341) is modelled: some boards sold as "CYD", such as
 the two-USB (micro-USB and USB-C) variant, have an ST7789 or need inverted colours, and show wrong colours here.
 
+## `m5stack-basic` — M5Stack Basic (classic ESP32)
+
+| Device | Bus | Model |
+| --- | --- | --- |
+| ILI9342C 320×240 panel | VSPI (SCLK 18, MOSI 23), CS 14, D/C 27, RST 33 | `DcsPanel::ili9342()`: the RAM is the picture, landscape, red/blue exchanged unless MADCTL BGR, INVON not applied. It answers on the MOSI wire: RAMRD over SPI, RDDID over SPI and bit-banged on the GPIOs, as M5GFX's board detection reads it (first byte 0xE3, the others unknown and 0) |
+| Backlight | GPIO 32, active high | level tracked, in the report; the picture is not dimmed |
+| Buttons A, B, C | GPIO 39, 38, 37, active low, pulled up on the board | `press a 150`, `press b 150`, `press c 150` |
+| IP5306 | I2C 0x75 (SDA 21, SCL 22) | `Ip5306`: charge enable, charging, full and the four-step battery level; `power battery <mV> <percent>` (it has no voltage register) and `power usb <0\|1>`. Starts at 90 % on USB power |
+| microSD | the panel's bus, MISO 19, CS 4 | an empty slot: MISO reads high; its pull-ups on CS, SCLK and MOSI are there, because M5GFX looks for them |
+| Speaker | GPIO 25 (DAC1) | the classic DAC's level in the report; no sound |
+| Power button, M5-Bus, Grove port | | not modelled |
+
+Selected with `--chip esp32 --board m5stack-basic` (alias `m5stack-core`); 16 MB of flash by default
+(`--flash-mb 4` for the older boards) and no PSRAM. GPIO 33 reads high when the firmware lets go of it, so
+M5GFX takes the panel for the IPS one and inverts it. An M5Unified 0.3.1 sketch prints the same board
+number, IP5306 registers and pixels read back here and on an M5Stack Basic:
+[examples/m5stack-basic](../examples/m5stack-basic/README.md).
+
 ## `ulanzi-tc001` — Ulanzi TC001 pixel clock (classic ESP32)
 
 | Device | Bus | Model |
