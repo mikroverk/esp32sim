@@ -240,7 +240,7 @@ impl BoardModel for NoBoard {
 ///
 /// Parsed from `--device SPEC`, where the trailing field is always the model:
 /// `BUS:ADDR:MODEL` (I2C, addr `0x76` or decimal `118`), `PIN:LEDS:ws2812`,
-/// `SCLK:MOSI:CS:DC:st7735`, `HOST:WIDTH:HEIGHT:XOFF:co5300`.
+/// `SCLK:MOSI:CS:DC:st7735`, `HOST:WIDTH:HEIGHT:XOFF:co5300`, `WR:RS:CS:D0:..:D7:ili9341`.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum DeviceSpec {
     I2c { bus: u8, addr: u8, model: String },
@@ -257,6 +257,8 @@ pub enum DeviceSpec {
     /// A 128×64 monochrome NT7534 LCD on SPI; RS high selects command or data.
     Nt7534 { sclk: u8, mosi: u8, cs: u8, rs: u8 },
     Co5300 { host: u8, width: usize, height: usize, x_offset: u16 },
+    /// An ILI9341, ILI9486 or ILI9488 on an 8-bit 8080 bus of GPIOs: `WR:RS:CS:D0:..:D7:MODEL`.
+    Dcs8080 { wr: u8, rs: u8, cs: u8, data: [u8; 8], model: &'static str },
 }
 
 impl DeviceSpec {
@@ -308,6 +310,7 @@ impl DeviceSpec {
                 Ok(DeviceSpec::Ws2812 { pin: byte(n[0], "pin")?, leds: n[1] as usize })
             }
             "st7735" | "dcs-panel" | "lcd" | "ili9341" | "ili9486" | "ili9488" | "nt7534" | "st7565" => {
+                if fields.len() == 11 { return Self::parse_8080(&kind, fields, s); }
                 let n = numbers(4)?;
                 let (sclk, mosi, cs, fourth) =
                     (byte(n[0], "sclk")?, byte(n[1], "mosi")?, byte(n[2], "cs")?, byte(n[3], "dc/rs")?);
@@ -330,6 +333,22 @@ impl DeviceSpec {
             _ => Err(format!("--device: unknown model {kind:?} (tmp102, max30205, adxl345, ina226, amg8833, ms5611, ms5837, max30100, bmp180, bmp280, bmp388, bmp390, bma400, bmi160, bmi270, bmm150, qmc5883l, qmc5883p, lis2mdl, lsm303dlhc-accel, lsm303dlhc-mag, ft5x06, aht10, aht20, aht21, lsm6ds3, mpu6500, mpu6886, mpu9250, lis3dh, lis2dw12, sh1106, tcs34725, htu21d, sht21, si7021, max30102, vl6180x, cardkb2, pn532, serlcd, pcf8523, pcf8574, pcf8574a, mcp23008, mcp23017, drv2605l, rda5807m, ws2812, st7735, ili9341, ili9486, ili9488, nt7534, co5300)")),
         }
     }
+
+    /// `WR:RS:CS:D0:D1:D2:D3:D4:D5:D6:D7:MODEL`: each data line names its own GPIO, since a
+    /// shield's are rarely contiguous. Eleven distinct S3 GPIOs (0..48).
+    fn parse_8080(kind: &str, fields: &[&str], s: &str) -> Result<Self, String> {
+        let model = match kind { "ili9341" => "ili9341", "ili9486" => "ili9486", "ili9488" => "ili9488",
+            _ => return Err(format!("--device: an 8080 bus takes ili9341, ili9486 or ili9488, got {s:?}")) };
+        let mut pins = [0u8; 11];
+        for (pin, v) in pins.iter_mut().zip(fields) {
+            *pin = v.parse::<u8>().ok().filter(|&p| p <= 48).ok_or_else(|| format!("--device: {v:?} is not a GPIO 0..48 in {s:?}"))?;
+        }
+        if let Some(p) = pins.iter().enumerate().find_map(|(i, p)| pins[..i].contains(p).then_some(p)) {
+            return Err(format!("--device: GPIO {p} is wired twice in {s:?}"));
+        }
+        let mut data = [0; 8]; data.copy_from_slice(&pins[3..]);
+        Ok(DeviceSpec::Dcs8080 { wr: pins[0], rs: pins[1], cs: pins[2], data, model })
+    }
 }
 
 /// Reject specs that would make the board ambiguous: two I2C parts on one address, or a second
@@ -340,7 +359,8 @@ pub fn validate_specs(specs: &[DeviceSpec]) -> Result<(), String> {
     let mut panels: Vec<&'static str> = Vec::new();
     for spec in specs {
         let panel = match spec {
-            DeviceSpec::St7735 { .. } | DeviceSpec::Ili9341 { .. } | DeviceSpec::Ili9486 { .. } | DeviceSpec::Ili9488 { .. } => Some("a DCS panel (st7735/ili9341/ili9486/ili9488)"),
+            DeviceSpec::St7735 { .. } | DeviceSpec::Ili9341 { .. } | DeviceSpec::Ili9486 { .. } | DeviceSpec::Ili9488 { .. }
+            | DeviceSpec::Dcs8080 { .. } => Some("a DCS panel (st7735/ili9341/ili9486/ili9488)"),
             DeviceSpec::Nt7534 { .. } => Some("an nt7534 panel"),
             DeviceSpec::Co5300 { .. } => Some("a co5300 panel"),
             DeviceSpec::Ws2812 { .. } => None,
@@ -383,6 +403,8 @@ pub struct ConfigurableBoard {
     tft_label: &'static str,
     bitbang: Option<crate::devices::SpiBitBang>,
     dc_pin: Option<u8>,
+    /// The `tft` panel's 8080 bus, when it is wired that way rather than on SPI.
+    i8080: Option<crate::devices::I8080Bus>,
     /// A QSPI panel driven by a GP-SPI host.
     panel: Option<crate::devices::co5300::Co5300>,
     panel_host: Option<u8>,
@@ -463,6 +485,7 @@ impl ConfigurableBoard {
             tft: None, tft_label: "ST7735 (SPI)", bitbang: None, dc_pin: None, panel: None, panel_host: None,
             sh1106: None, serlcd: Vec::new(), nt7534: None, nt7534_driver: None, nt7534_spi: None, nt7534_rs: None,
             strips: Vec::new(), ft5x06: None, gpio_events: 0, spi_tx_log: Vec::new(), clock_hz, buslog: false,
+            i8080: None,
         };
         for spec in board.specs.clone() {
             match spec {
@@ -494,6 +517,13 @@ impl ConfigurableBoard {
                 DeviceSpec::Co5300 { host, width, height, x_offset } => {
                     board.panel = Some(crate::devices::co5300::Co5300::new(width, height, x_offset));
                     board.panel_host = Some(host);
+                }
+                DeviceSpec::Dcs8080 { wr, rs, cs, data, model } => {
+                    let (cols, rows, label) = match model { "ili9341" => (240, 320, "ILI9341 240×320 (8080)"),
+                        "ili9486" => (320, 480, "ILI9486 320×480 (8080)"), _ => (320, 480, "ILI9488 320×480 (8080)") };
+                    board.tft = Some(crate::devices::DcsPanel::parallel(cols, rows));
+                    board.tft_label = label;
+                    board.i8080 = Some(crate::devices::I8080Bus::new(wr, rs, cs, data));
                 }
                 DeviceSpec::Nt7534 { sclk, mosi, cs, rs } => {
                     // The NT7534 TG12864R glass starts at GDDRAM column 1, not the SH1106's 2.
@@ -617,6 +647,14 @@ impl BoardModel for ConfigurableBoard {
             if let (Some(rs), Some(drv), Some(spi)) = (self.nt7534_rs, self.nt7534_driver.as_mut(), self.nt7534_spi.as_mut()) {
                 if pin == rs { drv.set_rs(level); } else if let Some(b) = spi.pin(pin, level) { drv.byte(b); }
             }
+        }
+    }
+    /// An 8080 panel reads the output and enable words, not the changes (`I8080Bus`). The S3 calls
+    /// this after every GPIO output or enable write; without such a panel it costs one `None` test.
+    fn gpio_output_at(&mut self, _cycle: VirtualCycle, changes: &[(u8, bool)], enabled: u64, output: u64) {
+        if !changes.is_empty() { self.gpio_changes(changes); }
+        if let (Some(bus), Some(tft)) = (self.i8080.as_mut(), self.tft.as_mut()) {
+            if let Some((b, rs)) = bus.sample(enabled, output) { tft.dc = rs; tft.byte(b); }
         }
     }
 
@@ -1619,5 +1657,123 @@ mod configurable_tests {
         board.advance_to(10_000_000_000);
         let late = read(&mut mag);
         assert_ne!(early, late, "10 s of guest time must turn the field: {early:?} vs {late:?}");
+    }
+
+    /// The GPIO output and enable words as the S3 bus hands them to the board: one call per
+    /// register write, the changes in pin order (esp-periph `Gpio::note_out`).
+    struct Gpio { out: u64, en: u64 }
+    impl Gpio {
+        fn write(&mut self, board: &mut ConfigurableBoard, out: u64, en: u64) {
+            let (old, new) = (self.out & self.en, out & en);
+            let changes: Vec<(u8, bool)> = (0..64u8).filter(|&p| (old ^ new) >> p & 1 != 0).map(|p| (p, new >> p & 1 != 0)).collect();
+            (self.out, self.en) = (out, en);
+            board.gpio_output_at(0, &changes, en, out);
+        }
+        fn set(&mut self, board: &mut ConfigurableBoard, mask: u64) { self.write(board, self.out | mask, self.en); }
+        fn clr(&mut self, board: &mut ConfigurableBoard, mask: u64) { self.write(board, self.out & !mask, self.en); }
+    }
+
+    /// A shield's wiring: WR 11 between the data pins, CS in the upper bank, data out of order.
+    const SPEC_8080: &str = "11:10:38:12:13:4:5:17:18:8:3";
+    const D8080: [u8; 8] = [12, 13, 4, 5, 17, 18, 8, 3];
+    const WR: u64 = 1 << 11; const RS: u64 = 1 << 10; const CS: u64 = 1 << 38;
+    fn data_mask(byte: u8) -> u64 { (0..8).filter(|i| byte >> i & 1 != 0).map(|i| 1u64 << D8080[i]).sum() }
+    const DATA: u64 = 1 << 12 | 1 << 13 | 1 << 4 | 1 << 5 | 1 << 17 | 1 << 18 | 1 << 8 | 1 << 3;
+
+    /// TFT_eSPI 2.5.43 Processors/TFT_eSPI_ESP32_S3.h, TFT_PARALLEL_8_BIT with D0 and WR below 32:
+    /// `tft_Write_8(C)` is `GPIO.out_w1tc = GPIO_DIR_MASK | WR; GPIO.out_w1ts = set_mask(C); WR_H`.
+    fn tft_write_8(gpio: &mut Gpio, board: &mut ConfigurableBoard, c: u8) {
+        gpio.clr(board, DATA | WR); gpio.set(board, data_mask(c)); gpio.set(board, WR);
+    }
+    /// `writecommand`/`writedata`: CS_L, DC_C or DC_D, the bytes, CS_H.
+    fn tft_send(gpio: &mut Gpio, board: &mut ConfigurableBoard, rs: bool, bytes: &[u8]) {
+        gpio.clr(board, CS);
+        if rs { gpio.set(board, RS) } else { gpio.clr(board, RS) }
+        for &b in bytes { tft_write_8(gpio, board, b); }
+        gpio.set(board, CS);
+    }
+    /// `init()`: every line an output, CS, WR and RS high.
+    fn wired_8080(model: &str) -> (ConfigurableBoard, Gpio) {
+        let mut board = ConfigurableBoard::new(vec![DeviceSpec::parse(&format!("{SPEC_8080}:{model}")).unwrap()], 1_000_000_000);
+        let mut gpio = Gpio { out: 0, en: 0 };
+        gpio.write(&mut board, CS | WR | RS, DATA | WR | RS | CS);
+        (board, gpio)
+    }
+
+    #[test]
+    fn an_8080_spec_names_each_of_its_eleven_wires() {
+        assert_eq!(DeviceSpec::parse(&format!("{SPEC_8080}:ili9488")).unwrap(),
+                   DeviceSpec::Dcs8080 { wr: 11, rs: 10, cs: 38, data: D8080, model: "ili9488" });
+        for bad in ["11:10:38:12:13:4:5:17:18:8:3:st7735", "11:10:38:12:13:4:5:17:18:8:49:ili9341", "11:10:38:12:13:4:5:17:18:8:x:ili9341",
+                    "11:10:38:12:13:4:5:17:18:8:11:ili9341", "11:10:38:12:13:4:5:17:18:8:ili9341"] {
+            assert!(DeviceSpec::parse(bad).is_err(), "{bad}");
+        }
+        let specs = [DeviceSpec::parse(&format!("{SPEC_8080}:ili9341")).unwrap(), DeviceSpec::parse("2:1:41:40:st7735").unwrap()];
+        assert!(validate_specs(&specs).is_err(), "one DCS panel slot");
+    }
+
+    /// A TFT_eSPI parallel write sequence on noncontiguous pins draws two pixels; the label says 8080.
+    #[test]
+    fn tft_espi_parallel_writes_reach_an_8080_panel() {
+        let (mut board, mut gpio) = wired_8080("ili9341");
+        assert_eq!((board.display_label(0), board.display().unwrap().0), ("ILI9341 240×320 (8080)", 240));
+        for (rs, bytes) in [(false, &[0x11][..]), (false, &[0x3a]), (true, &[0x55]), (false, &[0x2a]), (true, &[0, 0, 0, 1]),
+                            (false, &[0x2b]), (true, &[0, 0, 0, 0]), (false, &[0x2c]), (true, &[0xf8, 0x00, 0x07, 0xe0])] {
+            tft_send(&mut gpio, &mut board, rs, bytes);
+        }
+        let tft = board.tft.as_ref().unwrap();
+        assert_eq!((&tft.gram[..3], tft.pixels_written, tft.sleeping), (&[0xf800, 0x07e0, 0][..], 2, false));
+    }
+
+    #[test]
+    fn an_8080_panel_ignores_strobes_while_cs_is_high() {
+        let (mut board, mut gpio) = wired_8080("ili9486");
+        tft_send(&mut gpio, &mut board, false, &[0x2c]);
+        gpio.set(&mut board, RS);
+        for b in [0xf8, 0, 0] { tft_write_8(&mut gpio, &mut board, b); }
+        assert_eq!(board.tft.as_ref().unwrap().pixels_written, 0, "CS high: no byte reaches the panel");
+        tft_send(&mut gpio, &mut board, true, &[0, 0, 0xf8]);
+        assert_eq!((board.tft.as_ref().unwrap().gram[0], board.tft.as_ref().unwrap().pixels_written), (0x001f, 1));
+    }
+
+    /// RS low makes a byte a command and RS high a parameter or pixel: 0x2a sent with RS high is half a pixel.
+    #[test]
+    fn rs_selects_command_or_data_on_an_8080_panel() {
+        let (mut board, mut gpio) = wired_8080("ili9341");
+        tft_send(&mut gpio, &mut board, false, &[0x3a]); tft_send(&mut gpio, &mut board, true, &[0x55]);
+        tft_send(&mut gpio, &mut board, false, &[0x2c]);
+        tft_send(&mut gpio, &mut board, true, &[0x2a, 0xf8, 0x2a, 0x00]);
+        assert_eq!(&board.tft.as_ref().unwrap().gram[..2], &[0x2af8, 0x2a00]);
+        tft_send(&mut gpio, &mut board, false, &[0x2a]); tft_send(&mut gpio, &mut board, true, &[0, 5, 0, 5]);
+        tft_send(&mut gpio, &mut board, false, &[0x2c]); tft_send(&mut gpio, &mut board, true, &[0x12, 0x34]);
+        assert_eq!(board.tft.as_ref().unwrap().gram[5], 0x1234, "0x2a with RS low set the column window");
+    }
+
+    /// A line is high only when it is enabled and set. TFT_eSPI's `busDir` releases the data lines
+    /// for a read; set bits on a released line latch as 0, and an undriven WR strobes nothing.
+    #[test]
+    fn an_8080_panel_reads_the_driven_level_of_each_line() {
+        let (mut board, mut gpio) = wired_8080("ili9341");
+        tft_send(&mut gpio, &mut board, false, &[0x3a]); tft_send(&mut gpio, &mut board, true, &[0x55]);
+        tft_send(&mut gpio, &mut board, false, &[0x2c]);
+        gpio.clr(&mut board, CS); gpio.set(&mut board, RS);
+        gpio.write(&mut board, gpio.out, gpio.en & !(1 << 12 | 1 << 3));        // D0 and D7 released
+        tft_write_8(&mut gpio, &mut board, 0xff); tft_write_8(&mut gpio, &mut board, 0xff);
+        assert_eq!(board.tft.as_ref().unwrap().gram[0], 0x7e7e, "D0 and D7 undriven");
+        gpio.write(&mut board, gpio.out, gpio.en & !WR);                       // WR released, then toggled
+        for _ in 0..3 { gpio.clr(&mut board, WR); gpio.set(&mut board, WR); }
+        assert_eq!(board.tft.as_ref().unwrap().pixels_written, 1, "an undriven WR is no strobe");
+    }
+
+    /// The byte is the output after the write, not the order of the change list: a write that raises
+    /// WR (GPIO 11) and data on lower and higher pins together latches the new data.
+    #[test]
+    fn an_8080_byte_comes_from_the_output_words_not_the_change_order() {
+        let (mut board, mut gpio) = wired_8080("ili9341");
+        tft_send(&mut gpio, &mut board, false, &[0x3a]); tft_send(&mut gpio, &mut board, true, &[0x55]);
+        tft_send(&mut gpio, &mut board, false, &[0x2c]);
+        gpio.clr(&mut board, CS); gpio.set(&mut board, RS);
+        for b in [0x81u8, 0x18] { gpio.clr(&mut board, DATA | WR); gpio.set(&mut board, data_mask(b) | WR); }
+        assert_eq!(board.tft.as_ref().unwrap().gram[0], 0x8118);
     }
 }

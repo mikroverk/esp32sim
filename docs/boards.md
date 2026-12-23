@@ -671,6 +671,7 @@ Models, and where they answer:
 | `st7735` / `ili9341` | three output pins + D/C | 160×80 / 240×320 panel |
 | `ili9486` / `ili9488` | three output pins + D/C | 320×480 panel; SPI uses three-byte RGB666 even if COLMOD 0x55 is requested (ILI9486_SPEC_V001 §7.7.2; ILI9488_IDT_V100_20121128 §4.7.2.2); SPI-to-16-bit front ends are not modelled |
 | `nt7534` | three output pins + RS | 128×64 monochrome LCD; the glass shows GDDRAM columns 1..128 |
+| `ili9341` / `ili9486` / `ili9488` on 8080 | eleven output pins: `WR:RS:CS:D0:…:D7` | the same panels on an 8-bit 8080 bus; COLMOD picks two or three bytes per pixel |
 | `co5300` | GP-SPI host | QSPI panel with its geometry; the report prints sleep, display on/off and brightness |
 
 Two rules the CLI enforces, because the board has one slot for each: no two devices may share a
@@ -685,6 +686,14 @@ whether the controller drives CS or the sketch does with a GPIO. D/C (RS) is alw
 delivers its edges before each transaction. Nothing is read back on MISO.
 `examples/custom-ili9341-spi` draws on an `ili9341` over SPI2. A strip still needs an RMT channel and
 a `co5300` a GP-SPI host in quad mode.
+
+**8080 parallel shields.** `WR:RS:CS:D0:D1:D2:D3:D4:D5:D6:D7:ili9341` (or `ili9486`, `ili9488`)
+wires the panel on an 8-bit 8080 bus of eleven distinct GPIOs, each data line on its own pin since
+a shield's rarely are contiguous. The panel latches D0–D7 on each WR rising edge while CS is low,
+with RS as D/C, from the GPIO output and enable words after each register write; a pin counts as
+high only while it is an enabled output. That is what TFT_eSPI's `TFT_PARALLEL_8_BIT` does on the
+S3, writing the GPIO set and clear registers. Reads (RD) are not modelled. `esp_lcd`'s i80 driver
+goes through LCD_CAM's i80 mode, which is not modelled, so it does not reach this panel.
 
 `--imu-motion 1` works on a bare board: the board stores the guest clock, and the sensor model
 samples the shared script at `cycle / CPU_HZ`, so a run is deterministic and a driver polling at any

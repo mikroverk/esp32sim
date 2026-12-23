@@ -13,8 +13,12 @@ pub struct DcsPanel {
     /// `LV_COLOR_16_SWAP`); Waveshare's driver for the 1.47" module does (`0xB0: 0x00, 0xE8`).
     pub little_endian: bool,
     ramctrl: bool,
-    /// ILI9486 and ILI9488 SPI use three bytes per pixel, including after an unsupported 0x55 COLMOD.
+    /// Three bytes per pixel. ILI9486 and ILI9488 SPI always, including after an unsupported 0x55 COLMOD;
+    /// an 8080 bus while COLMOD's DBI[2:0] is 110.
     spi_rgb666: bool,
+    /// On an 8-bit 8080 bus: COLMOD picks two (DBI 101) or three (DBI 110) bytes per pixel
+    /// (ILI9341_DS_V1.11 §7.6.3; ILI9488_IDT_V100_20121128 §4.7.3.1, §4.7.3.2).
+    parallel: bool,
     pixel_green: Option<u8>,
     /// the D/C line: low = command, high = parameter or pixel data. Idles low, as the GPIO does.
     pub dc: bool,
@@ -38,7 +42,7 @@ impl DcsPanel {
     /// 18-bit colour, the window the whole RAM).
     pub fn new(cols: usize, rows: usize) -> Self {
         DcsPanel { cols, rows, gram: vec![0; cols * rows], madctl: 0, colmod: 0x66, inverted: false, sleeping: true, on: false, dc: false,
-                   little_endian: false, ramctrl: false, spi_rgb666: false, pixel_green: None, cmd: 0, args: [0; 4], argn: 0, x0: 0, x1: cols as u16 - 1, y0: 0, y1: rows as u16 - 1, xc: 0, yc: 0,
+                   little_endian: false, ramctrl: false, spi_rgb666: false, parallel: false, pixel_green: None, cmd: 0, args: [0; 4], argn: 0, x0: 0, x1: cols as u16 - 1, y0: 0, y1: rows as u16 - 1, xc: 0, yc: 0,
                    pixel_hi: None, read_phase: 0, frames: 0, pixels_written: 0, resets: 0, state_changes: 0 }
     }
     /// ST7735: 132 × 162 of RAM behind the 0.96" and 1.8" modules.
@@ -49,13 +53,17 @@ impl DcsPanel {
     pub fn ili9486() -> Self { let mut p = Self::new(320, 480); p.spi_rgb666 = true; p }
     /// ILI9488_IDT_V100_20121128 §4.7.2.2: SPI RGB666, one component per byte.
     pub fn ili9488() -> Self { let mut p = Self::new(320, 480); p.spi_rgb666 = true; p }
+    /// A controller on an 8-bit 8080 bus, in its power-on COLMOD 66h (ILI9341_DS_V1.11 §8.2.33): 18-bit, three bytes.
+    pub fn parallel(cols: usize, rows: usize) -> Self { let mut p = Self::new(cols, rows); p.parallel = true; p.spi_rgb666 = true; p }
 
     /// A hardware or software reset: every register back to power-on, the RAM kept (as on silicon).
     pub fn reset(&mut self) {
-        let (gram, resets, dc, ramctrl, spi_rgb666) = (std::mem::take(&mut self.gram), self.resets + 1, self.dc, self.ramctrl, self.spi_rgb666);
+        let (gram, resets, dc, ramctrl, parallel) = (std::mem::take(&mut self.gram), self.resets + 1, self.dc, self.ramctrl, self.parallel);
+        // a parallel bus is back at COLMOD 66h
+        let spi_rgb666 = self.spi_rgb666 || parallel;
         let (shown, state_changes) = (self.shown(), self.state_changes);
         *self = Self::new(self.cols, self.rows);
-        self.gram = gram; self.resets = resets; self.dc = dc; self.ramctrl = ramctrl; self.spi_rgb666 = spi_rgb666;
+        self.gram = gram; self.resets = resets; self.dc = dc; self.ramctrl = ramctrl; self.spi_rgb666 = spi_rgb666; self.parallel = parallel;
         self.state_changes = state_changes + u64::from(self.shown() != shown);
     }
 
@@ -90,7 +98,7 @@ impl DcsPanel {
                 }
             }
             0x36 => { if self.madctl != b { self.madctl = b; self.state_changes += 1; } }
-            0x3a => self.colmod = b,
+            0x3a => { self.colmod = b; if self.parallel { self.spi_rgb666 = b & 7 == 6; } }
             0xb0 if self.ramctrl => { if self.argn == 1 { self.little_endian = b & 0x08 != 0; } self.argn = self.argn.saturating_add(1); }
             // V100 §4.7.2 lists 0x55 but only illustrates RGB666 for SPI; real drivers also
             // use RGB666. Keep 0x55 visible, but do not pretend two-byte SPI pixels work.
@@ -259,6 +267,20 @@ mod tests {
         cmd(&mut p, 0x2c, &[0xff]); cmd(&mut p, 0x01, &[]);
         cmd(&mut p, 0x2c, &[0xfc, 0, 0]);
         assert_eq!((p.colmod, p.gram[0], p.resets), (0x66, 0xf800, 1));
+    }
+
+    /// On an 8-bit 8080 bus COLMOD picks the pixel width, where SPI ILI9486/ILI9488 stay at three bytes.
+    #[test]
+    fn a_parallel_bus_takes_colmods_pixel_width() {
+        let mut p = DcsPanel::parallel(320, 480);
+        cmd(&mut p, 0x2c, &[0xfc, 0, 0]);
+        assert_eq!(p.gram[0], 0xf800, "power-on COLMOD 66h: three bytes");
+        cmd(&mut p, 0x3a, &[0x55]); cmd(&mut p, 0x2c, &[0x07, 0xe0, 0x00, 0x1f]);
+        assert_eq!(&p.gram[..2], &[0x07e0, 0x001f], "COLMOD 55h: two bytes");
+        cmd(&mut p, 0x01, &[]); cmd(&mut p, 0x2c, &[0, 0xfc, 0]);
+        assert_eq!((p.colmod, p.gram[0]), (0x66, 0x07e0), "a reset is back at 66h");
+        cmd(&mut p, 0x3a, &[0x66]); cmd(&mut p, 0x2c, &[0, 0, 0xf8]);
+        assert_eq!((p.gram[0], p.pixels_written), (0x001f, 2), "the count restarts at the reset");
     }
 
     /// RAMCTRL's endian bit, as Waveshare's ST7789 driver sets it (`0xB0: 0x00, 0xE8`): pixels
