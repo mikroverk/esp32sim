@@ -66,7 +66,8 @@ pub struct SocBus {
     pub debug: esp_soc::DebugFlags,
     pub(crate) page_ver: Vec<u32>,
     /// What compiled code reaches without a helper (`fast_mem.rs`). It holds pointers into the memory buffers above:
-    /// replace the flash only with `set_flash_size`, and the others not at all.
+    /// replace the flash only with `set_flash_size`, and the others not at all. Change a flash entry of `mmu[0]` only
+    /// by a register write, which publishes the page again.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fast_map: crate::fast_mem::FastMap,
     // Preserve the half reference tick at 160 MHz across batches/clock changes.

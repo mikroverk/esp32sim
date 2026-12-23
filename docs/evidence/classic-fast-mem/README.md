@@ -101,8 +101,9 @@ use the PRO MMU table, and SRAM1's instruction-bus alias (0x400a_0000) is separa
 | busy | 68.92 → 80.00 % | 20.16 → 9.08 % | 10.92 % | 100 → 45.0 % |
 | http | 64.03 → 88.27 % | 25.33 → 1.09 % | 10.64 % | 100 → 4.3 % |
 
-What is left is registers, plus stores to DRAM that cross a version page (the compiled path leaves those
-to the helper on every chip).
+What is left is registers, plus stores that start in the first three bytes of a 256-byte version page or
+cross its end, so every aligned store to an address ending in 00: the compiled path leaves those to the
+helper on every chip (`PREV_PAGE_BYTES`).
 
 CPU, `pairs.sh`, seven alternating pairs, medians (`pairs-classic.txt`, `pairs-others.txt`;
 `summary.py main FILE`). "Slower" counts pairs in which the branch used more user CPU:
@@ -132,6 +133,20 @@ Crypto gains less than the S3's ablation loses because the classic helper is che
 samples against 24.1 %) and the inline probe is not free: compiled code goes from 37.9 % to 48.7 % of
 the samples while the helper goes from 16.7 % to 0.5 %.
 
+What a page without an entry costs: it now pays for the failed probe and then the same helper. A loop of
+eight loads and a jump (`mem_cost.rs`, `mem-cost.sh`, seven alternating rounds, medians, `mem-cost.txt`),
+per guest instruction:
+
+| loads from | main, host cycles | branch | host instructions | slower |
+|---|---:|---:|---:|---:|
+| DRAM | 15.57 | 6.85 (−56 %) | −48.7 % | 0/7 |
+| PSRAM | 58.83 | 60.12 (+2.2 %) | +2.3 % | 4/7 |
+| a GPIO register | 281.37 | 284.40 (+1.1 %) | +0.5 % | 5/7 |
+| RTC SLOW | 17.38 | 18.65 (+7.3 %) | +7.8 % | 7/7 |
+
+The loop does almost nothing else, so these are upper bounds for a program. RTC SLOW is the one region
+that is slower in every round; programs read it rarely.
+
 ## Correctness
 
 - `esp32/src/fast_mem_tests.rs`, compiled code against the block interpreter: every load and store size
@@ -142,6 +157,8 @@ the samples while the helper goes from 16.7 % to 0.5 %.
 - Eleven deliberate faults (`mutate.py`, `mutants.txt`): all fail at least one of those tests.
 - `--no-jit` gives the same counts and console as the JIT on the six classic workloads
   (`no-jit-branch.txt`).
+- `wasm/src/psram_tests.rs`, which also runs natively, asserts that no entry of the table reaches PSRAM,
+  on a new machine and after a reboot. It used to assert that the classic bus has no table at all.
 - The x86-64 backend, under Rosetta 2: the same tests and the classic goldens pass. No golden changed.
 
 ## Conditions and limits
@@ -150,6 +167,7 @@ the samples while the helper goes from 16.7 % to 0.5 %.
   20, recorded per run. Host instructions and cycles come from `time -l`.
 - No x86-64 timing: Rosetta is not a measurement host, and no x86-64 machine was used. The helper calls
   it removes there are the same ones.
-- PSRAM, registers and RTC SLOW still go through helpers; an image with its heap in PSRAM gains less.
+- PSRAM, registers and RTC SLOW still go through helpers (their cost is in the table above). No whole
+  program with its heap in PSRAM was timed.
 - http is idle most of the time: its user CPU is small, so its percentage is coarse.
 - Home-directory paths were removed from the scripts and the hash list. No measured value was changed.
