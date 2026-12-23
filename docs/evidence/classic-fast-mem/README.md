@@ -164,7 +164,7 @@ that is slower in every round; programs read it rarely.
 ## Conditions and limits
 
 - Apple M2 Pro, macOS 27.3, rustc 1.100.1, release profile. The machine was in use: load averages of 6 to
-  20, recorded per run. Host instructions and cycles come from `time -l`.
+  20 for the pairs and 14 to 22 for `mem-cost.txt`, recorded per run. Host instructions and cycles come from `time -l`.
 - No x86-64 timing: Rosetta is not a measurement host, and no x86-64 machine was used. The helper calls
   it removes there are the same ones.
 - PSRAM, registers and RTC SLOW still go through helpers (their cost is in the table above). No whole
