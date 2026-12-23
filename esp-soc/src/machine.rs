@@ -1048,8 +1048,9 @@ impl<S: Soc> Machine<S> {
     /// sees no difference between steps either (no observers, real-time pacing or display push).
     #[inline]
     pub fn idle_chunk(&self) -> u64 {
-        let skip = self.bus.idle_skip_limit();
-        if skip > S::IDLE_CHUNK && self.probes.0 == 0 && !self.rt.enabled && self.web.is_none() { skip } else { S::IDLE_CHUNK }
+        // asked last: a host that keeps the chunk must not pay for the limit in every idle round
+        if self.probes.0 != 0 || self.rt.enabled || self.web.is_some() { return S::IDLE_CHUNK; }
+        self.bus.idle_skip_limit().max(S::IDLE_CHUNK)
     }
 
     /// Positive idle advance bounded by device work, enabled cores' wakeups and host actions.
