@@ -352,9 +352,15 @@ impl ClassicGpio {
         oe ^= cfg & (1 << 11) != 0;
         oe.then_some(level)
     }
+    /// An open-drain pad (GPIO_PINn_PAD_DRIVER, bit 2: IDF v5.5.4 gpio_reg.h:323-327, the same bit in
+    /// v4.4.7) lets go of the line when it outputs a high, so what the board drives there is read.
+    /// M5GFX's `pinMode(input)` makes every input this way, with the output left enabled.
     fn pad_level(&self, pin: usize) -> bool {
-        self.driven(pin)
-            .unwrap_or(self.gpio.input & (1 << pin) != 0)
+        match self.driven(pin) {
+            Some(true) if self.gpio.pin[pin] & (1 << 2) != 0 && self.external & (1 << pin) != 0 => self.gpio.input & (1 << pin) != 0,
+            Some(level) => level,
+            None => self.gpio.input & (1 << pin) != 0,
+        }
     }
     fn driven_levels(&self) -> [Option<bool>; 40] {
         std::array::from_fn(|pin| self.driven(pin))
