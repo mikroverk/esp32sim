@@ -112,6 +112,9 @@ impl BleLc {
         }
     }
     pub fn enabled(&self) -> bool { self.state.is_some() }
+    /// An event entry waits for the one in progress: `service` takes it up in the first round after
+    /// that one ends, and only then knows when it is due (`next_deadline` cannot say).
+    pub fn event_queued(&self) -> bool { self.state.as_ref().is_some_and(|s| !s.kicks.is_empty()) }
 }
 
 fn half(bytes: &[u8], offset: usize) -> u16 { u16::from_le_bytes([bytes[offset], bytes[offset + 1]]) }
@@ -920,6 +923,22 @@ mod tests {
         assert_eq!(d.read(0x2d8), 0);
         assert!(d.take_observation().is_none());
         assert_eq!(d.next_deadline(), None);
+    }
+
+    /// An entry kicked during an event waits for it, and nobody knows when it is due before then.
+    #[test]
+    fn an_entry_waiting_for_the_event_in_progress_is_queued() {
+        let (mut d, mut ram) = advertising_fixture();
+        d.write(0x100, REQUEST);
+        assert!(d.event_queued(), "until the round takes it up");
+        d.service(&mut ram);
+        assert!(!d.event_queued() && d.next_deadline().is_some());
+        d.write(0x100, REQUEST);
+        d.service(&mut ram);
+        assert!(d.event_queued(), "behind the first");
+        d.write(0, REQUEST);
+        d.tick(1_000_000);
+        assert!(!d.event_queued(), "a reset drops it");
     }
 
     #[test]

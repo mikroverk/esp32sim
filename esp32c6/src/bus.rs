@@ -390,6 +390,8 @@ impl SocBus {
         }
     }
     fn now_us(&self) -> u64 { self.cycles / (crate::periph::CPU_HZ / 1_000_000) }
+    /// CPU cycles until `now_us` reads `at_us`.
+    pub(crate) fn cycles_until_us(&self, at_us: u64) -> u64 { at_us.saturating_mul(crate::periph::CPU_HZ / 1_000_000).saturating_sub(self.cycles) }
 
     /// WiFi transmit: the frames the library queued come out of their descriptors (word 0 bits
     /// 27:14 the packet's length, word 1 the packet), complete at once, and go to the access point; what

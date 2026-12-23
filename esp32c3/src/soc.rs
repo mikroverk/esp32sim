@@ -17,6 +17,7 @@ impl Soc for C3 {
     const ROM_ELF: &'static str = "esp32c3_rev3_rom.elf";
     const CPU_HZ: u64 = periph::CPU_HZ;
     const CORES: usize = 1;
+    /// The idle step while `idle_skip_limit` allows no more (EX283).
     const IDLE_CHUNK: u64 = 64;
     const ROM_DATA_TABLE: &'static [&'static str] = &["_data_end_btdm_rom", "_data_start"];
     fn new_core(_i: usize) -> Cpu { Cpu::new() }
@@ -109,6 +110,20 @@ impl esp_soc::SocBus for SocBus {
         // Only while UART input is queued or an INT_ENA latency is pending (one flag test otherwise).
         let timer = if self.uart_busy { timer.into_iter().chain(self.uart_deadline()).min() } else { timer };
         if self.periph.i2s_rx { Some(timer.unwrap_or(u64::MAX).min(256)) } else { timer }
+    }
+    /// EX283, the audit of docs/evidence/idle-skip-rv32. `next_deadline` covers SYSTIMER, the timer
+    /// groups, a running RMT channel or I2C transaction, LEDC fades, UART input, its receive timeout
+    /// and a pending INT_ENA level, the BLE link controller and a board's edges. A device that keeps
+    /// time without one keeps the chunk while it runs. What a round does when it finds it due (the
+    /// Wi-Fi air and network, the USB start of frame) bounds the skip in whole chunks, so the same
+    /// round finds it. `cycles_until_timer` reads `u32::MAX` cycles as no timer: the skip stays below.
+    fn idle_skip_limit(&self) -> u64 {
+        let p = &self.periph;
+        if p.untimed_activity() || (self.uart_pins && !self.board_edges) { return 0; }
+        let mut limit = u64::from(u32::MAX >> 1);
+        if p.wifi.link.on_air() { limit = limit.min(self.cycles_until_us(p.wifi.link.quiet_until())); }
+        if let Some(due) = p.usb.sof_due() { limit = limit.min(due); }
+        esp_periph::whole_chunks_before(limit, <crate::soc::C3 as Soc>::IDLE_CHUNK)
     }
     fn irq_dirty(&mut self) -> &mut bool { &mut self.irq_dirty }
     fn refresh_irq(&mut self) -> bool { self.periph.refresh_lines(); true }

@@ -239,6 +239,12 @@ impl Ledc<$classic> {
             self.fade[ch] = f;
         }
     }
+    /// Whether a running timer's next wrap raises an enabled interrupt that `next_deadline` does not
+    /// report: its overflow, or the end of a plain duty update. A machine must not skip past it.
+    pub fn untimed_interrupt(&self) -> bool {
+        self.active != 0 && self.ena != 0 && (self.ena & u32::from(self.active) != 0
+            || (0..self.channels()).any(|ch| self.pending[ch] && self.ena & (1 << (4 + ch)) != 0))
+    }
     /// Ticks until the next wrap of a timer that matters: one with a fading channel whose
     /// DUTY_CHNG_END interrupt is enabled, and with `all`, one with its overflow interrupt
     /// enabled or a pending plain update.
@@ -523,6 +529,32 @@ mod tests {
     }
 
     /// CONF1's single range (S3/C3): DUTY_NUM 4, DUTY_CYCLE 0 (one period), DUTY_SCALE 1, down.
+    /// An overflow or the end of a plain update raises an enabled interrupt with no deadline; a fade's
+    /// end has one, and a timer nobody waits for raises none.
+    #[test]
+    fn untimed_interrupts_are_the_ones_without_a_deadline() {
+        let mut ledc = Ledc::new(LedcLayout::C3);
+        ledc.write(0xd0, 1);
+        ledc.write(0xc8, 1 | 1 << 4);
+        assert!(!ledc.untimed_interrupt(), "no timer runs");
+        ledc.write(0xc8, 0);
+        ledc.write(0xa0, 10 | 2048 << 4 | 1 << 25);
+        ledc.write(0, 1 << 2);
+        assert!(!ledc.untimed_interrupt(), "no interrupt is enabled");
+        ledc.write(0xc8, 1 << 1 | 1 << 4);
+        assert!(!ledc.untimed_interrupt(), "timer 1 is off and no update waits");
+        ledc.write(0xc8, 1);
+        assert!(ledc.untimed_interrupt() && ledc.next_deadline().is_none(), "timer 0's overflow");
+        ledc.write(0xc8, 1 << 4);
+        ledc.write(8, 64 << 4);
+        ledc.write(12, 1 << 31);
+        ledc.write(0, 1 << 2 | 1 << 4);
+        assert!(ledc.untimed_interrupt() && ledc.next_deadline().is_none(), "channel 0's plain update");
+        ledc.write(12, 1 << 31 | 1 << 30 | 100 << 20 | 1 << 10 | 1);
+        ledc.write(0, 1 << 2 | 1 << 4);
+        assert!(!ledc.untimed_interrupt() && ledc.next_deadline().is_some(), "channel 0's fade");
+    }
+
     #[test]
     fn conf1_fade_steps_each_wrap_and_ends_with_the_interrupt() {
         for batch in [false, true] {

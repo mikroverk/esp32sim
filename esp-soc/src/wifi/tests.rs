@@ -265,6 +265,52 @@ fn nothing_due_means_next_rx_delivers_and_changes_nothing() {
     assert!(!l.nothing_due(1_000));
 }
 
+/// `quiet_until` names the first time `next_rx` or `net_step` has something to do: walked in 1 us
+/// steps around it, the link is idle before and not at it. A NAT is looked after every
+/// `NET_POLL_US`, and holds the time still (0) while the host may owe the guest something.
+#[test]
+fn quiet_until_is_the_next_beacon_or_look_at_the_host() {
+    assert_eq!(StationLink::default().quiet_until(), u64::MAX, "nothing on the air");
+    let mut l = StationLink::default();
+    l.attach_new(config(), None, &crate::DebugFlags::default());
+    for beacon in [100_000, 202_400, 304_800] {
+        assert_eq!(l.quiet_until(), beacon);
+        assert!(l.nothing_due(beacon - 1) && !l.nothing_due(beacon));
+        assert!(l.next_rx(beacon, false).is_some());
+        l.net_step(beacon);   // without a NAT there is nothing to look at
+    }
+    l.eth_rx.push(vec![0; 60]);
+    assert_eq!(l.quiet_until(), 0, "a frame for the station waits");
+    l.eth_rx.clear();
+    l.eth_tx.push(vec![0; 60]);
+    assert_eq!(l.quiet_until(), 0, "a frame from the station waits");
+    assert_eq!(link_with_queue(&[(5_000, 0x50)]).quiet_until(), 0, "a frame on the air waits");
+
+    let mut l = StationLink::default();
+    l.attach_new(config(), None, &crate::DebugFlags::default());
+    let (transport, _host) = crate::nat::QueueTransport::new();
+    l.set_nat(Some(crate::nat::Nat::with_transport(false, Box::new(transport))), false).unwrap();
+    l.net_step(1_000);
+    assert_eq!(l.quiet_until(), 1_000 + NET_POLL_US, "a NAT with nothing open");
+    l.set_relay(true);
+    assert_eq!(l.quiet_until(), 100_000, "in relay mode the network is not stepped");
+    l.set_relay(false);
+    l.net_mut().unwrap().nat.as_mut().unwrap().hostfwd = 1;
+    assert_eq!(l.quiet_until(), 0, "a listener: the host's clock counts");
+}
+
+#[test]
+fn an_open_flow_or_a_nat_behind_the_station_holds_the_link_awake() {
+    let (mut l, _host, _) = udp_flow_link();
+    for ap in &mut l.aps { ap.queue.clear(); }
+    l.eth_rx.clear();
+    assert_eq!(l.quiet_until(), 0, "the host may answer the flow");
+    l.net_mut().unwrap().nat.as_mut().unwrap().abort_all();
+    assert_ne!(l.quiet_until(), 0, "no flow left");
+    let (l, _) = forwarding_link();
+    assert_eq!(l.quiet_until(), 0);
+}
+
 /// A link with an access point and frames queued at it: `frames` are (at_us, frame type byte).
 fn link_with_queue(frames: &[(u64, u8)]) -> StationLink {
     let mut l = StationLink::default();
@@ -1133,6 +1179,7 @@ fn station_sends_no_keepalive_before_it_has_joined() {
     assert_eq!(sta.keepalives, 0);
     // nothing on the air: the station sends nothing at all, and is idle throughout
     let mut sta = station("ssid=esp32sim");
+    assert_eq!(sta.idle_until(), u64::MAX, "no timer of its own");
     for t in (0..30_000_000).step_by(1_000) { assert!(sta.idle_at(t) && sta.step(t).is_empty(), "at {t}"); }
     // a station that left an access point which then went silent
     let (mut sta, mut g) = (station("ssid=esp32sim"), Guest::new());
@@ -1171,6 +1218,7 @@ fn idle_at_is_false_exactly_when_a_keepalive_is_due() {
     let leased = g.lease(&mut sta, &mut no_edit);
     assert!(g.run(&mut sta, leased, at - 1_000, &|_| {}, &mut no_edit).is_empty());
     let due = (at - 1_000..=at).find(|&t| !sta.idle_at(t)).expect("idle_at true through the step that sent it");
+    assert_eq!(sta.idle_until(), due, "the time an idle machine may skip to");
     assert!(sta.step(due - 1).is_empty() && sta.keepalives == 0, "idle just before");
     let f = sta.step(due);
     assert!(f.len() == 1 && is_null(&f[0].frame) && sta.keepalives == 1, "{} frames", f.len());

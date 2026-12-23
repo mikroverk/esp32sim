@@ -951,6 +951,21 @@ impl StationLink {
         self.in_rx_gap(now_us) || self.aps.is_empty() || (self.aps.iter().all(|ap| ap.idle_at(now_us)) && self.eth_rx.is_empty())
     }
 
+    /// The first time (us) the link may have something to do by itself, if the guest sends nothing
+    /// before: a beacon or timer of the access points or the virtual station, or the NAT's next look
+    /// at the host. 0 while a frame waits for the ring, or the host for the guest: a NAT with a flow
+    /// or a `--hostfwd` listener runs on the host's clock, so idle time must not race ahead of it.
+    /// `u64::MAX` when only the guest can start something. It must follow every timer `next_rx` and
+    /// `net_step` have; what is due is still done by the first round that reaches it.
+    pub fn quiet_until(&self) -> u64 {
+        if !self.air { return u64::MAX; }
+        if !self.eth_rx.is_empty() || !self.eth_tx.is_empty() || self.sta_nat.is_some() || self.aps.iter().any(|ap| !ap.queue.is_empty()) { return 0; }
+        // without a NAT the virtual network only answers what the station sends (`VirtualNet::poll`)
+        let nat = self.net.as_ref().and_then(|net| net.nat.as_ref()).filter(|_| !self.relay);
+        let nat = nat.map(|nat| if nat.engaged() { 0 } else { self.net_polled_us + NET_POLL_US });
+        self.aps.iter().map(|ap| ap.wake_us).chain(self.sta.as_ref().map(|s| s.idle_until())).chain(nat).min().unwrap_or(u64::MAX)
+    }
+
     /// The next frame for the station's receive ring, if one is due: the access point's beacons
     /// and responses, then what the network sends. `ring_busy` says the last delivered descriptor
     /// still has data. The S3's library was seen to indicate a frame up the 802.11 stack only
