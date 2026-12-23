@@ -126,9 +126,12 @@ impl ClassicGpSpi {
         let dma_tx_len = if self.out_active { mosi_len } else { 0 };
         if dma_tx_len == 0 {
             let base = if user & (1 << 25) != 0 { 8 } else { 0 };
-            for i in 0..mosi_len.min((16 - base) * 4) {
-                tx.push((self.w[base + i / 4] >> (8 * (i % 4))) as u8);
-            }
+            // Past W15 the controller goes on at W0: LovyanGFX and M5GFX (`Bus_SPI::writeDataRepeat`) fill
+            // the buffer with one colour and send up to 2048 bits of it at once, and an M5Stack Basic
+            // (ESP32-D0WDQ6-V3) reads the colour back 20 rows into a 40 x 40 square filled that way.
+            // USR_MOSI_HIGHPART still stops at W15: what silicon does there was not checked.
+            let len = if base == 0 { mosi_len } else { mosi_len.min(32) };
+            tx.extend((0..len).map(|i| (self.w[(base + i / 4) % 16] >> (8 * (i % 4))) as u8));
         }
         let rx_len = if user & USER_MISO != 0 {
             ((self.regs.read(0x2c) & 0x00ff_ffff) + 1).div_ceil(8) as usize
@@ -301,6 +304,23 @@ mod tests {
         assert_eq!(spi.read(0) & USR, 0);
         assert_eq!(spi.read(0x08), (1 << 26) | (1 << 25));
         assert_eq!(spi.read(0x1c) & 0x81, 0x81);
+    }
+
+    /// M5GFX's `writeDataRepeat`: one 16-bit colour in W0..W15, 2048 bits in one transaction.
+    #[test]
+    fn a_long_cpu_transfer_goes_round_the_buffer() {
+        let mut spi = ClassicGpSpi::new();
+        for i in 0..16 { spi.write(0x80 + 4 * i, 0x0100_0100 * 2 * i + 0x0100_0000); }
+        spi.write(0x1c, USER_MOSI);
+        spi.write(0x28, 2047);
+        spi.write(0, USR);
+        let tx = spi.take_transfer().unwrap().tx;
+        assert_eq!(tx.len(), 256);
+        assert_eq!(tx[..8], [0, 0, 0, 1, 0, 2, 0, 3]);
+        assert!(tx.chunks(64).all(|turn| turn == &tx[..64]));
+        spi.write(0x1c, USER_MOSI | (1 << 25));
+        spi.write(0, USR);
+        assert_eq!(spi.take_transfer().unwrap().tx, tx[32..64], "USR_MOSI_HIGHPART: W8..W15");
     }
 
     #[test]
