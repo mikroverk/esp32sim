@@ -50,6 +50,7 @@
   .oh table { border-collapse:collapse; width:100%; margin:8px 0; } .oh td { padding:4px 10px 4px 0; border-top:1px solid var(--wb-line,#e5e7eb); vertical-align:top; }
   .oh td:first-child { white-space:nowrap; width:1%; }
   .cardputer-keys { max-width:760px !important; } .cardputer-keys > p { display:none; }
+  body.workbench .cardputer-keys button.act { background:#fff; }
   .cardputer-keys button.act { color:#17191c !important; background:#fff; border:1px solid #9aa1ab !important; border-radius:6px; line-height:1.15; min-height:44px; font-weight:700; }
   .cardputer-keys button.act[aria-pressed=true] { background:#34d399 !important; color:#06281b !important; }
   .cardputer-keys button small { display:block; font-size:clamp(6px,.8vw,9.5px); font-weight:600; margin-top:3px; white-space:nowrap; overflow:hidden; }
