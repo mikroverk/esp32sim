@@ -199,14 +199,15 @@ user seconds taken first, at load 9 to 71, are in the same file and were not use
 `src/ble.rs`:
 
 - A board asks for a stop from `gpio_output_at`, from `uart_tx`, from both, on the classic ESP32 and
-  the S3 with both cores busy and on the C3 and C6, on five schedules: rounds, a cost model,
+  the S3 with both cores busy and on the C3 and C6, on six schedules: rounds, a cost model,
   approximate timing, approximate timing with frontiers, and (S3) EX177 round batches with EX133
   virtual quanta, and (S3, core 0 alone) frontiers with virtual quanta. By device time or by any
   core's own clock (CCOUNT, `mcycle`), whichever ran further, no core runs more than 64 CPU cycles
-  past the event that asked (1 under the cost model). Device time alone shows 0 on the frontier
-  path, where the core has already run the rest of its batch; an earlier version of this test
-  measured only device time. Every event keeps its cycle, and the run stopped at every request is
-  the run never stopped: cycle, each core's instructions and pc, every event and its cycle.
+  past the event that asked (1 under the cost model; 77 with frontiers and virtual quanta, core 0
+  alone, where a register access ends the solo batch before it). Device time alone shows 0 on the
+  frontier path, where the core has already run the rest of its batch; an earlier version of this
+  test measured only device time. Every event keeps its cycle, and the run stopped at every request
+  is the run never stopped: cycle, each core's instructions and pc, every event and its cycle.
 - A controller asks from `send_h4` (the guest's `esp_vhci_host_send_packet`) on the four chips, and
   on the S3 inside a virtual-quantum run, with frontiers, and with frontiers and virtual quanta:
   one stop, the same run as without the request. By core 0's CCOUNT the core ran 64 CPU cycles
@@ -249,10 +250,11 @@ tests. Not caught: a virtual quantum broken by a request counted against virtual
   lacks only the C6 network's loop and `vq_penalty` left as it is on a request, neither on a path
   the hello demos take natively. The table against `cbbc7a7b` is of the code this branch has.
 - `slice_cost` reads thread CPU time on 64-bit macOS and Linux only.
-- A stop lands at the end of the round or batch: natively a core runs up to 64 CPU cycles past
-  the event, 256 on wasm32; on the approximate paths a quantum times the CPI plus stalls; with
-  frontiers and virtual quanta up to 4096 instructions for a request from a function hook. A host that needs the guest stopped at the event's own instruction still needs
-  `run_until_cycle`'s host events (the C6 radio).
+- A stop lands at the end of the round or batch: natively a core runs up to 64 CPU cycles past the
+  event, 256 on wasm32; on the approximate paths a quantum times the CPI plus stalls; with frontiers
+  and virtual quanta up to 4096 instructions for a request from a function hook. A host that needs
+  the guest stopped at the event's own instruction still needs `run_until_cycle`'s host events (the
+  C6 radio).
 - main was built in a second worktree (another path); EX276 saw such a main make the C3 look up to
   0.9 % slower. The C3 here is within that.
 
