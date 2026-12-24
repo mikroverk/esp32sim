@@ -650,9 +650,12 @@ impl ConfigurableBoard {
         }
     }
 
-    /// What the DCS panel's glass shows: its RAM, with the columns reversed on a module wired that
-    /// way. MADCTL MX/MY/MV are already in the RAM: `DcsPanel` applies them as it writes.
+    /// What the DCS panel's glass shows: black while the display is off or the controller asleep
+    /// (DISPOFF/SLPIN, or on the ILI9225 R07h without D = 11 and GON, R10h STB/DSTB), else its RAM,
+    /// with the columns reversed on a module wired that way. MADCTL MX/MY/MV are already in the
+    /// RAM: `DcsPanel` applies them as it writes.
     fn tft_glass(&self, t: &crate::devices::DcsPanel) -> Vec<u16> {
+        if !t.on || t.sleeping { return vec![0; t.gram.len()]; }
         if !self.tft_columns_reversed { return t.gram.clone(); }
         t.gram.chunks(t.cols).flat_map(|row| row.iter().rev().copied()).collect()
     }
@@ -1263,6 +1266,8 @@ mod configurable_tests {
                         board.gpio_changes(&[(1, byte & (0x80 >> bit) != 0), (2, true), (2, false)]);
                     } } }
                 };
+                // Adafruit_ILI9341 `begin()` ends with SLPOUT and DISPON: the glass is black before.
+                send(&mut board, false, &[0x11]); send(&mut board, false, &[0x29]);
                 send(&mut board, false, &[0x36]); send(&mut board, true, &[madctl]);
                 send(&mut board, false, &[0x2a]); send(&mut board, true, &[0, 0, 0, 1]);
                 send(&mut board, false, &[0x2b]); send(&mut board, true, &[0, 0, 0, 0]);
@@ -1287,6 +1292,7 @@ mod configurable_tests {
                 board.gpio_changes(&[(40, dc)]);
                 board.spi_transfer_pins(2, routed(1 << 41), bytes, 0);
             };
+            send(&mut board, false, &[0x11]); send(&mut board, false, &[0x29]);
             send(&mut board, false, &[0x36]); send(&mut board, true, &[0x48]);
             send(&mut board, false, &[0x2a]); send(&mut board, true, &[0, 0, 0, 0]);
             send(&mut board, false, &[0x2b]); send(&mut board, true, &[0, 0, 0, 0]);
@@ -1533,6 +1539,41 @@ mod configurable_tests {
             assert_eq!((w, h), (360, 360));
             assert_eq!(lit, [(3610, 0xf800), (3611, 0xf800), (3970, 0xf800), (3971, 0xf800), (360 * 360 - 1, 0x07e0)], "hardware {hardware}");
             assert_eq!(version, 5 + 1);
+        }
+    }
+
+    /// The glass is black while the display is off or the controller is in standby/sleep, and shows
+    /// the kept RAM again once both are undone; each change of the picture moves the change counter.
+    /// TFT_22_ILI9225 1.4.5 `setDisplay(false)` is R07h 0000h, then R10h 0003h; `setDisplay(true)` is
+    /// R10h 0000h, then R07h 1017h. GC9B71 DataSheet V1.1: DISPOFF 28h, SLPIN 10h.
+    #[test]
+    fn a_tft_panel_off_or_asleep_shows_black() {
+        let lit = |board: &ConfigurableBoard| board.display().unwrap().2.iter().filter(|&&p| p != 0).count();
+        for hardware in [false, true] {
+            let mut ili = ConfigurableBoard::new(vec![DeviceSpec::parse("2:1:41:40:ili9225").unwrap()], 1_000_000_000);
+            assert_eq!((ili.tft.as_ref().unwrap().on, ili.tft.as_ref().unwrap().sleeping), (false, false), "out of reset: display off, not in standby");
+            for (reg, value) in [(0x20, 5), (0x21, 6), (0x22, 0x07e0)] { ili9225_reg(&mut ili, hardware, reg, &[value]); }
+            assert_eq!(lit(&ili), 0, "R07h still 0: the pixel is in GRAM, not on the glass, hardware {hardware}");
+            for (writes, shown) in [(&[(0x07, 0x1017)][..], 1), (&[(0x07, 0)], 0), (&[(0x10, 3)], 0), (&[(0x07, 0x1017)], 0), (&[(0x10, 0)], 1),
+                                    (&[(0x07, 0x0012)], 0), (&[(0x07, 0x1017)], 1)] {
+                let (before, was) = (ili.display_version(), lit(&ili));
+                for &(reg, value) in writes { ili9225_reg(&mut ili, hardware, reg, &[value]); }
+                assert_eq!(lit(&ili), shown, "ILI9225 after {writes:x?}, hardware {hardware}");
+                assert!(shown == was || ili.display_version() > before, "ILI9225 {writes:x?} moves the counter, hardware {hardware}");
+            }
+
+            let mut gc = ConfigurableBoard::new(vec![DeviceSpec::parse("2:1:41:40:gc9b72").unwrap()], 1_000_000_000);
+            for (cmd, params) in [(0x2au8, &[0u8, 0, 0, 0][..]), (0x2b, &[0, 0, 0, 0]), (0x2c, &[0xf8, 0])] {
+                wire_write(&mut gc, hardware, false, &[cmd]);
+                wire_write(&mut gc, hardware, true, params);
+            }
+            assert_eq!(lit(&gc), 0, "power-on: asleep and off, hardware {hardware}");
+            for (cmd, shown) in [(0x11u8, 0), (0x29, 1), (0x28, 0), (0x29, 1), (0x10, 0), (0x11, 1)] {
+                let (before, was) = (gc.display_version(), lit(&gc));
+                wire_write(&mut gc, hardware, false, &[cmd]);
+                assert_eq!(lit(&gc), shown, "GC9B72 after {cmd:#04x}, hardware {hardware}");
+                assert!(shown == was || gc.display_version() > before, "GC9B72 {cmd:#04x} moves the counter, hardware {hardware}");
+            }
         }
     }
 

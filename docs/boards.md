@@ -686,6 +686,11 @@ Two rules the CLI enforces, because the board has one slot for each: no two devi
 (bus, address), and no second panel of a kind (a second `st7735`, `ili9341`, `ili9486`, `ili9488`, `ili9225`, `gc9b72`, `ssd1351`, `nt7534`, `sh1106` or
 `co5300`) — a duplicate used to replace the first silently.
 
+**Off or asleep is black.** A panel in the TFT slot (the DCS ones and `ili9225`) shows black until
+the firmware takes it out of sleep and turns the display on (SLPOUT and DISPON; on the `ili9225`,
+R10h STB = DSTB = 0 and R07h with D = 11 and GON = 1), and again after DISPOFF, SLPIN or R10h
+standby. The RAM is kept, so the picture comes back when both are undone.
+
 **Software or hardware SPI, on the same wires.** `st7735`, `ili9341`, `ili9486`, `ili9488`, `ili9225`, `gc9b72`, `ssd1351` and `nt7534` take their
 SCLK/MOSI/CS wires toggled by software, or a GP-SPI host routed onto them through the GPIO matrix or
 IO_MUX (Adafruit's two-pin hardware-SPI constructors, for one): a transaction
