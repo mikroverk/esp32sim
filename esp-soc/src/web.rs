@@ -9,6 +9,10 @@ use std::sync::{Arc, Mutex};
 
 /// Frames one client's writer can have waiting.
 const CLIENT_QUEUE: usize = 256;
+/// Binary messages waiting for the emulator: pictures, and microphone pieces (type 7) of at most `MIC_PIECE` bytes.
+const PICTURES_WAITING: usize = 4;
+const MIC_WAITING: usize = 32;
+const MIC_PIECE: usize = 1 << 16;
 
 /// Takes one of a client's `CLIENT_QUEUE` places, or none when they are all taken. Every frame
 /// put in its queue holds one until the writer takes it out, so a frame that holds a place
@@ -52,6 +56,15 @@ pub struct Shared {
     pub incoming_bin: VecDeque<Vec<u8>>,
     pub web_dir: String,
     pub hello: Vec<Vec<u8>>,     // frames sent to every new client (board description etc.)
+}
+
+impl Shared {
+    fn take_bin(&mut self, d: Vec<u8>) {
+        let mic = d.first() == Some(&7);
+        if mic && d.len() > MIC_PIECE { return; }
+        let waiting = self.incoming_bin.iter().filter(|old| (old.first() == Some(&7)) == mic).count();
+        if waiting < if mic { MIC_WAITING } else { PICTURES_WAITING } { self.incoming_bin.push_back(d); }
+    }
 }
 
 #[derive(Clone)]
@@ -154,7 +167,7 @@ impl WebServer {
     pub fn push_incoming_bin(&self, d: Vec<u8>) {
         let mut sh = self.shared.lock().unwrap();
         if d.first() == Some(&3) { sh.incoming_bin.retain(|old| old.first() != Some(&3)); }
-        if sh.incoming_bin.len() < 4 { sh.incoming_bin.push_back(d); }
+        sh.take_bin(d);
     }
     pub fn set_hello(&self, frames: Vec<Vec<u8>>) { self.shared.lock().unwrap().hello = frames; }
     /// Only socket clients replay a late-join snapshot; queued consumers use the live outbox.
@@ -287,7 +300,7 @@ fn handle_client(mut stream: TcpStream, shared: Arc<Mutex<Shared>>) {
                 if tx.send(frame(10, &data)).is_err() { break; }
             }
             1 => { shared.lock().unwrap().incoming.push_back(String::from_utf8_lossy(&data).to_string()); }
-            2 => { let mut sh = shared.lock().unwrap(); if sh.incoming_bin.len() < 4 { sh.incoming_bin.push_back(data); } }
+            2 => shared.lock().unwrap().take_bin(data),
             _ => {}
         }
     }
