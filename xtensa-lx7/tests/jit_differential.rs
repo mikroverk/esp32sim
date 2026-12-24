@@ -4,7 +4,7 @@
 //! with the bus ending every block. After the same instructions both must leave the same state,
 //! the same trap and the same memory. The instructions come from random words the decoder
 //! accepts, so no hand-written encoding can drift from the decoder.
-#![cfg(all(any(target_arch = "aarch64", target_arch = "x86_64"), any(target_os = "macos", target_os = "linux")))]
+#![cfg(any(all(target_arch = "aarch64", any(target_os = "macos", target_os = "linux")), all(target_arch = "x86_64", any(target_os = "macos", target_os = "linux", windows))))]
 
 use emu_core::bus::{tlb_index, FastMem, TlbEntry, PREV_PAGE_BYTES, TLB_ENTRIES, VPAGE_SHIFT};
 use xtensa_lx7::block::run_block;
@@ -69,6 +69,15 @@ struct Rng(u64);
 impl Rng {
     fn next(&mut self) -> u32 { self.0 ^= self.0 << 13; self.0 ^= self.0 >> 7; self.0 ^= self.0 << 17; (self.0 >> 16) as u32 }
     fn below(&mut self, n: u32) -> u32 { self.next() % n }
+    /// FP register bits: ordinary numbers, and zeros, subnormals, extremes, infinities and NaN payloads.
+    fn float(&mut self) -> u32 {
+        const SPECIAL: [u32; 12] = [0, 0x8000_0000, 1, 0x807f_ffff, 0x0080_0000, 0x7f7f_ffff, 0x7f80_0000, 0xff80_0000, 0x7fc0_0000, 0xffc0_1234, 0x7f80_0001, 0x3f80_0000];
+        match self.below(4) {
+            0 => SPECIAL[self.below(12) as usize],
+            1 => self.next() << 16 ^ self.next(),
+            _ => (self.below(2000) as f32 / 8.0 - 125.0).to_bits(),
+        }
+    }
     /// Register values that reach the edges: zero, ±1, the sign bit, data addresses, small numbers.
     fn value(&mut self) -> u32 {
         match self.below(8) {
@@ -81,9 +90,9 @@ impl Rng {
     }
 }
 
-/// Instructions the native emitters compile (RETW too: its slow path calls the interpreter), plus
-/// RSR, WSR, LSI and SSI, which they hand to the interpreter (LSI and SSI reach the bus from
-/// inside `h_exec`, so a block break raised there is seen)
+/// Instructions a native emitter compiles (RETW too: its slow path calls the interpreter), plus RSR and
+/// WSR, which both hand to the interpreter. The AArch64 emitter also hands it calls, loops and FP; an FP
+/// load or store then reaches the bus from inside `h_exec`, so a block break raised there is seen
 /// (`Op::Mov` is absent: the decoder reports `mov` as the `or` it encodes).
 const WANTED: &[Op] = { use Op::*; &[Nop, NopN, Memw, Extw, Movi, MoviN, MovN, Add, AddN, Sub, Addi, Addmi, AddiN, Addx2, Addx4, Addx8, Subx2, Subx4, Subx8
        , And, Or, Xor, Neg, Abs, Extui, Sext, Slli, Srai, Srli, Ssr, Ssl, Ssa8l, Ssa8b, Ssai, Sll, Srl, Sra, Src, Nsau
@@ -92,7 +101,10 @@ const WANTED: &[Op] = { use Op::*; &[Nop, NopN, Memw, Extw, Movi, MoviN, MovN, A
        , L8ui, L16ui, L16si, L32i, L32iN, L32ai, L32r, S8i, S16i, S32i, S32iN, S32ri
        , J, Beqz, BeqzN, Bnez, BnezN, Bltz, Bgez, Beqi, Bnei, Blti, Bgei, Bltui, Bgeui
        , Bnone, Bany, Ball, Bnall, Beq, Bne, Blt, Bge, Bltu, Bgeu, Bbc, Bbs, Bbci, Bbsi, Bf, Bt
-       , Retw, RetwN, Rsr, Wsr, Lsi, Ssi] };
+       , Retw, RetwN, Rsr, Wsr, L32e, S32e
+       , Jx, Ret, RetN, Call0, Callx0, Call4, Call8, Call12, Callx4, Callx8, Callx12, Entry, Loop, Loopnez, Loopgtz
+       , Lsi, Ssi, Lsx, Ssx, Lsip, Ssip, Lsxp, Ssxp, AddS, SubS, MulS, MaddS, MsubS, MaddnS, MkdadjS, FloatS, MovS, AddexpmS, AbsS, NegS
+       , Rfr, Wfr, ConstS, Div0S, Nexp01S, Sqrt0S, AddexpS, DivnS, UnS, OeqS, UeqS, OltS, UltS, OleS, UleS, MovfS, MovtS] };
 fn wanted(op: Op) -> bool { WANTED.contains(&op) }
 
 /// Decoder-accepted words of the wanted instructions, up to 64 per instruction, so a program can
@@ -107,9 +119,24 @@ fn pool(rng: &mut Rng) -> Vec<Vec<u32>> {
         if matches!(op, Op::Rsr | Op::Wsr) && ![3u32, 0, 1, 2, 4].contains(&((w >> 8) & 0xff)) { continue; }
         match by_op.iter_mut().find(|(o, _)| *o == op) { Some((_, v)) => if v.len() < 64 { v.push(w) }, None => by_op.push((op, vec![w])) }
     }
+    // CALLX and JX have 16 words each, so a draw can miss one: take those from all words
+    let rare: Vec<Op> = WANTED.iter().copied().filter(|op| !by_op.iter().any(|(o, _)| o == op)).collect();
+    if !rare.is_empty() {
+        for w in 0..1u32 << 24 {
+            let op = decode(CODE, w.to_le_bytes()).op;
+            if !rare.contains(&op) { continue; }
+            match by_op.iter_mut().find(|(o, _)| *o == op) { Some((_, v)) => if v.len() < 64 { v.push(w) }, None => by_op.push((op, vec![w])) }
+        }
+    }
     let missing: Vec<Op> = WANTED.iter().copied().filter(|op| !by_op.iter().any(|(o, _)| o == op)).collect();
     assert!(missing.is_empty(), "no encoding drawn for {missing:?}");
-    by_op.into_iter().map(|(_, v)| v).collect()
+    let mut words: Vec<Vec<u32>> = by_op.into_iter().map(|(_, v)| v).collect();
+    // PIE, three- and four-byte words, drawn from the table entries
+    for p in xtensa_lx7::pie::OPS.iter().filter(|p| p.kind != xtensa_lx7::pie::Kind::Unimpl) {
+        words.push((0..64).map(|_| p.value | (rng.next() << 16 ^ rng.next()) & !p.mask).filter(|w| decode(CODE, w.to_le_bytes()).op == Op::Pie).collect());
+        assert!(!words.last().unwrap().is_empty(), "no encoding of {}", p.name);
+    }
+    words
 }
 
 /// Random code: words of evenly chosen instructions, back to back. Returns the code and its
@@ -117,7 +144,7 @@ fn pool(rng: &mut Rng) -> Vec<Vec<u32>> {
 fn program(rng: &mut Rng, pool: &[Vec<u32>]) -> (Vec<u8>, Vec<u32>) {
     let mut code = vec![0u8; CODE_LEN];
     let (mut at, mut starts) = (0usize, Vec::new());
-    while at + 3 <= CODE_LEN {
+    while at + 4 <= CODE_LEN {
         let ws = &pool[rng.below(pool.len() as u32) as usize];
         let bytes = ws[rng.below(ws.len() as u32) as usize].to_le_bytes();
         let len = decode(CODE + at as u32, bytes).len as usize;
@@ -139,6 +166,10 @@ fn cpu(rng: &mut Rng, starts: &[u32]) -> Cpu {
     c.vecbase = VECBASE;
     c.sar = if rng.below(2) == 0 { [0, 1, 31, 32, 33, 63][rng.below(6) as usize] } else { rng.below(64) };
     c.br = rng.next() & 0xffff;
+    c.cpenable = if rng.below(8) == 0 { rng.below(256) } else { 0xff };
+    for f in c.fr.iter_mut() { *f = rng.float(); }
+    for q in c.qr.iter_mut() { for _ in 0..4 { *q = *q << 32 | rng.value() as u128; } }
+    for w in c.qacc_l.iter_mut().chain(&mut c.qacc_h) { *w = rng.value(); }
     c.lbeg = starts[rng.below(starts.len() as u32) as usize];
     c.lend = starts[rng.below(starts.len() as u32) as usize];
     c.lcount = rng.below(4);
@@ -146,9 +177,11 @@ fn cpu(rng: &mut Rng, starts: &[u32]) -> Cpu {
     c
 }
 
+/// First the registers of the AR file, the FPU and PIE.
 type State = (Vec<u32>, [u32; 12], [u32; 8], u64, Vec<u8>, Vec<u32>);
 fn state(c: &Cpu, b: &DiffBus) -> State {
-    (c.ar.to_vec(), [c.pc, c.windowbase, c.windowstart, c.ps, c.sar, c.lbeg, c.lend, c.lcount, c.br, c.exccause, c.excvaddr, c.ccount], c.epc, c.insn_count, b.data.mem.clone(), b.ver.clone())
+    (c.ar.iter().chain(&c.fr).chain(&c.qacc_l).chain(&c.qacc_h).chain(&c.accx).chain(&c.ua_state).chain([&c.sar_byte]).copied()
+        .chain(c.qr.iter().flat_map(|q| (0..4).map(move |k| (q >> (32 * k)) as u32))).collect(), [c.pc, c.windowbase, c.windowstart, c.ps, c.sar, c.lbeg, c.lend, c.lcount, c.br, c.exccause, c.excvaddr, c.ccount], c.epc, c.insn_count, b.data.mem.clone(), b.ver.clone())
 }
 
 /// Run `n` scheduling steps with the JIT on or off, through exceptions (the vectors hold random
@@ -204,9 +237,10 @@ fn native_code_matches_the_interpreter_on_edge_operands() {
     for words in &pool {
         for &w in words.iter().take(2) {
             let mut code = vec![0u8; CODE_LEN];
-            code[..3].copy_from_slice(&w.to_le_bytes()[..3]);
+            code[..4].copy_from_slice(&w.to_le_bytes());
             let i = decode(CODE, w.to_le_bytes());
-            let memory = matches!(i.op, Op::L8ui | Op::L16ui | Op::L16si | Op::L32i | Op::L32iN | Op::L32ai | Op::S8i | Op::S16i | Op::S32i | Op::S32iN | Op::S32ri);
+            if i.op == Op::Pie { continue; } // the random programs cover it
+            let memory = matches!(i.op, Op::L8ui | Op::L16ui | Op::L16si | Op::L32i | Op::L32iN | Op::L32ai | Op::S8i | Op::S16i | Op::S32i | Op::S32iN | Op::S32ri | Op::Lsi | Op::Ssi | Op::Lsip | Op::Ssip | Op::Lsxp | Op::Ssxp);
             // (s value, t value) pairs: edge operands, or for memory an address at each page edge
             let mut pairs = Vec::new();
             if memory {
@@ -222,6 +256,7 @@ fn native_code_matches_the_interpreter_on_edge_operands() {
                     c.ps = ps::WOE; c.vecbase = VECBASE; c.windowbase = 0; c.windowstart = 1; c.sar = sar; c.br = 0x5555;
                     c.lbeg = CODE; c.lend = CODE + 0x100; c.lcount = 0; c.pc = CODE;
                     c.set_ar(i.t, vt); c.set_ar(i.s, vs);
+                    c.cpenable = 0xff; c.fr = std::array::from_fn(|n| EDGES[n % EDGES.len()]); c.fr[i.t as usize & 15] = vt; c.fr[i.s as usize & 15] = vs;
                     for mode in [Mode::Tlb, Mode::NoTlb] {
                         let (want, want_trap, _) = run(c.clone(), DiffBus::new(&code, &data, mode), false, 1);
                         let (got, got_trap, n) = run(c.clone(), DiffBus::new(&code, &data, mode), true, 1);

@@ -187,6 +187,66 @@ fn rsr_ps_does_not_split_block_before_interrupt_enable() {
     }
 }
 
+/// Run a straight-line FP listing in every mode, with f1 and f2 preset, and return f0's bits.
+fn fp_result(listing: &str, first: &str, count: u32, f1: f32, f2: f32) -> f32 {
+    let results = [Mode::Step, Mode::Blocks, Mode::Jit].map(|mode| {
+        let (mut cpu, mut ram) = machine(&asm(listing), first);
+        cpu.fr = [0x7fc0_0000; 16];                                       // stale NaNs must not leak into a result
+        cpu.fr[1] = f1.to_bits(); cpu.fr[2] = f2.to_bits();
+        assert!(run(&mut cpu, &mut ram, mode, count, true).is_empty());
+        cpu.fr[0]
+    });
+    assert!(results.iter().all(|&v| v == results[0]), "{results:x?}");
+    f32::from_bits(results[0])
+}
+
+/// libgcc's `__recipsf2` and `__rsqrtsf2` bodies, which esp-sr also inlines: no MKDADJ.S/MKSADJ.S,
+/// so the seed and both Newton steps, MADDN.S included, have to compute.
+#[test]
+fn reciprocal_sequences_converge() {
+    let recip = "fa0180 fa2130 5a2100 4a0020 fa2130 5a2100 6a0020";
+    let rsqrt = "fa01a0 2a2100 fa3330 2a4300 fa5130 5a5200 4a0450 2a2100 2a3300 fa4130 5a4200 6a0340";
+    for x in [1.0f32, 3.0, 0.1, 7.25e-12, 6.5e11, 1.999_999_9, 0.500_000_06] {
+        for x in [x, -x] {
+            let y = fp_result(recip, "recip0.s f0, f1", 7, x, 0.0);
+            assert!((y * x - 1.0).abs() <= 2.0 * f32::EPSILON, "1/{x} = {y}");
+        }
+        let y = fp_result(rsqrt, "rsqrt0.s f0, f1", 12, x, 0.0);
+        assert!((y * x.sqrt() - 1.0).abs() <= 4.0 * f32::EPSILON, "1/sqrt({x}) = {y}");
+    }
+}
+
+/// The mask ROM's `__divsf3` and newlib's `__ieee754_sqrtf` bodies stay exact: MADDN.S must not
+/// disturb what MKDADJ.S/MKSADJ.S read or the result ADDEXPM.S moves.
+#[test]
+fn divide_and_sqrt_sequences_stay_exact() {
+    let divide = "fa3270 fa42b0 fa5130 6a5430 fa6300 fa7200 fa21b0 6a6560 fa5130 fa0030 fa8260 6a5460 6a0830 fa71d0 6a6560 \
+        6a8400 fa3130 6a3460 6a0860 fa2260 6a6360 6a2400 fa07f0 fa67e0 7a0260";
+    let sqrt = "fa2190 fa3030 6a3220 fa41b0 fa0330 fa40e0 6a0340 fa31b0 fa5360 6a2020 fa0030 fa6030 fa7030 6a0520 6a6240 \
+        fa4330 6a7420 6a3000 6a4620 fa2760 6a0320 6a7470 fa21c0 fa11b0 6a1000 fa3760 fa02f0 fa32e0 7a0130";
+    for (a, b) in [(1.0f32, 3.0f32), (-7.5, 0.1), (3.0e30, 2.0e-5), (1.0e-30, 7.0), (355.0, 113.0)] {
+        assert_eq!(fp_result(divide, "div0.s f3, f2", 25, a, b).to_bits(), (a / b).to_bits(), "{a}/{b}");
+        assert_eq!(fp_result(sqrt, "sqrt0.s f2, f1", 29, b, 0.0).to_bits(), b.sqrt().to_bits(), "sqrt({b})");
+    }
+}
+
+/// LSIP/SSIP/LSXP/SSXP access AR[s] and then advance it; a pre-increment would skip the first
+/// element of every esp-dsp and esp-sr loop and write one past the end.
+#[test]
+fn fp_loads_and_stores_post_increment() {
+    // lsip f0,a2,4; ssip f0,a4,8; lsxp f1,a2,a3; ssxp f1,a4,a3
+    let program = asm("018203 02c403 181230 581430");
+    for mode in [Mode::Step, Mode::Blocks, Mode::Jit] {
+        let (mut cpu, mut ram) = machine(&program, "lsip f0, a2, 4");
+        for (n, word) in [0x11u8, 0x22, 0x33].into_iter().enumerate() { ram.mem[0x100 + 4 * n] = word; }
+        for (register, value) in [(2, BASE + 0x100), (3, 0u32.wrapping_sub(4)), (4, BASE + 0x200)] { cpu.set_ar(register, value); }
+        assert!(run(&mut cpu, &mut ram, mode, 4, true).is_empty(), "{mode:?}");
+        assert_eq!((cpu.fr[0], cpu.fr[1]), (0x11, 0x22), "{mode:?}");
+        assert_eq!((cpu.get_ar(2), cpu.get_ar(4)), (BASE + 0x100, BASE + 0x204), "{mode:?}");
+        assert_eq!([0x200, 0x204, 0x208, 0x20c].map(|at| ram.mem[at]), [0x11, 0, 0x22, 0], "{mode:?}");
+    }
+}
+
 /// Crsr.cpenable at the start of an esp-hal `main` reads 0xff on ESP32-S3 and ESP32 silicon.
 #[test]
 fn cpenable_resets_with_all_coprocessors_enabled() {

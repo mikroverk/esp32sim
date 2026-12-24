@@ -41,7 +41,9 @@ impl emu_core::Core for Cpu {
     fn run<B: Bus>(&mut self, bus: &mut B, budget: u32) -> (u32, Option<Trap>) { crate::block::run_block(self, bus, budget) }
     #[cfg(target_arch = "wasm32")]
     fn run_prepared<B: Bus>(&mut self, bus: &mut B, budget: u32) -> Option<(u32, Option<Trap>)> { crate::block::run_memo(self, bus, budget) }
-    fn set_boundaries(&mut self, bloom: u64) { if self.boundary_bloom != bloom { self.blocks.flush(); self.boundary_bloom = bloom; } }
+    fn set_boundaries(&mut self, bloom: u64, pcs: &[u32]) {
+        if self.boundary_bloom != bloom || self.boundary_pcs != pcs { self.blocks.flush(); self.boundary_bloom = bloom; self.boundary_pcs = pcs.to_vec(); }
+    }
     fn set_block_observation(&mut self, enabled: bool) { self.blocks.observed = enabled; }
     fn flush_caches(&mut self) { self.blocks.flush(); }
     fn set_jit(&mut self, on: bool) { self.blocks.jit_enabled = on; }
@@ -196,6 +198,22 @@ mod tests {
         cpu.set_irq(edges);
         assert_eq!(cpu.interrupt, edges);
     }
+    /// EX284: a block stops at an intercepted pc, not at another one that shares its bloom bit.
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn blocks_are_cut_at_intercepted_pcs_only() {
+        let base = 0x4037_0000;
+        let at = base + 8;
+        for (pcs, expected) in [(vec![at], 4), (vec![at + 256], 8), (vec![], 4)] {
+            let mut ram = FlatRam::new(base, 64);
+            ram.mem.copy_from_slice(&[0x3d, 0xf0].repeat(32));
+            let mut cpu = crate::Cpu::new(0);
+            cpu.pc = base;
+            Core::set_boundaries(&mut cpu, emu_core::core::pc_bit(at), &pcs);
+            assert_eq!(cpu.run(&mut ram, 8), (expected, None), "{pcs:x?}");
+        }
+    }
+
     /// `movi a2, 5; j .` through the trait, on the block path and the step path.
     #[test]
     fn approximate_block_cost_charges_ccount_and_cuts_at_timer() {

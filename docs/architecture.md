@@ -126,12 +126,12 @@ tools/        PIE table generator (TRM-derived), bench.py (interleaved A/B bench
   validated by the write-versions of the pages they were decoded from (256-byte pages, see
   decisions.md). `step()` — one instruction per call, with a 16K-entry decode cache — remains
   for tracing, profiling, breakpoints and watchpoints.
-- **JIT** (`jit/`, AArch64 and x86-64 on macOS/Linux; `x64.rs` mirrors the AArch64 emitter and
+- **JIT** (`jit/`, AArch64 on macOS/Linux, x86-64 on macOS/Linux/Windows; `x64.rs` mirrors the AArch64 emitter and
   `host.rs` holds what both share): every block is also compiled to native code (on x86-64 at
   its 32nd entry, `XTENSA_JIT_HOT`; as it is decoded on AArch64) with the
   same exit rules, so the interpreter is the oracle (`--no-jit` must give identical output).
   ALU, shifts, moves, compares, all branches, and loads/stores through an inline probe of the
-  bus's TLB (`Bus::fast_mem`) are native; misses and peripheral addresses call bus helpers; everything else (calls, returns, `entry`, special registers, FPU, PIE, MAC16) calls
+  bus's TLB (`Bus::fast_mem`) are native; misses and peripheral addresses call bus helpers; x86-64 also compiles calls, `entry`, `loop`, single-precision FP and most PIE; everything else (special registers, MAC16 and, on AArch64, calls, returns, `entry`, FPU, PIE) calls
   back into `exec_insn` for that one instruction and continues natively. Guest registers are
   addressed as `ar[(windowbase*4 + n) & 63]` from the window base cached at block entry;
   the window-overflow pre-check is emitted once per frame count per block. The encoders,

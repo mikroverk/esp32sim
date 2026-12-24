@@ -332,6 +332,10 @@ pub fn pack(w: u32, idx: usize) -> (u8, u8, u8) {
             (PACKED, q(o.get(Qx)) | (q(o.get(Qy)) << 4), 0),
         (Kind::Vmulas { signed: true, w: 8 | 16, accx: true, ld: LdKind::Ip, qup: false }, Some(t)) =>
             (PACKED | (q(o.get(Qu)) << 4) | a, q(o.get(Qx)) | (q(o.get(Qy)) << 4), t),
+        (Kind::ZeroQacc, _) => (PACKED, 0, 0),
+        (Kind::MovQacc { w: 16, .. }, _) => (PACKED, q(o.get(Qs)), 0),
+        (Kind::Srcmb { w: 16 }, _) => (PACKED | a, q(o.get(Qu)), 0),
+        (Kind::Vsmulas { w: 16, ld: false }, _) => (PACKED, q(o.get(Qx)) | (q(o.get(Qy)) << 4), (o.get(Sel) & 7) as u8),
         _ => (0, 0, 0),
     }
 }
@@ -369,9 +373,48 @@ fn exec_packed<B: Bus>(cpu: &mut Cpu, bus: &mut B, i: &Insn) -> Result<(), Trap>
             }
         }
         Kind::ZeroAccx => cpu.accx = [0; 2],
+        Kind::ZeroQacc => { cpu.qacc_h = [0; 5]; cpu.qacc_l = [0; 5]; }
+        Kind::MovQacc { signed, .. } => {
+            let x = lanes16(cpu.qr[q0]);
+            qacc_put(cpu, std::array::from_fn(|k| if signed { i64::from(x[k]) } else { i64::from(x[k] as u16) }));
+        }
+        Kind::Srcmb { .. } => {
+            let shift = cpu.get_ar(a) & 0x3f;
+            let v = qacc_all(cpu).map(|v| v >> shift);
+            qacc_put(cpu, v);
+            cpu.qr[q0] = (0..8).fold(0, |r, k| r | u128::from(sat(v[k], 16) as u16) << (16 * k));
+        }
+        Kind::Vsmulas { .. } => {
+            let (x, y, acc) = (lanes16(cpu.qr[q0]), lanes16(cpu.qr[q1]), qacc_all(cpu));
+            let by = i64::from(y[i.t as usize & 7]);
+            qacc_put(cpu, std::array::from_fn(|k| sat(acc[k] + i64::from(x[k]) * by, 40)));
+        }
         _ => unreachable!("pack marks only the kinds handled here"),
     }
     Ok(())
+}
+
+#[inline]
+fn lanes16(q: u128) -> [i16; 8] { std::array::from_fn(|k| (q >> (16 * k)) as i16) }
+
+/// QACC as eight signed 40-bit lanes: five bytes each, four in QACC_L and four in QACC_H.
+#[inline]
+fn qacc_all(cpu: &Cpu) -> [i64; 8] {
+    let half = |a: &[u32; 5]| {
+        let w = |k: usize| u64::from(a[k]) | u64::from(a[k + 1]) << 32;
+        [w(0), w(1) >> 8, w(2) >> 16, w(3) >> 24].map(|v| sext(v as i64, 40))
+    };
+    let (l, h) = (half(&cpu.qacc_l), half(&cpu.qacc_h));
+    [l[0], l[1], l[2], l[3], h[0], h[1], h[2], h[3]]
+}
+/// The low 40 bits of each lane into QACC.
+#[inline]
+fn qacc_put(cpu: &mut Cpu, v: [i64; 8]) {
+    let half = |v: &[i64]| {
+        let [a, b, c, d] = [v[0] as u64, v[1] as u64, v[2] as u64, v[3] as u64].map(|x| x & 0xff_ffff_ffff);
+        [a as u32, (a >> 32 | b << 8) as u32, (b >> 24 | c << 16) as u32, (c >> 16 | d << 24) as u32, (d >> 8) as u32]
+    };
+    (cpu.qacc_l, cpu.qacc_h) = (half(&v[..4]), half(&v[4..]));
 }
 
 /// A 128-bit load: one bulk copy when the bus holds the whole range as plain memory, else the
@@ -406,8 +449,9 @@ mod tests {
     const BASE: u32 = 0x3fc9_0000;
     /// Not a multiple of 16: a load aligned into the last partial block runs off the end mid-load.
     const SIZE: usize = 0x1000 - 8;
-    const HOT: [&str; 7] = ["ee.vld.128.ip", "ee.vst.128.ip", "ee.vmulas.s8.accx", "ee.vmulas.s8.accx.ld.ip",
-                            "ee.vmulas.s16.accx", "ee.vmulas.s16.accx.ld.ip", "ee.zero.accx"];
+    const HOT: [&str; 12] = ["ee.vld.128.ip", "ee.vst.128.ip", "ee.vmulas.s8.accx", "ee.vmulas.s8.accx.ld.ip",
+                            "ee.vmulas.s16.accx", "ee.vmulas.s16.accx.ld.ip", "ee.zero.accx",
+                            "ee.zero.qacc", "ee.mov.s16.qacc", "ee.mov.u16.qacc", "ee.srcmb.s16.qacc", "ee.vsmulas.s16.qacc"];
 
     /// The same memory without a bulk read, so the packed path takes its per-word fallback.
     struct NoBulk(FlatRam);
@@ -453,7 +497,7 @@ mod tests {
     }
 
     fn state(c: &Cpu) -> (Vec<u32>, [u128; 8], [u32; 2], u32, u32, u32) {
-        ((0..16u8).map(|n| c.get_ar(n)).collect(), c.qr, c.accx, c.exccause, c.excvaddr, c.pc)
+        ((0..16u8).map(|n| c.get_ar(n)).chain(c.qacc_l).chain(c.qacc_h).collect(), c.qr, c.accx, c.exccause, c.excvaddr, c.pc)
     }
 
     fn ram(fill: &[u8]) -> FlatRam { let mut r = FlatRam::new(BASE, SIZE); r.mem.copy_from_slice(fill); r }
@@ -484,6 +528,7 @@ mod tests {
                 for q in cpu.qr.iter_mut() { *q = r.q(); }
                 let acc = r.accx();
                 accx_set(&mut cpu, acc);
+                for lane in 0..8 { let acc = r.accx(); qacc_set(&mut cpu, 16, lane, acc); }
                 let fill: Vec<u8> = (0..SIZE).map(|_| r.next() as u8).collect();
                 let (mut cpu_word, mut cpu_table) = (cpu.clone(), cpu.clone());
                 let (mut bulk, mut word, mut reference) = (ram(&fill), NoBulk(ram(&fill)), ram(&fill));
