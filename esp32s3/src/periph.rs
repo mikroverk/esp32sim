@@ -523,6 +523,8 @@ impl Peripherals {
         if addr == PERIPH_BASE + 0xc0020 && v & (1 << 11) != 0 { self.ledc = Ledc::new(LedcLayout::S3); }
         if addr == PERIPH_BASE + 0xc0020 {
             for (group, bit) in [17, 20].iter().enumerate() { if v & (1 << bit) != 0 { self.mcpwm[group] = Mcpwm::new(160 + group as u32 * 6, 9); } }
+            // I2C_EXT0_RST / I2C_EXT1_RST: see `I2c::reset`.
+            for (bus, (bit, block)) in [(7, 0x13), (18, 0x27)].into_iter().enumerate() { if v & (1 << bit) != 0 { self.i2c[bus].reset(); self.refresh_optional(block); } }
         }
         let fx = mmio::write32(self, addr, v);
         if matches!(addr, 0x6000_8120 | 0x6003_9000 | 0x600c_0020 | 0x600c_0024) { self.usb_sd_control(addr, v); }
