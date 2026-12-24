@@ -434,12 +434,16 @@ opted into so ordinary trap analysis need not pay their fragmentation cost.
   `Yield`) and the browser's external quantum. Inside a virtual-quantum run and a
   round batch it only breaks them where a deferred access or a sleep already does, so the rest of
   the round finishes the ordinary way; a virtual quantum broken by a request does not count
-  against virtual quanta (`vq_penalty`).
+  against virtual quanta (`vq_penalty`). The taken branch is out of line (`#[cold]`), so the
+  loops keep only a load and a branch not taken.
 - **A stop never cuts a round.** A `max_cycles` cut ends the round early and so changes the
   interleaving of two busy cores; a request waits for the round's end, so a run that is stopped
-  and run again is the run that was not stopped, instruction for instruction. The price is the
-  bound: a stop lands up to one quantum (64 CPU cycles natively, 256 on wasm32) after the event,
-  zero on the paths that schedule one priced event at a time. A host that must answer within a
+  and run again is the run that was not stopped, instruction for instruction (each console stream;
+  the merged console orders streams by when they were drained). The price is the bound, by the
+  core's own clock: one quantum after the event (64 instructions natively, 256 on wasm32); on the
+  approximate and frontier paths one quantum times the CPI plus stalls, and with frontiers and
+  virtual quanta up to a 4096-instruction solo batch (EX139) for a request from a function hook
+  such as VHCI's `send_h4`; one instruction under a cost model. A host that must answer within a
   latency of microseconds needs no more.
 - **Why not trait methods or a stop cycle.** `BoardModel::take_stop` and `HciController::take_stop`
   would be polled each round (two virtual calls per round on every chip) or after each callback
@@ -447,14 +451,15 @@ opted into so ordinary trap analysis need not pay their fragmentation cost.
   beside `max_cycles` must be read at the ten places `max_cycles` bounds work, and cuts rounds. A
   callback return value changes every board's signature. The handle needs no trait, bus or JIT
   change and covers every callback, including tick-time ones, on every chip and core.
-- **Requests are sticky; `max_cycles` and resets come first.** A request made in the round that
-  reaches `max_cycles` or resets is returned by the next run, once `max_cycles` allows it, before it
-  executes anything, on every path; a host event in the same round is returned first by
-  `run_until_cycle`. A host that does not want a pending request calls `clear()`. `request`
-  releases and `take` acquires, so data another thread wrote before asking is visible when the run
-  returns for it. The C6 network and the Cooja bridge ask for nothing and run a node on to its
-  slice's end past a request. `Stop` and `RunUntil` gained a variant, so an exhaustive `match`
-  outside this repository needs an arm for it.
+- **Requests are sticky; `max_cycles`, the `max_insns` budget and resets come first.** A request
+  made in the round that reaches `max_cycles` or the budget, or resets, is returned by the next
+  run, once `max_cycles` allows it, before it executes anything, on every path; a host event in
+  the same round is returned first by `run_until_cycle`. A host that does not want a pending
+  request calls `clear()`. The library's own run loops (the C6 network, the Cooja bridge, the P4
+  and C6 pair, the USB host scripts, the wasm slices) ask for nothing and run on to their target
+  past a request. `request` releases and `take` acquires, so data another thread wrote before
+  asking is visible when the run returns for it. `Stop` and `RunUntil` gained a variant, so an
+  exhaustive `match` outside this repository needs an arm for it.
 
 ## BLE controller substitution
 

@@ -508,7 +508,8 @@ impl<R: crate::Revision> CoSim<R> {
             self.collect_p4_console();
             if script_stop { self.summary.stopped = Some("the script stopped the run".into()); return Err(Stop::Halted); }
             match stop {
-                Stop::Halted => {}
+                // a board's stop request is for a host that links the library; the pair runs on
+                Stop::Halted | Stop::Requested => {}
                 Stop::SwReset if self.cfg.reboot_p4 => {
                     let cause = self.p4.bus.reset_cause();
                     eprintln!("[emu] p4 chip reset at t={:.3}s: cause {:#x} ({})", self.p4.seconds(), cause, esp_periph::reset_cause_name(cause));

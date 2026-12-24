@@ -68,6 +68,9 @@ type Log = Rc<RefCell<Vec<(Kind, VirtualCycle)>>>;
 /// A chip's machine with a board made from the machine's own stop handle, and the guest loaded.
 trait Chip: Soc + Sized {
     fn build(board: impl FnOnce(StopRequest) -> Box<dyn BoardModel>) -> Machine<Self>;
+    /// Core `i`'s own clock in CPU cycles (CCOUNT, `mcycle`): on the approximate and frontier
+    /// paths a core runs ahead of device time by its batch.
+    fn core_cycles(m: &Machine<Self>, i: usize) -> u64;
 }
 fn recorder<S: Chip>(stop_on: &[Kind]) -> (Machine<S>, Log) {
     let log = Log::default();
@@ -77,6 +80,7 @@ fn recorder<S: Chip>(stop_on: &[Kind]) -> (Machine<S>, Log) {
 }
 
 impl Chip for esp32::Esp32 {
+    fn core_cycles(m: &Machine<Self>, i: usize) -> u64 { u64::from(m.cores[i].ccount) }
     fn build(board: impl FnOnce(StopRequest) -> Box<dyn BoardModel>) -> Machine<Self> {
         let mut m = esp32::machine([0x24, 0x6f, 0x28, 0, 0, 1], 4 << 20);
         m.bus.board = board(m.stop_request());
@@ -91,6 +95,7 @@ impl Chip for esp32::Esp32 {
     }
 }
 impl Chip for esp32s3::S3 {
+    fn core_cycles(m: &Machine<Self>, i: usize) -> u64 { u64::from(m.cores[i].ccount) }
     fn build(board: impl FnOnce(StopRequest) -> Box<dyn BoardModel>) -> Machine<Self> {
         let mut m = esp32s3::machine([0x24, 0x6f, 0x28, 0, 0, 2]);
         m.bus.board = board(m.stop_request());
@@ -104,6 +109,7 @@ impl Chip for esp32s3::S3 {
     }
 }
 impl Chip for esp32c3::C3 {
+    fn core_cycles(m: &Machine<Self>, i: usize) -> u64 { m.cores[i].cycle_count }
     fn build(board: impl FnOnce(StopRequest) -> Box<dyn BoardModel>) -> Machine<Self> {
         let mut m = esp32c3::machine([0x24, 0x6f, 0x28, 0, 0, 3], 4 << 20);
         m.bus.board = board(m.stop_request());
@@ -114,6 +120,7 @@ impl Chip for esp32c3::C3 {
     }
 }
 impl Chip for esp32c6::C6 {
+    fn core_cycles(m: &Machine<Self>, i: usize) -> u64 { m.cores[i].cycle_count }
     fn build(board: impl FnOnce(StopRequest) -> Box<dyn BoardModel>) -> Machine<Self> {
         let mut m = esp32c6::machine([0x24, 0x6f, 0x28, 0, 0, 4], 4 << 20);
         m.bus.board = board(m.stop_request());
@@ -148,6 +155,9 @@ enum Mode {
     Approximate,
     /// approximate timing with frontiers (`run_approximate_jit_frontiers`)
     Frontiers,
+    /// frontiers with EX139's solo batches of up to 4096 instructions (`vq_max` above 1, a bus
+    /// that can defer: the S3 with `ESP32SIM_VQ_NATIVE`)
+    FrontiersBatched,
 }
 
 struct UnitCost;
@@ -169,13 +179,24 @@ fn machine<S: Chip>(stop_on: &[Kind], mode: Mode) -> (Machine<S>, Log) {
         Mode::CostModel => m.set_cost_model(Box::new(UnitCost)).unwrap(),
         Mode::Approximate => m.set_approximate_jit_timing(1, 64).unwrap(),
         Mode::Frontiers => { m.set_approximate_jit_timing(1, 64).unwrap(); m.set_approximate_jit_frontiers(true).unwrap(); }
+        Mode::FrontiersBatched => {
+            std::env::set_var("ESP32SIM_VQ_NATIVE", "1");
+            m.vq_max = 1024;
+            for c in &mut m.cores { c.set_jit(false); }
+            m.set_approximate_jit_timing(1, 64).unwrap();
+            m.set_approximate_jit_frontiers(true).unwrap();
+            // core 1 run-stalled (SYSTEM_CORE_1_CONTROL_0, RUNSTALL and CLKGATE_EN): core 0 alone
+            // is what lets a batch run past the 64-instruction quantum
+            m.bus.write32(0x600c_0000, 3).unwrap();
+        }
     }
     m.max_cycles = end::<S>();
     (m, log)
 }
 
 /// Requests on `kinds` end each run soon after the event that made them: returns the stops and
-/// the most CPU cycles from an event to its stop. The event's own cycle is unchanged, and so is
+/// the most CPU cycles from an event to its stop, by device time or by the clock of any core,
+/// whichever ran further. The event's own cycle is unchanged, and so is
 /// the whole run: a run stopped at every request is the run that was never stopped.
 fn stops_on<S: Chip>(kinds: &[Kind], mode: Mode) -> (usize, u64) {
     let (mut free, free_log) = machine::<S>(&[], mode);
@@ -192,7 +213,8 @@ fn stops_on<S: Chip>(kinds: &[Kind], mode: Mode) -> (usize, u64) {
                 // events in one round share its start cycle; the stop is at that round's end
                 let &(_, t) = new.iter().rev().find(|(k, _)| kinds.contains(k)).expect("a stop with no event that asked for it");
                 assert!(now >= t, "{} {mode:?}: stopped at {now}, before the event at {t}", S::NAME);
-                late = late.max(m.bus.cpu_cycles_for_bus(now - t));
+                let ran = (0..S::CORES).map(|i| S::core_cycles(&m, i)).max().unwrap().max(m.bus.cpu_cycles_for_bus(now));
+                late = late.max(ran - m.bus.cpu_cycles_for_bus(t));
                 stops += 1;
             }
             Stop::Halted => break,
@@ -222,10 +244,12 @@ fn every_path<S: Chip>(cores: usize, modes: &[Mode], bound: fn(Mode) -> u64) {
     }
 }
 
-/// One scheduling round (64 instructions natively at one cycle each, the approximate paths at
-/// CPI 1 with a 64-instruction quantum); none on the paths that settle after each priced event
-/// (a cost model) or batch (frontiers).
-fn bound(mode: Mode) -> u64 { if matches!(mode, Mode::CostModel | Mode::Frontiers) { 0 } else { 64 } }
+/// One scheduling round: 64 instructions natively at one cycle each, and the approximate and
+/// frontier paths' quantum of 64 at CPI 1 (no memory stalls in this guest's RAM loop); one
+/// instruction under a cost model; a 4096-instruction solo batch with frontiers and virtual quanta.
+fn bound(mode: Mode) -> u64 {
+    match mode { Mode::CostModel => 1, Mode::FrontiersBatched => 4096, _ => 64 }
+}
 const MODES: [Mode; 4] = [Mode::Rounds, Mode::CostModel, Mode::Approximate, Mode::Frontiers];
 
 #[test]
@@ -234,6 +258,7 @@ fn classic_esp32_both_cores_stop_at_board_events() { every_path::<esp32::Esp32>(
 fn s3_both_cores_stop_at_board_events() {
     every_path::<esp32s3::S3>(2, &MODES, bound);
     every_path::<esp32s3::S3>(2, &[Mode::Batched], bound);
+    every_path::<esp32s3::S3>(1, &[Mode::FrontiersBatched], bound);
     std::env::remove_var("ESP32SIM_VQ_NATIVE");
 }
 #[test]
@@ -377,4 +402,60 @@ fn max_cycles_in_the_same_round_comes_first() {
         assert!(matches!(m.run(u64::MAX), Stop::Requested), "cost={cost}: the next alarm");
         assert_eq!(m.bus.cycles(), 13_000, "cost={cost}");
     }
+}
+
+/// `usb_host::run_machine_until` (the USB host scripts' run loop) runs on to its target past a
+/// request, and the run is the one with no request.
+#[test]
+fn the_usb_host_run_loop_runs_on_past_a_request() {
+    let run = |ask: bool| {
+        let fired = Rc::new(RefCell::new(Vec::new()));
+        let mut m = esp32c6::machine([0x24, 0x6f, 0x28, 0, 0, 4], 4 << 20);
+        m.console.capture = true;
+        let stop = if ask { m.stop_request() } else { StopRequest::default() };
+        m.bus.board = Box::new(Alarm { at: 10_000, stop, fired: fired.clone() });
+        m.bus.attach_board_devices();
+        m.bus.load_bytes(0x4080_0000, &RV_WFI).unwrap();
+        m.cores[0].pc = 0x4080_0000;
+        let mut insns = u64::MAX;
+        let r = esp_soc::usb_host::run_machine_until(&mut m, 1_000_000, &mut insns, |_| Err("reset".into()));
+        let fired = fired.borrow().len();
+        (r, m.bus.cycles(), m.cores[0].insn_count(), fired)
+    };
+    let free = run(false);
+    let asked = run(true);
+    assert_eq!(asked.0, Ok(()));
+    assert!(asked.3 > 40, "{}", asked.3);
+    assert_eq!(asked, free);
+}
+
+/// The P4 and C6 pair (`CoSim`) runs both chips to each slice's end past a request the P4's board
+/// makes: the pair is the one with no request, and nothing is reported as stopped.
+#[test]
+fn the_p4_c6_pair_runs_on_past_a_request() {
+    const J_SELF: [u8; 4] = [0x6f, 0, 0, 0];
+    let run = |ask: bool| {
+        let fired = Rc::new(RefCell::new(Vec::new()));
+        let mut p4 = esp32p4::machine([0x30, 0xed, 0xa0, 0, 0, 1], 1 << 20);
+        p4.bus.load_bytes(0x4ff0_0000, &J_SELF).unwrap();
+        p4.bus.load_bytes(0x4fc0_0000, &J_SELF).unwrap();
+        p4.cores[0].pc = 0x4ff0_0000;
+        let stop = if ask { p4.stop_request() } else { StopRequest::default() };
+        p4.bus.board = Box::new(Alarm { at: 10_000, stop, fired: fired.clone() });
+        p4.bus.attach_board_devices();
+        let mut c6 = esp32c6::machine([0x40, 0x4c, 0xca, 0, 0, 1], 1 << 20);
+        c6.bus.load_bytes(0x4080_0000, &J_SELF).unwrap();
+        c6.bus.load_bytes(0x4000_0000, &J_SELF).unwrap();
+        c6.cores[0].pc = 0x4080_0000;
+        let mut cs = esp32sim::cosim::CoSim::new(p4, c6, esp32sim::cosim::Config::default());
+        let r = cs.run_until(200_000);
+        let c6 = cs.c6.borrow().m.bus.cycles();
+        let fired = fired.borrow().len();
+        (r.is_ok(), cs.summary.stopped.clone(), cs.p4.bus.cycles(), cs.p4.cores[0].insn_count(), c6, fired)
+    };
+    let free = run(false);
+    let asked = run(true);
+    assert!(asked.0 && asked.1.is_none(), "{asked:?}");
+    assert!(asked.5 > 10, "{asked:?}");
+    assert_eq!(asked, free);
 }

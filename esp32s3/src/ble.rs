@@ -579,8 +579,10 @@ mod tests {
     #[test]
     fn a_controller_that_asks_ends_the_run_in_the_round_the_guest_sent() {
         // EX133 virtual quanta as well (wasm32's default; natively with ESP32SIM_VQ_NATIVE and the
-        // interpreter): the hook runs inside a multi-quantum run, which a request cuts at its round
-        for vq in [1, 1024] {
+        // interpreter): the hook runs inside a multi-quantum run, which a request cuts at its round.
+        // With frontiers the hook runs inside a batch, whose rest the core runs before the stop: one
+        // quantum, or with virtual quanta EX139's solo batch of up to 4096 instructions.
+        for (vq, frontiers, bound) in [(1, false, 64), (1024, false, 64), (1, true, 64), (1024, true, 4096)] {
             if vq > 1 { std::env::set_var("ESP32SIM_VQ_NATIVE", "1"); }
             let run = |ask: bool| {
                 let (mut bus, symbols) = fixture();
@@ -591,6 +593,7 @@ mod tests {
                 m.console.capture = true;
                 m.vq_max = vq;
                 if vq > 1 { for core in &mut m.cores { core.set_jit(false); } }
+                if frontiers { m.set_approximate_jit_timing(1, 64).unwrap(); m.set_approximate_jit_frontiers(true).unwrap(); }
                 let sent = std::rc::Rc::default();
                 let stop = ask.then(|| m.stop_request());
                 m.bus.ble.session.controller = Box::new(StopOnSend { now: 0, sent: std::rc::Rc::clone(&sent), stop });
@@ -602,6 +605,7 @@ mod tests {
                 let mut cpu = caller(symbols["esp_vhci_host_send_packet"], DATA);
                 cpu.set_ar(11, 4);
                 cpu.set_ar(8, (2 << 30) | (LOOP & 0x3fff_ffff));
+                cpu.ccount = m.cores[0].ccount;
                 m.cores[0] = cpu;
                 m.max_cycles = esp_soc::SocBus::cycles(&m.bus) + 64 * m.quantum;
                 let mut stops = Vec::new();
@@ -610,14 +614,17 @@ mod tests {
                         esp_soc::Stop::Requested => {
                             let (now, at) = (esp_soc::SocBus::cycles(&m.bus), *sent.borrow().last().expect("a stop with no packet"));
                             assert!(now >= at, "sent at {at}, stopped at {now}");
-                            stops.push(esp_soc::SocBus::cpu_cycles_for_bus(&m.bus, now - at));
+                            // how far the core ran past the packet: device time, or its own clock
+                            // where it runs ahead of device time (frontier batches)
+                            let ran = u64::from(m.cores[0].ccount).max(esp_soc::SocBus::cpu_cycles_for_bus(&m.bus, now));
+                            stops.push(ran - esp_soc::SocBus::cpu_cycles_for_bus(&m.bus, at));
                         }
                         esp_soc::Stop::Halted => break,
                         s => panic!("{s:?}"),
                     }
                 }
-                if vq > 1 { assert!(m.vq_stats[0] > 0, "no virtual quanta ran"); }
-                (stops, sent.take(), m.quantum, esp_soc::SocBus::cycles(&m.bus), m.cores[0].insn_count(), m.cores[0].pc())
+                if vq > 1 && !frontiers { assert!(m.vq_stats[0] > 0, "no virtual quanta ran"); }
+                (stops, sent.take(), bound, esp_soc::SocBus::cycles(&m.bus), m.cores[0].insn_count(), m.cores[0].pc())
             };
             let (none, free, _, cycles, insns, pc) = run(false);
             let (stops, sent, round, cycles2, insns2, pc2) = run(true);
@@ -625,7 +632,8 @@ mod tests {
             assert_eq!(sent.len(), 1, "the guest sent one packet");
             assert_eq!(sent, free, "at the same cycle");
             assert_eq!(stops.len(), 1);
-            assert!(stops[0] <= round, "stopped {} CPU cycles after the packet, more than one round", stops[0]);
+            println!("vq {vq}, frontiers {frontiers}: the core ran {} CPU cycles past the packet", stops[0]);
+            assert!(stops[0] <= round, "vq {vq}, frontiers {frontiers}: the core ran {} CPU cycles past the packet, more than {round}", stops[0]);
             assert_eq!((cycles2, insns2, pc2), (cycles, insns, pc), "the stopped run is the same run");
         }
         std::env::remove_var("ESP32SIM_VQ_NATIVE");

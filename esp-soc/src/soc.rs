@@ -24,22 +24,34 @@ pub enum Stop {
     CostModel { core: usize, pc: u32, reason: String },
     /// A timing configuration or lifecycle event was rejected.
     CostModelLifecycle { kind: LifecycleKind, reason: String },
-    /// The host asked for the run to end ([`StopRequest`]): at the end of the scheduling round in
-    /// which it asked, or sooner. Run again to go on; the run continues as if it had not stopped.
+    /// The host asked for the run to end ([`StopRequest`]): at the end of the scheduling round or
+    /// batch in which it asked. Run again to go on; the run continues as if it had not stopped.
     Requested,
 }
 
 /// A host's request to end `Machine::run` (`Machine::stop_request`). A board or BLE controller
 /// callback holds a clone and calls [`request`](Self::request) when it records something the host
 /// must act on before the guest runs much further; `run` returns `Stop::Requested` at the end of
-/// the scheduling round in which the request was made (one quantum of 64 instructions per core,
-/// 256 on wasm32), or after the instruction or tick that made it on the paths that schedule one
-/// event at a time; `run_until_cycle` returns `RunUntil::Requested`. A request made between runs
-/// ends the next run before it executes anything. When the run reaches `max_cycles` at the same
+/// the scheduling round or batch in which the request was made; `run_until_cycle` returns
+/// `RunUntil::Requested`. How far a core can run past the event that asked, by its own clock:
+/// - rounds (`run`, `run_until_cycle`, EX133 virtual quanta, EX177 round batches): one quantum,
+///   64 instructions natively and 256 on wasm32, each at one cycle;
+/// - approximate timing, with or without frontiers: one quantum of instructions times the CPI,
+///   plus memory stalls; with frontiers and virtual quanta a core running alone batches up to 4096
+///   instructions (EX139), so a request from a function hook (VHCI's `send_h4`) can land that
+///   late. A device register access ends such a batch before it, so a board's GPIO or UART
+///   callback is not delayed by it;
+/// - a cost model: the priced instruction that made it.
+///
+/// Device time (`cycles`) may stand behind the core at the stop: on the frontier path it has not
+/// yet caught up with the core's batch. A request made between runs ends the next run before it
+/// executes anything. When the run reaches `max_cycles` or the `max_insns` budget at the same
 /// round's end, or resets, that stop is returned first and the request ends the next run (once
 /// `max_cycles` allows one) before it executes anything; [`clear`](Self::clear) withdraws it. The
 /// machine clears the request when it returns for it. A run that is stopped and run again goes on
-/// with the same schedule, instruction for instruction, as one that was not. `request` releases
+/// with the same schedule, instruction for instruction, as one that was not; each console stream
+/// is the same, but the merged console (`console.all`, and stdout with more than one console on)
+/// orders the streams by when they were drained, as any slicing of a run does. `request` releases
 /// and the machine's `take` acquires, so what another thread wrote before `request` is visible to
 /// the host once the run returns for it.
 #[derive(Clone, Default, Debug)]

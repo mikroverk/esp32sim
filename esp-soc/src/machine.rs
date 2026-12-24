@@ -228,6 +228,16 @@ impl<S: Soc> Machine<S> {
     /// A handle a board, a BLE controller or another host thread can use to end `run` early
     /// ([`StopRequest`]); every clone is the same request.
     pub fn stop_request(&self) -> StopRequest { self.stop.clone() }
+    /// Take a pending stop request and end the run for it; `None` if another thread withdrew it
+    /// (`clear`) since `is_requested`. Out of line, so the scheduling loops keep only the load and
+    /// a branch not taken.
+    #[cold]
+    #[inline(never)]
+    fn requested_stop(&mut self) -> Option<Stop> {
+        if !self.stop.take() { return None; }
+        self.drain_console();
+        Some(Stop::Requested)
+    }
     /// Whether the chip reset that just stopped the run was the board's reset button (the page's
     /// Restart), not the firmware's doing. Reading it clears it.
     pub fn take_button_reset(&mut self) -> bool { std::mem::take(&mut self.button_reset) }
@@ -705,7 +715,7 @@ impl<S: Soc> Machine<S> {
         self.after_round(self.quantum);
         if self.bus.sw_reset() { self.drain_console(); return Some(Stop::SwReset); }
         if self.bus.cycles() >= self.max_cycles { self.drain_console(); return Some(Stop::Halted); }
-        if self.stop.take() { self.drain_console(); return Some(Stop::Requested); }
+        if self.stop.is_requested() { if let Some(stop) = self.requested_stop() { return Some(stop); } }
         self.drain_console();
         None
     }
@@ -740,7 +750,7 @@ impl<S: Soc> Machine<S> {
             if self.bus.cycles() >= self.max_cycles { self.drain_console(); return Stop::Halted; }
             // Every round, idle skip, virtual-quantum run and round batch ends here, so a request a
             // callback made in one ends the run within that round; no round is cut short for it.
-            if self.stop.take() { self.drain_console(); return Stop::Requested; }
+            if self.stop.is_requested() { if let Some(stop) = self.requested_stop() { return stop; } }
             for (i, state) in on.iter_mut().enumerate().take(S::CORES).skip(1) {
                 *state = match S::core_state(&self.bus, i) {
                     CoreState::Reset => { self.core_held[i] = true; false }
@@ -1118,7 +1128,7 @@ impl<S: Soc> Machine<S> {
         loop {
             // after any host event of the round: the host forwards that first, and the request
             // ends the next call before it runs anything
-            if self.stop.take() { self.drain_console(); return RunUntil::Requested; }
+            if self.stop.is_requested() && self.requested_stop().is_some() { return RunUntil::Requested; }
             let now = self.bus.cycles();
             if now >= target { return RunUntil::Reached; }
             if self.apply_script_events() { self.drain_console(); return RunUntil::Stop(Stop::Halted); }

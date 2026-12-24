@@ -242,7 +242,7 @@ impl<S: Soc> Machine<S> {
             let now = self.bus.cycles();
             if now >= self.max_cycles { return Err(Stop::Halted); }
             // settled after every priced event (and every approximate-frontier batch)
-            if self.stop.take() { return Err(Stop::Requested); }
+            if self.stop.is_requested() { if let Some(stop) = self.requested_stop() { return Err(stop); } }
 
             if let Some(stop) = self.observe_idle_pcs(&on[..S::CORES]) { return Err(stop); }
             let next_core = (0..S::CORES)
