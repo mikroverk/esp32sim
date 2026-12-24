@@ -342,8 +342,9 @@ mod tests {
         assert_eq!(m.cores[0].pc, RETURN);
         assert_eq!(m.cores[0].get_ar(10), 2);
     }
-    /// The machine's exact hook set (EX280) is rebuilt at each run: a second enable's hooks, a stub
-    /// added or removed between runs, and the hooks kept by `restore_flash_patch` are what it tests.
+    /// A second enable's hooks, a stub added or removed between runs and the hooks kept by
+    /// `restore_flash_patch` are what the machine dispatches; `intercept` tests the sorted `hooks`
+    /// exactly, so a pc beside a hook at a halfword is no hook (EX280).
     #[test]
     fn machine_follows_a_second_enable_restore_flash_patch_and_stubs_between_runs() {
         use esp_soc::{Soc as _, SocBus as _};
@@ -360,7 +361,7 @@ mod tests {
         m.bus.ble.status = 2;
         assert_eq!(call(&mut m, status), Some(2));
 
-        const MOVED: u32 = 0x1000;
+        const MOVED: u32 = 0x1002;
         let moved: HashMap<String, u32> = symbols.iter().map(|(name, &pc)| (name.clone(), if pc >= BASE { pc + MOVED } else { pc })).collect();
         for &pc in moved.values().filter(|&&pc| pc >= BASE) { m.bus.load_bytes(pc, &[0x36, 0x41, 0, 0x90, 0, 0]).unwrap(); }
         m.bus.ble.enable(&moved, 0x400, &SocBus::abi()).unwrap();
@@ -369,6 +370,10 @@ mod tests {
         m.bus.ble.status = 2;
         assert_eq!(call(&mut m, status), None, "the first enable's entry runs the guest's code");
         assert_eq!(call(&mut m, status + MOVED), Some(2));
+        for pc in [(status + MOVED) & !3, status + MOVED + 1] {
+            let mut cpu = caller(pc, 0);
+            assert!(!intercept(&mut cpu, &mut m.bus), "{pc:#x} is no hook");
+        }
         m.bus.restore_flash_patch();
         assert_eq!(call(&mut m, status + MOVED), Some(2), "restore_flash_patch keeps the hooks");
 

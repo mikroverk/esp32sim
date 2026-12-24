@@ -72,6 +72,7 @@ enum Hook {
 #[derive(Default)]
 pub struct Ble {
     pub session: crate::ble::peer::Session,
+    /// The keys of `kinds`, sorted: `intercept` binary-searches it before it hashes (EX280).
     pub hooks: Vec<u32>,
     kinds: HashMap<u32, Hook>,
     entry: u32,
@@ -139,6 +140,7 @@ impl Ble {
         next.kinds.insert(init + POLL, Hook::Poll);
         next.kinds.insert(init + CREATED, Hook::Created);
         next.hooks = next.kinds.keys().copied().collect();
+        next.hooks.sort_unstable();
         next.lines = std::mem::take(&mut self.lines);
         *self = next;
         Ok(())
@@ -221,7 +223,16 @@ fn take_mode<B: VhciBus>(bus: &mut B, config: u32, abi: &Abi) -> bool {
     mode.is_some()
 }
 
+/// The substitution at the core's pc, if there is one. The machine asks at every pc in a bucket of
+/// its 64-bit bloom, nearly all of them no hook (EX280): the sorted `hooks` answer those without
+/// hashing the pc.
+#[inline(always)]
 pub fn intercept<C: Core, B: VhciBus>(cpu: &mut C, bus: &mut B, redirect: impl FnOnce(&mut C, u32)) -> bool {
+    bus.ble().hooks.binary_search(&cpu.pc()).is_ok() && hit(cpu, bus, redirect)
+}
+
+#[inline(never)]
+fn hit<C: Core, B: VhciBus>(cpu: &mut C, bus: &mut B, redirect: impl FnOnce(&mut C, u32)) -> bool {
     let abi = B::abi();
     let Some(&hook) = bus.ble().kinds.get(&cpu.pc()) else {
         return false;
@@ -358,4 +369,37 @@ pub fn intercept<C: Core, B: VhciBus>(cpu: &mut C, bus: &mut B, redirect: impl F
     }
     cpu.return_from_stub(bus, result);
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `intercept` binary-searches `hooks` before it hashes, so `hooks` must be exactly the keys of
+    /// `kinds`, sorted, after every enable (EX280).
+    #[test]
+    fn enable_leaves_hooks_the_sorted_keys_of_kinds() {
+        let abi = Abi { code: XTENSA_CODE, ram: 0x3ffb_0000..0x4000_0000, hz: 240_000_000, config_mode: None };
+        let symbols = |base: u32| -> HashMap<String, u32> {
+            [
+                ("esp_bt_controller_init", 0), ("esp_vhci_host_send_packet", 0x9e), ("esp_bt_controller_enable", 0x40a),
+                ("esp_vhci_host_register_callback", 0x13), ("esp_vhci_host_check_send_available", 0x7f0),
+                ("esp_bt_controller_get_status", 0x6), ("esp_ble_tx_power_set", 0x512), ("xTaskCreatePinnedToCore", 0x900),
+                ("vTaskDelay", 0x904),
+            ]
+            .into_iter()
+            .map(|(name, off)| (name.into(), base + off))
+            .chain([("_bt_controller_bss_start".into(), 0x3ffc_7104), ("_bt_controller_bss_end".into(), 0x3ffc_7c7c)])
+            .collect()
+        };
+        let mut ble = Ble::default();
+        for base in [0x400d_2000, 0x400e_0002] {
+            ble.enable(&symbols(base), 0x400, &abi).unwrap();
+            let mut keys: Vec<u32> = ble.kinds.keys().copied().collect();
+            keys.sort_unstable();
+            assert_eq!(ble.hooks, keys, "base {base:#x}");
+            assert!(ble.hooks.windows(2).all(|w| w[0] < w[1]));
+            assert_eq!(ble.hooks.len(), 9, "seven named hooks, POLL and CREATED");
+        }
+    }
 }

@@ -111,10 +111,6 @@ pub struct Machine<S: Soc> {
     /// one bit per pc bucket for `stubs` / `fn_probes`, so the common case costs a shift and a test
     /// instead of hashing every pc (a hash lookup per instruction cost ~16% of run time)
     stub_bloom: u64, probe_bloom: u64,
-    /// every pc in `stubs`, `fn_probes` and the chip's function hooks, sorted: a pc that passes the
-    /// blooms reaches the maps only if it is here. Ten-odd `--ble` hooks set ten-odd of the 64 bits,
-    /// and 36-87% of block starts passed them, nearly all to miss in a SipHash map (EX280).
-    hook_pcs: Vec<u32>,
     pub stub_hits: u64,
     /// function-entry tracing: pc -> name (`--trace-fn PREFIX`)
     pub fn_probes: HashMap<u32, String>,
@@ -203,7 +199,7 @@ const BB_DEFAULT: u64 = match option_env!("ESP32SIM_BB_BUILD") {
 impl<S: Soc> Machine<S> {
     pub fn new(mac: [u8; 6], bus: S::Bus) -> Self {
         Machine {
-            web_restart: false, web_ble_att: false, button_reset: false, mac, reboots: 0, stubs: HashMap::new(), stub_bloom: 0, probe_bloom: 0, hook_pcs: Vec::new(), stub_hits: 0, fn_probes: HashMap::new(),
+            web_restart: false, web_ble_att: false, button_reset: false, mac, reboots: 0, stubs: HashMap::new(), stub_bloom: 0, probe_bloom: 0, stub_hits: 0, fn_probes: HashMap::new(),
             cores: (0..S::CORES).map(|i| S::new_core_with_bus(i, &bus)).collect(), core_held: (0..S::CORES).map(|i| i > 0).collect(), quantum: QUANTUM, run_steps: 0, vq_stats: [0; 4], vq_skip: 0, vq_penalty: 0, vq_max: std::env::var("ESP32SIM_VQ").ok().and_then(|v| v.parse().ok()).unwrap_or(VQ_DEFAULT),
             bb_max: std::env::var("ESP32SIM_BB").ok().and_then(|v| v.parse().ok()).unwrap_or(BB_DEFAULT).min(4096), bb_stats: [0; 8],
             bus, symbols: BTreeMap::new(),
@@ -535,17 +531,6 @@ impl<S: Soc> Machine<S> {
     }
 
     // ------------------------------------------------------------------ execution
-    /// The blooms and `hook_pcs` from `stubs`, `fn_probes` and the chip's hooks, at the start of
-    /// every run: what changed between runs (stubs, probes, a new `enable_ble`) takes effect there.
-    fn rebuild_hooks(&mut self) {
-        self.stub_bloom = self.stubs.keys().chain(S::function_hooks(&self.bus)).fold(0, |m, &pc| m | pc_bit(pc));
-        self.probe_bloom = self.fn_probes.keys().fold(0, |m, &pc| m | pc_bit(pc));
-        self.hook_pcs.clear();
-        self.hook_pcs.extend(self.stubs.keys().chain(S::function_hooks(&self.bus)).chain(self.fn_probes.keys()));
-        self.hook_pcs.sort_unstable();
-        self.hook_pcs.dedup();
-    }
-
     /// Execute up to `budget` instructions on `core` the fast way (blocks, JIT). Returns the
     /// iterations consumed (as `step_core` would have counted them) and a stop, if any.
     #[cfg_attr(all(target_arch = "wasm32", feature = "wasm-cpu-profile"), inline(never))]
@@ -559,7 +544,7 @@ impl<S: Soc> Machine<S> {
         let cpu = &mut self.cores[core];
         let pc = cpu.pc();
         // stubs and probes are block boundaries, so testing them at block start is exact
-        if (self.stub_bloom | self.probe_bloom) & pc_bit(pc) != 0 && !cpu.waiting() && self.hook_pcs.binary_search(&pc).is_ok() {
+        if (self.stub_bloom | self.probe_bloom) & pc_bit(pc) != 0 && !cpu.waiting() {
             if let Some(name) = self.fn_probes.get(&pc) {
                 let (args, ret) = (cpu.probe_args(&mut self.bus), cpu.return_address(&mut self.bus));
                 eprintln!("[fn] i={} t={:.4}s c{} {}({}) ret={:#x}", cpu.insn_count(), self.bus.cycles() as f64 / S::CPU_HZ as f64, core, name, args, ret);
@@ -636,12 +621,13 @@ impl<S: Soc> Machine<S> {
         S::select_core(&mut self.bus, core);
         let cpu = &mut self.cores[core];
         let pc = cpu.pc();
-        // the same test as `step_blocks`: `function_hook` answers false at a probe's pc that is not a hook
-        if (self.stub_bloom | self.probe_bloom) & pc_bit(pc) != 0 && !cpu.waiting() && self.hook_pcs.binary_search(&pc).is_ok() {
+        if self.probe_bloom & pc_bit(pc) != 0 && !cpu.waiting() {
             if let Some(name) = self.fn_probes.get(&pc) {
                 let (args, ret) = (cpu.probe_args(&mut self.bus), cpu.return_address(&mut self.bus));
                 eprintln!("[fn] i={} t={:.4}s c{} {}({}) ret={:#x}", cpu.insn_count(), self.bus.cycles() as f64 / S::CPU_HZ as f64, core, name, args, ret);
             }
+        }
+        if self.stub_bloom & pc_bit(pc) != 0 && !cpu.waiting() {
             if S::function_hook(cpu, &mut self.bus) { return None; }
             if let Some(&ret) = self.stubs.get(&pc) { cpu.return_from_stub(&mut self.bus, ret); self.stub_hits += 1; return None; }
         }
@@ -720,7 +706,8 @@ impl<S: Soc> Machine<S> {
     fn run_unmodeled<const APPROXIMATE: bool>(&mut self, max_insns: u64) -> Stop {
         assert!(self.quantum != 0, "scheduling quantum must be nonzero");
         let (cpi, max_quantum) = if APPROXIMATE { self.approximate_jit_timing.unwrap() } else { (1, self.quantum as u32) };
-        self.rebuild_hooks();
+        self.stub_bloom = self.stubs.keys().chain(S::function_hooks(&self.bus)).fold(0, |m, &pc| m | pc_bit(pc));
+        self.probe_bloom = self.fn_probes.keys().fold(0, |m, &pc| m | pc_bit(pc));
         for c in &mut self.cores {
             c.set_boundaries(self.stub_bloom | self.probe_bloom);
             c.set_block_observation(self.probes.contains(Wants::BLOCK | Wants::TRAP_PC));
@@ -1103,7 +1090,8 @@ impl<S: Soc> Machine<S> {
         } else { self.quantum };
         self.web_poll_input();
         self.refresh_irq();
-        self.rebuild_hooks();
+        self.stub_bloom = self.stubs.keys().chain(S::function_hooks(&self.bus)).fold(0, |m, &pc| m | pc_bit(pc));
+        self.probe_bloom = self.fn_probes.keys().fold(0, |m, &pc| m | pc_bit(pc));
         for c in &mut self.cores {
             c.set_boundaries(self.stub_bloom | self.probe_bloom);
             c.set_block_observation(self.probes.contains(Wants::BLOCK | Wants::TRAP_PC));
