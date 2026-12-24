@@ -167,6 +167,25 @@ by 0x140 bytes among many other functions (LTO reorders the whole binary); it is
 change adds. Whether a page crossing costs as much on other cores is not measured here; review's
 M5 Max rounds did not include the C3 hello.
 
+With #526 (the C3/C6 idle skip, EX283, open; head `86b49fd7`) the loop no longer matters. Built in
+one directory, #526 and #526 merged with this branch (`ebb30eae`, a local merge, `docs/experiments.md`
+with both rows), seven rotated rounds of `time -l` at load 17 to 26 (`on-526/`):
+
+| Workload | user, #526 → with this branch | host instructions | cycles |
+| --- | --- | --- | --- |
+| C3 hello, 30 s | 0.076 → 0.077 s | -0.07% | +1.97% |
+| C6 hello, 30 s | 0.079 → 0.080 s | -0.02% | +3.77% |
+| S3 hello, 30 s | 0.424 → 0.414 s | -0.07% | -1.17% |
+| classic hello, 30 s | 0.209 → 0.204 s | +0.01% | +0.52% |
+| classic `--ble` flood, 30 s | (5 rounds) -9.38% | -8.81% | -9.30% |
+| S3 `--ble` flood, 30 s | (5 rounds) -8.07% | -7.44% | -7.10% |
+| C6 `--ble` flood, 30 s | (5 rounds) -13.22% | -10.83% | -13.53% |
+
+The C3 hello falls from about 4.2 s to 0.08 s of CPU with the idle skip, so its idle rounds, and
+`refresh_irq`'s loop with them, are gone; the C3 and C6 hellos' cycle differences are 1.5 to 3 ms.
+In these two builds `refresh_irq` sits at `0x100052fc0` and `0x1000530c0`, neither crossing the page
+boundary.
+
 ## History: the test in the machine
 
 The first versions kept every stub, probe and chip-hook pc in a sorted `Vec` in `Machine`
@@ -410,7 +429,8 @@ pin what ran.
 - Without hooks the code this change adds never runs, and the host instructions of the hellos and
   pocket-tank are within -0.07% to +0.29% of main. The C3 hello is +19-20% in cycles on the M2 Pro
   because the build moves main's `refresh_irq` loop across a 4 KiB page boundary (above); any
-  change that moves code there can do the same.
+  change that moves code there can do the same. With #526's idle skip the C3 hello no longer runs
+  that loop in idle rounds, and the difference is 1.5 ms of 77 ms.
 - This version keeps `function_hook`'s call on every bloom pass; the machine version saved 1 to 2
   points more on the `--ble` floods, at +0.4-0.5% host instructions on the S3 hello without hooks.
 - The cores' block boundaries still come from the 64-bit bloom, so a block still ends before every
