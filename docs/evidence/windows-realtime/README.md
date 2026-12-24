@@ -48,3 +48,20 @@ Linux `perf` (WSL 2, same host, 50 emulated s, 499 Hz, 25 K samples): `Cpu::run`
 `python tools/pgo-build.py TRAIN...` builds with `-Cprofile-generate`, runs TRAIN with the emulator in `ESP32SIM_EXE`,
 merges and rebuilds with `-Cprofile-use`. The samples above come from the same steps done by hand, trained on one offline
 board run and one probe run.
+
+## Public demos against main
+
+Main `7b6559d7` against this change (with the FP fixes it is stacked on), same host, plain `cargo build --release`, no PGO,
+`--no-dump`, output piped. User CPU seconds: median (range). Instruction counts per core and stdout SHA-256 were identical in
+every run. "EcoQoS" starts both builds as Windows does, windowless, so only this change lifts the throttling (5 rounds of
+seven builds, order reversed every round). "Full speed" lifts it for both from the harness (7 rounds of six builds).
+
+| Demo (emulated s) | EcoQoS, main | EcoQoS, change | Full speed, main | Full speed, change |
+| --- | --- | --- | --- | --- |
+| S3 `hello` (120) | 3.250 (3.141-3.375) | 1.250 (1.141-1.328) | 1.359 (1.328-1.406) | 1.266 (1.172-1.312) |
+| `c3-hello` (30) | 7.156 (7.078-7.297) | 3.922 (3.750-4.016) | 3.891 (3.797-4.141) | 3.906 (3.719-4.078) |
+| `c6-hello` (30) | 4.328 (4.234-4.562) | 2.094 (2.000-2.141) | 2.188 (2.141-2.219) | 2.094 (1.953-2.203) |
+| pocket-tank (2) | 16.000 (15.766-16.375) | 2.750 (2.609-2.906) | 5.125 (4.453-5.188) | 2.766 (2.609-2.922) |
+
+The RISC-V chips have no JIT on this host: their gain is EcoQoS alone. Windows' CPU times have a 15.6 ms resolution.
+Not measured: hosts that already had the JIT (Linux, macOS), where exact boundaries add a binary search to a bloom hit.
