@@ -106,6 +106,17 @@ impl I2c<$n> {
         self.devices.clear();
     }
     pub fn has_device(&self, addr: u8) -> bool { self.devices.iter().any(|(attached, _)| *attached == addr) }
+    /// The block's reset line (SYSTEM_PERIP_RST_EN0.I2C_EXT0_RST bit 7, S3 also I2C_EXT1_RST bit 18; IDF
+    /// v5.5.4 system_reg.h S3:446-448 and :512-514, C3:465-467): stops a transaction, including one held
+    /// by a stretching device, and clears registers, FIFOs, commands and interrupts. Attached devices,
+    /// the pin route and an external (PCR) clock stay. Those chips define no SOC_I2C_SUPPORT_HW_FSM_RST
+    /// (soc_caps.h S3:215, C3:201), so i2c_master.c `s_i2c_hw_fsm_reset` (:117-153) pulses this after
+    /// a timeout instead of CTR.FSM_RST, then reprograms the block.
+    pub fn reset(&mut self) {
+        self.idle();
+        self.regs = RegRam::new(); self.tx.clear(); self.rx.clear(); self.int_raw = 0; self.int_ena = 0;
+        self.program.cmd = [0; $n]; self.nack = false; self.command_index = 0; self.byte_index = 0;
+    }
     #[inline(always)]
     pub fn is_active(&self) -> bool { self.remaining.is_some() }
     pub fn irq(&self) -> bool { self.int_raw & self.int_ena != 0 }
@@ -397,11 +408,14 @@ mod tests {
     const READ_ONE: [u32; 4] = [6 << 11, (1 << 11) | (1 << 8) | 1, (3 << 11) | 1, 2 << 11];
     fn bus(plan: &[u64], to: Option<u32>) -> (I2c, Rc<RefCell<Vec<u32>>>) {
         let mut i = I2c::new();
-        for (off, value) in [(0, 199), (0x38, 200), (0x40, 199), (0x44, 199), (0x48, 199), (0x4c, 199)] { i.write(off, value); }
+        timing(&mut i);
         if let Some(to) = to { i.write(0x0c, to); }
         let log = Rc::default();
         i.attach(0x42, Box::new(Stretcher { plan: plan.iter().copied().collect(), log: Rc::clone(&log) }));
         (i, log)
+    }
+    fn timing(i: &mut I2c) {
+        for (off, value) in [(0, 199), (0x38, 200), (0x40, 199), (0x44, 199), (0x48, 199), (0x4c, 199)] { i.write(off, value); }
     }
     fn start(i: &mut I2c, tx: &[u8], cmds: &[u32]) {
         for &b in tx { i.write(0x1c, b.into()); }
@@ -545,5 +559,49 @@ mod tests {
         let mut i = I2c::new();
         i.write(0x80, (9 << 1) | 1);
         assert_eq!(i.read(0x80), 9 << 1);
+    }
+
+    /// The S3/C3 recovery from a timeout: the block's reset line, not FSM_RST, ends a hold.
+    #[test]
+    fn block_reset_ends_a_hold_and_a_retry_completes() {
+        let (mut i, log) = bus(&[30_000_000], Some((1 << 5) | 20));
+        i.write(0x28, INT_TIMEOUT);
+        start(&mut i, &[0x85], &READ_ONE);
+        i.advance(RSTART + BYTE + 1000);
+        assert!(i.is_active(), "held");
+        i.reset();
+        assert_eq!((i.is_active(), i.read(8), i.int_raw, i.int_ena, i.read(0x0c), i.read(0x5c)), (false, 1, 0, 0, 0, 0), "idle, FIFOs empty, registers cleared");
+        // The driver reprograms the block and retries; the device has stopped stretching.
+        timing(&mut i);
+        start(&mut i, &[0x85], &READ_ONE);
+        i.advance(RSTART + 2 * BYTE + STOP);
+        assert_eq!((i.int_raw, i.read(0x1c), rx_count(&mut i)), (INT_TRANS_COMPLETE, 0xa5, 0));
+        i.advance(u64::MAX);
+        assert_eq!(i.int_raw, INT_TRANS_COMPLETE);
+        assert_eq!(*log.borrow(), [0x101, 0x101, 0x200, 0x300], "the held transaction never resumes");
+    }
+
+    /// Two devices answer 0x42; the bus waits for the one holding SCL longest, in either attach order.
+    #[test]
+    fn longest_hold_of_two_devices_on_one_address_wins() {
+        struct Alias(Stretcher);
+        impl I2cDevice for Alias {
+            fn address(&self, _: u8) -> u8 { 0x42 }
+            fn start(&mut self, read: bool) -> bool { self.0.start(read) }
+            fn write(&mut self, b: u8) -> bool { self.0.write(b) }
+            fn read(&mut self) -> u8 { self.0.read() }
+            fn stretch_ns(&mut self) -> u64 { self.0.stretch_ns() }
+        }
+        for plan in [[300_000, 100_000], [100_000, 300_000]] {
+            let (mut i, log) = bus(&[plan[0]], None);
+            i.attach(0x43, Box::new(Alias(Stretcher { plan: [plan[1]].into(), log: Rc::clone(&log) })));
+            start(&mut i, &[0x85], &READ_ONE);
+            // 300 us at 80 ticks a microsecond.
+            i.advance(RSTART + BYTE + 24_000 + BYTE - 1);
+            assert_eq!(rx_count(&mut i), 0, "{plan:?}");
+            i.advance(1);
+            assert_eq!(rx_count(&mut i), 1, "{plan:?}");
+            assert_eq!(*log.borrow(), [0x101, 0x101, 0x200, 0x200]);
+        }
     }
 }

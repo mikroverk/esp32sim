@@ -370,6 +370,11 @@ impl Peripherals {
         }
         if addr == PERIPH_BASE + 0xc0018 && v & (1 << 11) != 0 { self.ledc = Ledc::new(LedcLayout::C3); }
         if addr == PERIPH_BASE + 0xc0010 || addr == PERIPH_BASE + 0xc0018 {
+            // I2C_EXT0_RST: see `I2c::reset`.
+            if addr == PERIPH_BASE + 0xc0018 && v & (1 << 7) != 0 {
+                self.i2c.reset(); self.refresh_optional(0x13);
+                self.pin_irqs_enabled = self.spi2.int_ena | self.rmt.rmt.int_ena != 0;
+            }
             self.ledc.clock_enabled = self.system.read(0x10) & (1 << 11) != 0 && self.system.read(0x18) & (1 << 11) == 0;
             self.refresh_optional(0x19);
         }

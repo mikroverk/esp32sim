@@ -180,6 +180,7 @@ impl<T: I2cDevice> I2cDevice for InternalI2c<T> {
     fn write(&mut self, value: u8) -> bool { self.0.lock().unwrap().write(value) }
     fn read(&mut self) -> u8 { self.0.lock().unwrap().read() }
     fn stop(&mut self) { self.0.lock().unwrap().stop(); }
+    fn stretch_ns(&mut self) -> u64 { self.0.lock().unwrap().stretch_ns() }
 }
 
 /// Address-only software I2C probe used by M5GFX before it opens a hardware
@@ -495,6 +496,17 @@ mod i2c_tests {
         assert!(x < 0 && y > 0 && z > 0, "screen roll/lean in raw sensor axes: {x}, {y}, {z}");
         board.set_imu_motion(0);
         assert_eq!(accel(&mut **imu), [0, 0, 4096]);
+    }
+
+    #[test]
+    fn cardputer_internal_bus_forwards_a_device_hold() {
+        struct Holder;
+        impl I2cDevice for Holder {
+            fn write(&mut self, _: u8) -> bool { true }
+            fn read(&mut self) -> u8 { 0 }
+            fn stretch_ns(&mut self) -> u64 { 1234 }
+        }
+        assert_eq!(InternalI2c(Arc::new(Mutex::new(Holder))).stretch_ns(), 1234);
     }
 }
 
