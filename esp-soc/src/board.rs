@@ -438,7 +438,8 @@ pub struct ConfigurableBoard {
     /// What that panel is, for the page's caption: ST7735 and ILI9341 share the pixel path.
     tft_label: &'static str,
     /// The glass shows the RAM's columns reversed: the 2.4"/2.8" ILI9341 modules, where
-    /// Adafruit_ILI9341 1.6.2's and TFT_eSPI's rotation 0, MADCTL 0x48 (MX | BGR), is upright.
+    /// Adafruit_ILI9341 1.6.2's and TFT_eSPI's rotation 0, MADCTL 0x48 (MX | BGR), is upright,
+    /// and the 8080 ILI9341/ILI9486/ILI9488 shields, for TFT_eSPI's same rotation 0.
     tft_columns_reversed: bool,
     bitbang: Option<crate::devices::SpiBitBang>,
     dc_pin: Option<u8>,
@@ -578,6 +579,8 @@ impl ConfigurableBoard {
                         "ili9486" => (320, 480, "ILI9486 320×480 (8080)"), _ => (320, 480, "ILI9488 320×480 (8080)") };
                     board.tft = Some(crate::devices::DcsPanel::parallel(cols, rows));
                     board.tft_label = label;
+                    // TFT_eSPI's rotation 0 is MADCTL 0x48 (MX | BGR) for all three, on SPI and 8080 alike.
+                    board.tft_columns_reversed = true;
                     board.i8080 = Some(crate::devices::I8080Bus::new(wr, rs, cs, data));
                 }
                 DeviceSpec::Nt7534 { sclk, mosi, cs, rs } => {
@@ -1283,7 +1286,7 @@ mod configurable_tests {
         }
     }
 
-    /// Only the ILI9341 module's glass reverses the columns: the other DCS panels show their RAM.
+    /// Of the SPI DCS panels only the ILI9341 module's glass reverses the columns: the others show their RAM.
     #[test]
     fn other_dcs_panels_show_their_ram_as_written() {
         for model in ["st7735", "ili9486", "ili9488"] {
@@ -2110,6 +2113,23 @@ mod configurable_tests {
         gpio.write(&mut board, gpio.out, gpio.en & !WR);                       // WR released, then toggled
         for _ in 0..3 { gpio.clr(&mut board, WR); gpio.set(&mut board, WR); }
         assert_eq!(board.tft.as_ref().unwrap().pixels_written, 1, "an undriven WR is no strobe");
+    }
+
+    /// TFT_eSPI's rotation 0, MADCTL 0x48 (MX | BGR) in ILI9341_Rotation.h, ILI9486_Rotation.h and
+    /// ILI9488_Rotation.h, is upright on the 8080 shields: pixel (0, 0) shows at the top left.
+    #[test]
+    fn tft_espi_rotation_0_is_upright_on_8080_panels() {
+        for model in ["ili9341", "ili9486", "ili9488"] {
+            let (mut board, mut gpio) = wired_8080(model);
+            for (rs, bytes) in [(false, &[0x11][..]), (false, &[0x3a]), (true, &[0x55]), (false, &[0x36]), (true, &[0x48]),
+                                (false, &[0x2a]), (true, &[0, 0, 0, 1]), (false, &[0x2b]), (true, &[0, 0, 0, 0]),
+                                (false, &[0x2c]), (true, &[0xf8, 0x00, 0x07, 0xe0])] {
+                tft_send(&mut gpio, &mut board, rs, bytes);
+            }
+            let (w, _, pixels, _) = board.display().unwrap();
+            let lit: Vec<(usize, u16)> = (0..pixels.len()).filter(|&i| pixels[i] != 0).map(|i| (i, pixels[i])).collect();
+            assert_eq!(lit, [(0, 0xf800), (1, 0x07e0)], "{model} ({w} wide): (0, 0) top left, (1, 0) right of it");
+        }
     }
 
     /// The byte is the output after the write, not the order of the change list: a write that raises

@@ -677,7 +677,7 @@ Models, and where they answer:
 | `ili9486` / `ili9488` | three output pins + D/C | 320×480 panel; SPI uses three-byte RGB666 even if COLMOD 0x55 is requested (ILI9486_SPEC_V001 §7.7.2; ILI9488_IDT_V100_20121128 §4.7.2.2); SPI-to-16-bit front ends are not modelled |
 | `ssd1351` / `ssd1351-128x96` | three output pins + D/C | 128×128 / 128×96 colour OLED (SSD1351 Rev 1.5). The page shows the glass, not the RAM: re-map, start line, offset, MUX ratio, display mode and sleep are applied, so Adafruit_SSD1351's rotation 0 is upright. Contrast and the grey scale table are taken without effect, and horizontal scroll is not modelled |
 | `nt7534` | three output pins + RS | 128×64 monochrome LCD; the glass shows GDDRAM columns 1..128 |
-| `ili9341` / `ili9486` / `ili9488` on 8080 | eleven output pins: `WR:RS:CS:D0:…:D7` | the same panels on an 8-bit 8080 bus; COLMOD picks two or three bytes per pixel |
+| `ili9341` / `ili9486` / `ili9488` on 8080 | eleven output pins: `WR:RS:CS:D0:…:D7` | the same panels on an 8-bit 8080 bus; COLMOD picks two or three bytes per pixel, and the glass shows the RAM's columns reversed, so TFT_eSPI's rotation 0 is upright |
 | `co5300` | GP-SPI host | QSPI panel with its geometry; the report prints sleep, display on/off and brightness |
 | `max6675` | SCLK and CS outputs, SO input | K-thermocouple converter, 25 °C until set through `ConfigurableBoard::max6675(cs)` (`set_temperature`, `set_open` for D2); software SPI only (below) |
 
@@ -700,7 +700,9 @@ a shield's rarely are contiguous. The panel latches D0–D7 on each WR rising ed
 with RS as D/C, from the GPIO output and enable words after each register write; a pin counts as
 high only while it is an enabled output. That is what TFT_eSPI's `TFT_PARALLEL_8_BIT` does on the
 S3, writing the GPIO set and clear registers. Reads (RD) are not modelled. `esp_lcd`'s i80 driver
-goes through LCD_CAM's i80 mode, which is not modelled, so it does not reach this panel.
+goes through LCD_CAM's i80 mode, which is not modelled, so it does not reach this panel. As on the
+SPI `ili9341`, the glass shows the RAM's columns reversed, so TFT_eSPI's rotation 0 (MADCTL 0x48,
+MX | BGR) is upright on all three. `--buslog` records the bus's GPIO edges but not the decoded bytes.
 
 **Read-only parts on GPIOs.** A `max6675` answers a sketch that toggles SCLK and CS with
 `digitalWrite` and reads SO with `digitalRead` (Adafruit's MAX6675-library does): CS falling puts D15

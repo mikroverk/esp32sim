@@ -44,8 +44,9 @@ fn tft_espi_parallel_gpio_writes_draw_on_a_custom_8080_panel() {
     // init(): CS, WR and RS high, then every line an output.
     tft.w(0x14, CS1); tft.w(0x08, WR | RS);
     tft.w(0x24, data(0xff) | WR | RS); tft.w(0x30, CS1);
-    // ILI9488_Init.h for TFT_PARALLEL_8_BIT: COLMOD 0x55, 16-bit colour.
-    for (rs, bytes) in [(false, &[0x11][..]), (false, &[0x3a]), (true, &[0x55]), (false, &[0x29]), (false, &[0x2a]), (true, &[0, 0, 0, 1]),
+    // ILI9488_Init.h for TFT_PARALLEL_8_BIT: COLMOD 0x55, 16-bit colour; then setRotation(0), MADCTL 0x48.
+    for (rs, bytes) in [(false, &[0x11][..]), (false, &[0x3a]), (true, &[0x55]), (false, &[0x29]), (false, &[0x36]), (true, &[0x48]),
+                        (false, &[0x2a]), (true, &[0, 0, 0, 1]),
                         (false, &[0x2b]), (true, &[0, 0, 0, 0]), (false, &[0x2c]), (true, &[0xf8, 0x00])] {
         tft.send(rs, bytes);
     }
