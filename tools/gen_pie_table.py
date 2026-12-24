@@ -4,6 +4,11 @@ produced by parsing the TRM text: one entry per 1.8.N section with the 'Instruct
 import json, re, sys
 src, dst = sys.argv[1], sys.argv[2]
 trm = json.load(open(src))
+# The parsed layout for MV.QR is unusable; this one matches all 64 encodings of xtensa-esp32s3-elf-as (esp-14.2.0).
+trm['MV.QR'] = {'width_ok': True, 'len': 3, 'syntax': 'MV.QR qu, qs', 'fields': [
+    {'const': '10', 'wpos': 22}, {'name': 'qu', 'hi': 2, 'lo': 1, 'wpos': 20}, {'const': '1111', 'wpos': 16},
+    {'name': 'qu', 'hi': 0, 'lo': 0, 'wpos': 15}, {'const': '000', 'wpos': 12}, {'name': 'qs', 'hi': 2, 'lo': 1, 'wpos': 10},
+    {'const': '00', 'wpos': 8}, {'const': '00', 'wpos': 6}, {'name': 'qs', 'hi': 0, 'lo': 0, 'wpos': 5}, {'const': '00100', 'wpos': 0}]}
 ROLES = set()
 def role_of(name):
     n = name.lower()
