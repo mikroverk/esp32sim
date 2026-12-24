@@ -133,16 +133,19 @@ pointer.
 ## microSD
 
 ```sh
+mkdir -p card/data && printf 'hello from the card\n' > card/hello.txt
+tools/make-sd-image.py card.img card
 B=build/07_LVGL_SD_Test/07_LVGL_SD_Test.ino
 target/release/esp32sim --chip s3 --board waveshare-amoled175 --boot rom --flash-mb 16 --psram-mb 8 \
   --bootloader $B.bootloader.bin --ptable $B.partitions.bin --app $B.bin \
   --sd card.img --max-seconds 8 --no-dump --tft-png sd.png
 ```
 
-`card.img` must hold a FAT32 volume (`tests/sd_image.rs` lays one out). The sketch puts the SDMMC
-host on CLK 2, CMD 1 and D0 3, mounts the card with one data line, and prints its type, its size
-and its root directory, on the console and on the panel. With a 64 MiB card that holds a directory
-`data` and a 20-byte `hello.txt`:
+`card.img` must hold a FAT32 volume. `tools/make-sd-image.py` makes one, 64 MiB unless `--size-mib`
+says otherwise, with what the folder `card` holds: here an empty directory `data` and a 20-byte
+`hello.txt`. It needs Python 3 and nothing else, and does not overwrite an image. The sketch puts the
+SDMMC host on CLK 2, CMD 1 and D0 3, mounts the card with one data line, and prints its type, its
+size and its root directory, on the console and on the panel:
 
 ```
 SD_MMC Card Type: SDHC
@@ -152,8 +155,8 @@ Listing directory: /
   FILE: hello.txt  SIZE: 20
 ```
 
-The run ends with `[sdmmc] 35 commands (2 unanswered), 2256 bytes read, 0 written`. The empty
-64 MiB card of `sd_image::fat32` gives the first three lines. Without `--sd` the sketch prints
+The run ends with `[sdmmc] 35 commands (2 unanswered), 2256 bytes read, 0 written`. An empty card
+(`tools/make-sd-image.py empty.img`) gives the first three lines. Without `--sd` the sketch prints
 `Card Mount Failed` and `No SD_MMC card attached`.
 
 ## Clock
