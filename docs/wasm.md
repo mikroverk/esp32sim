@@ -73,6 +73,36 @@ motion (`cardputer-adv`, `waveshare-amoled18-v2`, `waveshare-amoled175`, `mosaic
 console-only — so the wasm layer turns its console into the same `{"t":"serial"}` messages the
 S3 sends, and `esp32sim_cpu_hz` tells the worker which clock to pace against (240 MHz vs 160).
 
+A board whose device models live in another crate runs without a fork: that crate's cdylib
+depends on `esp32sim-wasm`, re-exports it (`pub use esp32sim_wasm::*;` keeps every `esp32sim_*`
+export) and adds its own constructor, which builds the machine with
+`Emu::new_with_board(chip, Box::new(MyBoard), flash_mb, psram_mb)` for `esp32`, `esp32s3` or
+`esp32c6` and returns `Box::into_raw(Box::new(emu))`. The machine is the bare module
+`esp32sim_new` builds for that chip, with the caller's board in place of the bare one; the
+worker calls that constructor instead of `esp32sim_new` and drives the result as before.
+
+That crate needs a `build.rs` of its own. The JIT installs compiled blocks in the module's
+exported, growable function table (`__indirect_function_table`, which `host_jit_compile` in
+`web/wasm/jit.mjs` needs), and the linker arguments in `wasm/build.rs` that export it apply to
+this package's targets only, not to a cdylib that depends on it. Without them every compile fails
+with a console warning and every block is interpreted: the output is the same, only slower (6 s
+of ORRERY on the S3 took two to three times as long in the review of #517). Pass the same two arguments, for wasm32 only (the native linker rejects
+them, so a native `cargo test` of the crate would fail to link):
+
+```rust
+fn main() {
+    if std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("wasm32") {
+        println!("cargo:rustc-link-arg=--export-table");
+        println!("cargo:rustc-link-arg=--growable-table");
+    }
+}
+```
+
+Build it with the compiler flags and release profile settings this tree builds
+`esp32sim_wasm.wasm` with: source this repository's `tools/wasm-rustflags.sh` (it exports
+`RUSTFLAGS` and the release debug/strip variables into the shell), then `cargo build --release
+--target wasm32-unknown-unknown`.
+
 ```
 web/run.html     the UI, unchanged; `link` is either a WebSocket or the worker
 web/emu.js       page side: firmware panel, manifest loading, window.EmuLink
