@@ -25,12 +25,18 @@ mod chip {
         b.write32(0x6009_6038, 1 << 22 | 1 << 20).unwrap();
         b.write32(LEDC + 0xa0, 10 | 2150 << 5 | 1 << 26).unwrap();
     }
+    struct Pins;
+    impl esp_soc::BoardModel for Pins {
+        fn name(&self) -> &'static str { "pins" }
+        fn uses_uart_pins(&self) -> bool { true }
+    }
     /// Starts a device on the bus.
     type Start = fn(&mut SocBus);
     pub const UNTIMED: &[(&str, Start)] = &[
         // PMU_HP_SLEEP_DIG_POWER 0x68 PD_TOP_PD_EN, LP_AON_STORE9's deep-sleep flag, SLP_WAKEUP_CNTL0
         // 0x120 SLEEP_REQ: pmu_reg.h, lp_aon_reg.h
         ("deep sleep", |b| for (at, v) in [(0x600b_0068, 1 << 31), (0x600b_1024, 1), (0x600b_0120, 1 << 31)] { b.write32(at, v).unwrap(); }),
+        ("UART pins of a board without a deadline", |b| { b.board = Box::new(Pins); b.attach_board_devices(); }),
         // I2S_RX_CONF 0x20 RX_START bit 2: i2s_reg.h
         ("I2S RX", |b| b.write32(0x6000_c020, 1 << 2).unwrap()),
         // PCR_PWM_CONF and PCR_PWM_CLK_CONF (160 MHz): pcr_reg.h

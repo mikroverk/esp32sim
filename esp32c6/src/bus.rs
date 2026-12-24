@@ -77,7 +77,7 @@ pub struct SocBus {
     pub(crate) code_ver: Vec<u32>,
     /// a bare module: nothing on the pins
     pub board: esp_soc::Board,
-    uart_pins: bool,
+    pub(crate) uart_pins: bool,
     pub cycles: u64,
     pub last_fault: Option<(u32, bool)>,
     /// a peripheral write may have moved an interrupt line: re-derive before the next instruction

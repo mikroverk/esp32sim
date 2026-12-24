@@ -161,6 +161,49 @@ fn a_device_without_a_deadline_holds_the_skip_at_the_chunk() {
     same(&ledc, [(chip::LEDC + 0xcc, 1), NO_ACK], 4_000_000, 90);
 }
 
+/// A board on UART pins with one reply due at `at`, which it reports as its `next_deadline` or not.
+struct Replies { at: u64, reports: bool, served: std::rc::Rc<std::cell::Cell<u64>> }
+impl esp_soc::BoardModel for Replies {
+    fn name(&self) -> &'static str { "replies" }
+    fn uses_uart_pins(&self) -> bool { true }
+    fn next_deadline(&self) -> Option<u64> { (self.reports && self.served.get() == 0).then_some(self.at) }
+    fn uart_rx(&mut self, cycle: u64) -> Vec<esp_soc::uart::UartInput> {
+        if cycle < self.at || self.served.get() != 0 { return Vec::new(); }
+        self.served.set(cycle);
+        vec![esp_soc::uart::UartInput::new(5, 115_200, vec![42])]
+    }
+}
+
+/// A board that paces its UART replies is asked for them when they are due, whether it reports a
+/// deadline (then the machine skips to it) or leaves it out (then the chunk stays).
+#[test]
+fn a_board_that_paces_its_uart_replies_is_asked_on_time() {
+    for reports in [true, false] {
+        let served = std::rc::Rc::new(std::cell::Cell::new(0));
+        let board = Replies { at: 160_000, reports, served: served.clone() };
+        sleep(&|m| {
+            m.bus.board = Box::new(Replies { served: board.served.clone(), ..board });
+            m.bus.attach_board_devices();
+            assert_eq!(m.idle_chunk() > CHUNK, reports);
+        }, [NO_ACK; 2], 16_000_000, false);
+        assert!((160_000..160_000 + CHUNK).contains(&served.get()), "asked at {}, reports: {reports}", served.get());
+    }
+}
+
+/// `--exit-on` ends the run before the core sleeps through a long skip, not after it.
+#[test]
+fn exit_on_ends_the_run_before_a_long_skip() {
+    let mut m = chip::machine([0; 6], 4 << 20);
+    m.bus.load_bytes(chip::RAM, &[0x73, 0x00, 0x50, 0x10, 0x6f, 0xf0, 0xdf, 0xff]).unwrap(); // wfi; j .-4
+    m.cores[0].pc = chip::RAM;
+    m.console.capture = true;
+    m.host.exit_on = Some(b"done".to_vec());
+    for b in b"done" { m.bus.write32(chip::UART, u32::from(*b)).unwrap(); }
+    assert!(m.idle_chunk() > CHUNK);
+    assert!(matches!(m.run(16_000_000), esp_soc::Stop::Halted));
+    assert!(m.host.ended.is_some() && m.bus.cycles() <= CHUNK, "ended at {}", m.bus.cycles());
+}
+
 #[test]
 fn devices_without_a_deadline_keep_the_chunk() {
     for &(name, start) in chip::UNTIMED {

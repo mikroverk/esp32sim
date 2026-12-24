@@ -105,6 +105,8 @@ impl esp_soc::SocBus for SocBus {
         let p = &self.periph;
         let air = p.wifi_mac.link.on_air();
         if air && p.wifi_mac.link.host_may_answer() || p.untimed_activity() { return 0; }
+        // a board on UART pins that names no deadline may answer at any cycle
+        if self.uart_pins && self.board.next_deadline().is_none() { return 0; }
         let mut limit = u64::from(u32::MAX >> 1);
         if air { limit = limit.min(self.cycles_until_us(p.wifi_mac.link.quiet_until())); }
         if let Some(due) = p.usb.sof_due() { limit = limit.min(due); }

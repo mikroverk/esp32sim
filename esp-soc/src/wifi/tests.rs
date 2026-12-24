@@ -1225,6 +1225,39 @@ fn idle_at_is_false_exactly_when_a_keepalive_is_due() {
     assert!(sta.idle_at(due), "and idle again once sent");
 }
 
+/// `idle_until` names the timer that ends the station's idling in each state it waits in: a join
+/// step's retry, a lease timer, and the loss of the beacon.
+#[test]
+fn idle_until_follows_the_join_the_lease_and_the_beacon_loss_timers() {
+    let wakes = |sta: &sta::VirtualSta, at: u64, what: &str| {
+        assert_eq!(sta.idle_until(), at, "{what}");
+        assert!(sta.idle_at(at - 1) && !sta.idle_at(at), "{what}: `idle_at` turns at {at}");
+    };
+    // a beacon starts the join; the authentication request goes out and is never answered
+    let (mut sta, mut g) = (station("ssid=esp32sim"), Guest::new());
+    let beacon = (0..200_000).step_by(1_000).find_map(|t| g.ap.step(t).pop().map(|a| (t, a.frame))).expect("a beacon");
+    sta.on_ap_tx(&with_fcs_slot(beacon.1), beacon.0);
+    assert_eq!(sta.step(beacon.0 + 1_000).len(), 1, "the request");
+    assert!(!matches!(sta.state, sta::StaLink::Listening | sta::StaLink::Joined));
+    wakes(&sta, beacon.0 + 1_000_000, "a join step's retry");
+    // a lease of 4 s is renewed after 2 s: before the keep-alive (8 s) and the beacon loss (3.072 s)
+    let (mut sta, mut g) = (station("ssid=esp32sim"), Guest::new());
+    let leased = g.lease(&mut sta, &mut ack_with(4, None));
+    g.run(&mut sta, leased, leased + 200_000, &|_| {}, &mut no_edit);
+    let t1 = sta.idle_until();
+    assert!((leased + 1_990_000..=leased + 2_000_000).contains(&t1), "T1 at {t1}, the lease at {leased}");
+    wakes(&sta, t1, "the lease's T1");
+    // a day's lease and an access point that falls silent
+    let (mut sta, mut g) = (station("ssid=esp32sim"), Guest::new());
+    let leased = g.lease(&mut sta, &mut no_edit);
+    let mut last = 0;
+    for t in (leased..leased + 500_000).step_by(1_000) {
+        for a in g.ap.step(t) { sta.on_ap_tx(&with_fcs_slot(a.frame), t); last = t; }
+        sta.step(t);
+    }
+    wakes(&sta, last + 3_072_000, "the loss of the beacon");
+}
+
 #[test]
 fn a_station_whose_relay_carries_frames_sends_no_keepalive() {
     let mut link = StationLink::default();

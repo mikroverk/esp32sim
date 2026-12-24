@@ -253,7 +253,8 @@ Things that cost real time to find out, recorded so they do not have to be found
   in whole chunks and at least one chunk short (`whole_chunks_before`), and the last steps are the
   ones main takes: the cycle of every trap is unchanged. What has no bound at all keeps the chunk
   while it runs: the C3's RTC watchdog, I2S RX, MCPWM, the deep-sleep wake timers, LEDC overflow and
-  plain-duty interrupts, a BLE event queued behind another, and a NAT the host may still answer.
+  plain-duty interrupts, a BLE event queued behind another, a board on UART pins that names no deadline, and a NAT the
+  host may still answer.
   The S3 stayed at the chunk: its steps are already 512 cycles (256 with Wi-Fi), so an idle second
   costs about 20 ms of host CPU, or 66 ms with Wi-Fi.
 - **Cache the instruction-fetch *mapping*, never the bytes.** Superseded by the TLB above, but the

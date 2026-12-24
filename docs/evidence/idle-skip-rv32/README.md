@@ -72,7 +72,7 @@ the first round that finds it due, so the skip is bounded in whole chunks. "Chun
 | UART host input at the line rate, receive timeout (EX279), INT_ENA latency | esp32c3/src/bus.rs:603 | esp32c6/src/bus.rs:711 | deadline |
 | USB Serial/JTAG start of frame | esp-periph/src/usb_serial_jtag.rs:42 | same | round while its interrupt is enabled; otherwise only a status bit |
 | LEDC | esp-periph/src/ledc.rs:331, 244 | same | a fade's end: deadline; overflow or plain-duty interrupt enabled: chunk; otherwise caught up in one tick |
-| RMT | esp32c3/src/soc.rs:302 (31 cycles) | esp-periph/src/rmt_compact.rs:67 (32) | deadline, shorter than the chunk |
+| RMT | esp32c3/src/soc.rs:305 (31 cycles) | esp-periph/src/rmt_compact.rs:67 (32) | deadline, shorter than the chunk |
 | I2C | esp-periph/src/i2c.rs:288 | same | deadline |
 | I2S receive | esp32c3/src/bus.rs:552 | esp32c6/src/bus.rs:668 | chunk: the round feeds the DMA. `next_deadline` says 256 there, more than the chunk, so it cannot stand in |
 | SPI0/1/2, AES, SHA, RSA, GDMA | esp32c3/src/bus.rs:612 | esp32c6/src/bus.rs:730 | no time: done in the round of the write |
@@ -84,12 +84,18 @@ the first round that finds it due, so the skip is bounded in whole chunks. "Chun
 | BLE link controller (`--ble full`) | esp32c3/src/ble_lc.rs:784, 117 | - | deadline; chunk while an event entry waits behind the one in progress, because its due time is read only when it is taken up |
 | Wi-Fi access points, virtual station, NAT | esp-soc/src/wifi.rs:967, wifi/sta.rs:237 | same | round: the next beacon, handshake, DHCP or keep-alive timer, or look at the NAT's sockets (500 us). 0 while a frame waits |
 | A NAT with a flow, a DNS query or a `--hostfwd` listener, or one behind `--wifi-sta` | esp-soc/src/nat.rs:391, wifi.rs:957 | same | chunk, see below |
-| The board | esp32c3/src/soc.rs:302 | esp32c6/src/soc.rs:89 | deadline (`BoardModel::next_deadline` reports every autonomous transition). C3 board with UART pins but no edges: chunk, as `next_deadline` does not ask it |
+| The board | esp32c3/src/soc.rs:305 | esp32c6/src/soc.rs:89 | deadline (`BoardModel::next_deadline` reports every autonomous transition) |
+| A board's UART replies (`BoardModel::uart_rx`) | esp32c3/src/soc.rs:303 | esp32c6/src/soc.rs:109 | deadline, if the board names one: it must count its replies in it, as `--board socket:` does. Chunk for a board with UART pins that names none, and on the C3 for one without edges, as `next_deadline` does not ask it |
 | Script events | `Machine::idle_budget` | same | cut there already |
 
 One model had to change. `UsbSerialJtag::tick` took a single start-of-frame period (250 us) off its
 accumulator per call. After a long tick the rest came out one period per round, a burst of start-of-frame
 bits for one skip. It now keeps the remainder; for ticks up to one period the result is the same.
+
+The console is printed by a round too, every 65,536 cycles or so. A skip would leave text waiting until its
+end, and `--exit-on` would match late, so `Machine::run_unmodeled` prints what waits before a step longer than
+the chunk, and ends the run there on a match. C3 hello with `--exit-on "Restarting in 7"` stops at cycle
+482,242,814; main, which waits for its next print, at 482,279,486.
 
 **The host's clock.** A NAT's peer answers in real time. On main an idle C3 with Wi-Fi ran about 5
 times faster than real time, which already made a 20 ms reply take 100 ms of guest time. With the skip
@@ -153,13 +159,18 @@ cycles and instructions:
 - an LEDC overflow interrupt, which holds the skip at the chunk;
 - the C3's RTC watchdog, which resets at its timeout to the slow tick.
 
+A board that holds a UART reply back for 1 ms is asked for it within a chunk of its time, whether it names the
+deadline (and the machine skips) or not (and it keeps the chunk). A match of `--exit-on` ends the run before
+the skip.
+
 `devices_without_a_deadline_keep_the_chunk` starts the "chunk" rows above one by one, a NAT with and without
-a listener included; the LEDC has its own scenario, and NAT flows, DNS queries and a NAT behind `--wifi-sta`
+a listener and a board on UART pins included; the LEDC has its own scenario, and NAT flows, DNS queries and a NAT behind `--wifi-sta`
 are tested on `StationLink` alone. Unit tests cover
 `whole_chunks_before`, `Ledc::untimed_interrupt`, `BleLc::event_queued`, the start-of-frame phase,
-`StationLink::quiet_until` and `VirtualSta::idle_until`.
+`StationLink::quiet_until` and `VirtualSta::idle_until` (the join steps, DHCP, the lease, the keep-alive and the
+loss of beacons).
 
-Mutants (`mutants.sh`, `mutants.txt`): sixteen on the C3 and ten on the C6, each dropping one guard,
+Mutants (`mutants.sh`, `mutants.txt`): 22 on the C3 and 13 on the C6, each dropping one guard,
 one bound or the grid, or setting the limit to 0. All fail a test. The start-of-frame backlog passes
 `idle_skip` on both chips; the unit test in `esp-periph` catches it.
 
@@ -222,6 +233,10 @@ The S3 runs the reordered `Machine::idle_chunk` too, so pocket-tank was measured
 +0.19 % (5 s), S3 hello +0.01 % and S3 `http_request` +0.13 % (10 s). The guest's instructions on each core, exceptions
 and interrupts are the same as on main in all three.
 
+The review fixes that followed (a UART-pin board without a deadline keeps the chunk; the console is printed before a
+skip) cost between -0.03 and +0.33 % host instructions on ten C3 and C6 runs, observers and `--hostfwd` included
+(`host-insns.txt`).
+
 ## Reproduce
 
 ```sh
@@ -247,4 +262,4 @@ component at 160 MHz. The rest is in `web/wasm/fw/public`. SHA-256 of every inpu
 - An app that leaves the C3's RTC watchdog on, receives over I2S or holds a NAT flow open gains nothing.
 - The C5, P4 and S31 keep the chunk: nobody has audited their buses, and there was no silicon to check against.
 - A board that changes inputs on its own without reporting `next_deadline` would be seen late. That breaks the
-  `BoardModel` contract, which the in-tree boards keep.
+  `BoardModel` contract, which the in-tree boards keep. For UART replies alone, a board that names no deadline at all keeps the chunk.

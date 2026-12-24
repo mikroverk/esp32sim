@@ -120,7 +120,7 @@ impl esp_soc::SocBus for SocBus {
     fn idle_skip_limit(&self) -> u64 {
         let p = &self.periph;
         let air = p.wifi.link.on_air();
-        if air && p.wifi.link.host_may_answer() || p.untimed_activity() || (self.uart_pins && !self.board_edges) { return 0; }
+        if air && p.wifi.link.host_may_answer() || p.untimed_activity() || self.untimed_uart_board() { return 0; }
         let mut limit = u64::from(u32::MAX >> 1);
         if air { limit = limit.min(self.cycles_until_us(p.wifi.link.quiet_until())); }
         if let Some(due) = p.usb.sof_due() { limit = limit.min(due); }
@@ -298,6 +298,9 @@ impl esp_soc::SocBus for SocBus {
 }
 
 impl SocBus {
+    /// A board on UART pins that names no deadline may answer at any cycle. Without edges
+    /// `next_deadline` does not ask it, so what it names does not help there.
+    fn untimed_uart_board(&self) -> bool { self.uart_pins && (!self.board_edges || self.board.next_deadline().is_none()) }
     #[inline(never)]
     fn pin_deadline(&self) -> Option<u64> {
         let timer = match self.periph.cycles_until_timer() { u32::MAX => None, cycles => Some(cycles.max(1) as u64) };

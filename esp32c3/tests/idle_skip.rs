@@ -33,12 +33,19 @@ mod chip {
         // WDTWPROTECT 0xa8, WDTCONFIG1 0x94, WDTCONFIG0 0x90 (WDT_EN bit 31, stage 0 RESET_SYS): rtc_cntl_reg.h
         for (off, v) in [(0xa8, 0x50d8_3aa1), (0x94, ticks), (0x90, 1 << 31 | 3 << 28)] { b.write32(RTC + off, v).unwrap(); }
     }
-    /// Receives on UART pins and says nothing of when.
+    /// UART pins without GPIO edges: the bus does not ask for the deadline.
     struct Pins;
     impl esp_soc::BoardModel for Pins {
         fn name(&self) -> &'static str { "pins" }
         fn uses_uart_pins(&self) -> bool { true }
+        fn next_deadline(&self) -> Option<u64> { Some(1 << 30) }
         fn uses_gpio_edges(&self) -> bool { false }
+    }
+    /// UART pins, GPIO edges by default, no deadline.
+    struct EdgePins;
+    impl esp_soc::BoardModel for EdgePins {
+        fn name(&self) -> &'static str { "edge pins" }
+        fn uses_uart_pins(&self) -> bool { true }
     }
     /// Starts a device on the bus.
     type Start = fn(&mut SocBus);
@@ -49,6 +56,7 @@ mod chip {
         // I2S_RX_CONF 0x20 RX_START bit 2: i2s_reg.h
         ("I2S RX", |b| b.write32(0x6002_d020, 1 << 2).unwrap()),
         ("UART pins of a board without edges", |b| { b.board = Box::new(Pins); b.attach_board_devices(); }),
+        ("UART pins of a board without a deadline", |b| { b.board = Box::new(EdgePins); b.attach_board_devices(); }),
         // the link controller out of reset, then its event request, 0x100 bit 31 (r_sch_prog_ble_push_hack)
         ("queued BLE event", |b| { b.periph.enable_ble_full(false); b.write32(0x6002_6014, 0xffff_ffdf).unwrap(); b.write32(0x6003_1100, 1 << 31).unwrap(); }),
     ];

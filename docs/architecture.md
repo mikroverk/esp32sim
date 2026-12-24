@@ -206,7 +206,7 @@ the web UI, so never in the browser build); time then goes to the deadline in on
 ESP32 does so unless I2S DMA, MCPWM, the Wi-Fi MAC with an access point, station, network or relay
 attached, the RTC watchdog or deep sleep runs ([EX274](experiments.md#ex274)). The C3 and C6 do so
 unless the C3's RTC watchdog, I2S RX, the C6's MCPWM, deep sleep, an LEDC interrupt other than a
-fade's end or a queued BLE event waits ([EX283](experiments.md#ex283)). What their rounds do when they
+fade's end or a queued BLE event waits, or the board has UART pins and names no deadline ([EX283](experiments.md#ex283)). What their rounds do when they
 find it due (a Wi-Fi frame or timer, a look at the NAT's sockets, an enabled USB start of frame) has no
 `next_deadline`, as it lands on a round and not on its own cycle; it bounds the skip in whole chunks
 instead, so the same round finds it. A NAT with an open flow or a `--hostfwd` listener keeps the
