@@ -259,6 +259,8 @@ pub enum DeviceSpec {
     Nt7534 { sclk: u8, mosi: u8, cs: u8, rs: u8 },
     /// A 128×64 ST7920 module in serial mode: SCLK, SID (MOSI) and an active-high CS, no D/C.
     St7920 { sclk: u8, mosi: u8, cs: u8 },
+    /// An SSD1351 colour OLED on SPI, 128 pixels wide and `height` (128 or 96) high.
+    Ssd1351 { sclk: u8, mosi: u8, cs: u8, dc: u8, height: usize },
     Co5300 { host: u8, width: usize, height: usize, x_offset: u16 },
     /// An ILI9341, ILI9486 or ILI9488 on an 8-bit 8080 bus of GPIOs: `WR:RS:CS:D0:..:D7:MODEL`.
     Dcs8080 { wr: u8, rs: u8, cs: u8, data: [u8; 8], model: &'static str },
@@ -336,6 +338,11 @@ impl DeviceSpec {
                     _ => DeviceSpec::St7735 { sclk, mosi, cs, dc: fourth },
                 })
             }
+            "ssd1351" | "ssd1351-128x96" => {
+                let n = numbers(4)?;
+                let height = if kind == "ssd1351" { 128 } else { 96 };
+                Ok(DeviceSpec::Ssd1351 { sclk: byte(n[0], "sclk")?, mosi: byte(n[1], "mosi")?, cs: byte(n[2], "cs")?, dc: byte(n[3], "dc")?, height })
+            }
             "co5300" => {
                 let n = numbers(4)?;
                 if n[1] == 0 || n[1] > 1024 || n[2] == 0 || n[2] > 1024 {
@@ -350,7 +357,7 @@ impl DeviceSpec {
                 if sclk == cs || sclk == so || cs == so { return Err(format!("--device: {kind} needs three different pins, got {s:?}")); }
                 Ok(DeviceSpec::ShiftOut { sclk, cs, so, model: kind })
             }
-            _ => Err(format!("--device: unknown model {kind:?} (tmp102, max30205, adxl345, ina226, amg8833, ms5611, ms5837, max30100, bmp180, bmp280, bmp388, bmp390, bma400, bmi160, bmi270, bmm150, qmc5883l, qmc5883p, lis2mdl, lsm303dlhc-accel, lsm303dlhc-mag, ft5x06, aht10, aht20, aht21, lsm6ds3, mpu6500, mpu6886, mpu9250, lis3dh, lis2dw12, sh1106, tcs34725, htu21d, sht21, si7021, max30102, vl6180x, cardkb2, pn532, serlcd, pcf8523, pcf8574, pcf8574a, mcp23008, mcp23017, drv2605l, rda5807m, ws2812, st7735, ili9341, ili9486, ili9488, nt7534, st7920, co5300, max6675)")),
+            _ => Err(format!("--device: unknown model {kind:?} (tmp102, max30205, adxl345, ina226, amg8833, ms5611, ms5837, max30100, bmp180, bmp280, bmp388, bmp390, bma400, bmi160, bmi270, bmm150, qmc5883l, qmc5883p, lis2mdl, lsm303dlhc-accel, lsm303dlhc-mag, ft5x06, aht10, aht20, aht21, lsm6ds3, mpu6500, mpu6886, mpu9250, lis3dh, lis2dw12, sh1106, tcs34725, htu21d, sht21, si7021, max30102, vl6180x, cardkb2, pn532, serlcd, pcf8523, pcf8574, pcf8574a, mcp23008, mcp23017, drv2605l, rda5807m, ws2812, st7735, ili9341, ili9486, ili9488, nt7534, ssd1351, ssd1351-128x96, st7920, co5300, max6675)")),
         }
     }
 
@@ -384,6 +391,7 @@ pub fn validate_specs(specs: &[DeviceSpec]) -> Result<(), String> {
             | DeviceSpec::Dcs8080 { .. } => Some("a DCS panel (st7735/ili9341/ili9486/ili9488)"),
             DeviceSpec::Nt7534 { .. } => Some("an nt7534 panel"),
             DeviceSpec::St7920 { .. } => Some("an st7920 panel"),
+            DeviceSpec::Ssd1351 { .. } => Some("an ssd1351 panel"),
             DeviceSpec::Co5300 { .. } => Some("a co5300 panel"),
             DeviceSpec::Ws2812 { .. } => None,
             // Several may share SCLK and SO, as on a breadboard; CS is what tells them apart.
@@ -449,6 +457,8 @@ pub struct ConfigurableBoard {
     nt7534_rs: Option<u8>,
     /// A 128×64 ST7920 in serial mode, decoding its own wires (active-high CS, no D/C).
     st7920: Option<crate::devices::st7920::St7920>,
+    /// An SSD1351 colour OLED: the controller, its SPI wires and its D/C pin.
+    ssd1351: Option<(crate::devices::Ssd1351, crate::devices::SpiBitBang, u8)>,
     /// Addressable LED strips, each on the data pin its RMT channel drives.
     strips: Vec<(u8, crate::devices::Ws2812Chain)>,
     /// The fingers an FT5x06 reports, placed by `touch` and `touch_contact`. Kept here so they reach the controller
@@ -477,7 +487,7 @@ pub type MonoRam = std::sync::Arc<std::sync::Mutex<crate::devices::MonoPanel>>;
 
 /// A display a bare board can show, in the order the page lays the panels out.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum PanelSlot { Co5300, Tft, Nt7534, Sh1106, St7920 }
+enum PanelSlot { Co5300, Tft, Ssd1351, Nt7534, Sh1106, St7920 }
 
 fn mono_ram(panel: crate::devices::MonoPanel) -> MonoRam {
     std::sync::Arc::new(std::sync::Mutex::new(panel))
@@ -516,6 +526,7 @@ impl ConfigurableBoard {
         self.buslog = true;
         if let Some(spi) = self.bitbang.as_mut() { spi.record(true); }
         if let Some(spi) = self.nt7534_spi.as_mut() { spi.record(true); }
+        if let Some((_, spi, _)) = self.ssd1351.as_mut() { spi.record(true); }
     }
 
     /// `clock_hz` is the guest's CPU rate: the scripted motion is sampled at `cycle / clock_hz`
@@ -525,7 +536,7 @@ impl ConfigurableBoard {
             specs, motion: std::sync::Arc::new(crate::devices::imu_motion::ImuMotion::default()), pn532_tags: Default::default(),
             tft: None, tft_label: "ST7735 (SPI)", tft_columns_reversed: false, bitbang: None, dc_pin: None, panel: None, panel_host: None,
             sh1106: None, serlcd: Vec::new(), nt7534: None, nt7534_driver: None, nt7534_spi: None, nt7534_rs: None,
-            st7920: None,
+            st7920: None, ssd1351: None,
             strips: Vec::new(), ft5x06: None, gpio_events: 0, spi_tx_log: Vec::new(), clock_hz, buslog: false,
             i8080: None,
             shift_outs: Vec::new(), max6675: Vec::new(), edges: Vec::new(), released: Vec::new(), cycle: 0,
@@ -578,6 +589,9 @@ impl ConfigurableBoard {
                     board.nt7534_rs = Some(rs);
                 }
                 DeviceSpec::St7920 { sclk, mosi, cs } => board.st7920 = Some(crate::devices::st7920::St7920::new(sclk, mosi, cs)),
+                DeviceSpec::Ssd1351 { sclk, mosi, cs, dc, height } => {
+                    board.ssd1351 = Some((crate::devices::Ssd1351::new(height), crate::devices::SpiBitBang::new(sclk, mosi, cs), dc));
+                }
                 DeviceSpec::Ws2812 { pin, leds } => {
                     board.strips.push((pin, crate::devices::Ws2812Chain::new(leds)));
                 }
@@ -622,6 +636,7 @@ impl ConfigurableBoard {
         let mut slots = Vec::new();
         if self.panel.is_some() { slots.push(PanelSlot::Co5300); }
         if self.tft.is_some() { slots.push(PanelSlot::Tft); }
+        if self.ssd1351.is_some() { slots.push(PanelSlot::Ssd1351); }
         if self.nt7534.is_some() { slots.push(PanelSlot::Nt7534); }
         if self.sh1106.is_some() { slots.push(PanelSlot::Sh1106); }
         if self.st7920.is_some() { slots.push(PanelSlot::St7920); }
@@ -632,6 +647,7 @@ impl ConfigurableBoard {
         match slot {
             PanelSlot::Co5300 => "CO5300 (QSPI)",
             PanelSlot::Tft => self.tft_label,
+            PanelSlot::Ssd1351 => "SSD1351 (SPI)",
             PanelSlot::Nt7534 => "NT7534 3.5\" (SPI)",
             PanelSlot::Sh1106 => "SH1106 1.3\" (I2C)",
             PanelSlot::St7920 => "ST7920 128×64 (serial)",
@@ -654,6 +670,10 @@ impl ConfigurableBoard {
             }),
             PanelSlot::Tft => self.tft.as_ref().map(|t| {
                 (t.cols as u32, t.rows as u32, if full { self.tft_glass(t) } else { Vec::new() }, t.pixels_written + t.state_changes)
+            }),
+            PanelSlot::Ssd1351 => self.ssd1351.as_ref().map(|(p, ..)| {
+                let (w, h) = p.size();
+                (w as u32, h as u32, if full { p.visible() } else { Vec::new() }, p.version())
             }),
             PanelSlot::Nt7534 | PanelSlot::Sh1106 => {
                 let ram = if slot == PanelSlot::Nt7534 { self.nt7534.as_ref() } else { self.sh1106.as_ref() }?;
@@ -694,7 +714,7 @@ impl BoardModel for ConfigurableBoard {
     /// attach. A board whose only sensor sits on I2C therefore still needs it, or `--imu-motion`
     /// never leaves the first frame — the clock stays at 0 for the whole run.
     fn uses_gpio_edges(&self) -> bool {
-        self.bitbang.is_some() || self.nt7534_spi.is_some() || !self.shift_outs.is_empty() || self.has_motion_sensor()
+        self.bitbang.is_some() || self.nt7534_spi.is_some() || self.ssd1351.is_some() || !self.shift_outs.is_empty() || self.has_motion_sensor()
             || self.specs.iter().any(|s| matches!(s, DeviceSpec::I2c { model, .. } if model == "drv2605l"))
             || self.specs.iter().any(|s| matches!(s, DeviceSpec::I2c { model, .. } if model == "pcf8523")) || self.st7920.is_some()
     }
@@ -749,6 +769,9 @@ impl BoardModel for ConfigurableBoard {
                     _ => {}
                 }
             }
+            if let Some((panel, spi, dc)) = self.ssd1351.as_mut() {
+                if pin == *dc { panel.dc = level; } else if let Some(b) = spi.pin(pin, level) { panel.byte(b); }
+            }
         }
     }
 
@@ -777,7 +800,7 @@ impl BoardModel for ConfigurableBoard {
     /// A panel wired by `SCLK:MOSI:CS:DC` takes those wires from software or from a GP-SPI host
     /// routed onto them, as on a breadboard: Adafruit's hardware-SPI constructors and TFT_eSPI use
     /// the host. The routes are decoded only when such a panel is wired.
-    fn uses_spi_pins(&self) -> bool { self.bitbang.is_some() || self.nt7534_spi.is_some() || self.st7920.is_some() }
+    fn uses_spi_pins(&self) -> bool { self.bitbang.is_some() || self.nt7534_spi.is_some() || self.ssd1351.is_some() || self.st7920.is_some() }
     /// D/C (RS) is a GPIO: the bus flushes its edges to `gpio_changes` before the transaction, so
     /// the panel already holds the level these bytes are sent with.
     fn spi_transfer_pins(&mut self, host: u8, pins: SpiPins, tx: &[u8], rx_len: usize) -> Vec<u8> {
@@ -790,6 +813,9 @@ impl BoardModel for ConfigurableBoard {
         }
         // The ST7920's CS is a GPIO held high, which the board has followed from `gpio_changes`.
         if let Some(lcd) = self.st7920.as_mut() { if lcd.wired_to(pins) { lcd.spi_bytes(tx); } }
+        if let Some((panel, spi, _)) = self.ssd1351.as_mut() {
+            if spi.wired_to(pins) { for &b in tx { panel.byte(b); } }
+        }
         rx
     }
 
@@ -874,6 +900,8 @@ impl BoardModel for ConfigurableBoard {
             Some((panel.width() as u32, panel.height() as u32, panel.visible(), panel.frames + panel.state_changes()))
         } else if let Some(tft) = &self.tft {
             Some((tft.cols as u32, tft.rows as u32, self.tft_glass(tft), tft.pixels_written + tft.state_changes))
+        } else if self.ssd1351.is_some() {
+            self.slot_frame(PanelSlot::Ssd1351, true)
         } else if let Some(ram) = &self.nt7534 {
             Some(mono_display(ram))
         } else {
@@ -886,6 +914,8 @@ impl BoardModel for ConfigurableBoard {
             panel.frames + panel.state_changes()
         } else if let Some(tft) = &self.tft {
             tft.pixels_written + tft.state_changes
+        } else if let Some((panel, ..)) = &self.ssd1351 {
+            panel.version()
         } else if let Some(ram) = self.nt7534.as_ref().or(self.sh1106.as_ref()) {
             let panel = mono_lock(ram);
             panel.pixels_written + panel.state_changes
@@ -911,6 +941,8 @@ impl BoardModel for ConfigurableBoard {
             panel.frames
         } else if let Some(tft) = &self.tft {
             tft.frames
+        } else if let Some((panel, ..)) = &self.ssd1351 {
+            panel.frames
         } else if let Some(ram) = self.nt7534.as_ref().or(self.sh1106.as_ref()) {
             // A whole 128x64 frame is 1024 bytes; pixels_written counts bits, eight per byte.
             mono_lock(ram).pixels_written / 8192
@@ -947,7 +979,7 @@ impl BoardModel for ConfigurableBoard {
             if self.spi_tx_log.len() > 24 { out.push_str(&format!("[buslog]   … {} more\n", self.spi_tx_log.len() - 24)); }
         }
         if self.buslog {
-            for (label, spi) in [("dcs", self.bitbang.as_ref()), ("nt7534", self.nt7534_spi.as_ref())] {
+            for (label, spi) in [("dcs", self.bitbang.as_ref()), ("nt7534", self.nt7534_spi.as_ref()), ("ssd1351", self.ssd1351.as_ref().map(|p| &p.1))] {
                 let Some(spi) = spi else { continue };
                 let frames = spi.frames();
                 if frames.is_empty() { continue; }
@@ -965,6 +997,9 @@ impl BoardModel for ConfigurableBoard {
         }
         if let Some(tft) = &self.tft {
             out.push_str(&format!("[emu] tft: {} RAMWR, {} pixels, madctl={:#x}\n", tft.frames, tft.pixels_written, tft.madctl));
+        }
+        if let Some((p, ..)) = &self.ssd1351 {
+            out.push_str(&format!("[emu] ssd1351: {} RAM writes, {} pixels, display {}, remap={:#x}\n", p.frames, p.pixels_written, if p.on() { "on" } else { "off" }, p.remap()));
         }
         if let Some(panel) = &self.panel {
             out.push_str(&format!("[emu] panel: {} frames, {}x{}, display {}, {}, brightness {}\n", panel.frames, panel.width(), panel.height(),
@@ -1376,6 +1411,62 @@ mod configurable_tests {
             let board = ConfigurableBoard::new(vec![DeviceSpec::parse(spec).unwrap()], 1_000_000_000);
             assert!(!board.uses_spi_pins(), "{spec} has no SCLK/MOSI/CS wires");
         }
+    }
+
+    /// Adafruit_SSD1351 1.3.4 on SCLK 2, MOSI 1, CS 41, D/C 40: `begin()`'s register writes that reach the
+    /// picture, then `fillRect(1, 2, 2, 1, 0xF800)` and `drawPixel(127, 95, 0x07E0)`. Its software-SPI constructor
+    /// toggles the wires, its hardware one uses a GP-SPI host with CS as a GPIO.
+    fn draw_ssd1351(board: &mut ConfigurableBoard, hardware: bool, cs: bool) {
+        board.gpio_changes(&[(41, cs)]);
+        for (cmd, data) in [(0xfdu8, &[0x12u8][..]), (0xfd, &[0xb1]), (0xae, &[]), (0xca, &[127]), (0xa2, &[0]), (0xa6, &[]), (0xaf, &[]),
+            (0xa0, &[0x74]), (0xa1, &[96]), (0x15, &[1, 2]), (0x75, &[2, 2]), (0x5c, &[0xf8, 0, 0xf8, 0]), (0x15, &[127, 127]), (0x75, &[95, 95]), (0x5c, &[0x07, 0xe0])] {
+            for (dc, bytes) in [(false, &[cmd][..]), (true, data)] {
+                board.gpio_changes(&[(40, dc)]);
+                if hardware { board.spi_transfer_pins(2, routed(if cs { 0 } else { 1 << 41 }), bytes, 0); continue; }
+                for &b in bytes { for bit in 0..8 { board.gpio_changes(&[(1, b & (0x80 >> bit) != 0), (2, true), (2, false)]); } }
+            }
+        }
+        board.gpio_changes(&[(41, true)]);
+    }
+
+    #[test]
+    fn adafruit_draws_on_an_ssd1351_bit_banged_and_over_hardware_spi() {
+        let lit = |px: &[u16]| px.iter().enumerate().filter(|p| *p.1 != 0).map(|(i, &c)| (i % 128, i / 128, c)).collect::<Vec<_>>();
+        for hardware in [false, true] {
+            let mut board = ConfigurableBoard::new(vec![DeviceSpec::parse("2:1:41:40:ssd1351-128x96").unwrap()], 1_000_000_000);
+            assert!(board.uses_gpio_edges() && board.uses_spi_pins());
+            draw_ssd1351(&mut board, hardware, false);
+            let (w, h, px, version) = board.display().unwrap();
+            assert_eq!((w, h, lit(&px)), (128, 96, vec![(1, 2, 0xf800), (2, 2, 0xf800), (127, 95, 0x07e0)]), "hardware {hardware}");
+            assert_eq!((version, board.display_frames()), (board.display_version(), 2));
+            assert_eq!(board.report(), "[emu] ssd1351: 2 RAM writes, 3 pixels, display on, remap=0x74\n");
+            let mut idle = ConfigurableBoard::new(vec![DeviceSpec::parse("2:1:41:40:ssd1351").unwrap()], 1_000_000_000);
+            draw_ssd1351(&mut idle, hardware, true);
+            assert_eq!((idle.display_version(), idle.display().unwrap().2), (0, vec![0; 128 * 128]), "CS stayed high, hardware {hardware}");
+            let mut other = ConfigurableBoard::new(vec![DeviceSpec::parse("12:1:41:40:ssd1351").unwrap()], 1_000_000_000);
+            draw_ssd1351(&mut other, hardware, false);
+            assert_eq!(other.display_version(), 0, "SCLK is on another pin, hardware {hardware}");
+        }
+    }
+
+    #[test]
+    fn an_ssd1351_has_its_own_slot() {
+        assert_eq!(DeviceSpec::parse("2:1:41:40:SSD1351").unwrap(), DeviceSpec::Ssd1351 { sclk: 2, mosi: 1, cs: 41, dc: 40, height: 128 });
+        for bad in ["2:1:41:ssd1351", "2:1:41:40:39:ssd1351", "2:1:256:40:ssd1351", "2:1:41:40:ssd1331", "2:1:41:40:ssd1327"] { assert!(DeviceSpec::parse(bad).is_err(), "{bad}"); }
+        let specs = |list: &[&str]| list.iter().map(|s| DeviceSpec::parse(s).unwrap()).collect::<Vec<_>>();
+        assert!(validate_specs(&specs(&["2:1:41:40:ssd1351", "12:11:10:9:ssd1351-128x96"])).is_err(), "one SSD1351 slot");
+        let two = specs(&["12:11:10:9:ili9341", "2:1:41:40:ssd1351"]);
+        assert!(validate_specs(&two).is_ok());
+        let mut board = ConfigurableBoard::new(two, 1_000_000_000);
+        assert_eq!((board.display_label(1), board.extra_displays()), ("SSD1351 (SPI)", 1));
+        let (w, h, _, idle) = board.extra_display(0, u64::MAX).unwrap();
+        assert_eq!((w, h), (128, 128));
+        assert!(board.extra_display(0, idle).is_none(), "an idle panel copies nothing");
+        board.record_buslog();
+        draw_ssd1351(&mut board, false, false);
+        assert_eq!(board.display_version(), 0, "the ILI9341's wires stayed quiet");
+        assert!(board.extra_display(0, idle).is_some());
+        assert!(board.report().contains("[buslog] ssd1351: 1 CS transactions (MSB-first)"), "{}", board.report());
     }
 
     #[test]

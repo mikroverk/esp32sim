@@ -12,6 +12,11 @@ It also models the board around the chip: displays, touch, LEDs, buttons, audio,
 
 Try it in your browser, nothing to install: https://mikroverk.github.io/esp32sim/
 
+<p align="center">
+  <a href="https://www.youtube.com/watch?v=vBkiN0hoFd4"><img src="docs/assets/film-0.5.0.webp" alt="Watch the esp32sim 0.5.0 film on YouTube: a Cardputer ADV turning into a wireframe" width="480"></a><br>
+  <a href="https://www.youtube.com/watch?v=vBkiN0hoFd4">Watch the 0.5.0 film (1 min)</a>
+</p>
+
 `--chip esp32 --board ai-thinker-cam --cam-image image.ppm` supplies the AI-Thinker
 ESP32-CAM's OV2640 with a BMP/PPM still image. Capture supports raw RGB565/YUV422
 into internal DRAM at a fixed approximate 10 FPS; the usual JPEG+PSRAM
