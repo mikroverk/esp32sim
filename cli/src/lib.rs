@@ -150,6 +150,24 @@ mod interrupt {
     pub fn pending() -> bool { false }
 }
 
+/// Windows runs a process without a visible window at EcoQoS: efficiency cores, reduced clock. The S3 ran
+/// 2.6 times slower that way on an i9-12900 (EX284), so ask for full speed. A refusal changes nothing.
+#[cfg(windows)]
+fn full_speed() {
+    #[repr(C)] struct PowerThrottling { version: u32, control: u32, state: u32 }
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetCurrentProcess() -> *mut std::ffi::c_void;
+        fn SetProcessInformation(process: *mut std::ffi::c_void, class: i32, info: *const PowerThrottling, size: u32) -> i32;
+    }
+    // PROCESS_POWER_THROTTLING_EXECUTION_SPEED (1) controlled and off; class 4 is ProcessPowerThrottling.
+    let info = PowerThrottling { version: 1, control: 1, state: 0 };
+    // SAFETY: the pseudo-handle needs no closing, and `info` outlives the call with its exact size.
+    unsafe { SetProcessInformation(GetCurrentProcess(), 4, &info, std::mem::size_of::<PowerThrottling>() as u32); }
+}
+#[cfg(not(windows))]
+fn full_speed() {}
+
 fn apply_adc_raw<S: Soc>(m: &mut Machine<S>, specs: &[(u8, u16)]) {
     for &(pin, raw) in specs {
         if !m.bus.adc_set_raw(pin, raw) { usage_error(&format!("--adc-raw: GPIO{pin} is not an ADC pad on this chip")); }
@@ -441,6 +459,7 @@ pub fn parse(args: &[String], default_chip: &str) -> Opts {
 fn find_rom(name: &str) -> Option<PathBuf> { esp_soc::rom::find(name) }
 
 pub fn run_cli(default_chip: &str) {
+    full_speed();
     let args: Vec<String> = std::env::args().collect();
     let mut o = parse(&args, default_chip);
     if o.cam_stream.is_some() != o.cam_size.is_some() { usage_error("--cam-stream and --cam-size must be supplied together"); }

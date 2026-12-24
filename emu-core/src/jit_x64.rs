@@ -24,6 +24,23 @@ pub enum Alu { Add = 0, Or = 1, And = 4, Sub = 5, Xor = 6, Cmp = 7 }
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Sh { Shl = 4, Shr = 5, Sar = 7 }
 
+/// Scalar single-precision operations (the second opcode byte).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Ss { Add = 0x58, Mul = 0x59, Sub = 0x5c, Div = 0x5e }
+
+/// Packed-integer operations (the second opcode byte, after 0x66 0x0f).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Px {
+    Movdqa = 0x6f, Unpcklbw = 0x60, Unpcklwd = 0x61, Unpckldq = 0x62, Packsswb = 0x63, Unpckhbw = 0x68, Unpckhwd = 0x69, Unpckhdq = 0x6a, Packssdw = 0x6b,
+    Cmpgtb = 0x64, Cmpgtw = 0x65, Cmpgtd = 0x66, Cmpeqb = 0x74, Cmpeqw = 0x75, Cmpeqd = 0x76,
+    Srld = 0xd2, Srad = 0xe2, Mullw = 0xd5, Mulhuw = 0xe4, Mulhw = 0xe5,
+    Subsb = 0xe8, Subsw = 0xe9, Minsw = 0xea, Addsb = 0xec, Addsw = 0xed, Maxsw = 0xee, And = 0xdb, Or = 0xeb, Xor = 0xef,
+}
+/// Packed shifts by an immediate.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum PxShift { Sraw, Sllw, Srad, Slld }
+impl PxShift { fn code(self) -> (u8, u8) { match self { PxShift::Sraw => (0x71, 4), PxShift::Sllw => (0x71, 6), PxShift::Srad => (0x72, 4), PxShift::Slld => (0x72, 6) } } }
+
 /// A memory operand `[base + index * (1 << scale) + disp]`.
 #[derive(Clone, Copy)]
 pub struct Mem { base: Reg, index: Option<(Reg, u8)>, disp: i32 }
@@ -80,6 +97,9 @@ impl Asm {
         let x = m.index.map_or(0, |(i, _)| i);
         self.rex(w, reg, x, m.base, byte);
         self.code.extend_from_slice(op);
+        self.mem_operand(reg, m);
+    }
+    fn mem_operand(&mut self, reg: Reg, m: Mem) {
         let b = m.base & 7;
         // rbp/r13 as a base have no displacement-free form; rsp/r12 always need a SIB byte
         let md = if m.disp == 0 && b != 5 { 0 } else if i8::try_from(m.disp).is_ok() { 1 } else { 2 };
@@ -167,6 +187,37 @@ impl Asm {
     /// Shift by cl (masked to 5 bits; 6 for `_q`).
     pub fn shift_cl(&mut self, k: Sh, r: Reg) { self.op_rr(false, false, &[0xd3], k as u8, r); }
     pub fn shift_cl_q(&mut self, k: Sh, r: Reg) { self.op_rr(true, false, &[0xd3], k as u8, r); }
+
+    // ---------------------------------------------------------------- scalar single precision (xmm0-xmm7)
+    pub fn movss_load(&mut self, x: Reg, m: Mem) { self.b(0xf3); self.op_rm(false, false, &[0x0f, 0x10], x, m); }
+    pub fn movss_store(&mut self, m: Mem, x: Reg) { self.b(0xf3); self.op_rm(false, false, &[0x0f, 0x11], x, m); }
+    /// `addss` / `mulss` / `subss` / `divss x, dword [m]`
+    pub fn ss(&mut self, op: Ss, x: Reg, m: Mem) { self.b(0xf3); self.op_rm(false, false, &[0x0f, op as u8], x, m); }
+    pub fn mulss(&mut self, d: Reg, s: Reg) { self.b(0xf3); self.op_rr(false, false, &[0x0f, 0x59], d, s); }
+    pub fn ucomiss(&mut self, a: Reg, b: Reg) { self.op_rr(false, false, &[0x0f, 0x2e], a, b); }
+    pub fn ucomiss_m(&mut self, a: Reg, m: Mem) { self.op_rm(false, false, &[0x0f, 0x2e], a, m); }
+    pub fn xorps(&mut self, d: Reg, s: Reg) { self.op_rr(false, false, &[0x0f, 0x57], d, s); }
+    /// `cvtsi2ss x, r32`
+    pub fn cvtsi2ss(&mut self, x: Reg, r: Reg) { self.b(0xf3); self.op_rr(false, false, &[0x0f, 0x2a], x, r); }
+    /// `movd x, r32`
+    pub fn movd(&mut self, x: Reg, r: Reg) { self.b(0x66); self.op_rr(false, false, &[0x0f, 0x6e], x, r); }
+    /// `vfmadd231ss d, a, [m]` (d = a*m + d) or, negated, `vfnmadd231ss` (d = -a*m + d). Needs FMA3.
+    pub fn vfma231ss(&mut self, negated: bool, d: Reg, a: Reg, m: Mem) {
+        debug_assert!(d < 8 && m.base < 8 && m.index.is_none());
+        self.code.extend_from_slice(&[0xc4, 0xe2, (!a & 15) << 3 | 1, if negated { 0xbd } else { 0xb9 }]);
+        self.mem_operand(d, m);
+    }
+    // ---------------------------------------------------------------- packed integers (SSE2, xmm0-xmm7)
+    pub fn movdqu_load(&mut self, x: Reg, m: Mem) { self.b(0xf3); self.op_rm(false, false, &[0x0f, 0x6f], x, m); }
+    pub fn movdqu_store(&mut self, m: Mem, x: Reg) { self.b(0xf3); self.op_rm(false, false, &[0x0f, 0x7f], x, m); }
+    pub fn movdqa(&mut self, d: Reg, s: Reg) { self.px(Px::Movdqa, d, s); }
+    pub fn px(&mut self, op: Px, d: Reg, s: Reg) { self.b(0x66); self.op_rr(false, false, &[0x0f, op as u8], d, s); }
+    /// Shift each lane by an immediate; `Px::Sll16` and the other shifts of `px` take the count from a register.
+    pub fn px_shift(&mut self, op: PxShift, x: Reg, n: u8) { let (o, d) = op.code(); self.b(0x66); self.op_rr(false, false, &[0x0f, o], d, x); self.b(n); }
+    pub fn pshufd(&mut self, d: Reg, s: Reg, sel: u8) { self.b(0x66); self.op_rr(false, false, &[0x0f, 0x70], d, s); self.b(sel); }
+    pub fn pshuflw(&mut self, d: Reg, s: Reg, sel: u8) { self.b(0xf2); self.op_rr(false, false, &[0x0f, 0x70], d, s); self.b(sel); }
+    /// `test byte [m], imm8`
+    pub fn test_mi8(&mut self, m: Mem, imm: u8) { self.op_rm(false, false, &[0xf6], 0, m); self.b(imm); }
 
     // ---------------------------------------------------------------- stack and control
     pub fn push(&mut self, r: Reg) { self.rex(false, 0, 0, r, false); self.b(0x50 + (r & 7)); }
@@ -295,6 +346,59 @@ mod tests {
         t!("shr eax, cl", a.shift_cl(Sh::Shr, RAX));
         t!("sar eax, cl", a.shift_cl(Sh::Sar, RAX));
         t!("shr rax, cl", a.shift_cl_q(Sh::Shr, RAX));
+        t!("movss xmm0, dword ptr [rbx + 0x180]", a.movss_load(0, mem(RBX, 0x180)));
+        t!("movss xmm1, dword ptr [r8 + r9]", a.movss_load(1, mem_idx(R8, R9, 0, 0)));
+        t!("movss dword ptr [rbx + 0x184], xmm0", a.movss_store(mem(RBX, 0x184), 0));
+        t!("addss xmm0, dword ptr [rbx + 0x180]", a.ss(Ss::Add, 0, mem(RBX, 0x180)));
+        t!("mulss xmm0, dword ptr [rbx + 0x180]", a.ss(Ss::Mul, 0, mem(RBX, 0x180)));
+        t!("subss xmm1, dword ptr [rbx + 0x180]", a.ss(Ss::Sub, 1, mem(RBX, 0x180)));
+        t!("divss xmm0, dword ptr [rbx + 0x10]", a.ss(Ss::Div, 0, mem(RBX, 0x10)));
+        t!("mulss xmm0, xmm1", a.mulss(0, 1));
+        t!("ucomiss xmm0, xmm0", a.ucomiss(0, 0));
+        t!("ucomiss xmm0, dword ptr [rbx + 0x180]", a.ucomiss_m(0, mem(RBX, 0x180)));
+        t!("xorps xmm0, xmm0", a.xorps(0, 0));
+        t!("cvtsi2ss xmm0, eax", a.cvtsi2ss(0, RAX));
+        t!("movd xmm1, ecx", a.movd(1, RCX));
+        t!("vfmadd231ss xmm0, xmm1, dword ptr [rbx + 0x180]", a.vfma231ss(false, 0, 1, mem(RBX, 0x180)));
+        t!("vfnmadd231ss xmm0, xmm1, dword ptr [rbx + 0x10]", a.vfma231ss(true, 0, 1, mem(RBX, 0x10)));
+        t!("test byte ptr [rbx + 0x190], 1", a.test_mi8(mem(RBX, 0x190), 1));
+        t!("movdqu xmm0, xmmword ptr [rbx + 0x200]", a.movdqu_load(0, mem(RBX, 0x200)));
+        t!("movdqu xmmword ptr [r8 + r9], xmm2", a.movdqu_store(mem_idx(R8, R9, 0, 0), 2));
+        t!("movdqa xmm1, xmm2", a.px(Px::Movdqa, 1, 2));
+        t!("punpcklbw xmm1, xmm2", a.px(Px::Unpcklbw, 1, 2));
+        t!("punpcklwd xmm1, xmm2", a.px(Px::Unpcklwd, 1, 2));
+        t!("punpckldq xmm1, xmm2", a.px(Px::Unpckldq, 1, 2));
+        t!("packsswb xmm1, xmm2", a.px(Px::Packsswb, 1, 2));
+        t!("punpckhbw xmm1, xmm2", a.px(Px::Unpckhbw, 1, 2));
+        t!("punpckhwd xmm1, xmm2", a.px(Px::Unpckhwd, 1, 2));
+        t!("punpckhdq xmm1, xmm2", a.px(Px::Unpckhdq, 1, 2));
+        t!("packssdw xmm1, xmm2", a.px(Px::Packssdw, 1, 2));
+        t!("pcmpgtb xmm1, xmm2", a.px(Px::Cmpgtb, 1, 2));
+        t!("pcmpgtw xmm1, xmm2", a.px(Px::Cmpgtw, 1, 2));
+        t!("pcmpgtd xmm1, xmm2", a.px(Px::Cmpgtd, 1, 2));
+        t!("pcmpeqb xmm1, xmm2", a.px(Px::Cmpeqb, 1, 2));
+        t!("pcmpeqw xmm1, xmm2", a.px(Px::Cmpeqw, 1, 2));
+        t!("pcmpeqd xmm1, xmm2", a.px(Px::Cmpeqd, 1, 2));
+        t!("psrld xmm1, xmm2", a.px(Px::Srld, 1, 2));
+        t!("psrad xmm1, xmm2", a.px(Px::Srad, 1, 2));
+        t!("pmullw xmm1, xmm2", a.px(Px::Mullw, 1, 2));
+        t!("pmulhuw xmm1, xmm2", a.px(Px::Mulhuw, 1, 2));
+        t!("pmulhw xmm1, xmm2", a.px(Px::Mulhw, 1, 2));
+        t!("psubsb xmm1, xmm2", a.px(Px::Subsb, 1, 2));
+        t!("psubsw xmm1, xmm2", a.px(Px::Subsw, 1, 2));
+        t!("pminsw xmm1, xmm2", a.px(Px::Minsw, 1, 2));
+        t!("paddsb xmm1, xmm2", a.px(Px::Addsb, 1, 2));
+        t!("paddsw xmm1, xmm2", a.px(Px::Addsw, 1, 2));
+        t!("pmaxsw xmm1, xmm2", a.px(Px::Maxsw, 1, 2));
+        t!("pand xmm1, xmm2", a.px(Px::And, 1, 2));
+        t!("por xmm1, xmm2", a.px(Px::Or, 1, 2));
+        t!("pxor xmm1, xmm2", a.px(Px::Xor, 1, 2));
+        t!("psraw xmm3, 8", a.px_shift(PxShift::Sraw, 3, 8));
+        t!("psllw xmm3, 8", a.px_shift(PxShift::Sllw, 3, 8));
+        t!("psrad xmm3, 16", a.px_shift(PxShift::Srad, 3, 16));
+        t!("pslld xmm3, 16", a.px_shift(PxShift::Slld, 3, 16));
+        t!("pshufd xmm0, xmm1, 0", a.pshufd(0, 1, 0));
+        t!("pshuflw xmm0, xmm1, 0", a.pshuflw(0, 1, 0));
         t!("push rbx", a.push(RBX));
         t!("push r15", a.push(R15));
         t!("pop rbp", a.pop(RBP));

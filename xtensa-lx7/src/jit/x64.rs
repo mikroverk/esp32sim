@@ -11,11 +11,11 @@
 //! r11 the guest register index. Guest register `n` lives at `ar[(r12d + n) & 63]`.
 use super::host::{EXIT_CUT, EXIT_END, EXIT_LEFT, EXIT_TRAP, EXIT_TRAP_PRE, H_EXEC, H_OVERFLOW, H_PIE, H_RAISE_MEM, H_READ16, H_READ32, H_READ8, H_WRITE16, H_WRITE32, H_WRITE8};
 pub use super::host::{run, CodeCache, Helpers, AVAILABLE, CODE_CUT, CODE_END, CODE_LEFT, CODE_TRAP, CODE_TRAP_PRE, NONE};
-use super::x64::{mem, mem_idx, Alu, Asm, Cond, Label, Mem, Reg, Sh, R10, R11, R12, R13, R14, R15, R8, R9, RAX, RBP, RBX, RCX, RDI, RDX, RSI, RSP};
+use super::x64::{mem, mem_idx, Alu, Asm, Cond, Label, Mem, Px, PxShift, Reg, Sh, Ss, R10, R11, R12, R13, R14, R15, R8, R9, RAX, RBP, RBX, RCX, RDI, RDX, RSI, RSP};
 use crate::block::BlockInsn;
 use crate::bus::{TlbEntry, TLB_ENTRIES, TLB_INDEX_SHIFT, TLB_XOR_SHIFT, VPAGE_SHIFT};
-use crate::decode::Op;
-use crate::state::{exc, Cpu};
+use crate::decode::{Insn, Op};
+use crate::state::{exc, ps, Cpu};
 
 const OFF_PC: i32 = std::mem::offset_of!(Cpu, pc) as i32;
 const OFF_AR: i32 = std::mem::offset_of!(Cpu, ar) as i32;
@@ -27,6 +27,11 @@ const OFF_LBEG: i32 = std::mem::offset_of!(Cpu, lbeg) as i32;
 const OFF_LEND: i32 = std::mem::offset_of!(Cpu, lend) as i32;
 const OFF_LCOUNT: i32 = std::mem::offset_of!(Cpu, lcount) as i32;
 const OFF_BR: i32 = std::mem::offset_of!(Cpu, br) as i32;
+const OFF_FR: i32 = std::mem::offset_of!(Cpu, fr) as i32;
+const OFF_QR: i32 = std::mem::offset_of!(Cpu, qr) as i32;
+const OFF_SAR_BYTE: i32 = std::mem::offset_of!(Cpu, sar_byte) as i32;
+const OFF_PIE_MODE: i32 = std::mem::offset_of!(Cpu, approximate_pie_mode) as i32;
+const OFF_CPENABLE: i32 = std::mem::offset_of!(Cpu, cpenable) as i32;
 
 const TLB_INDEX_BITS: u32 = TLB_ENTRIES.ilog2();
 /// Scale an index by the entry size: size == TLB_ENTRY_ODD << TLB_ENTRY_SHIFT.
@@ -66,6 +71,8 @@ fn ar_idx(a: &mut Asm, n: u8) { a.lea(IDX, mem(WB4, n as i32)); a.alu_ri(Alu::An
 fn ar_slot() -> Mem { mem_idx(CPU, IDX, 2, OFF_AR) }
 fn ld_ar(a: &mut Asm, dst: Reg, n: u8) { ar_idx(a, n); a.load(dst, ar_slot()); }
 fn st_ar(a: &mut Asm, n: u8, src: Reg) { ar_idx(a, n); a.store(ar_slot(), src); }
+fn fr(n: u8) -> Mem { mem(CPU, OFF_FR + 4 * (n as i32 & 15)) }
+fn qr(n: i32) -> Mem { mem(CPU, OFF_QR + 16 * (n & 7)) }
 fn add_imm(a: &mut Asm, r: Reg, imm: u32) { if imm != 0 { a.alu_ri(Alu::Add, r, imm); } }
 /// One instruction through the interpreter (`h_exec` / `h_pie`): eax holds its result bits.
 fn call_exec(a: &mut Asm, insn: u64, pc: u32, h: u32) { a.mov_q(RDI, CPU); a.mov_q(RSI, BUS); a.mov_ri_q(RDX, insn); a.mov_ri(RCX, pc); a.call_m(mem(HELP, h as i32)); }
@@ -109,6 +116,246 @@ impl<'a> Gen<'a> {
         a.mov(R9, RSI); a.sub(R9, R8);                                              // offset
         a.load_q(R8, mem(RAX, TLB_BASE));
     }
+    /// After `tlb_probe` (rax = &entry, r9d = offset): go on only when the entry is writable and the
+    /// write-version bump touches one page and not its first three bytes (an instruction may
+    /// straddle into it).
+    fn store_check(&mut self, size: u32, slow: Label) {
+        let a = &mut self.a;
+        a.load_u16(RCX, mem(RAX, TLB_WRITABLE)); a.test(RCX, RCX); a.jcc(Cond::E, slow);
+        a.mov(RCX, R9); a.alu_ri(Alu::And, RCX, (1 << VPAGE_SHIFT) - 1); a.alu_ri(Alu::Sub, RCX, emu_core::bus::PREV_PAGE_BYTES);
+        a.alu_ri(Alu::Cmp, RCX, (1 << VPAGE_SHIFT) - emu_core::bus::PREV_PAGE_BYTES - size); a.jcc(Cond::A, slow);
+    }
+    /// `bumps` write-version steps for the store just made, one per word as the bus counts them.
+    /// Unconditional on native backends; watched-code gating is used by the WASM one.
+    fn bump_version(&mut self, bumps: u32) {
+        let a = &mut self.a;
+        a.load(RCX, mem(RAX, TLB_VBASE)); a.mov(R11, R9); a.shift(Sh::Shr, R11, VPAGE_SHIFT); a.add(RCX, R11);
+        a.load_q(RAX, mem(RSP, PVER_ARG));
+        if bumps == 1 { a.inc_m(mem_idx(RAX, RCX, 2, 0)); } else { a.alu_mi(Alu::Add, mem_idx(RAX, RCX, 2, 0), bumps); }
+    }
+    /// Out of line, the whole instruction through the interpreter, from unchanged state. It does the
+    /// loop back-edge itself, so it rejoins at `resume`, behind the inline one.
+    fn exec_stub(&mut self, slow: Label, resume: Label, insn: u64, pc: u32, next: u32, helper: u32) {
+        let (tr, el) = (self.exit_trap, self.exit_left);
+        self.stubs.push(Box::new(move |a: &mut Asm| {
+            a.bind(slow);
+            call_exec(a, insn, pc, helper);
+            a.test_ri(RAX, 1); a.jcc(Cond::Ne, tr);
+            a.load(WB4, mem(CPU, OFF_WB)); a.shift(Sh::Shl, WB4, 2);
+            a.alu_mi(Alu::Cmp, mem(CPU, OFF_PC), next); a.jcc(Cond::Ne, el);
+            a.test_ri(RAX, 2); a.jcc(Cond::Ne, el);
+            a.jmp(resume);
+        }));
+    }
+    /// Store xmm0 to FR `r` unless it is a NaN: which payload survives depends on how the host
+    /// compiler ordered the operands, so the interpreter computes those.
+    fn st_fr(&mut self, r: u8, slow: Label) { self.a.ucomiss(0, 0); self.a.jcc(Cond::P, slow); self.a.movss_store(fr(r), 0); }
+    /// A PIE instruction on whole Q registers, as SSE2. False, with nothing emitted, for what the
+    /// interpreter keeps. Memory is probed before any register changes, so `slow` can restart it.
+    fn vector(&mut self, i: &Insn, fast: bool, slow: Label) -> bool {
+        use crate::pie::{extract, ArithOp, Cmp, Kind, Mode, Role, OPS};
+        let p = &OPS[i.imm as usize];
+        let o = extract(i.raw, p);
+        // (store, bytes, post-increment) of the instruction's memory access
+        let access = match p.kind {
+            Kind::Vld128(m) | Kind::LdUsar(m) => Some((false, 16, m)),
+            Kind::Vst128(m) => Some((true, 16, m)),
+            Kind::Ldbc { w, mode } => Some((false, w as u32 / 8, mode)),
+            Kind::Ldhbc16 | Kind::Arith { ld: true, .. } => Some((false, 16, Mode::Incp)),
+            Kind::Arith { st: true, .. } => Some((true, 16, Mode::Incp)),
+            _ => None,
+        };
+        let known = match p.kind {
+            Kind::Arith { op: ArithOp::Adds | ArithOp::Subs, w, .. } => w != 32,
+            Kind::Arith { op: ArithOp::Max | ArithOp::Min | ArithOp::Mul { .. }, w, .. } => w == 16,
+            Kind::Vunzip { w } => w != 32,
+            Kind::Vzip { .. } | Kind::Vcmp { .. } | Kind::ZeroQ | Kind::MvQr | Kind::Andq | Kind::Orq | Kind::Xorq => true,
+            _ => access.is_some(),
+        };
+        if !known || (access.is_some() && !fast) { return false; }
+        self.a.test_mi8(mem(CPU, OFF_CPENABLE), 1 << 3); self.a.jcc(Cond::E, slow);
+        let base = o.get(Role::As) as u8;
+        if let Some((store, size, _)) = access {
+            // `exec_table` charges the timing experiments (EX059)
+            if matches!(p.kind, Kind::Vld128(_) | Kind::Vst128(_) | Kind::LdUsar(_)) { self.a.alu_mi(Alu::Cmp, mem(CPU, OFF_PIE_MODE), 0); self.a.jcc(Cond::Ne, slow); }
+            ld_ar(&mut self.a, RSI, base);
+            if p.kind == Kind::LdUsar(Mode::Ip) || p.kind == Kind::LdUsar(Mode::Xp) { self.a.mov(RDX, RSI); }
+            if size > 1 { self.a.alu_ri(Alu::And, RSI, !(size - 1)); }
+            self.tlb_probe(size, slow);
+            if store { self.store_check(size, slow); }
+        }
+        let host = mem_idx(R8, R9, 0, 0);
+        let q = |role: Role| qr(o.get(role));
+        let a = &mut self.a;
+        match p.kind {
+            Kind::Vld128(_) => { a.movdqu_load(0, host); a.movdqu_store(q(Role::Qu), 0); }
+            Kind::LdUsar(_) => { a.movdqu_load(0, host); a.movdqu_store(q(Role::Qu), 0); a.alu_ri(Alu::And, RDX, 15); a.store(mem(CPU, OFF_SAR_BYTE), RDX); }
+            Kind::Vst128(_) => { a.movdqu_load(0, q(Role::Qv)); a.movdqu_store(host, 0); }
+            Kind::Ldbc { w, .. } => {
+                match w { 8 => a.load_u8(RCX, host), 16 => a.load_u16(RCX, host), _ => a.load(RCX, host) }
+                a.movd(0, RCX);
+                if w == 8 { a.px(Px::Unpcklbw, 0, 0); }
+                if w != 32 { a.pshuflw(0, 0, 0); }
+                a.pshufd(0, 0, 0); a.movdqu_store(q(Role::Qu), 0);
+            }
+            Kind::Ldhbc16 => {
+                a.movdqu_load(0, host); a.movdqa(1, 0); a.px(Px::Unpcklwd, 0, 0); a.px(Px::Unpckhwd, 1, 1);
+                a.movdqu_store(q(Role::Qu), 0); a.movdqu_store(q(Role::Qu1), 1);
+            }
+            Kind::Arith { op, w, ld, st } => {
+                a.movdqu_load(0, q(Role::Qx)); a.movdqu_load(1, q(Role::Qy));
+                match op {
+                    ArithOp::Adds => a.px(if w == 8 { Px::Addsb } else { Px::Addsw }, 0, 1),
+                    ArithOp::Subs => a.px(if w == 8 { Px::Subsb } else { Px::Subsw }, 0, 1),
+                    ArithOp::Max => a.px(Px::Maxsw, 0, 1),
+                    ArithOp::Min => a.px(Px::Minsw, 0, 1),
+                    ArithOp::Mul { signed } => {
+                        // 32-bit products shifted by SAR (a count past 31 fills, as the 64-bit shift does), then their low halves
+                        a.movdqa(2, 0); a.px(Px::Mullw, 0, 1); a.px(if signed { Px::Mulhw } else { Px::Mulhuw }, 2, 1);
+                        a.movdqa(1, 0); a.px(Px::Unpcklwd, 0, 2); a.px(Px::Unpckhwd, 1, 2);
+                        a.load(RCX, mem(CPU, OFF_SAR)); a.alu_ri(Alu::And, RCX, 63); a.movd(2, RCX);
+                        for x in [0, 1] { a.px(if signed { Px::Srad } else { Px::Srld }, x, 2); a.px_shift(PxShift::Slld, x, 16); a.px_shift(PxShift::Srad, x, 16); }
+                        a.px(Px::Packssdw, 0, 1);
+                    }
+                }
+                a.movdqu_store(q(if o.has(Role::Qz) { Role::Qz } else { Role::Qa }), 0);
+                if ld { a.movdqu_load(0, host); a.movdqu_store(q(Role::Qu), 0); }
+                if st { a.movdqu_load(0, q(Role::Qv)); a.movdqu_store(host, 0); }
+            }
+            Kind::Vcmp { cmp, w } => {
+                let (x, y) = if cmp == Cmp::Lt { (Role::Qy, Role::Qx) } else { (Role::Qx, Role::Qy) };
+                a.movdqu_load(0, q(x)); a.movdqu_load(1, q(y));
+                a.px(match (cmp == Cmp::Eq, w) { (true, 8) => Px::Cmpeqb, (true, 16) => Px::Cmpeqw, (true, _) => Px::Cmpeqd, (false, 8) => Px::Cmpgtb, (false, 16) => Px::Cmpgtw, _ => Px::Cmpgtd }, 0, 1);
+                a.movdqu_store(q(Role::Qa), 0);
+            }
+            Kind::Vzip { w } => {
+                let (lo, hi) = match w { 8 => (Px::Unpcklbw, Px::Unpckhbw), 16 => (Px::Unpcklwd, Px::Unpckhwd), _ => (Px::Unpckldq, Px::Unpckhdq) };
+                a.movdqu_load(0, q(Role::Qs0)); a.movdqu_load(1, q(Role::Qs1)); a.movdqa(2, 0);
+                a.px(lo, 0, 1); a.px(hi, 2, 1); a.movdqu_store(q(Role::Qs0), 0); a.movdqu_store(q(Role::Qs1), 2);
+            }
+            Kind::Vunzip { w } => {
+                // each lane pair as one wide lane: sign-extend its low or high half, then pack without saturating
+                let (left, right, pack, n) = if w == 8 { (PxShift::Sllw, PxShift::Sraw, Px::Packsswb, 8) } else { (PxShift::Slld, PxShift::Srad, Px::Packssdw, 16) };
+                a.movdqu_load(0, q(Role::Qs0)); a.movdqu_load(1, q(Role::Qs1)); a.movdqa(2, 0); a.movdqa(3, 1);
+                for x in [0, 1] { a.px_shift(left, x, n); }
+                for x in 0..4 { a.px_shift(right, x, n); }
+                a.px(pack, 0, 1); a.px(pack, 2, 3); a.movdqu_store(q(Role::Qs0), 0); a.movdqu_store(q(Role::Qs1), 2);
+            }
+            Kind::ZeroQ => { a.px(Px::Xor, 0, 0); a.movdqu_store(q(Role::Qa), 0); }
+            Kind::MvQr => { a.movdqu_load(0, q(if o.has(Role::Qs) { Role::Qs } else { Role::Qx })); a.movdqu_store(q(if o.has(Role::Qu) { Role::Qu } else { Role::Qa }), 0); }
+            Kind::Andq | Kind::Orq | Kind::Xorq => {
+                a.movdqu_load(0, q(Role::Qx)); a.movdqu_load(1, q(Role::Qy));
+                a.px(match p.kind { Kind::Andq => Px::And, Kind::Orq => Px::Or, _ => Px::Xor }, 0, 1); a.movdqu_store(q(Role::Qa), 0);
+            }
+            _ => unreachable!("not in `known`"),
+        }
+        if let Some((store, _, mode)) = access {
+            if store { self.bump_version(4); }
+            let a = &mut self.a;
+            if mode != Mode::None {
+                ld_ar(a, RAX, base);
+                match mode {
+                    Mode::Ip => add_imm(a, RAX, o.get(Role::Imm) as u32),
+                    Mode::Xp => { ld_ar(a, RCX, o.get(Role::Ad) as u8); a.add(RAX, RCX); }
+                    _ => add_imm(a, RAX, 16),
+                }
+                st_ar(a, base, RAX);
+            }
+        }
+        true
+    }
+    /// A coprocessor instruction (single-precision FPU, PIE's FR pairs), emitted inline. False, with
+    /// nothing emitted, for what the interpreter keeps. `slow` leads to `exec_stub`; it is taken
+    /// before anything changes: coprocessor disabled, memory the TLB cannot reach, a NaN result.
+    fn coprocessor(&mut self, i: &Insn, fast: bool, fma: bool, slow: Label) -> bool {
+        use crate::pie::{extract, Kind, Mode, Role, OPS};
+        use Op::*;
+        let (r, s, t, imm) = (i.r, i.s, i.t, i.imm as u32);
+        // FR numbers and address of a memory access: (store, registers, base AR, index, step)
+        enum Step { None, Imm(u32), Reg(u8) }
+        let access = match i.op {
+            Lsi | Ssi => Some((i.op == Ssi, vec![t], s, Step::Imm(imm), Step::None)),
+            Lsx | Ssx => Some((i.op == Ssx, vec![r], s, Step::Reg(t), Step::None)),
+            Lsip | Ssip => Some((i.op == Ssip, vec![t], s, Step::None, Step::Imm(imm))),
+            Lsxp | Ssxp => Some((i.op == Ssxp, vec![r], s, Step::None, Step::Reg(t))),
+            Pie => {
+                let p = &OPS[i.imm as usize];
+                let (store, n, mode, roles) = match p.kind {
+                    Kind::Ldf { n, mode } => (false, n, mode, [Role::Fu0, Role::Fu1, Role::Fu2, Role::Fu3]),
+                    Kind::Stf { n, mode } => (true, n, mode, [Role::Fv0, Role::Fv1, Role::Fv2, Role::Fv3]),
+                    _ => return self.vector(i, fast, slow),
+                };
+                let o = extract(i.raw, p);
+                let step = match mode { Mode::Ip => Step::Imm(o.get(Role::Imm) as u32), Mode::Xp => Step::Reg(o.get(Role::Ad) as u8), _ => return false };
+                Some((store, roles[..n as usize].iter().map(|&role| o.get(role) as u8).collect(), o.get(Role::As) as u8, Step::None, step))
+            }
+            _ => None,
+        };
+        let cp = if i.op == Pie { 1 << 3 } else { 1 };
+        if let Some((store, regs, base, index, step)) = access {
+            if !fast { return false; }
+            let size = 4 * regs.len() as u32;
+            self.a.test_mi8(mem(CPU, OFF_CPENABLE), cp); self.a.jcc(Cond::E, slow);
+            ld_ar(&mut self.a, RSI, base);
+            match index { Step::Imm(v) => add_imm(&mut self.a, RSI, v), Step::Reg(n) => { ld_ar(&mut self.a, RAX, n); self.a.add(RSI, RAX); } Step::None => {} }
+            if size > 4 { self.a.alu_ri(Alu::And, RSI, !(size - 1)); }
+            self.tlb_probe(size, slow);
+            if store { self.store_check(size, slow); }
+            for (k, &f) in regs.iter().enumerate() {
+                let m = mem_idx(R8, R9, 0, 4 * k as i32);
+                if store { self.a.load(RDX, fr(f)); self.a.store(m, RDX); } else { self.a.load(RDX, m); self.a.store(fr(f), RDX); }
+            }
+            if store { self.bump_version(regs.len() as u32); }
+            let a = &mut self.a;
+            match step {
+                Step::Imm(v) => { ld_ar(a, RAX, base); add_imm(a, RAX, v); st_ar(a, base, RAX); }
+                Step::Reg(n) => { ld_ar(a, RAX, base); ld_ar(a, RCX, n); a.add(RAX, RCX); st_ar(a, base, RAX); }
+                Step::None => {}
+            }
+            return true;
+        }
+        let known = matches!(i.op, AddS | SubS | MulS | MkdadjS | FloatS | MovS | AddexpmS | AbsS | NegS | Rfr | Wfr | ConstS
+            | Div0S | Nexp01S | Sqrt0S | AddexpS | DivnS | UnS | OeqS | UeqS | OltS | UltS | OleS | UleS | MovfS | MovtS)
+            || fma && matches!(i.op, MaddS | MaddnS | MsubS);
+        if !known { return false; }
+        self.a.test_mi8(mem(CPU, OFF_CPENABLE), cp); self.a.jcc(Cond::E, slow);
+        let a = &mut self.a;
+        match i.op {
+            AddS | SubS | MulS => { a.movss_load(0, fr(s)); a.ss(match i.op { AddS => Ss::Add, SubS => Ss::Sub, _ => Ss::Mul }, 0, fr(t)); self.st_fr(r, slow); }
+            MkdadjS => { a.movss_load(0, fr(s)); a.ss(Ss::Div, 0, fr(r)); self.st_fr(r, slow); }
+            // one rounding, as `mul_add`
+            MaddS | MaddnS | MsubS => { a.movss_load(0, fr(r)); a.movss_load(1, fr(s)); a.vfma231ss(i.op == MsubS, 0, 1, fr(t)); self.st_fr(r, slow); }
+            FloatS => {
+                ld_ar(a, RAX, s); a.xorps(0, 0); a.cvtsi2ss(0, RAX);
+                // dividing by 2^imm (imm < 16) is exact, and so is multiplying by its inverse
+                if imm != 0 { a.mov_ri(RCX, (1.0 / (1u32 << imm) as f32).to_bits()); a.movd(1, RCX); a.mulss(0, 1); }
+                a.movss_store(fr(r), 0);
+            }
+            MovS | AddexpmS => { a.load(RAX, fr(s)); a.store(fr(r), RAX); }
+            AbsS => { a.load(RAX, fr(s)); a.alu_ri(Alu::And, RAX, 0x7fff_ffff); a.store(fr(r), RAX); }
+            NegS => { a.load(RAX, fr(s)); a.alu_ri(Alu::Xor, RAX, 0x8000_0000); a.store(fr(r), RAX); }
+            Rfr => { a.load(RAX, fr(s)); st_ar(a, r, RAX); }
+            Wfr => { ld_ar(a, RAX, s); a.store(fr(r), RAX); }
+            ConstS => { let v: f32 = match imm { 1 => 1.0, 2 => 2.0, 3 => 0.5, _ => 0.0 }; a.store_imm(fr(r), v.to_bits()); }
+            UnS | OeqS | UeqS | OltS | UltS | OleS | UleS => {
+                // ucomiss leaves CF = ZF = PF = 1 for unordered operands, so the ordered less-thans
+                // compare t with s ("above" needs CF clear) and the unordered ones s with t
+                let (x, y) = if matches!(i.op, OltS | OleS) { (t, s) } else { (s, t) };
+                a.movss_load(0, fr(x)); a.ucomiss_m(0, fr(y));
+                a.setcc(match i.op { UnS => Cond::P, OltS => Cond::A, OleS => Cond::Ae, UltS => Cond::B, UleS => Cond::Be, _ => Cond::E }, RAX);
+                if i.op == OeqS { a.setcc(Cond::Np, RCX); a.alu(Alu::And, RAX, RCX); }
+                a.movzx8(RAX, RAX); a.shift(Sh::Shl, RAX, r as u32);
+                a.load(RCX, mem(CPU, OFF_BR)); a.alu_ri(Alu::And, RCX, !(1 << r)); a.alu(Alu::Or, RCX, RAX); a.store(mem(CPU, OFF_BR), RCX);
+            }
+            MovfS | MovtS => {
+                let skip = a.label();
+                a.load(RAX, mem(CPU, OFF_BR)); a.test_ri(RAX, 1 << t); a.jcc(if i.op == MovfS { Cond::Ne } else { Cond::E }, skip);
+                a.load(RCX, fr(s)); a.store(fr(r), RCX); a.bind(skip);
+            }
+            _ => {}                                  // Div0S, Nexp01S, Sqrt0S, AddexpS, DivnS: no effect in `exec_insn` either
+        }
+        true
+    }
     fn reload_after_helper(&mut self) { self.a.load(WB4, mem(CPU, OFF_WB)); self.a.shift(Sh::Shl, WB4, 2); }
     /// After an interpreter call: leave on a trap, on a pc other than `next` or on a bus break.
     fn after_exec(&mut self, next: u32) {
@@ -140,6 +387,7 @@ pub fn compile(cc: &mut CodeCache, insns: &mut [BlockInsn], pc0: u32, fast: bool
     let body_at = a.here();
     let (cut_ecx, left_ecx, loop_shared) = (a.label(), a.label(), a.label());
     let mut g = Gen { a, exit_trap, exit_trap_pre, exit_left, cut_ecx, left_ecx, loop_shared, stubs: Vec::new() };
+    let fma = std::arch::is_x86_feature_detected!("fma");
     // windows already verified free within this block (reset when a helper may have rotated them)
     let mut checked_w: u32 = 0;
 
@@ -175,6 +423,7 @@ pub fn compile(cc: &mut CodeCache, insns: &mut [BlockInsn], pc0: u32, fast: bool
         let (r, s, t, imm, imm2) = (i.r, i.s, i.t, i.imm, i.imm2);
         let immu = imm as u32;
         let mut flag = false;
+        let mut resume = None;                // where an `exec_stub` rejoins, behind the loop back-edge
         let mut fell_through = true;          // false for unconditional transfers and fallback (they handle pc themselves)
         let insn_ptr = (&raw const *block_insn) as u64;
         let a = &mut g.a;
@@ -273,7 +522,7 @@ pub fn compile(cc: &mut CodeCache, insns: &mut [BlockInsn], pc0: u32, fast: bool
             Salt | Saltu => { ld_ar(a, RAX, s); ld_ar(a, RCX, t); a.cmp(RAX, RCX); a.setcc(if i.op == Salt { Cond::L } else { Cond::B }, RAX); a.movzx8(RAX, RAX); st_ar(a, r, RAX); }
 
             // ---- loads and stores through the bus helpers
-            L8ui | L16ui | L16si | L32i | L32iN | L32ai | L32r => {
+            L8ui | L16ui | L16si | L32i | L32iN | L32ai | L32e | L32r => {
                 let (h, size) = match i.op { L8ui => (H_READ8, 1), L16ui | L16si => (H_READ16, 2), _ => (H_READ32, 4) };
                 // address in esi (kept intact for the slow path)
                 if i.op == L32r { a.mov_ri(RSI, immu); } else { ld_ar(a, RSI, s); add_imm(a, RSI, immu); }
@@ -308,25 +557,18 @@ pub fn compile(cc: &mut CodeCache, insns: &mut [BlockInsn], pc0: u32, fast: bool
                 }));
                 g.a.bind(done);
             }
-            S8i | S16i | S32i | S32iN | S32ri => {
+            S8i | S16i | S32i | S32iN | S32ri | S32e => {
                 let (h, size) = match i.op { S8i => (H_WRITE8, 1), S16i => (H_WRITE16, 2), _ => (H_WRITE32, 4) };
                 ld_ar(a, RSI, s); add_imm(a, RSI, immu);                    // esi = address, edx = value
                 ld_ar(a, RDX, t);
                 let (slow, done) = (a.label(), a.label());
                 if fast {
                     g.tlb_probe(size, slow);                                   // r8 = entry base, r9d = offset, rax = entry
-                    let a = &mut g.a;
-                    a.load_u16(RCX, mem(RAX, TLB_WRITABLE)); a.test(RCX, RCX); a.jcc(Cond::E, slow);
-                    // stay on the fast path only when the write-version bump touches one page
-                    // and not its first three bytes (an instruction may straddle into it)
-                    a.mov(RCX, R9); a.alu_ri(Alu::And, RCX, (1 << VPAGE_SHIFT) - 1); a.alu_ri(Alu::Sub, RCX, emu_core::bus::PREV_PAGE_BYTES);
-                    a.alu_ri(Alu::Cmp, RCX, (1 << VPAGE_SHIFT) - emu_core::bus::PREV_PAGE_BYTES - size); a.jcc(Cond::A, slow);
+                    g.store_check(size, slow);
                     let m = mem_idx(R8, R9, 0, 0);
-                    match i.op { S8i => a.store8(m, RDX), S16i => a.store16(m, RDX), _ => a.store(m, RDX) }
-                    // Retain unconditional native version bumps; watched-code gating is
-                    // used by the WASM backend.
-                    a.load(RCX, mem(RAX, TLB_VBASE)); a.mov(R11, R9); a.shift(Sh::Shr, R11, VPAGE_SHIFT); a.add(RCX, R11);
-                    a.load_q(RAX, mem(RSP, PVER_ARG)); a.inc_m(mem_idx(RAX, RCX, 2, 0));
+                    match i.op { S8i => g.a.store8(m, RDX), S16i => g.a.store16(m, RDX), _ => g.a.store(m, RDX) }
+                    g.bump_version(1);
+                    let a = &mut g.a;
                     a.alu(Alu::Xor, FLAG, FLAG);
                     a.jmp(done);
                 } else { a.jmp(slow); }
@@ -352,6 +594,44 @@ pub fn compile(cc: &mut CodeCache, insns: &mut [BlockInsn], pc0: u32, fast: bool
 
             // ---- control transfers
             J => { let tk = g.left_stub(immu); g.a.jmp(tk); fell_through = false; }
+            Jx | Ret | RetN => { ld_ar(a, RCX, if i.op == Jx { s } else { 0 }); a.jmp(g.left_ecx); fell_through = false; }
+            Call0 | Callx0 => {
+                if i.op == Call0 { a.mov_ri(RCX, immu); } else { ld_ar(a, RCX, s); }
+                ar_idx(a, 0); a.store_imm(ar_slot(), next); a.jmp(g.left_ecx); fell_through = false;
+            }
+            Call4 | Call8 | Call12 | Callx4 | Callx8 | Callx12 => {
+                let n = match i.op { Call4 | Callx4 => 1u32, Call8 | Callx8 => 2, _ => 3 };
+                let slow = a.label();
+                a.load(RAX, mem(CPU, OFF_PS)); a.test_ri(RAX, ps::WOE); a.jcc(Cond::E, slow);
+                if matches!(i.op, Callx4 | Callx8 | Callx12) { ld_ar(a, RCX, s); } else { a.mov_ri(RCX, immu); }
+                a.alu_ri(Alu::And, RAX, !ps::CALLINC_MASK); a.alu_ri(Alu::Or, RAX, n << ps::CALLINC_SHIFT); a.store(mem(CPU, OFF_PS), RAX);
+                ar_idx(a, (n * 4) as u8); a.store_imm(ar_slot(), n << 30 | next & 0x3fff_ffff);
+                a.jmp(g.left_ecx);
+                let resume = g.exit_left;                 // only a trap comes back from there
+                g.exec_stub(slow, resume, insn_ptr, pc, next, H_EXEC);
+                fell_through = false;
+            }
+            Entry if s <= 3 => {
+                let (slow, res) = (a.label(), a.label());
+                a.load(RAX, mem(CPU, OFF_PS)); a.test_ri(RAX, ps::WOE); a.jcc(Cond::E, slow);
+                ld_ar(a, RDX, s); add_imm(a, RDX, immu.wrapping_neg());
+                a.alu_ri(Alu::And, RAX, ps::CALLINC_MASK); a.shift(Sh::Shr, RAX, ps::CALLINC_SHIFT);
+                a.load(RCX, mem(CPU, OFF_WB)); a.add(RCX, RAX); a.alu_ri(Alu::And, RCX, 15); a.store(mem(CPU, OFF_WB), RCX);
+                a.mov(WB4, RCX); a.shift(Sh::Shl, WB4, 2);
+                a.mov_ri(RAX, 1); a.shift_cl(Sh::Shl, RAX); a.load(RCX, mem(CPU, OFF_WS)); a.alu(Alu::Or, RAX, RCX); a.store(mem(CPU, OFF_WS), RAX);
+                st_ar(a, s, RDX);
+                checked_w = 0;
+                resume = Some(res);
+                g.exec_stub(slow, res, insn_ptr, pc, next, H_EXEC);
+            }
+            Loop | Loopnez | Loopgtz => {
+                ld_ar(a, RAX, s); a.lea(RCX, mem(RAX, -1)); a.store(mem(CPU, OFF_LCOUNT), RCX);
+                a.store_imm(mem(CPU, OFF_LBEG), next); a.store_imm(mem(CPU, OFF_LEND), immu);
+                if i.op != Loop {
+                    let skip = g.left_stub(immu);
+                    g.a.test(RAX, RAX); g.a.jcc(if i.op == Loopnez { Cond::E } else { Cond::Le }, skip);
+                }
+            }
             Beqz | BeqzN | Bnez | BnezN | Bltz | Bgez | Beqi | Bnei | Blti | Bgei | Bltui | Bgeui
             | Bnone | Bany | Ball | Bnall | Beq | Bne | Blt | Bge | Bltu | Bgeu | Bbc | Bbs | Bbci | Bbsi | Bf | Bt => {
                 let tk = g.left_stub(immu);
@@ -402,9 +682,17 @@ pub fn compile(cc: &mut CodeCache, insns: &mut [BlockInsn], pc0: u32, fast: bool
                 g.a.bind(done); fell_through = false; checked_w = 0;
             }
 
-            // ---- everything else: the interpreter
-            _ => {
-                call_exec(a, insn_ptr, pc, if i.op == crate::decode::Op::Pie { H_PIE } else { H_EXEC });
+            // ---- the rest: coprocessor instructions the emitter knows, else the interpreter
+            _ => 'done: {
+                let (slow, res) = (a.label(), a.label());
+                let helper = if i.op == Pie { H_PIE } else { H_EXEC };
+                if g.coprocessor(&i, fast, fma, slow) {
+                    resume = Some(res);
+                    g.exec_stub(slow, res, insn_ptr, pc, next, helper);
+                    break 'done;
+                }
+                let a = &mut g.a;
+                call_exec(a, insn_ptr, pc, helper);
                 g.after_exec(next);
                 fell_through = false;
                 checked_w = 0;
@@ -422,6 +710,7 @@ pub fn compile(cc: &mut CodeCache, insns: &mut [BlockInsn], pc0: u32, fast: bool
             }));
             if flag { let nx = g.left_stub(next); g.a.test(FLAG, FLAG); g.a.jcc(Cond::Ne, nx); }
         }
+        if let Some(res) = resume { g.a.bind(res); }
         pc = next;
     }
     // fell off the end of the block

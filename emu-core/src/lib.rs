@@ -7,7 +7,7 @@ pub mod clock;
 pub mod core;
 #[cfg(all(target_arch = "aarch64", any(target_os = "macos", target_os = "linux")))]
 pub mod jit_a64;
-#[cfg(any(test, all(target_arch = "x86_64", any(target_os = "macos", target_os = "linux"))))]
+#[cfg(any(test, all(target_arch = "x86_64", any(target_os = "macos", target_os = "linux", windows))))]
 pub mod jit_x64;
 
 pub use bus::{Bus, Fault, FlatRam};
