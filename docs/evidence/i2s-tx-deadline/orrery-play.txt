@@ -1,0 +1,17 @@
+0.800 touch 7 0 1
+0.840 touch 7 0 0
+0.900 touch 7 0 1
+0.940 touch 7 0 0
+1.000 touch 7 0 1
+1.040 touch 7 0 0
+1.100 touch 7 0 1
+1.140 touch 7 0 0
+1.200 touch 7 0 1
+1.240 touch 7 0 0
+1.300 touch 7 0 1
+1.340 touch 7 0 0
+2.600 touch 13 3 1
+2.660 touch 13 3 0
+3.500 touch 3 3 1
+3.500 touch 5 3 1
+3.500 touch 8 3 1
