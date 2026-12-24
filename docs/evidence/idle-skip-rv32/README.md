@@ -138,7 +138,8 @@ The same comparison over 9 s, with the CLI's reports on stderr compared too, agr
 (`more-workloads.txt`): Wi-Fi station, soft-AP (alone and with the virtual station), AP + station and
 a TLS handshake on both chips; on the C3 `--ble full` with `gatt_server`, an advertiser, and a GATT
 server that a script's central connects to and reads; on the C6 an 802.15.4 energy scan, Contiki-NG
-and the XIAO board with a script.
+and the XIAO board with a script. All sixteen agree again on `ce495212`, the commit with the review fixes (its context
+moved, so one hunk of `census.patch` has to be placed by hand there).
 
 With the default `--net nat`, the C3's `http_request` fetches its page from the Internet on both builds.
 That run depends on the host's network, so its output is not compared bit for bit.
