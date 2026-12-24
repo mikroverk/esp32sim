@@ -13,7 +13,7 @@ ESP32-S3 peripheral MMIO reads and writes must be aligned 32-bit accesses. Byte 
 | Cache MMU | 0x600C5000 | full | 512 entries, flash and PSRAM pages, invalid entries fault |
 | SPI0/SPI1 (flash controller) | 0x60002000/3000 | full | user commands, JEDEC (size follows `--flash-mb`), read/program/erase, status/QE; `--flash-octal`: a Macronix octal flash, SPI / STR OPI / DTR OPI by its CR2, 16-bit commands |
 | Octal PSRAM (on SPI1 CS1) | — | full | mode registers MR0–MR8 (MR2 density from `--psram-mb`), sync read/write, `--psram-mb` |
-| efuse | 0x60007000 | partial | MAC, chip revision, defaults; `--efuse-regs` loads a dump |
+| efuse | 0x60007000 | partial | MAC, chip revision, defaults; `--efuse-regs` loads a dump, `--efuse-user-data` and `--efuse-hmac-key` fill BLOCK3 and the key blocks; read-protected key blocks read as zero. Programming by the firmware is not modelled |
 | RTC_CNTL | 0x60008000 | partial | reset cause, slow-clock time, SW resets, RTC watchdog reset stages, feed and write protection; watchdog interrupt raw status is set but not routed to the CPU; deep sleep (SLEEP_EN with DIG_PWC.DG_WRAP_PD_EN) parks both cores until the RTC timer alarm wakes them with DEEPSLEEP_RESET and SLP_WAKEUP_CAUSE, RTC memories kept. Light sleep and the other wake sources are not modelled ([model](../esp-periph/src/rtc_cntl.rs)) |
 | systimer | 0x60023000 | full | 2 units, 3 targets, one-shot/periodic |
 | Timer groups 0/1 | 0x6001F000/20000 | partial | timers 0/1 with alarm, auto-reload and interrupts; timer-group watchdog registers are stubs and never fire ([model](../esp-periph/src/timg.rs)) |
@@ -26,6 +26,7 @@ ESP32-S3 peripheral MMIO reads and writes must be aligned 32-bit accesses. Byte 
 | RMT | 0x60016000 | partial | TX channels: symbol RAM, clock divider, end marker, done interrupt; RX — |
 | LCD_CAM | 0x60041000 | partial | camera engine (start/reset, VSYNC, frame pump from GDMA RX) and the LCD RGB/DPI engine (timing/clock registers, frame pump into GDMA TX, LCD_VSYNC); i8080 LCD mode — |
 | SHA | 0x6003B000 | full | SHA-1/224/256/384/512, block and GDMA modes (bootloader image verification, TLS certificate digests) |
+| HMAC | 0x6003E000 | partial | upstream HMAC-SHA256 with an eFuse key of purpose HMAC_UP (`esp_hmac_calculate`), done at once ([model](../esp-periph/src/hmac.rs)); the downstream purposes (DS, JTAG) report a configuration error |
 | AES | 0x6003A000 | partial | block and DMA modes, ECB/CBC/CTR/OFB, all key lengths (mbedTLS, WPA2 group-key unwrap); hardware GCM — |
 | RSA/MPI | 0x6003C000 | full | large-number multiply, modular multiply and modular exponentiation up to 4096 bits, polled or interrupt-driven (every mbedTLS public-key operation) |
 | WiFi MAC | 0x60033000 | partial | TX queues, RX descriptor ring, interrupt events, TSF, filters — enough for scan/auth/assoc/data with the unmodified blob (docs/wifi-plan.md) |
