@@ -1426,10 +1426,23 @@ impl<S: Soc> Machine<S> {
     /// Save the board's display (scaled) as PNG, turned as `display_rotate` says. The scale goes by the
     /// panel's own width, so the turned picture is the same picture.
     pub fn write_tft_png(&self, path: &str, scale: usize) -> std::io::Result<()> {
-        let Some((w, h, px, _)) = self.bus.board_ref().display() else { return Err(std::io::Error::other("this board has no display")) };
-        let scale = if w > 200 { 1 } else { scale };
+        let board = self.bus.board_ref();
+        let write = |path: &std::path::Path, (w, h, px, _): (u32, u32, Vec<u16>, u64), scale: usize| png::write_png_rgb565(&path.to_string_lossy(), &px, w as usize, h as usize, scale);
+        let path = std::path::Path::new(path);
+        let (w, h, px, version) = board.display().ok_or_else(|| std::io::Error::other("this board has no display"))?;
+        let first_scale = if w > 200 { 1 } else { scale };
         let (w, h, px) = match self.display_rotate { Some(rotate) => rotate.view(w, h, px), None => (w, h, px) };
-        png::write_png_rgb565(path, &px, w as usize, h as usize, scale)
+        write(path, (w, h, px, version), first_scale)?;
+        // a board with several panels: the others next to the first, as NAME-2.png, NAME-3.png
+        for i in 0..board.extra_displays() {
+            let Some(frame) = board.extra_display(i, u64::MAX) else { continue };
+            let mut name = path.file_stem().unwrap_or_default().to_os_string();
+            name.push(format!("-{}", i + 2));
+            if let Some(ext) = path.extension() { name.push("."); name.push(ext); }
+            let scale = if frame.0 > 200 { 1 } else { scale };
+            write(&path.with_file_name(name), frame, scale)?;
+        }
+        Ok(())
     }
     pub fn write_gram_png(&self, path: &str) -> std::io::Result<()> {
         let Some((px, cols, rows)) = self.bus.board_ref().gram() else { return Err(std::io::Error::other("this board has no TFT")) };
