@@ -31,14 +31,14 @@ pub const DBUS_LOW: u32 = 0x3f40_0000;
 pub const DBUS_HIGH: u32 = 0x3f80_0000;
 pub const IBUS_LOW: u32 = 0x400d_0000;
 pub const IBUS_HIGH: u32 = 0x4040_0000;
-const RTC_FAST_D: u32 = 0x3ff8_0000;
-const RTC_FAST_I: u32 = 0x400c_0000;
+pub(crate) const RTC_FAST_D: u32 = 0x3ff8_0000;
+pub(crate) const RTC_FAST_I: u32 = 0x400c_0000;
 const RTC_SLOW: u32 = 0x5000_0000;
 // DPORT cache-MMU tables: 64 KiB flash pages, bit 8 marks an invalid entry.
 const MMU_PRO: u32 = 0x3ff1_0000;
 const MMU_APP: u32 = 0x3ff1_2000;
 const MMU_INVALID: u32 = 1 << 8;
-const PAGE: usize = 0x1_0000;
+pub(crate) const PAGE: usize = 0x1_0000;
 const WDEV_RND: u32 = 0x3ff7_5144;
 
 fn merge(old: u32, value: u32, addr: u32, size: u32) -> u32 {
@@ -64,7 +64,12 @@ pub struct SocBus {
     pub irq_dirty: bool,
     pub gpio_events: Option<Vec<(u64, u8, bool)>>,
     pub debug: esp_soc::DebugFlags,
-    page_ver: Vec<u32>,
+    pub(crate) page_ver: Vec<u32>,
+    /// What compiled code reaches without a helper (`fast_mem.rs`). It holds pointers into the memory buffers above:
+    /// replace the flash only with `set_flash_size`, and the others not at all. Change a flash entry of `mmu[0]` only
+    /// by a register write, which publishes the page again.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fast_map: crate::fast_mem::FastMap,
     // Preserve the half reference tick at 160 MHz across batches/clock changes.
     pub(crate) clock_half: u64,
     pub(crate) pins_active: bool,
@@ -94,7 +99,8 @@ pub const ENA_HOLD: u8 = 9;
 
 impl SocBus {
     pub fn new(flash_size: usize, mac: [u8; 6]) -> Self {
-        Self {
+        #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
+        let mut bus = Self {
             dram: vec![0; (DRAM_HIGH - ROM_DRAM_LOW) as usize],
             iram: vec![0; (IRAM_HIGH - IRAM_LOW) as usize],
             cache_ram: vec![0; 0x1_0000],
@@ -113,6 +119,8 @@ impl SocBus {
             gpio_events: None,
             debug: Default::default(),
             page_ver: vec![0; 0x10021],
+            #[cfg(not(target_arch = "wasm32"))]
+            fast_map: crate::fast_mem::FastMap::new(),
             clock_half: 0,
             pins_active: false,
             ble: Default::default(),
@@ -120,7 +128,10 @@ impl SocBus {
             pif_zero_reads: 0,
             deep_sleep: false,
             psram: Vec::new(),
-        }
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        bus.publish_memory();
+        bus
     }
     fn load<const N: usize>(&mut self, a: u32) -> Result<[u8; N], Fault> {
         if Self::is_periph(a) {
@@ -184,7 +195,7 @@ impl SocBus {
         }
     }
     // 256-byte decode pages. RTC FAST's data and instruction windows share backing bytes.
-    fn version_page(addr: u32) -> usize {
+    pub(crate) fn version_page(addr: u32) -> usize {
         let addr = if (RTC_FAST_D..RTC_FAST_D + 0x2000).contains(&addr) { RTC_FAST_I + addr - RTC_FAST_D } else { addr };
         match addr {
             0x3f40_0000..=0x403f_ffff => ((addr - 0x3f40_0000) >> 8) as usize,
@@ -210,7 +221,7 @@ impl SocBus {
             }
         }
     }
-    fn mmu_address(slot: usize) -> Option<u32> {
+    pub(crate) fn mmu_address(slot: usize) -> Option<u32> {
         match slot {
             0..=63 => Some(DBUS_LOW + slot as u32 * PAGE as u32),
             77..=127 => Some(0x4000_0000 + (slot as u32 - 64) * PAGE as u32),
@@ -232,7 +243,7 @@ impl SocBus {
         let off = (entry as usize & 0xff) * PAGE + (addr as usize & 0xffff);
         (off < self.flash.len()).then_some(off)
     }
-    fn memory(&mut self, addr: u32) -> Option<(&mut Vec<u8>, usize, bool)> {
+    pub(crate) fn memory(&mut self, addr: u32) -> Option<(&mut Vec<u8>, usize, bool)> {
         match addr {
             IROM_MASK_LOW..=0x4006_ffff => {
                 Some((&mut self.irom, (addr - IROM_MASK_LOW) as usize, false))
@@ -306,6 +317,8 @@ impl SocBus {
         if let Some((cpu, n)) = Self::mmu_slot(addr) {
             self.mmu[cpu][n] = value & 0x1ff;
             if cpu == 0 { if let Some(addr) = Self::mmu_address(n) { self.written(addr, PAGE); } }
+            #[cfg(not(target_arch = "wasm32"))]
+            if cpu == 0 { self.publish_flash_page(n); }
             return;
         }
         let a = Self::ahb_to_apb(addr & !3).unwrap_or(addr & !3);
@@ -682,6 +695,10 @@ impl Bus for SocBus {
     fn block_break(&self) -> bool {
         self.irq_dirty
     }
+    // Native only: the WASM backend's memory path on this bus is unmeasured (EX282).
+    #[cfg(not(target_arch = "wasm32"))]
+    #[inline(always)]
+    fn fast_mem(&mut self) -> Option<xtensa_lx7::bus::FastMem> { Some(self.published()) }
     fn tick(&mut self, cycles: u32) -> u32 {
         let half = u64::from(cycles) * self.periph.cpu_scale_half() + self.clock_half;
         self.clock_half = half & 1;

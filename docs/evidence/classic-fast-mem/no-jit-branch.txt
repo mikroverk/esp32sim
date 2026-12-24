@@ -1,0 +1,12 @@
+classic-busy jit | stop: Halted — core0 5744653 + core1 228681970 insns; emulated 1.000s (240000000 cycles); 11968 exceptions, 2009 interrupts | console=d14dbc10d485 irq=8063799ea1ed
+classic-busy no-jit | stop: Halted — core0 5744653 + core1 228681970 insns; emulated 1.000s (240000000 cycles); 11968 exceptions, 2009 interrupts | console=d14dbc10d485 irq=8063799ea1ed
+classic-crypto jit | stop: Halted — core0 156744600 + core1 420873 insns; emulated 1.000s (240000000 cycles); 146446 exceptions, 194 interrupts | console=7901a6181168 irq=71ad897b063e
+classic-crypto no-jit | stop: Halted — core0 156744600 + core1 420873 insns; emulated 1.000s (240000000 cycles); 146446 exceptions, 194 interrupts | console=7901a6181168 irq=71ad897b063e
+classic-gatt jit | stop: Halted — core0 42078414 + core1 1808202 insns; emulated 5.000s (1200000000 cycles); 152893 exceptions, 3095 interrupts | console=a3da8b09a0a9 irq=27b51203e354
+classic-gatt no-jit | stop: Halted — core0 42078414 + core1 1808202 insns; emulated 5.000s (1200000000 cycles); 152893 exceptions, 3095 interrupts | console=a3da8b09a0a9 irq=27b51203e354
+classic-hello jit | stop: Halted — core0 16634667 + core1 4500635 insns; emulated 30.000s (7200000000 cycles); 27408 exceptions, 6016 interrupts | console=79376f4b3332 irq=9a3a908d7bda
+classic-hello no-jit | stop: Halted — core0 16634667 + core1 4500635 insns; emulated 30.000s (7200000000 cycles); 27408 exceptions, 6016 interrupts | console=79376f4b3332 irq=9a3a908d7bda
+classic-http jit | stop: Halted — core0 60006637 + core1 3441796 insns; emulated 20.000s (4800000000 cycles); 63661 exceptions, 5729 interrupts | console=7e50fc447f8a irq=a95946b537e4
+classic-http no-jit | stop: Halted — core0 60006637 + core1 3441796 insns; emulated 20.000s (4800000000 cycles); 63661 exceptions, 5729 interrupts | console=7e50fc447f8a irq=a95946b537e4
+classic-lcd jit | stop: Halted — core0 6660422 + core1 84956089 insns; emulated 1.000s (240000000 cycles); 11152 exceptions, 1989 interrupts | console=3ada3fc51691 irq=a9cb7bf035f1
+classic-lcd no-jit | stop: Halted — core0 6660422 + core1 84956089 insns; emulated 1.000s (240000000 cycles); 11152 exceptions, 1989 interrupts | console=3ada3fc51691 irq=a9cb7bf035f1
