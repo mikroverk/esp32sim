@@ -3,6 +3,7 @@
 //! function stubs and probes, tracing and watchpoints, the web UI protocol, real-time pacing,
 //! image loading, reboot.
 use crate::observe::{Ctx, Observer, Wants};
+use crate::rotate::Rotation;
 use crate::soc::{CoreState, RunUntil, Soc, SocBus, Stop};
 use crate::web::WebServer;
 use crate::{elf, png};
@@ -178,6 +179,9 @@ pub struct Machine<S: Soc> {
     /// at waiti, batches that ran the whole grant, granted rounds, batches the bound refused, reserved.
     pub bb_stats: [u64; 8],
     run_steps: u64,
+    /// `--display-rotate`: how the panel `display()` shows is mounted, for `write_tft_png`, a script's
+    /// touches and the page's first view. The frames and touches on the web socket stay the panel's.
+    pub display_rotate: Option<Rotation>,
 }
 
 /// Default scheduling quantum; `Machine::quantum` can change it (not bit-exact with the default). q256: 256 on wasm32,
@@ -211,6 +215,7 @@ impl<S: Soc> Machine<S> {
             camera_input: None, net_tap: None, web: None, host: HostIo::default(), ws: WebState { last_push_cycles: 0, push_interval: 0, audio_sent: 0, ring_updates: 0, grid_updates: Vec::new(), px_pending: 0, px_sent: 0, px_deferred: false, px_sent_extra: Vec::new(), panels_announced: 0, cam_pushed: u64::MAX, cam_sent: false, gpio_trace: None, trace_gen: 0, trace_sent: 0, trace_state: false },
             rt: Realtime { enabled: false, wall_start: None, last_check: 0, behind: 0.0, resyncs: 0, speed: None, speed_mark: None, log: false, log_last: None, log_insns: (0, 0) },
             debug_rom: false, cost: None, model_accesses: Vec::new(), approximate_jit_timing: None, approximate_jit_frontiers: false, model_ready_at: vec![0; S::CORES], model_stop: None, model_attach_error: None,
+            display_rotate: None,
         }
     }
 
@@ -1214,8 +1219,8 @@ impl<S: Soc> Machine<S> {
                 ScriptAction::Uart(n, text) => self.bus.uart_input(n, text.as_bytes()),
                 ScriptAction::Stop => { self.max_cycles = 0; stopped = true; }
                 ScriptAction::TouchPad(pin, touched) => self.bus.set_touch_input(pin, touched),
-                ScriptAction::Touch(x, y, d) => { self.bus.touch_input(x, y, d); }
-                ScriptAction::TouchContact(id, x, y, d) => { self.bus.touch_contact_input(id, x, y, d); }
+                ScriptAction::Touch(x, y, d) => { let (x, y) = self.script_point(x, y); self.bus.touch_input(x, y, d); }
+                ScriptAction::TouchContact(id, x, y, d) => { let (x, y) = self.script_point(x, y); self.bus.touch_contact_input(id, x, y, d); }
                 ScriptAction::Keypad(key, down) => self.bus.keypad_input(key, down),
                 ScriptAction::Poke(a, v) => { let _ = self.bus.write32_unpriced(a, v); }
                 ScriptAction::Analog(pin, mut src) => {
@@ -1229,6 +1234,13 @@ impl<S: Soc> Machine<S> {
             }
         }
         stopped
+    }
+
+    /// The panel's point under a script's touch, which with `--display-rotate` is a point of the turned
+    /// view. The size is the frame's at this moment: some boards' frames follow MADCTL.
+    fn script_point(&self, x: u16, y: u16) -> (u16, u16) {
+        let Some(rotate) = self.display_rotate else { return (x, y) };
+        self.bus.board_ref().display().map_or((x, y), |(w, h, _, _)| rotate.panel_point(x, y, w, h))
     }
 
     #[inline]
@@ -1423,10 +1435,13 @@ impl<S: Soc> Machine<S> {
         s
     }
 
-    /// Save the board's display (scaled) as PNG.
+    /// Save the board's display (scaled) as PNG, turned as `display_rotate` says. The scale goes by the
+    /// panel's own width, so the turned picture is the same picture.
     pub fn write_tft_png(&self, path: &str, scale: usize) -> std::io::Result<()> {
         let Some((w, h, px, _)) = self.bus.board_ref().display() else { return Err(std::io::Error::other("this board has no display")) };
-        png::write_png_rgb565(path, &px, w as usize, h as usize, if w > 200 { 1 } else { scale })
+        let scale = if w > 200 { 1 } else { scale };
+        let (w, h, px) = match self.display_rotate { Some(rotate) => rotate.view(w, h, px), None => (w, h, px) };
+        png::write_png_rgb565(path, &px, w as usize, h as usize, scale)
     }
     pub fn write_gram_png(&self, path: &str) -> std::io::Result<()> {
         let Some((px, cols, rows)) = self.bus.board_ref().gram() else { return Err(std::io::Error::other("this board has no TFT")) };

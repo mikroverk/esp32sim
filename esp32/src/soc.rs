@@ -328,6 +328,8 @@ impl esp_soc::SocBus for SocBus {
     }
     fn set_flash_size(&mut self, bytes: usize) {
         self.flash = vec![0xff; bytes];
+        #[cfg(not(target_arch = "wasm32"))]
+        self.publish_flash();
         let cap = bytes.trailing_zeros() as u8;
         self.periph.spi0.0.jedec[2] = cap;
         self.periph.spi1.0.jedec[2] = cap;

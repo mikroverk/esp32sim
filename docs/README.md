@@ -1,12 +1,9 @@
 # esp32sim documentation
 
-Six chips, two CPU architectures: the ESP32-S3 and the classic ESP32 (Xtensa), and the ESP32-C3,
-ESP32-C5, ESP32-C6 and ESP32-P4 (RISC-V). Most documents describe the S3; [esp32.md](esp32.md),
-[esp32c3.md](esp32c3.md), [esp32c5.md](esp32c5.md), [esp32c6.md](esp32c6.md) and
-[esp32p4.md](esp32p4.md) cover the other chips.
-
-[ESP32-S31](esp32s31.md) is a separate experimental bring-up crate and example;
-it is not a regular CLI/browser chip or a supported product board.
+Seven chips, two CPU architectures: the ESP32-S3 and the classic ESP32 (Xtensa), and the ESP32-C3,
+ESP32-C5, ESP32-C6, ESP32-P4 and ESP32-S31 (RISC-V). Most documents describe the S3; [esp32.md](esp32.md),
+[esp32c3.md](esp32c3.md), [esp32c5.md](esp32c5.md), [esp32c6.md](esp32c6.md),
+[esp32p4.md](esp32p4.md) and [esp32s31.md](esp32s31.md) cover the other chips.
 
 New here? [quick-start.md](quick-start.md) runs your own firmware from a release tarball in three steps;
 [getting-started.md](getting-started.md) is the longer tour of each chip.
@@ -38,7 +35,7 @@ New here? [quick-start.md](quick-start.md) runs your own firmware from a release
 | [esp32c5.md](esp32c5.md) | The ESP32-C5 (RISC-V, RV32IMAC, CLIC) model: IDF hello_world from the ECO2 mask ROM, the register facts, what is stubbed |
 | [esp32c6.md](esp32c6.md) | The ESP32-C6 (RISC-V, RV32IMAC) model: the Waveshare LCD-1.47 bring-up, what silicon found, what is left for the board |
 | [esp32p4.md](esp32p4.md) | The ESP32-P4 (dual RISC-V) model, draft: rev < 3, and rev ≥ 3 up to hello_world, on one and two cores, the CLIC and hart support in the core, the SD card, USB, the ESP32-C6 co-processor over SDIO (ESP-Hosted, lock-step) |
-| [esp32s31.md](esp32s31.md) | Experimental standalone S31 bring-up: explicit inputs, source-built fixtures, supported subset and remaining faults |
+| [esp32s31.md](esp32s31.md) | ESP32-S31 status: what is modelled, the ESP-Mosaico board, the browser, and what is left |
 | [wasm.md](wasm.md) | How to build and run the emulator in the browser (WebAssembly): `tools/wasm-build.sh`, `?wasm`, manifests, what works, limits |
 | [web-bluetooth.md](web-bluetooth.md) | An unchanged Web Bluetooth page driving the emulated ESP32 as a BLE peripheral: `web/webble/`'s `navigator.bluetooth`, what it covers, the demo, the browser test |
 | [wasm-plan.md](wasm-plan.md) | The plan the browser build followed, with the original measurements; status at the top |

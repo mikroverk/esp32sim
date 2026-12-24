@@ -367,6 +367,127 @@ fn queued_display_output_does_not_build_an_unused_socket_snapshot() {
     assert_eq!(calls.load(Ordering::Relaxed), 1, "unchanged queued display needs no snapshot");
 }
 
+/// A panel of any size, each pixel its own number, that records the touches it gets: contact, x, y, down.
+type Touches = std::sync::Arc<std::sync::Mutex<Vec<(u8, u16, u16, bool)>>>;
+#[derive(Clone, Default)]
+struct TouchPanel { size: std::sync::Arc<std::sync::Mutex<(u32, u32)>>, touches: Touches }
+impl TouchPanel {
+    fn new(width: u32, height: u32) -> Self { let p = Self::default(); *p.size.lock().unwrap() = (width, height); p }
+    fn frame(&self) -> (u32, u32, Vec<u16>) { let (w, h) = *self.size.lock().unwrap(); (w, h, (1..=(w * h) as u16).collect()) }
+    fn take(&self) -> Vec<(u8, u16, u16, bool)> { std::mem::take(&mut *self.touches.lock().unwrap()) }
+}
+impl esp_soc::board::BoardModel for TouchPanel {
+    fn name(&self) -> &'static str { "touch-panel" }
+    fn display_version(&self) -> u64 { 1 }
+    fn display(&self) -> Option<(u32, u32, Vec<u16>, u64)> { let (w, h, px) = self.frame(); Some((w, h, px, 1)) }
+    fn gram(&self) -> Option<(Vec<u16>, usize, usize)> { let (w, h, px) = self.frame(); Some((px, w as usize, h as usize)) }
+    fn touch(&mut self, x: u16, y: u16, down: bool) { self.touches.lock().unwrap().push((0, x, y, down)); }
+    fn touch_contact(&mut self, _cycle: esp_soc::board::VirtualCycle, id: u8, x: u16, y: u16, down: bool) { self.touches.lock().unwrap().push((id, x, y, down)); }
+}
+/// The machine around a `TouchPanel`, idle, with the panel mounted as `--display-rotate` says.
+fn panel_machine(panel: &TouchPanel, rotate: Option<&str>) -> esp32s3::Machine {
+    let mut m = machine();
+    m.bus.board = Box::new(panel.clone());
+    m.cores[0].waiting = true;
+    m.cores[0].ps = 0;
+    m.display_rotate = rotate.map(|r| r.parse().unwrap());
+    m
+}
+/// What a capture writes: `write` with a file of this test's own.
+fn capture(name: &str, write: impl Fn(&str) -> std::io::Result<()>) -> Vec<u8> {
+    let path = std::env::temp_dir().join(format!("esp32sim-{}-{name}.png", std::process::id()));
+    write(path.to_str().unwrap()).unwrap();
+    let png = std::fs::read(&path).unwrap();
+    std::fs::remove_file(&path).unwrap();
+    png
+}
+
+/// `--display-rotate`: a script touches what `--tft-png` shows. Every point of the view reaches the
+/// panel at the pixel the picture has there, whichever contact it is; without the option, and at 0,
+/// both are the panel's own.
+#[test]
+fn a_script_touches_the_pixel_the_turned_picture_shows() {
+    for (rotate, view) in [
+        (None, [[1, 2, 3], [4, 5, 6]].concat()),
+        (Some("0"), [[1, 2, 3], [4, 5, 6]].concat()),
+        (Some("90"), [[4, 1], [5, 2], [6, 3]].concat()),
+        (Some("180"), [[6, 5, 4], [3, 2, 1]].concat()),
+        (Some("270"), [[3, 6], [2, 5], [1, 4]].concat()),
+    ] {
+        let panel = TouchPanel::new(3, 2);
+        let mut m = panel_machine(&panel, rotate);
+        let (w, h) = if matches!(rotate, Some("90" | "270")) { (2, 3) } else { (3, 2) };
+        let saved = capture("view", |path| m.write_tft_png(path, 3));
+        assert_eq!(saved, capture("want", |path| esp_soc::png::write_png_rgb565(path, &view, w, h, 3)), "{rotate:?}");
+        assert_eq!(capture("gram", |path| m.write_gram_png(path)), capture("raw", |path| esp_soc::png::write_png_rgb565(path, &panel.frame().2, 3, 2, 2)), "{rotate:?}: GRAM as it is");
+        let points: Vec<(usize, usize)> = (0..h).flat_map(|y| (0..w).map(move |x| (x, y))).collect();
+        let script: String = points.iter().map(|(x, y)| format!("0 touch {x} {y} 1\n0 touch {x} {y} 0 1\n")).collect();
+        m.load_script(&script).unwrap();
+        m.run_until_cycle(100);
+        let touches = panel.take();
+        assert_eq!(touches.len(), 2 * points.len());
+        for (&(x, y), touch) in points.iter().zip(touches.as_chunks::<2>().0) {
+            let [(0, px, py, true), (1, qx, qy, false)] = *touch else { panic!("{rotate:?}: {touch:?}") };
+            assert_eq!((px, py), (qx, qy), "{rotate:?}: both contacts");
+            assert_eq!(panel.frame().2[py as usize * 3 + px as usize], view[y * w + x], "{rotate:?}: the view's ({x}, {y}) is the panel's ({px}, {py})");
+        }
+    }
+}
+
+/// A frame whose size follows MADCTL can change under a loaded script: a touch is turned within the
+/// frame shown when it is applied, as the page turns one.
+#[test]
+fn a_script_touch_is_turned_within_the_frame_shown_at_that_time() {
+    let panel = TouchPanel::new(3, 2);
+    let mut m = panel_machine(&panel, Some("90"));
+    m.script.events = vec![(5, ScriptAction::Touch(0, 0, true)), (20, ScriptAction::Touch(0, 0, true))];
+    m.run_until_cycle(10);
+    *panel.size.lock().unwrap() = (2, 3);
+    m.run_until_cycle(30);
+    assert_eq!(panel.take(), [(0, 0, 1, true), (0, 0, 2, true)], "the bottom left of 3x2, then of 2x3");
+}
+
+/// Small panels are saved enlarged. The panel's own width decides that, so a turn changes neither the
+/// scale of a narrow, tall panel nor that of a wide, low one.
+#[test]
+fn a_turned_picture_keeps_the_panels_scale() {
+    for (panel, rotate, size) in [((2, 201), None, (6, 603)), ((2, 201), Some("90"), (603, 6)), ((201, 2), None, (201, 2)), ((201, 2), Some("270"), (2, 201))] {
+        let png = capture("scale", |path| panel_machine(&TouchPanel::new(panel.0, panel.1), rotate).write_tft_png(path, 3));
+        let field = |at: usize| u32::from_be_bytes(png[at..at + 4].try_into().unwrap());   // IHDR's width and height
+        assert_eq!((field(16), field(20)), size, "{panel:?} {rotate:?}");
+    }
+}
+
+/// The page turns the frames it gets and maps its touches back, so with `--display-rotate` the socket
+/// carries what it does without: the panel's frame, live and in the snapshot for a page that joins,
+/// and the page's touch as it came. Only the snapshot's `board` message says how to start.
+#[test]
+fn the_socket_stays_in_panel_coordinates_when_the_panel_is_turned() {
+    const PUSH: u64 = 240_000_000 / 50;
+    let frame = [1, 3, 0, 2, 0, 1, 0, 2, 0, 3, 0, 4, 0, 5, 0, 6, 0];
+    for (rotate, field) in [(None, ""), (Some("0"), r#","display_rotate":0"#), (Some("90"), r#","display_rotate":90"#), (Some("180"), r#","display_rotate":180"#), (Some("270"), r#","display_rotate":270"#)] {
+        let panel = TouchPanel::new(3, 2);
+        let mut m = panel_machine(&panel, rotate);
+        let web = esp_soc::web::WebServer::queued();
+        m.web = Some(web.clone());
+        web.push_incoming(r#"{"t":"touch","x":2,"y":0,"down":1}"#.into());
+        web.push_incoming(r#"{"t":"touch","x":2,"y":1,"down":1,"id":1}"#.into());
+        m.run_until_cycle(PUSH);
+        assert_eq!(panel.take(), [(0, 2, 0, true), (1, 2, 1, true)], "{rotate:?}");
+        assert_eq!(web.take_outbox().into_iter().filter(|(kind, data)| *kind == 2 && data[0] == 1).map(|(_, data)| data).collect::<Vec<_>>(), [frame], "{rotate:?}");
+
+        let mut m = panel_machine(&panel, rotate);
+        let web = esp_soc::web::WebServer::start(0, String::new()).unwrap();
+        m.web = Some(web.clone());
+        m.run_until_cycle(PUSH);
+        // Short server frames: two bytes of header, then the payload.
+        let hello: Vec<Vec<u8>> = web.shared.lock().unwrap().hello.iter().map(|f| f[2..].to_vec()).collect();
+        let board = format!(r#"{{"t":"board","name":"touch-panel","chip":"esp32s3"{field}}}"#);
+        assert!(hello.contains(&board.clone().into_bytes()), "{rotate:?}: no {board}");
+        assert!(hello.iter().any(|f| f[..] == frame), "{rotate:?}: the panel's frame");
+    }
+}
+
 /// Every `stat` carries the display state of a board that has one, for the page's caption and
 /// dimming, and the frame that shows it comes at the same push: black after display off or sleep
 /// in with nothing drawn, frame memory again after display on or sleep out. A brightness change

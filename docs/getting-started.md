@@ -32,7 +32,8 @@ How to build esp32sim and run firmware on each chip. For every flag, see the
 | Status | mature | draft, see [esp32c3.md](esp32c3.md) | draft, see [esp32c6.md](esp32c6.md) |
 
 The classic ESP32, the ESP32-P4 and the ESP32-S31 have their own sections below and pages:
-[esp32.md](esp32.md), [esp32p4.md](esp32p4.md), [esp32s31.md](esp32s31.md). How each chip is checked against silicon is
+[esp32.md](esp32.md), [esp32p4.md](esp32p4.md), [esp32s31.md](esp32s31.md). The ESP32-C5
+(`esp32sim-c5`, early) has its page: [esp32c5.md](esp32c5.md). How each chip is checked against silicon is
 in [hardware-testing.md](hardware-testing.md).
 
 Most of the SoC is shared. The C3 reuses the S3's UART, USB-Serial/JTAG, systimer, timer groups,
@@ -47,8 +48,8 @@ separate. The crate layout is in [architecture.md](architecture.md).
 cargo build --release
 ```
 
-This builds `esp32sim`, which runs every chip (`--chip s3|c3|c6|esp32`), and the alias binaries
-`esp32sim-c3` and `esp32sim-c6`.
+This builds `esp32sim`, which runs every chip (`--chip esp32|s3|c3|c5|c6|p4|s31`), and the alias binaries
+`esp32sim-c3`, `esp32sim-c5`, `esp32sim-c6`, `esp32sim-p4` and `esp32sim-s31`.
 
 Every run boots from the chip's mask ROM ELF, which is Espressif's and not committed. If you have
 ESP-IDF installed, the S3's ROM is picked up from
