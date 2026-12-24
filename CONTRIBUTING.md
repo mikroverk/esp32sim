@@ -69,7 +69,7 @@ fetches all of them into `web/wasm/fw/`. The ROMs ESP-IDF 5.x installs
 cargo clippy --workspace --all-targets -- -D warnings
 cargo clippy --release --target wasm32-unknown-unknown -p esp32sim-wasm --features jit-tests -- -D warnings
 ESP32SIM_ROM_DIR=$PWD/web/wasm/fw cargo test --release --workspace -- --include-ignored --skip external_
-tools/wasm-build.sh && node tools/wasm-test.mjs hello c3-hello c6-hello p4-hello p4-c6-hosted p4-lcd35-synth c6-energy-scan c6-contiki c6-contiki-net c6-rpl-net panel tdisplay-prices tdisplay-schematik
+tools/wasm-build.sh && node tools/wasm-test.mjs hello c3-hello c6-hello p4-hello p4-c6-hosted p4-lcd35-synth orrery c6-energy-scan c6-contiki c6-contiki-net c6-rpl-net panel tdisplay-prices tdisplay-schematik
 node tools/check-evidence-privacy.mjs
 ```
 
@@ -161,8 +161,9 @@ Releases are tagged `vMAJOR.MINOR.PATCH` and carry one asset per platform, built
    would be attributed to github-actions.
 4. Tag the merge commit and push the tag: `git tag -a vX.Y.Z -m "esp32sim X.Y.Z" <merge commit> &&
    git push origin vX.Y.Z`. The workflow refuses a tag that disagrees with the workspace version,
-   builds macOS arm64, Linux x86_64 and Linux arm64 tarballs — each holding `esp32sim`,
-   `esp32sim-c3`, `esp32sim-c6`, `LICENSE` and `README.md` — writes a `SHA256SUMS.txt`, and attaches
+   builds macOS arm64, Linux x86_64 and Linux arm64 tarballs — each holding every binary of the
+   `esp32sim` package (`esp32sim` and its chip aliases), the quick start, getting started and CLI
+   docs, `tools/fetch-rom-elfs.sh`, `LICENSE` and `README.md` — writes a `SHA256SUMS.txt`, and attaches
    everything to your draft. It fails if the draft does not exist yet; create it and rerun with
    `workflow_dispatch` and the tag.
 5. Check the assets and checksums, then publish the draft and mark it Latest

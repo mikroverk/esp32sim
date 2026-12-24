@@ -26,6 +26,7 @@ pub mod picture;
 pub mod pins;
 pub mod png;
 pub mod rom;
+pub mod rotate;
 pub mod soc;
 pub mod uart;
 pub mod uart_tcp;

@@ -26,23 +26,23 @@ cd esp32sim-*/
 ./esp32sim --version
 ```
 
-It holds `esp32sim` (every chip: `--chip esp32|s3|c3|c6|p4|s31`, default S3), the aliases `esp32sim-c3`,
-`esp32sim-c6`, `esp32sim-p4` and `esp32sim-s31`, this page, the CLI reference, the getting-started guide and `tools/fetch-rom-elfs.sh`.
+It holds `esp32sim` (every chip: `--chip esp32|s3|c3|c5|c6|p4|s31`, default S3), the aliases `esp32sim-c3`,
+`esp32sim-c5`, `esp32sim-c6`, `esp32sim-p4` and `esp32sim-s31`, this page, the CLI reference, the getting-started guide and `tools/fetch-rom-elfs.sh`.
 Put the directory on your `PATH` or call the binaries by path; the examples below assume the current
 directory.
 
 On macOS the first start of a downloaded binary may be refused by Gatekeeper ("cannot be opened
 because the developer cannot be verified"): allow it under System Settings → Privacy & Security, or
-`xattr -d com.apple.quarantine esp32sim esp32sim-c3 esp32sim-c6 esp32sim-p4 esp32sim-s31`.
+`xattr -d com.apple.quarantine esp32sim esp32sim-c3 esp32sim-c5 esp32sim-c6 esp32sim-p4 esp32sim-s31`.
 
-Building from source works as well: `cargo build --release` in a checkout puts the same five
+Building from source works as well: `cargo build --release` in a checkout puts the same six
 binaries in `target/release/`.
 
 ## 2. Get the mask ROM
 
 Every run boots the chip's own mask ROM, exactly as the silicon does. The ROM is Espressif's
 (Apache-2.0, [espressif/esp-rom-elfs](https://github.com/espressif/esp-rom-elfs)) and is not in
-the tarball. One command fetches all five, pinned by SHA-256:
+the tarball. One command fetches them all, pinned by SHA-256:
 
 ```sh
 tools/fetch-rom-elfs.sh roms
@@ -58,12 +58,14 @@ export ESP32SIM_ROM_DIR=$PWD/roms
 | --- | --- |
 | ESP32-S3 | `esp32s3_rev0_rom.elf` |
 | ESP32-C3 | `esp32c3_rev3_rom.elf` |
+| ESP32-C5 | `esp32c5_rev100_rom.elf` |
 | ESP32-C6 | `esp32c6_rev0_rom.elf` |
 | ESP32 (classic) | `esp32_rev300_rom.elf` |
 | ESP32-P4 rev < 3 / rev ≥ 3 | `esp32p4_rev0_rom.elf` / `esp32p4_rev300_rom.elf` |
 | ESP32-S31 | `esp32s31_rev0_rom.elf` |
 
-If ESP-IDF is installed, the ROMs are found on their own under `~/.espressif/tools/esp-rom-elfs/`.
+If ESP-IDF is installed, the ROMs are found on their own under `~/.espressif/tools/esp-rom-elfs/`,
+except the ESP32-C5's and the ESP32-P4 rev ≥ 3's, which ESP-IDF 5.x's copy does not have.
 Without a ROM the emulator stops at once with `no <chip> mask ROM ELF found`.
 
 ## 3. Run your build

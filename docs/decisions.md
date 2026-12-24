@@ -263,6 +263,11 @@ Things that cost real time to find out, recorded so they do not have to be found
   only when the bump touches a single page away from its first three bytes — the edge cases go
   through the helper, which keeps one implementation of the straddle rules. Worth 1.1–1.2× on
   everything except PIE-heavy code, whose memory traffic sits inside fallback instructions.
+- **The classic ESP32's table is filled ahead, not on a miss** ([EX282](experiments.md#ex282)). Its
+  memory map changes only at a flash MMU write, so `fast_mem.rs` publishes every page then and the
+  helpers never fill anything. While the interrupt lines are dirty the JIT gets an empty table: a helper
+  ends the block there (`block_break`), an inline access would not. The entries point into the bus's
+  buffers, so replace the flash only through `set_flash_size`.
 - **What is left** (exclusive time, SID): ~36 % generated code, ~29 % the dispatch between
   blocks (lookup, validation, bounds, prologue/epilogue), ~9 % slow-path memory, ~6 %
   fallbacks. Direct block chaining is next; register caching and inlining `call8`/`entry`/

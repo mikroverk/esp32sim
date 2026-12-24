@@ -64,6 +64,13 @@ fn display_state_field(state: Option<(bool, bool, u8)>) -> String {
     state.map_or_else(String::new, |(on, sleeping, brightness)| format!(",\"display\":[{},{},{brightness}]", on as u8, sleeping as u8))
 }
 
+/// The `board` message a page gets on connect. `display_rotate` (degrees) only with `--display-rotate`,
+/// 0 included: the page starts with that turn instead of the board's usual one.
+fn board_message(name: &str, chip: &str, rotate: Option<Rotation>) -> String {
+    let rotate = rotate.map_or_else(String::new, |r| format!(",\"display_rotate\":{}", r.degrees()));
+    format!("{{\"t\":\"board\",\"name\":\"{name}\",\"chip\":\"{chip}\"{rotate}}}")
+}
+
 /// Most trace edges one push carries to the page (50 pushes a second); the ring keeps the rest.
 const TRACE_LIVE_MAX: u64 = 512;
 
@@ -190,7 +197,7 @@ impl<S: Soc> Machine<S> {
             let mut hello: Vec<Vec<u8>> = Vec::new();
             hello.push(frame(1, format!("{{\"t\":\"serial\",\"src\":\"uart0\",\"data\":\"{}\"}}", json_escape(&String::from_utf8_lossy(&self.console.uart0))).as_bytes()));
             hello.push(frame(1, format!("{{\"t\":\"serial\",\"src\":\"usb\",\"data\":\"{}\"}}", json_escape(&String::from_utf8_lossy(&self.console.usb))).as_bytes()));
-            hello.push(frame(1, format!("{{\"t\":\"board\",\"name\":\"{}\",\"chip\":\"{}\"}}", board.name(), S::NAME).as_bytes()));
+            hello.push(frame(1, board_message(board.name(), S::NAME, self.display_rotate).as_bytes()));
             if self.net_tap.as_ref().is_some_and(|t| t.lock().unwrap().live_enabled()) { hello.push(frame(1, b"{\"t\":\"netmon\",\"linktype\":1}")); }
             if let Some((w_, h_, px, _)) = board.display() { hello.push(frame(2, &display_message(w_, h_, &px))); }
             // several panels on one bare board: caption each slot, then hand over every frame
@@ -410,6 +417,14 @@ mod tests {
         assert_eq!(audio_new(200, 1000, 200), 200, "a restarted stream is sent from its start");
         assert_eq!(audio_new(200, 1000, 150), 150, "as far as it is held");
         assert_eq!(audio_new(0, 1000, 0), 0);
+    }
+
+    /// Without `--display-rotate` the message is what it always was; 0 is a rotation like the others.
+    #[test]
+    fn the_board_message_carries_a_rotation_only_when_one_was_given() {
+        assert_eq!(board_message("cyd", "esp32", None), r#"{"t":"board","name":"cyd","chip":"esp32"}"#);
+        assert_eq!(board_message("cyd", "esp32", Some(Rotation::R0)), r#"{"t":"board","name":"cyd","chip":"esp32","display_rotate":0}"#);
+        assert_eq!(board_message("cyd", "esp32", Some(Rotation::R270)), r#"{"t":"board","name":"cyd","chip":"esp32","display_rotate":270}"#);
     }
 
     /// The page's decoder reads the slot at byte 1, the geometry at 2 and 4, the pixels at 6:
