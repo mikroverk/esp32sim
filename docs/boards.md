@@ -675,6 +675,8 @@ Models, and where they answer:
 | `ws2812` | any output pin | addressable strip on an RMT channel |
 | `st7735` / `ili9341` | three output pins + D/C | 160×80 / 240×320 panel; the `ili9341` glass shows the RAM's columns reversed, as the 2.4"/2.8" modules are wired, so Adafruit_ILI9341's and TFT_eSPI's rotation 0 (MADCTL 0x48, MX \| BGR) is upright |
 | `ili9486` / `ili9488` | three output pins + D/C | 320×480 panel; SPI uses three-byte RGB666 even if COLMOD 0x55 is requested (ILI9486_SPEC_V001 §7.7.2; ILI9488_IDT_V100_20121128 §4.7.2.2); SPI-to-16-bit front ends are not modelled |
+| `gc9b72` | three output pins + D/C | 360×360 round panel on the same DCS commands (GC9B71 DataSheet V1.1 §5.2; no GC9B72 datasheet is public); the page shows the square RAM, corners included |
+| `ili9225` | three output pins + RS | 176×220 panel (the 2.2" module TFT_22_ILI9225 drives): RS low bytes pick the register, RS high bytes are 16-bit words, R22h's are RGB565 pixels placed by the entry mode and window (ILI9225B_DS_V05 §7.3.3, §8.2); the page shows the GRAM as addressed, R01h's SS/GS and R03h's BGR are not applied, and nothing is read back |
 | `ssd1351` / `ssd1351-128x96` | three output pins + D/C | 128×128 / 128×96 colour OLED (SSD1351 Rev 1.5). The page shows the glass, not the RAM: re-map, start line, offset, MUX ratio, display mode and sleep are applied, so Adafruit_SSD1351's rotation 0 is upright. Contrast and the grey scale table are taken without effect, and horizontal scroll is not modelled |
 | `nt7534` | three output pins + RS | 128×64 monochrome LCD; the glass shows GDDRAM columns 1..128 |
 | `ili9341` / `ili9486` / `ili9488` on 8080 | eleven output pins: `WR:RS:CS:D0:…:D7` | the same panels on an 8-bit 8080 bus; COLMOD picks two or three bytes per pixel, and the glass shows the RAM's columns reversed, so TFT_eSPI's rotation 0 is upright |
@@ -682,16 +684,21 @@ Models, and where they answer:
 | `max6675` | SCLK and CS outputs, SO input | K-thermocouple converter, 25 °C until set through `ConfigurableBoard::max6675(cs)` (`set_temperature`, `set_open` for D2); software SPI only (below) |
 
 Two rules the CLI enforces, because the board has one slot for each: no two devices may share a
-(bus, address), and no second panel of a kind (a second `st7735`, `ili9341`, `ili9486`, `ili9488`, `ssd1351`, `nt7534`, `sh1106` or
+(bus, address), and no second panel of a kind (a second `st7735`, `ili9341`, `ili9486`, `ili9488`, `ili9225`, `gc9b72`, `ssd1351`, `nt7534`, `sh1106` or
 `co5300`) — a duplicate used to replace the first silently.
 
-**Software or hardware SPI, on the same wires.** `st7735`, `ili9341`, `ili9486`, `ili9488`, `ssd1351` and `nt7534` take their
+**Off or asleep is black.** A panel in the TFT slot (the DCS ones and `ili9225`) shows black until
+the firmware takes it out of sleep and turns the display on (SLPOUT and DISPON; on the `ili9225`,
+R10h STB = DSTB = 0 and R07h with D = 11 and GON = 1), and again after DISPOFF, SLPIN or R10h
+standby. The RAM is kept, so the picture comes back when both are undone.
+
+**Software or hardware SPI, on the same wires.** `st7735`, `ili9341`, `ili9486`, `ili9488`, `ili9225`, `gc9b72`, `ssd1351` and `nt7534` take their
 SCLK/MOSI/CS wires toggled by software, or a GP-SPI host routed onto them through the GPIO matrix or
 IO_MUX (Adafruit's two-pin hardware-SPI constructors, for one): a transaction
 reaches the panel when the host's clock and data land on its SCLK and MOSI and its CS is asserted,
 whether the controller drives CS or the sketch does with a GPIO. D/C (RS) is always a GPIO; the bus
 delivers its edges before each transaction. Nothing is read back on MISO.
-`examples/custom-ili9341-spi` draws on an `ili9341` over SPI2, `examples/custom-ssd1351-spi` on an `ssd1351` either way. A strip still needs an RMT channel and
+`examples/custom-ili9341-spi` draws on an `ili9341` over SPI2, `examples/custom-ili9225-spi` on an `ili9225`, `examples/custom-gc9b72-spi` on a `gc9b72` and `examples/custom-ssd1351-spi` on an `ssd1351` either way. A strip still needs an RMT channel and
 a `co5300` a GP-SPI host in quad mode.
 
 **8080 parallel shields.** `WR:RS:CS:D0:D1:D2:D3:D4:D5:D6:D7:ili9341` (or `ili9486`, `ili9488`)

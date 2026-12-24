@@ -148,7 +148,8 @@ fn spi_registers_drive_custom_panel_via_matrix_and_iomux() {
         bus.write32(0x6000_4024, 1 << 9 | 1 << 10).unwrap();
         bus.write32(0x6000_400c, 1 << 10).unwrap();
         bus.write32(0x6002_4020, 0x3f).unwrap();
-        for (dc, bytes) in [(false, &b"\x11"[..]), (false, &b"\x2a"[..]), (true, &b"\x00\x00\x00\x00"[..]),
+        // SLPOUT and DISPON first: the glass is black while the panel sleeps or the display is off.
+        for (dc, bytes) in [(false, &b"\x11"[..]), (false, &b"\x29"[..]), (false, &b"\x2a"[..]), (true, &b"\x00\x00\x00\x00"[..]),
             (false, &b"\x2b"[..]), (true, &b"\x00\x00\x00\x00"[..]), (false, &b"\x2c"[..]), (true, &b"\xf8\x00"[..])] {
             bus.write32(if dc { 0x6000_4008 } else { 0x6000_400c }, 1 << 9).unwrap();
             let mut word = [0; 4]; word[..bytes.len()].copy_from_slice(bytes);
@@ -160,7 +161,7 @@ fn spi_registers_drive_custom_panel_via_matrix_and_iomux() {
         let display = bus.board.display().unwrap();
         // MADCTL is 0, so RAM column 0 is the right edge of this module's glass.
         assert_eq!(display.2[239], 0xf800, "native={native}");
-        assert_eq!(display.3, 1);
+        assert_eq!(display.3, 2, "one pixel and the display turned on");
     }
 }
 
