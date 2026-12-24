@@ -2,6 +2,8 @@
 pub mod adc;
 pub mod ble;
 pub mod bus;
+#[cfg(not(target_arch = "wasm32"))]
+mod fast_mem;
 mod psram;
 pub mod periph;
 pub mod soc;

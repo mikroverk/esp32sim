@@ -1,0 +1,25 @@
+
+## classic-crypto: 797.3 M insns; inline 95.43%, memory helper 0.13% (0.6% of 22.97% loads/stores), H_EXEC 4.44%, block interpreter 0.00%; 4.87 insns/dispatch; overflow helper 0.44% (taken 0.05%); exits end/left/trap/cut/trap_pre ['35.7%', '57.6%', '0.2%', '6.2%', '0.2%']
+H_EXEC: Entry 1.48%, Call8 1.23%, L32e 0.49%, S32e 0.39%, Callx8 0.24%, Loopnez 0.16%, Rsr 0.13%, Wsr 0.08%, Rsil 0.07%, Rfwo 0.05%, Rfwu 0.05%, RetwN 0.05%, S32c1i 0.01%, Call0 0.00%, RetN 0.00%
+SR: rsr 235 0.08%, wsr 230 0.07%, rsr 230 0.04%, wsr 12 0.01%, rsr 234 0.01%, rsr 177 0.00%, rsr 228 0.00%, wsr 177 0.00%
+mem helpers: write dram 89.9%, write periph-apb 8.7%, read periph-apb 1.2%, read periph-ahb 0.2%, write periph-ahb 0.1%, write iram 0.0%, write cache-ram 0.0%, read rtc-slow 0.0%
+interp: none
+
+## classic-http: 63.4 M insns; inline 88.27%, memory helper 1.09% (4.3% of 25.33% loads/stores), H_EXEC 10.64%, block interpreter 0.00%; 4.97 insns/dispatch; overflow helper 0.45% (taken 0.05%); exits end/left/trap/cut/trap_pre ['31.4%', '61.9%', '0.2%', '6.3%', '0.2%']
+H_EXEC: Entry 2.91%, Rsr 2.15%, Call8 2.04%, Callx8 0.84%, Wsr 0.75%, L32e 0.50%, Rsil 0.49%, S32e 0.42%, S32c1i 0.08%, Call0 0.07%, RetN 0.05%, Rfwo 0.05%, Rfwu 0.05%, RetwN 0.05%, Rotw 0.05%
+SR: rsr 234 1.18%, rsr 235 0.56%, wsr 230 0.49%, rsr 230 0.19%, wsr 12 0.09%, rsr 177 0.03%, rsr 228 0.02%, rsr 226 0.02%
+mem helpers: write periph-apb 48.2%, read periph-apb 35.1%, write dram 14.5%, write periph-ahb 1.1%, read periph-ahb 1.0%, write iram 0.1%, write cache-ram 0.0%, read rtc-slow 0.0%
+interp: none
+
+## classic-gatt: 155.6 M insns; inline 83.24%, memory helper 1.09% (4.4% of 24.59% loads/stores), H_EXEC 15.67%, block interpreter 0.00%; 2.38 insns/dispatch; overflow helper 1.90% (taken 0.21%); exits end/left/trap/cut/trap_pre ['50.5%', '46.3%', '0.5%', '2.2%', '0.5%']
+H_EXEC: Entry 3.25%, L32e 2.11%, Rsr 2.02%, Call8 1.87%, S32e 1.70%, Callx8 1.36%, Wsr 1.26%, Rsil 0.94%, S32c1i 0.22%, Rfwo 0.21%, Rfwu 0.21%, RetwN 0.20%, Call0 0.06%, RetN 0.05%, Rotw 0.04%
+SR: rsr 235 1.32%, wsr 230 0.89%, rsr 230 0.46%, wsr 12 0.23%, rsr 234 0.06%, rsr 177 0.02%, rsr 228 0.02%, rsr 226 0.02%
+mem helpers: write dram 30.6%, read periph-apb 28.4%, write periph-ahb 25.7%, write periph-apb 15.1%, read periph-ahb 0.1%, write iram 0.0%, write cache-ram 0.0%, read rtc-slow 0.0%
+interp: none
+
+## classic-busy: 717.6 M insns; inline 80.00%, memory helper 9.08% (45.0% of 20.16% loads/stores), H_EXEC 10.92%, block interpreter 0.00%; 3.40 insns/dispatch; overflow helper 0.02% (taken 0.00%); exits end/left/trap/cut/trap_pre ['14.8%', '81.4%', '0.0%', '3.8%', '0.0%']
+H_EXEC: Entry 4.97%, Call8 4.13%, Callx8 0.83%, Loop 0.82%, Rsr 0.06%, Wsr 0.03%, L32e 0.02%, S32e 0.02%, Rsil 0.01%, Call0 0.01%, RetN 0.01%, Rotw 0.00%, Wur 0.00%, Rur 0.00%, Call4 0.00%
+SR: rsr 235 0.02%, rsr 234 0.01%, wsr 230 0.01%, rsr 230 0.01%, wsr 12 0.00%, wsr 224 0.00%, rsr 177 0.00%, rsr 228 0.00%
+mem helpers: read periph-apb 90.8%, write periph-apb 9.2%, read periph-ahb 0.0%, write dram 0.0%, write iram 0.0%, write periph-ahb 0.0%, write cache-ram 0.0%, read rtc-slow 0.0%
+interp: none
+
