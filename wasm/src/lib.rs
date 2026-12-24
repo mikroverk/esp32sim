@@ -130,8 +130,8 @@ pub unsafe extern "C" fn esp32sim_new(board: *const u8, board_len: usize, flash_
 
 impl Emu {
     /// An emulator around the caller's own board, for a downstream crate that keeps its device
-    /// models out of this tree: `chip` is `esp32`, `esp32s3` or `esp32c6` (the machines that take a
-    /// board), and the machine is set up as `esp32sim_new` sets up that chip's bare module, with
+    /// models out of this tree: `chip` is `esp32`, `esp32s3` or `esp32c6` (the chips supported so
+    /// far), and the machine is set up as `esp32sim_new` sets up that chip's bare module, with
     /// `board` in place of the bare board and the same flash and PSRAM rules. `None` on failure,
     /// with the reason logged.
     ///
