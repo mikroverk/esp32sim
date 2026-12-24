@@ -118,7 +118,7 @@ impl SocBus {
     }
     pub(crate) fn configure_psram(&mut self, bytes: usize) -> Result<(), String> {
         if bytes != 0 && bytes != (4 << 20) { return Err("classic PSRAM supports 0 or 4194304 bytes".into()); }
-        // Stopped-machine boundary only. Classic has no fast_mem or published backing pointer.
+        // Stopped-machine boundary only. No pointer into the PSRAM is published (`fast_mem.rs`).
         self.reset_psram();
         self.psram = vec![0; bytes];
         Ok(())
