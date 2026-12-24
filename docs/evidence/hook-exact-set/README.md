@@ -1,35 +1,40 @@
-# EX280: the machine tests a bloom hit against the exact hook pcs
+# EX280: the chips test the sorted hook pcs before the hook map
 
-[EX280](../../experiments.md#ex280). Measured code: `ea17d24e`, the branch merged with main
-`724394f2` (base of the CPU table); then `1319437b`, the same code merged with main `493978b5`,
-which has #502 (`6f4faebf`): see "On main after #502" below. Earlier revisions and what they taught
-are in "Placement of the test" below.
+[EX280](../../experiments.md#ex280). Measured code: `9ab95390`, on main `f44398d0` (the exact test
+in the chips' `intercept`; "The change" and "CPU time"). The first versions put the exact test in
+the machine; what they measured and taught is under "History: the test in the machine".
 
 ## The change
 
 At every block start (`Machine::step_blocks`) and every single step (`step_core`), the machine
 tests the pc against a 64-bit bloom (`pc_bit(pc) = 1 << ((pc >> 2) & 63)`) of the stub, probe and
-chip-hook pcs, and on a bloom hit looks the pc up in `fn_probes`, then the chip's hook map
-(`Soc::function_hook`: `ble::intercept`, a `HashMap<u32, Hook>` with std's SipHash on every chip),
-then `stubs`. With `--ble` the chips install 9 to 11 hook pcs, which set 8 to 11 of the 64 bits.
-Hot guest code lands in those buckets, so 36-87% of block starts passed the bloom, and nearly every
-one hashed the pc with SipHash to find no hook (the census below).
+chip-hook pcs, and on a bloom hit looks the pc up in `fn_probes`, then asks the chip
+(`Soc::function_hook`), then looks in `stubs`. On every chip `function_hook` is the BLE
+`intercept`, which looked the pc up in a `HashMap<u32, Hook>` with std's SipHash. With `--ble` the
+chips install 9 to 11 hook pcs, which set 8 to 11 of the 64 bits. Hot guest code lands in those
+buckets, so 36-87% of block starts passed the bloom, and nearly every one hashed the pc with
+SipHash to find no hook (the census below). Without stubs or `--trace-fn` probes the other two maps
+are empty, and an empty `HashMap` answers without hashing, so the chip's map was the cost.
 
-The machine now keeps every pc in `stubs`, `fn_probes` and `Soc::function_hooks` in one sorted
-`Vec<u32>`, `hook_pcs`, rebuilt with the blooms at the start of each run (`rebuild_hooks`, which
-the four places that rebuilt the blooms now call: `run_unmodeled`, `run_until_cycle`,
-`run_approximate_jit_frontiers`, `run_modeled`). A pc that passes the bloom reaches the maps only
-if a binary search finds it in `hook_pcs`. On a hit the order is unchanged: the probe prints, the
-chip's hook is asked, then the stub runs, on both paths. One difference: the single-step path used
-to test the probe bloom and the stub bloom separately; it now makes the block path's test, so at a
-probe's pc it also asks `function_hook`, which answers false at any pc that is not a hook (the
-`Soc::function_hook` contract, now written down). The modeled path (`step_core_modeled`) already
-tested exactly (`stubs.contains_key` or `function_hooks().contains`, to refuse them) and is left
-as it was. The cores' block boundaries still use the 64-bit bloom (`set_boundaries`), unchanged.
+Now:
+
+- `enable` sorts `hooks`, the keys of the hook map, on the shared VHCI (`esp-soc/src/ble/vhci.rs`:
+  classic, S3, C3) and on the C6 (`esp32c6/src/ble.rs`, both the NimBLE and the Bluedroid VHCI
+  adapter);
+- `intercept` is an `#[inline(always)]` binary search of `hooks`, and the old body, which looks
+  the pc up in the map and runs the hook, is an `#[inline(never)] fn hit` reached only on an exact
+  hit.
+
+The machine is main's: the order on a hit (probe print, chip hook, stub), the single-step path,
+`set_boundaries` and the modeled path are unchanged, and no state is added. `hooks` changes only
+in `enable`, which the hosts call between runs (`cli/src/lib.rs`, `wasm/src/ble.rs`). With
+`--ble` plus stubs or `--trace-fn` probes the machine's maps are hashed on a bloom hit as on main.
+This placement was review's proposal, after the machine versions below cost the S3 hello host
+instructions without any hook.
 
 Related: [EX274](../../experiments.md#ex274) (the classic idle skip; its receipt's images and
 counts are reused here) and [EX168](../../experiments.md#ex168) (moving rare paths out of the
-dispatch; tried here for the hit body and not kept, below).
+dispatch: here the hit body is out of line in `hit`).
 
 ## Census: block starts, bloom passes, exact hits
 
@@ -77,30 +82,98 @@ save the binary search on fewer pcs. Not pursued.
 
 `samply` 0.13.1 at 4 kHz, `analyze.py` (symbols from `dsymutil` of each build): a sample is in the
 hook test when, from the leaf, a frame of the slice binary search, `function_hook`, the BLE
-`intercept`, std's `HashMap` or SipHash comes before the first `Machine::step_blocks`/`step_core`
-frame with no CPU execution frame between them. Shares are of all samples of the process (JIT code
-included); main is `150539ed` (the hook test is the same code on `724394f2`), the branch is
-`ea17d24e`. Raw summaries in `profiles.txt`. The idle runs are 600 emulated seconds on the classic
-and S3 and 120 on the C6, which runs every cycle (no `waiti`) and so costs about as much CPU per
-emulated second as the others do in ten.
+`intercept` or `hit`, the machine version's `hooked`, std's `HashMap` or SipHash comes before the
+first `Machine::step_blocks`/`step_core` frame with no CPU execution frame between them. Shares
+are of all samples of the process (JIT code included). Main is `150539ed` (the hook test is the
+same code on `f44398d0`); the machine version is `ea17d24e`; this version is `9ab95390` on
+`f44398d0`. Raw summaries in `profiles.txt` (main and the machine version) and
+`main-f44398d0/profiles-int.txt`. The idle runs are 600 emulated seconds on the classic and S3 and
+120 on the C6, which runs every cycle (no `waiti`) and so costs about as much CPU per emulated
+second as the others do in ten.
 
-| Workload | Emulated s | main | branch |
-| --- | --- | --- | --- |
-| classic, idle | 600 | 7.47% | 1.69% |
-| S3, idle | 600 | 4.88% | 1.21% |
-| C6, idle | 120 | 0.31% | 0.10% |
-| classic, flood | 120 | 8.48% | 1.92% |
-| S3, flood | 120 | 9.30% | 2.53% |
-| C6, flood | 120 | 6.13% | 1.42% |
+| Workload | Emulated s | main | machine version | this version |
+| --- | --- | --- | --- | --- |
+| classic, idle | 600 | 7.47% | 1.69% | 4.35% |
+| S3, idle | 600 | 4.88% | 1.21% | 2.15% |
+| C6, idle | 120 | 0.31% | 0.10% | 0.14% |
+| classic, flood | 120 | 8.48% | 1.92% | 3.39% |
+| S3, flood | 120 | 9.30% | 2.53% | 4.26% |
+| C6, flood | 120 | 6.13% | 1.42% | 2.02% |
 
-What remains on the branch is mostly the binary search itself and the hits. The C6's idle task
-spins in a few JIT-chained blocks, so it reaches the machine rarely and the test never mattered
-there; with traffic it did.
+This version keeps the call to `function_hook` on every bloom pass, which the machine version
+skipped; what remains is that call, the binary search and the hits. The CPU tables show the
+difference: the machine version saved 1 to 2 points more on the floods.
 
-## Variants
+## CPU time
 
-All exact, all with identical instructions, interrupts, exceptions, console, `[irq]` and `[ble]`
-hashes.
+Apple M2 Pro (10 cores), macOS 27.2.1, rustc 1.100.1, `cargo build --release --bins` of main
+`f44398d0` and of `9ab95390`, built one after the other in the same directory. Other emulator
+processes shared the machine through this round; the files give the 1-minute load before each run.
+Guest instruction, exception and interrupt counts and the console, `[irq]` and `[ble]` hashes are
+identical in every run (`main-f44398d0/`), and identical to the earlier rounds' (table below).
+
+**Host instructions** (`/usr/bin/time -l`, order rotated each round), which load does not move:
+
+| Workload | Rounds | host instructions | branch higher | cycles |
+| --- | --- | --- | --- | --- |
+| S3 hello, 30 s | 15 | -0.02% | 6/15 | -1.09% |
+| classic hello, 30 s | 15 | +0.05% | 13/15 | +1.00% |
+| C3 hello, 30 s | 15 | +0.00% | 10/15 | **+19.07%** |
+| C6 hello, 30 s | 15 | +0.29% | 15/15 | -0.82% |
+| pocket-tank, 30 s | 3 | -0.07% | 0/3 | -0.25% |
+| classic `--ble` flood, 30 s | 5 | -8.88% | | -9.81% |
+| S3 `--ble` flood, 30 s | 5 | -7.44% | | -6.08% |
+| C6 `--ble` flood, 30 s | 5 | -4.58% | | -6.31% |
+
+(`intercept-hellos.txt`, `intercept-pt.txt`; the floods from `var-flood.txt`; the load was 3.4 when it ended.)
+The S3 hello's +0.4-0.5% host instructions of the machine versions are gone.
+
+**User time**, alternating pairs started when the load fell below 6 (`quiet.txt`, load 5.0 to
+13.5, median 6.3): S3 hello 0.392 → 0.382 s (-2.6%, slower 0/15), classic hello -1.0% (4/15),
+C6 hello -1.0% (3/15), C3 hello 4.245 → 5.039 s (**+18.7%, slower 15/15**), pocket-tank
++0.5% (60.03 → 60.32 s, slower 7/7). The seven-pair campaign (`campaign-intercept.txt`) ran at
+load 15 to 102 (median 34), so its times are not usable; its `--ble` rows still point the same
+way: idle classic -9.0%, S3 -5.9%, C6 -2.4%, flood classic -10.2%, S3 -3.2%, C6 -7.0%.
+
+Review's numbers for this placement, on main `cbbc7a7b` (Apple M5 Max, rustc 1.100.0, rotated
+pairs at load 3.3 to 7.6, user / cycles / host instructions): S3 hello -0.54% / -0.63% / -0.05%
+(24 pairs), classic hello +0.99% / +0.89% / -0.02%, S3 `gatt_server --ble` idle 300 s -3.8% /
+-3.7% / -3.2%, classic flood -7.1% / -6.9% / -8.0%, C6 flood -6.4% / -6.2% / -4.5%. Against the
+machine version there, the `--ble` rows give back 0.5 to 1.1 points.
+
+### The C3 hello
+
+The C3 hello installs no hook; its bloom is 0, so neither `intercept` nor anything this change
+adds runs. Yet on this M2 Pro it is +19-20% in cycles for the same host instructions, in every
+pair (`c3-check.txt`: +20.04% cycles, +0.01% instructions, five more rounds). The JIT compiles the
+same 420 blocks.
+
+A profile of both (`samply`, 30 emulated seconds) puts the difference in one function:
+`esp32c3::bus::SocBus::refresh_irq`, 63% of samples on main and 68% on the branch, about 30% more
+time. It has the same size in both binaries (0x574 bytes) and the same instructions in its hot
+loop; its address differs,
+`0x100052e40` on main and `0x100052f80` on the branch. Nearly all its samples are in one loop at
+offsets 0x6c to 0x87 (the scan over the interrupt sources). On main that loop sits at
+`0x100052eac`-`0x100052ec7`; on the branch at `0x100052fec`-`0x100053007`, across the 4 KiB page
+boundary at `0x100053000`. A variant with `hit` inlined into `intercept`
+(`variant-inline-hit.patch`), built with `cargo build -p esp32sim --bin esp32sim-c3`, put
+`refresh_irq` at `0x100054900`, off the boundary, and its C3 hello was +0.84% cycles
+(`c3-variants.txt`); the same variant built with `--bins` put it at `0x100052f80` again, +19.60%
+(`var-hellos.txt`), and gave up to 3.5 points of the floods' gain (`var-flood.txt`), so it was not
+kept.
+
+So the C3 hello measures where the linker puts main's `refresh_irq` loop, which this change moves
+by 0x140 bytes among many other functions (LTO reorders the whole binary); it is not work this
+change adds. Whether a page crossing costs as much on other cores is not measured here; review's
+M5 Max rounds did not include the C3 hello.
+
+## History: the test in the machine
+
+The first versions kept every stub, probe and chip-hook pc in a sorted `Vec` in `Machine`
+(`hook_pcs`), rebuilt at the start of every run, and tested a bloom hit against it before any map,
+on both dispatch paths. They are on this branch's history (`f2e5b0fd` to `47415bcb`); review moved
+the test to the chips. Their tests (`esp-soc/tests/hook_set.rs`, a synthetic chip, sixteen
+mutants) went with them.
 
 ### The exact test
 
@@ -120,7 +193,7 @@ which is rare (the census). It would have been safe: hook addresses come from th
 `--ble`, stubs from `--stub` and probes from `--trace-fn`, none of them chosen by the guest at run
 time.
 
-### Placement of the test
+### Placement of the test in the machine
 
 Without hooks the bloom is 0 and the new code is never reached, but where it sits moves the code
 around it. Medians of host instructions retired and cycles (`time -l`, `cycles.sh`, `cyclesum.py`)
@@ -160,7 +233,7 @@ pairs are below; host instructions, seven rounds (`final-hellos-time-l.txt`, thr
 in `final-pt-time-l.txt`): classic hello -0.31%, S3 hello +0.24%, C3 hello +0.09%, C6 hello
 -0.00%, pocket-tank -0.45%.
 
-## CPU time
+### CPU time of the machine version
 
 Apple M2 Pro (10 cores), macOS 27.2.1, rustc 1.100.1, `cargo build --release --bins` of main
 `724394f2` and of `ea17d24e`, built one after the other in the same directory. Medians of user CPU
@@ -207,7 +280,7 @@ classic and S3 hellos match the instruction counts and console recorded in EX274
 images are the same as there; pocket-tank prints 32 `tok/s` lines. pocket-tank is the image of
 `pocket-tank-image.py` with `--board waveshare-amoled18-v2 --flash-mb 16 --psram-mb 8`.
 
-### On main after #502
+### The machine version on main after #502
 
 #502 (the Xtensa JIT's x86-64 backend, merged as `6f4faebf`) changes no file this change touches,
 but it moves the code around it. Review measured, on the PR merged with `6f4faebf` (rustc 1.100.0,
@@ -225,17 +298,17 @@ the inline hit body):
 | review's trees: `6f4faebf` vs `48bc842f` merged with it, rustc 1.100.0 (`s3-rv.txt`) | 15 | +0.50% | +0.64% | 10/15 |
 | `493978b5` vs `1319437b` built in another directory, rustc 1.100.1 (`s3-otherdir.txt`) | 15 | +0.45% | -0.33% | 2/15 |
 
-Review then timed four builds on the M5 Max (`493978b5` vs `47415bcb` in two build directories,
-one of them in two series, and its `6f4faebf` pair again; 15 pairs each, rustc 1.100.0, load 5.0
-to 10.4): S3 hello +2.7% to +3.2% user time (slower in 13 to 15 of 15), +2.67% to +2.95% cycles,
+Review then timed three build pairs on the M5 Max, in five series (`493978b5` vs `47415bcb` in
+two build directories, one of them in two series, and its `6f4faebf` pair in two; 15 pairs each,
+rustc 1.100.0, load 5.0 to 10.4): S3 hello +2.7% to +3.2% user time (slower in 13 to 15 of 15), +2.67% to +2.95% cycles,
 +0.44% to +0.51% host instructions; the classic hello +0.7% to +0.9% cycles at -0.3% host
 instructions (+1.0% to +1.4% user); pocket-tank +0.35% cycles at -0.41% host instructions.
 
-So the cost follows the host, not the build. The S3 hello's +0.4-0.5% host instructions are the
-same on both. On the M2 Pro its cycles moved by -1.4% to +0.6% over four builds; on the M5 Max
-they rose by +2.7% to +3.6% and its user time by +2.7% to +3.8% over four builds from two mains
-and two build directories. An earlier version of this receipt put the difference down to the
-build directory; review's builds rule that out. User time on the M2 Pro, `493978b5` vs
+What is stable is the S3 hello's +0.4-0.5% host instructions, on both hosts. Its cycles depend on
+the host and on the base: on the M2 Pro -1.4% to +0.6% over four builds; on the M5 Max +2.7% to
++3.6% (user +2.7% to +3.8%) over three build pairs from two mains, but only about +1% on main
+`cbbc7a7b` (review's last round). An earlier version of this receipt put the difference down to
+the build directory alone; review's builds rule that out. User time on the M2 Pro, `493978b5` vs
 `1319437b`, alternating pairs at load 3.6 to 11.0 (`new-user.txt`): S3 hello 0.411 → 0.411 s
 (+0.0%, slower 9/15), classic -0.5% (5/15), C3 -0.1% (7/15), C6 -0.1% (8/15), pocket-tank -0.2%
 (3/7); identical guest counts and hashes.
@@ -255,81 +328,53 @@ against `493978b5`):
 | S3, flood 30 s | -8.74% / -10.37% | -8.29% / -9.93% | -7.72% / -5.77% |
 | C6, flood 30 s | -4.86% / -8.11% | -5.18% / -7.59% | -4.53% / -6.92% |
 
-Neither moves the S3 hello less than the inline body, and the out-of-line test still gives up 2 to
-4.6 points of the BLE gain, so the inline body stays and the S3 hello's cost is stated as a known
-trade-off against the `--ble` gains: +0.4-0.5% host instructions on both hosts; on the M5 Max
-+2.7% to +3.8% user time and +2.7% to +3.6% cycles, on the M2 Pro -1.4% to +0.6% cycles.
+Neither moved the S3 hello less than the inline body. That left a cost with hooks off, which the
+next placement, in the chips, removes.
 
 ## Correctness
 
-Every pair: identical per-core instruction counts, exception and interrupt counts, console
-SHA-256, the `[irq]` table's SHA-256 and the `[ble]` lines' SHA-256 (`campaign.txt`). No golden
-was regenerated.
+Every run: identical per-core instruction counts, exception and interrupt counts, console SHA-256,
+the `[irq]` table's SHA-256 and the `[ble]` lines' SHA-256 on main and the branch. No golden was
+regenerated.
 
-`esp-soc/tests/hook_set.rs`, on a one-core synthetic chip that walks a 4 KiB loop of two-byte
-instructions (as compressed RISC-V code does) and ends blocks at bloom pcs as the real cores do, on
-the block path and the single-step path (an `INSN` observer), in each of the four run modes
-(`run`, `run_until_cycle`, approximate JIT timing, its frontiers):
+- `esp-soc/src/ble/vhci.rs`, `enable_leaves_hooks_the_sorted_keys_of_kinds`: hooks at word, odd and
+  halfword offsets, enabled at two bases; `hooks` is the sorted key set of `kinds` each time.
+- `esp32c6/src/ble.rs`, `hooks_are_the_sorted_keys_and_a_halfword_hook_is_hit_exactly`: on both
+  adapters `hooks` are the sorted keys; then `esp_bt_controller_get_status` at a 2-mod-4 pc (as in
+  IDF v5.5.4 `gatt_server`, 0x4200ddf6) is hit and returns the status, while the pcs 2 below, 2
+  above and 1 below are no hook and leave the core where it was.
+- `esp32/src/ble.rs`, `machine_follows_a_second_enable_restore_flash_patch_and_stubs_between_runs`:
+  the classic ESP32's VHCI hooks enabled at one address set, then at another two bytes off a word;
+  the old entry runs the guest's code, the new one is hooked, the word pc beside a hook and the
+  byte after it are no hook, `restore_flash_patch` keeps the hooks, and a stub added and removed
+  between runs is honoured.
 
-- `every_hook_stub_and_probe_pc_is_hit_and_bloom_collisions_reach_no_map`: two hooks, a stub and a
-  probe; five pcs in their bloom buckets; over two laps `function_hook` is asked at exactly the
-  hooked pcs, twice each, the probe and the stub run twice each, and the colliding pcs reach
-  nothing;
-- `on_a_hit_the_probe_prints_then_the_hook_is_asked_then_the_stub_runs`: a probe and a stub at
-  a pc that is no hook log probe, hook, stub, in that order, at each visit; a probe at a hook's pc
-  logs probe, hook, and no stub is looked for;
-- `a_halfword_hook_is_hit_and_its_word_neighbour_is_not`: a hook at 0x0c2 and a stub at 0x1c2 (2
-  mod 4, as the C6's hooks are: IDF v5.5.4 `gatt_server` has `esp_vhci_host_send_packet` at
-  0x4203c84e) are hit, and 0x0c0 and 0x1c0, in the same bloom buckets, are not;
-- `hooks_stubs_and_probes_changed_between_runs_take_effect_at_the_next_run`: the chip's hooks
-  replaced (as a second `enable_ble` does), a stub and a probe added and removed, a stub at a
-  hook's pc (the hook still answers first).
+Mutants (`mutate.py`, `mutations.txt`), each applied alone:
 
-`esp32/src/ble.rs`, `machine_follows_a_second_enable_restore_flash_patch_and_stubs_between_runs`:
-the classic ESP32's VHCI hooks enabled at one address set, then at another; the old entry runs the
-guest's code, the new one is hooked, `restore_flash_patch` keeps it hooked, and a stub added and
-removed between runs is honoured.
+| Mutant | killed by |
+| --- | --- |
+| VHCI: `hooks` left unsorted | the VHCI test, the classic test |
+| VHCI: one hook left out of `hooks` | the VHCI test |
+| VHCI: `intercept` tests `pc & !3` | the classic test |
+| VHCI: no binary search (the map only, as on main) | survives: same behaviour, only the cost |
+| C6: `hooks` left unsorted | the C6 test |
+| C6: one hook left out of `hooks` | the C6 test |
+| C6: `intercept` tests `pc & !3` | the C6 test |
+| C6: no binary search (the map only, as on main) | survives: same behaviour, only the cost |
 
-Mutants (`mutate.py`), each applied alone:
-
-| Mutant | `hook_set.rs` | classic `machine_*` tests |
-| --- | --- | --- |
-| no exact test on the block path | killed | survived (no guest-visible effect) |
-| no exact test on the single-step path | killed | survived (no guest-visible effect) |
-| block path tests `pc & !3` | killed | survived (word-aligned hooks) |
-| single-step path tests `pc & !3` | killed | survived (word-aligned hooks) |
-| block path: stub before the chip hook | killed | survived (no stub at a hook's pc there) |
-| block path: probe after the chip hook | killed | survived (no probe there) |
-| set never filled | killed | killed |
-| set not cleared before a rebuild | killed | survived (stale pcs only cost a lookup) |
-| set left unsorted | killed | killed |
-| set sorted descending | killed | killed |
-| set without the chip hooks | killed | killed |
-| set without the stubs | killed | killed |
-| set without the probes | killed | survived (no probe in those tests) |
-| no rebuild in `run_unmodeled` | killed | killed |
-| no rebuild in `run_until_cycle` | killed | survived (they use `run`) |
-| no rebuild in `run_approximate_jit_frontiers` | killed | survived (they use `run`) |
-
-`mutations.txt` has the output. The classic tests catch what a guest would see; the synthetic chip
-also sees which pcs reach `function_hook` and in which order, so it catches all sixteen.
-`run_modeled` rebuilds the set too, but modeled execution refuses stubs and hooks, so only its
-probes use it; no test covers that call.
+The two survivors are main's behaviour; only the CPU tables tell them apart.
 
 ## Checks
 
-Run on `ea17d24e`, rustc 1.100.1:
+Run on `9ab95390` (merged with main `f44398d0`), rustc 1.100.1:
 
 - `cargo clippy --workspace --all-targets -- -D warnings`: clean;
 - `cargo clippy --release --target wasm32-unknown-unknown -p esp32sim-wasm --features jit-tests -- -D warnings`: clean;
-- `ESP32SIM_ROM_DIR=web/wasm/fw cargo test --release -p esp-soc -p esp32 -p esp32s3 -p esp32c3 -p esp32c6 -- --include-ignored --skip external_`: 1,640 passed, 0 failed;
+- `ESP32SIM_ROM_DIR=web/wasm/fw cargo test --release -p esp-soc -p esp32 -p esp32s3 -p esp32c3 -p esp32c6 -p xtensa-lx7 -- --include-ignored --skip external_`: 1,788 passed, 0 failed;
 - `cargo test --release -p esp32sim --test goldens` with the same flags: 55 passed; no golden regenerated;
 - `node tools/check-evidence-privacy.mjs`: pass.
 
 The whole workspace test run and the browser (`tools/wasm-test.mjs`) were left to CI.
-
-On `1319437b` (merged with `493978b5`): both Clippy steps clean; the same crate tests 1,645 passed,
-0 failed; goldens 55 passed, none regenerated; `node tools/check-evidence-privacy.mjs` pass.
 
 ## Reproduce
 
@@ -344,7 +389,7 @@ docs/evidence/hook-exact-set/campaign.sh <main bins> <branch bins> 7 > campaign.
 python3 -I docs/evidence/hook-exact-set/summarize.py campaign.txt
 docs/evidence/hook-exact-set/prof.sh <bins> classic-gatt 120 prof.json.gz --script flood.txt
 python3 -I docs/evidence/hook-exact-set/analyze.py prof.json.gz <bins>/esp32sim
-python3 -I docs/evidence/hook-exact-set/mutate.py .            # and: mutate.py . classic
+python3 -I docs/evidence/hook-exact-set/mutate.py .
 ```
 
 `<main bins>` and `<branch bins>` hold `esp32sim`, `esp32sim-c3` and `esp32sim-c6` from
@@ -359,16 +404,15 @@ pin what ran.
 
 ## Limits
 
-- Measured here on one Apple M2 Pro, in use during the runs (load up to 11.6 in the final series,
-  19.5 in the earlier one); review measured on an Apple M5 Max, and the cost without hooks differs
-  between the two (next item).
-- Without hooks the dispatch code is not byte-identical to main's: a known trade-off against the
-  `--ble` gains. The S3 hello retires 0.24% (on `724394f2`) to 0.5% (after #502) more host
-  instructions on both hosts. Its cycles depend on the host: -1.4% to +0.6% on the M2 Pro (four
-  builds), +2.7% to +3.6% on the M5 Max (four builds, two mains, two build directories), where its
-  user time is +2.7% to +3.8%. On the M5 Max the classic hello is also +0.7% to +0.9% in cycles at
-  -0.3% host instructions. The other hellos and pocket-tank are within ±0.5% in host
-  instructions. No placement tried leaves the S3 hello unmoved (above).
+- Measured here on one Apple M2 Pro, shared with other emulator processes during this round (load
+  up to 102 in the seven-pair campaign, whose times are therefore not used); review measured on an
+  Apple M5 Max.
+- Without hooks the code this change adds never runs, and the host instructions of the hellos and
+  pocket-tank are within -0.07% to +0.29% of main. The C3 hello is +19-20% in cycles on the M2 Pro
+  because the build moves main's `refresh_irq` loop across a 4 KiB page boundary (above); any
+  change that moves code there can do the same.
+- This version keeps `function_hook`'s call on every bloom pass; the machine version saved 1 to 2
+  points more on the `--ble` floods, at +0.4-0.5% host instructions on the S3 hello without hooks.
 - The cores' block boundaries still come from the 64-bit bloom, so a block still ends before every
   pc that collides with a hook. Ending blocks only at exact hook pcs needs the cores' block code
   (`xtensa-lx7/src/block.rs` and the JIT, and
@@ -378,7 +422,6 @@ pin what ran.
   of their cycles (446 and 556 million instructions in 60 s at 240 MHz); the C6's idle task spins
   regardless. A guest that computes without sleeping pays the bloom at the rate its hot code hits
   hook buckets, which depends on the image.
-- Not measured: the C3 with `--ble` (the same machine path and VHCI code as the S3); many stubs or
-  `--trace-fn` probes (the search is logarithmic in their number); the browser build and x86-64.
+- Not measured: the C3 with `--ble` (the same VHCI code as the S3); the browser build and x86-64.
 - The census and the wider-bloom counts come from instrumented builds (the patches here, against
-  `150539ed` and `f2e5b0fd`); the CPU table from the unmodified builds.
+  `150539ed` and `f2e5b0fd`); the CPU tables from the unmodified builds.

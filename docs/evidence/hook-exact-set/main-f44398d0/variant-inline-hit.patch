@@ -1,0 +1,26 @@
+diff --git a/esp-soc/src/ble/vhci.rs b/esp-soc/src/ble/vhci.rs
+index c1491581..d6565ab3 100644
+--- a/esp-soc/src/ble/vhci.rs
++++ b/esp-soc/src/ble/vhci.rs
+@@ -231,7 +231,7 @@ pub fn intercept<C: Core, B: VhciBus>(cpu: &mut C, bus: &mut B, redirect: impl F
+     bus.ble().hooks.binary_search(&cpu.pc()).is_ok() && hit(cpu, bus, redirect)
+ }
+ 
+-#[inline(never)]
++#[inline]
+ fn hit<C: Core, B: VhciBus>(cpu: &mut C, bus: &mut B, redirect: impl FnOnce(&mut C, u32)) -> bool {
+     let abi = B::abi();
+     let Some(&hook) = bus.ble().kinds.get(&cpu.pc()) else {
+diff --git a/esp32c6/src/ble.rs b/esp32c6/src/ble.rs
+index 4f9f04a8..ebd426ad 100644
+--- a/esp32c6/src/ble.rs
++++ b/esp32c6/src/ble.rs
+@@ -449,7 +449,7 @@ pub fn intercept(cpu: &mut Cpu, bus: &mut SocBus) -> bool {
+     bus.ble.hooks.binary_search(&cpu.pc).is_ok() && hit(cpu, bus)
+ }
+ 
+-#[inline(never)]
++#[inline]
+ fn hit(cpu: &mut Cpu, bus: &mut SocBus) -> bool {
+     let Some(&hook) = bus.ble.kinds.get(&cpu.pc) else {
+         return false;

@@ -32,7 +32,7 @@ for k in range(0, len(addrs), 4000):
     blocks = out.strip('\n').split('\n\n')
     assert len(blocks) == len(chunk), (len(blocks), len(chunk))
     for a, b in zip(chunk, blocks): names[a] = [re.sub(r' \(in [^)]*\).*', '', l) for l in b.split('\n')]
-hook = re.compile(r'binary_search|Machine<[^>]*>>::hooked|function_hook|ble::intercept|vhci::intercept|core::hash::sip|hash_one|build_hasher|hashbrown::|HashMap<')
+hook = re.compile(r'binary_search|ble::vhci::hit|esp32c6::ble::hit|Machine<[^>]*>>::hooked|function_hook|ble::intercept|vhci::intercept|core::hash::sip|hash_one|build_hasher|hashbrown::|HashMap<')
 step = re.compile(r'Machine<[^>]*>>::(step_blocks|step_core)|Machine>::(step_blocks|step_core)')
 cpu = re.compile(r'Core>::run|as emu_core::core::Core>::run|exec::exec_insn|block::run')
 total = sum(samples.values()); look = 0; tops = collections.Counter(); native = 0
