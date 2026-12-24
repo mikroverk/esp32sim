@@ -1,0 +1,196 @@
+diff --git a/xtensa-lx7/src/block.rs b/xtensa-lx7/src/block.rs
+index cf399231..00206621 100644
+--- a/xtensa-lx7/src/block.rs
++++ b/xtensa-lx7/src/block.rs
+@@ -812,7 +812,10 @@ fn run_decoded_once<B: Bus>(cpu: &mut Cpu, bus: &mut B, budget: u32, ei: u32, mu
+             // Neither generated code nor its interpreter helpers reset or compile the cache.
+             // The arena stays unmoved, and fallback helpers copy instructions before borrowing
+             // Cpu. Helpers are static for B; `fm` describes this exclusive bus borrow.
+-            unsafe { crate::jit::run(target, cpu, bus, helpers, limit, entry, fm) }
++            crate::native_census::enter(cpu);
++            let r = unsafe { crate::jit::run(target, cpu, bus, helpers, limit, entry, fm) };
++            crate::native_census::dispatch((r >> 16) & 7, &cpu.blocks.arena[k as usize..(k + (r & 0xffff)) as usize]);
++            r
+         };
+         #[cfg(target_arch = "wasm32")]
+         let r = {
+@@ -855,6 +858,8 @@ fn run_decoded_once<B: Bus>(cpu: &mut Cpu, bus: &mut B, budget: u32, ei: u32, mu
+             *c.interp.entry((census_core, crate::census::name(&e.insn), census_why.0.clone())).or_default() += 1;
+             *c.blockers.entry((census_core, census_why.1.clone())).or_default() += 1;
+         }
++        #[cfg(not(target_arch = "wasm32"))]
++        { crate::native_census::enter(cpu); crate::native_census::interp(&e.insn); }
+         if let Some(t) = cpu.check_overflow(e.max_ar) { trap = Some(t); pre = true; break; }
+         let at = cpu.pc;
+         if crate::exec::defer_instruction(cpu, bus, &e.insn) { break; }
+diff --git a/xtensa-lx7/src/jit/host.rs b/xtensa-lx7/src/jit/host.rs
+index d244a9f0..d0dc4dcd 100644
+--- a/xtensa-lx7/src/jit/host.rs
++++ b/xtensa-lx7/src/jit/host.rs
+@@ -92,19 +92,20 @@ pub(super) const H_EXEC: u32 = 48; pub(super) const H_RAISE_MEM: u32 = 56; pub(s
+ 
+ /// Loads return the value in the low word, bit 32 = fault, bit 33 = the bus wants the block to end.
+ macro_rules! read_helper {
+-    ($name:ident, $f:ident) => {
++    ($name:ident, $f:ident, $size:expr) => {
+         extern "C" fn $name<B: Bus>(bus: *mut B, addr: u32, pc: u32) -> u64 {
+             // SAFETY: Compiled blocks pass the exclusive bus pointer supplied to `run`, and
+             // the helper returns before generated code resumes.
+             let bus = unsafe { &mut *bus };
+             bus.note_pc(pc);
++            crate::native_census::mem(addr, $size, false);
+             match bus.$f(addr) { Ok(v) => v as u64 | (bus.block_break() as u64) << 33, Err(_) => 1 << 32 }
+         }
+     };
+ }
+-read_helper!(h_read8, read8);
+-read_helper!(h_read16, read16);
+-read_helper!(h_read32, read32);
++read_helper!(h_read8, read8, 1);
++read_helper!(h_read16, read16, 2);
++read_helper!(h_read32, read32, 4);
+ /// Stores return bit 0 = fault, bit 1 = block must end.
+ macro_rules! write_helper {
+     ($name:ident, $f:ident, $t:ty) => {
+@@ -113,6 +114,7 @@ macro_rules! write_helper {
+             // the helper returns before generated code resumes.
+             let bus = unsafe { &mut *bus };
+             bus.note_pc(pc);
++            crate::native_census::mem(addr, std::mem::size_of::<$t>(), true);
+             match bus.$f(addr, v as $t) { Ok(()) => (bus.block_break() as u32) << 1, Err(_) => 1 }
+         }
+     };
+@@ -129,6 +131,7 @@ extern "C" fn h_exec<B: Bus>(cpu: *mut Cpu, bus: *mut B, insn: *const BlockInsn,
+     let (cpu, bus) = unsafe { (&mut *cpu, &mut *bus) };
+     cpu.pc = pc;
+     bus.note_pc(pc);
++    crate::native_census::exec(&i.insn);
+     match exec_insn(cpu, bus, &i.insn) { Ok(()) => (bus.block_break() as u32) << 1, Err(t) => { cpu.jit_trap = Some(t); 1 } }
+ }
+ /// A PIE instruction straight into `pie::exec`, skipping `exec_insn`'s dispatch. PIE never
+@@ -141,6 +144,7 @@ extern "C" fn h_pie<B: Bus>(cpu: *mut Cpu, bus: *mut B, insn: *const BlockInsn,
+     let (cpu, bus) = unsafe { (&mut *cpu, &mut *bus) };
+     cpu.pc = pc;
+     bus.note_pc(pc);
++    crate::native_census::exec(&i.insn);
+     match crate::pie::exec(cpu, bus, &i.insn) {
+         Ok(()) => {
+             let mut next = pc.wrapping_add(i.insn.len as u32);
+@@ -167,7 +171,7 @@ extern "C" fn h_overflow(cpu: *mut Cpu, max_ar: u32, pc: u32) -> u32 {
+     // returns before generated code resumes.
+     let cpu = unsafe { &mut *cpu };
+     cpu.pc = pc;
+-    match cpu.check_overflow(max_ar as u8) { Some(t) => { cpu.jit_trap = Some(t); 1 } None => 0 }
++    match cpu.check_overflow(max_ar as u8) { Some(t) => { crate::native_census::overflow(true); cpu.jit_trap = Some(t); 1 } None => { crate::native_census::overflow(false); 0 } }
+ }
+ 
+ impl Helpers {
+diff --git a/xtensa-lx7/src/lib.rs b/xtensa-lx7/src/lib.rs
+index 159fddac..6e115e33 100644
+--- a/xtensa-lx7/src/lib.rs
++++ b/xtensa-lx7/src/lib.rs
+@@ -15,6 +15,8 @@ pub mod pie_table;
+ #[cfg(feature = "wasm-jit-profile")]
+ pub mod census;
+ pub mod block;
++#[cfg(not(target_arch = "wasm32"))]
++pub mod native_census;
+ pub mod jit;
+ pub use emu_core::{Bus, Core, Fault, FlatRam};
+ pub use decode::{decode, Insn, Op};
+diff --git a/xtensa-lx7/src/native_census.rs b/xtensa-lx7/src/native_census.rs
+new file mode 100644
+index 00000000..2af5e634
+--- /dev/null
++++ b/xtensa-lx7/src/native_census.rs
+@@ -0,0 +1,90 @@
++//! Fallback census for the native JIT backends (diagnostic patch, never timed): what generated
++//! code hands back, by opcode and by memory region. Printed at process exit.
++//! XTENSA_CENSUS_SPLIT is not needed: `host.rs` routes H_EXEC through one function per class.
++use crate::{Insn, Op};
++use std::fmt::Write;
++use std::sync::atomic::{AtomicU64, AtomicU32, Ordering::Relaxed};
++
++const N: usize = 320;
++/// [core] -> op -> instructions run by H_EXEC / H_PIE from generated code
++static EXEC: [[AtomicU64; N]; 2] = [const { [const { AtomicU64::new(0) }; N] }; 2];
++/// [core] -> op -> instructions of blocks run by the block interpreter
++static INTERP: [[AtomicU64; N]; 2] = [const { [const { AtomicU64::new(0) }; N] }; 2];
++/// [kind rsr/wsr/xsr/rur/wur] -> register
++static SR: [[AtomicU64; N]; 5] = [const { [const { AtomicU64::new(0) }; N] }; 5];
++/// [core] -> (write*4 + log2 size) -> region
++static MEM: [[[AtomicU64; 16]; 8]; 2] = [const { [const { [const { AtomicU64::new(0) }; 16] }; 8] }; 2];
++/// memory instructions run natively, by op (executed count, sampled from block runs)
++static NATIVE: [[AtomicU64; N]; 2] = [const { [const { AtomicU64::new(0) }; N] }; 2];
++/// [core] -> exit code -> native dispatches; instructions
++static EXITS: [[AtomicU64; 16]; 2] = [const { [const { AtomicU64::new(0) }; 16] }; 2];
++static DONE: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
++static OVERFLOW: [[AtomicU64; 2]; 2] = [const { [const { AtomicU64::new(0) }; 2] }; 2];
++/// dispatches ended by the last instruction's op
++static LAST: [[AtomicU64; N]; 2] = [const { [const { AtomicU64::new(0) }; N] }; 2];
++static CORE: AtomicU32 = AtomicU32::new(0);
++static NAMES: std::sync::Mutex<Vec<(usize, String)>> = std::sync::Mutex::new(Vec::new());
++static SEEN: [AtomicU64; N] = [const { AtomicU64::new(0) }; N];
++
++extern "C" { fn atexit(f: extern "C" fn()) -> i32; }
++extern "C" fn at_exit() { eprint!("{}", report()); }
++static ONCE: std::sync::Once = std::sync::Once::new();
++
++fn core() -> usize { CORE.load(Relaxed) as usize & 1 }
++fn ix(op: Op) -> usize {
++    let i = op as usize;
++    if SEEN[i].load(Relaxed) == 0 { SEEN[i].store(1, Relaxed); NAMES.lock().unwrap().push((i, format!("{op:?}"))); }
++    i
++}
++pub fn enter(cpu: &crate::Cpu) { ONCE.call_once(|| unsafe { atexit(at_exit); }); CORE.store((cpu.prid == 0xABAB) as u32, Relaxed); }
++pub fn exec(i: &Insn) {
++    EXEC[core()][ix(i.op)].fetch_add(1, Relaxed);
++    let k = match i.op { Op::Rsr => 0, Op::Wsr => 1, Op::Xsr => 2, Op::Rur => 3, Op::Wur => 4, _ => return };
++    SR[k][i.imm as usize & 255].fetch_add(1, Relaxed);
++}
++pub fn interp(i: &Insn) { INTERP[core()][ix(i.op)].fetch_add(1, Relaxed); }
++pub fn mem(addr: u32, size: usize, write: bool) { MEM[core()][(write as usize) * 4 + size.trailing_zeros() as usize][region(addr)].fetch_add(1, Relaxed); }
++pub fn overflow(taken: bool) { OVERFLOW[core()][taken as usize].fetch_add(1, Relaxed); }
++/// One native dispatch: `ops` are the instructions it retired.
++pub fn dispatch(exit: u32, ops: &[crate::block::BlockInsn]) {
++    let c = core();
++    EXITS[c][exit as usize & 15].fetch_add(1, Relaxed); DONE[c].fetch_add(ops.len() as u64, Relaxed);
++    for b in ops { NATIVE[c][ix(b.insn.op)].fetch_add(1, Relaxed); }
++    if let Some(b) = ops.last() { LAST[c][ix(b.insn.op)].fetch_add(1, Relaxed); }
++}
++const REGIONS: [&str; 16] = ["other", "dram", "iram", "drom-mask", "irom-mask", "flash-dbus", "flash-ibus", "psram", "rtc-fast", "rtc-slow", "periph-apb", "periph-ahb", "cache-ram", "", "", ""];
++/// Classic ESP32 and S3 maps side by side: they overlap only where they agree in kind (told apart by ESP32SIM_CENSUS_S3).
++fn region(a: u32) -> usize {
++    static S3: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
++    if *S3.get_or_init(|| std::env::var_os("ESP32SIM_CENSUS_S3").is_some()) {
++        return match a {
++            0x3C00_0000..=0x3DFF_FFFF => 5, 0x3FC8_8000..=0x3FCF_FFFF => 1, 0x3FF0_0000..=0x3FF1_FFFF => 3, 0x4000_0000..=0x4005_FFFF => 4,
++            0x4037_0000..=0x403D_FFFF => 2, 0x4200_0000..=0x43FF_FFFF => 6, 0x5000_0000..=0x5000_1FFF => 9, 0x600F_E000..=0x600F_FFFF => 8,
++            0x6000_0000..=0x600F_DFFF => 10, _ => 0 };
++    }
++    match a {
++        0x3F40_0000..=0x3F7F_FFFF => 5, 0x3F80_0000..=0x3FBF_FFFF => 7, 0x3FF8_0000..=0x3FF8_1FFF => 8, 0x3FF9_0000..=0x3FF9_FFFF => 3,
++        0x3FF0_0000..=0x3FF7_FFFF => 10, 0x3FFA_DAFC..=0x3FFF_FFFF => 1, 0x4000_0000..=0x4006_FFFF => 4, 0x4007_0000..=0x4007_FFFF => 12,
++        0x4008_0000..=0x400B_FFFF => 2, 0x400C_0000..=0x400C_1FFF => 8, 0x400D_0000..=0x403F_FFFF => 6, 0x5000_0000..=0x5000_1FFF => 9,
++        0x6000_0000..=0x6003_FFFF => 11, _ => 0 }
++}
++pub fn report() -> String {
++    let names: std::collections::HashMap<usize, String> = NAMES.lock().unwrap().iter().cloned().collect();
++    let g = |a: &AtomicU64| a.load(Relaxed);
++    let mut t = String::new();
++    for c in 0..2 {
++        let (exec, interp): (u64, u64) = (EXEC[c].iter().map(g).sum(), INTERP[c].iter().map(g).sum());
++        let done = g(&DONE[c]); let calls: u64 = EXITS[c].iter().map(g).sum();
++        let mem: u64 = MEM[c].iter().flatten().map(g).sum();
++        writeln!(t, "[census] core={c} native-dispatched={done} h_exec={exec} interp={interp} mem-helpers={mem} dispatches={calls} exits(end,left,trap,cut,trap_pre)={:?} overflow-helper(no,yes)={:?}",
++            EXITS[c][..5].iter().map(g).collect::<Vec<_>>(), OVERFLOW[c].iter().map(g).collect::<Vec<_>>()).unwrap();
++        for (kind, table) in [("h_exec", &EXEC[c]), ("interp", &INTERP[c]), ("run", &NATIVE[c]), ("last", &LAST[c])] {
++            let mut v: Vec<_> = table.iter().map(g).enumerate().filter(|x| x.1 > 0).collect(); v.sort_by_key(|x| std::cmp::Reverse(x.1));
++            for (i, n) in v { writeln!(t, "[census] {kind} core={c} n={n} op={}", names[&i]).unwrap(); }
++        }
++        for (k, row) in MEM[c].iter().enumerate() { for (r, n) in row.iter().enumerate() { let n = g(n); if n > 0 {
++            writeln!(t, "[census] mem core={c} n={n} {}{} region={}", if k >= 4 { "write" } else { "read" }, 8 << (k & 3), REGIONS[r]).unwrap(); } } }
++    }
++    for (k, row) in SR.iter().enumerate() { for (r, n) in row.iter().enumerate() { let n = g(n); if n > 0 { writeln!(t, "[census] sr n={n} {} {r}", ["rsr", "wsr", "xsr", "rur", "wur"][k]).unwrap(); } } }
++    t
++}

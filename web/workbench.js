@@ -63,6 +63,7 @@
     hello: ['Watch the ROM, the bootloader, then the app', 'The watchdog reboots it: same output again', 'Compare UART0 and USB-CDC'],
     'c3-hello': ['The RISC-V mask ROM boots the app', 'Open UART0 for the console', 'Compared line by line with a real C3'],
     's31-mosaico': ['Click or drag on the round panel to touch', 'AI button: next colour and a motor pulse', 'Boot key: the sensor page'],
+    orrery: ['Enable audio, then press Space', '7 is the next scene, U the one before', 'Play over it from Z to /'],
     'p4-lcd35-synth': ['Enable audio, then play the keys', 'Tap the red display to pick a preset', 'INSTRUMENT edits the sound while it plays'],
     'p4-c6-hosted': ['Both chips boot from their ROMs: [p4] and [c6]', 'The C6 joins the virtual AP for the P4', 'The P4 gets its address over SDIO'],
     'c6-hello': ['The C6 mask ROM boots the app', 'Open UART0 for the console', 'Compared with a Waveshare C6-LCD-1.47'],

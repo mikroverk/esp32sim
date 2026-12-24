@@ -1,0 +1,48 @@
+
+## classic-crypto: 797.3 M insns; inline 72.60%, memory helper 22.97% (100.0% of 22.97% loads/stores), H_EXEC 4.44%, block interpreter 0.00%; 4.87 insns/dispatch; overflow helper 0.44% (taken 0.05%); exits end/left/trap/cut/trap_pre ['35.7%', '57.6%', '0.2%', '6.2%', '0.2%']
+H_EXEC: Entry 1.48%, Call8 1.23%, L32e 0.49%, S32e 0.39%, Callx8 0.24%, Loopnez 0.16%, Rsr 0.13%, Wsr 0.08%, Rsil 0.07%, Rfwo 0.05%, Rfwu 0.05%, RetwN 0.05%, S32c1i 0.01%, Call0 0.00%, RetN 0.00%
+SR: rsr 235 0.08%, wsr 230 0.07%, rsr 230 0.04%, wsr 12 0.01%, rsr 234 0.01%, rsr 177 0.00%, rsr 228 0.00%, wsr 177 0.00%
+mem helpers: read dram 58.0%, write dram 27.7%, read flash-ibus 8.5%, read flash-dbus 4.6%, read iram 0.9%, read irom-mask 0.2%, write periph-apb 0.0%, read cache-ram 0.0%
+interp: none
+
+## classic-http: 63.4 M insns; inline 64.03%, memory helper 25.33% (100.0% of 25.33% loads/stores), H_EXEC 10.64%, block interpreter 0.00%; 4.97 insns/dispatch; overflow helper 0.45% (taken 0.05%); exits end/left/trap/cut/trap_pre ['31.4%', '61.9%', '0.2%', '6.3%', '0.2%']
+H_EXEC: Entry 2.91%, Rsr 2.15%, Call8 2.04%, Callx8 0.84%, Wsr 0.75%, L32e 0.50%, Rsil 0.49%, S32e 0.42%, S32c1i 0.08%, Call0 0.07%, RetN 0.05%, Rfwo 0.05%, Rfwu 0.05%, RetwN 0.05%, Rotw 0.05%
+SR: rsr 234 1.18%, rsr 235 0.56%, wsr 230 0.49%, rsr 230 0.19%, wsr 12 0.09%, rsr 177 0.03%, rsr 228 0.02%, rsr 226 0.02%
+mem helpers: read dram 50.5%, write dram 25.1%, read iram 7.8%, read flash-ibus 4.5%, read irom-mask 3.6%, read flash-dbus 2.6%, write periph-apb 2.1%, read cache-ram 1.7%
+interp: none
+
+## classic-gatt: 155.6 M insns; inline 59.74%, memory helper 24.59% (100.0% of 24.59% loads/stores), H_EXEC 15.67%, block interpreter 0.00%; 2.38 insns/dispatch; overflow helper 1.90% (taken 0.21%); exits end/left/trap/cut/trap_pre ['50.5%', '46.3%', '0.5%', '2.2%', '0.5%']
+H_EXEC: Entry 3.25%, L32e 2.11%, Rsr 2.02%, Call8 1.87%, S32e 1.70%, Callx8 1.36%, Wsr 1.26%, Rsil 0.94%, S32c1i 0.22%, Rfwo 0.21%, Rfwu 0.21%, RetwN 0.20%, Call0 0.06%, RetN 0.05%, Rotw 0.04%
+SR: rsr 235 1.32%, wsr 230 0.89%, rsr 230 0.46%, wsr 12 0.23%, rsr 234 0.06%, rsr 177 0.02%, rsr 228 0.02%, rsr 226 0.02%
+mem helpers: read dram 44.3%, write dram 24.1%, read iram 12.7%, read flash-ibus 9.1%, read flash-dbus 4.6%, read irom-mask 1.3%, read periph-apb 1.3%, write periph-ahb 1.1%
+interp: none
+
+## classic-busy: 717.6 M insns; inline 68.92%, memory helper 20.16% (100.0% of 20.16% loads/stores), H_EXEC 10.92%, block interpreter 0.00%; 3.40 insns/dispatch; overflow helper 0.02% (taken 0.00%); exits end/left/trap/cut/trap_pre ['14.8%', '81.4%', '0.0%', '3.8%', '0.0%']
+H_EXEC: Entry 4.97%, Call8 4.13%, Callx8 0.83%, Loop 0.82%, Rsr 0.06%, Wsr 0.03%, L32e 0.02%, S32e 0.02%, Rsil 0.01%, Call0 0.01%, RetN 0.01%, Rotw 0.00%, Wur 0.00%, Rur 0.00%, Call4 0.00%
+SR: rsr 235 0.02%, rsr 234 0.01%, wsr 230 0.01%, rsr 230 0.01%, wsr 12 0.00%, wsr 224 0.00%, rsr 177 0.00%, rsr 228 0.00%
+mem helpers: read periph-apb 40.9%, read flash-ibus 28.5%, read iram 16.6%, read dram 9.2%, write periph-apb 4.2%, write dram 0.5%, read flash-dbus 0.1%, read irom-mask 0.1%
+interp: none
+
+## s3-crypto: 1200.9 M insns; inline 94.88%, memory helper 0.11% (0.4% of 25.50% loads/stores), H_EXEC 5.01%, block interpreter 0.00%; 5.47 insns/dispatch; overflow helper 0.49% (taken 0.05%); exits end/left/trap/cut/trap_pre ['27.6%', '64.7%', '0.3%', '7.1%', '0.3%']
+H_EXEC: Entry 1.59%, Call8 1.32%, L32e 0.55%, S32e 0.44%, Callx8 0.27%, Jx 0.23%, Loopnez 0.18%, Rsr 0.15%, Wsr 0.07%, Rsil 0.05%, Rfwo 0.05%, Rfwu 0.05%, RetwN 0.05%, S32c1i 0.01%, Call0 0.00%
+SR: rsr 235 0.07%, wsr 230 0.05%, rsr 234 0.05%, rsr 230 0.03%, wsr 12 0.01%, rsr 177 0.00%, rsr 228 0.00%, wsr 177 0.00%
+mem helpers: write dram 90.4%, write periph-apb 7.3%, read periph-apb 2.2%, write iram 0.0%, read irom-mask 0.0%, read drom-mask 0.0%, read iram 0.0%, read flash-dbus 0.0%
+interp: none
+
+## s3-http: 34.0 M insns; inline 81.88%, memory helper 3.54% (13.2% of 26.74% loads/stores), H_EXEC 14.59%, block interpreter 0.00%; 3.32 insns/dispatch; overflow helper 0.70% (taken 0.08%); exits end/left/trap/cut/trap_pre ['18.9%', '76.8%', '0.3%', '3.8%', '0.3%']
+H_EXEC: Rsr 6.12%, Entry 2.29%, Call8 1.58%, Wsr 0.89%, L32e 0.77%, Callx8 0.66%, S32e 0.65%, Rsil 0.46%, Jx 0.36%, Call0 0.12%, S32c1i 0.11%, RetN 0.09%, Rfwo 0.08%, Rfwu 0.08%, Rotw 0.07%
+SR: rsr 234 4.73%, rsr 235 0.79%, wsr 230 0.49%, rsr 230 0.25%, wsr 12 0.13%, rsr 177 0.04%, rsr 228 0.03%, rsr 209 0.03%
+mem helpers: write periph-apb 74.7%, read periph-apb 22.5%, write dram 2.4%, read irom-mask 0.2%, read flash-ibus 0.2%, write iram 0.1%, read flash-dbus 0.0%, read drom-mask 0.0%
+interp: none
+
+## s3-gatt: 190.2 M insns; inline 81.31%, memory helper 2.79% (11.0% of 25.36% loads/stores), H_EXEC 15.90%, block interpreter 0.00%; 2.39 insns/dispatch; overflow helper 1.63% (taken 0.18%); exits end/left/trap/cut/trap_pre ['48.5%', '48.3%', '0.4%', '2.3%', '0.4%']
+H_EXEC: Entry 3.59%, Rsr 2.00%, Call8 1.81%, L32e 1.81%, Callx8 1.76%, S32e 1.46%, Wsr 1.09%, Rsil 0.82%, Jx 0.63%, S32c1i 0.19%, Rfwo 0.18%, Rfwu 0.18%, RetwN 0.17%, Call0 0.05%, RetN 0.04%
+SR: rsr 235 1.16%, wsr 230 0.77%, rsr 230 0.41%, rsr 234 0.29%, wsr 12 0.20%, rsr 177 0.02%, rsr 228 0.01%, wsr 177 0.01%
+mem helpers: read periph-apb 67.4%, write periph-apb 30.0%, write dram 2.6%, write iram 0.0%, read irom-mask 0.0%, read flash-dbus 0.0%, read drom-mask 0.0%, read dram 0.0%
+interp: none
+
+## s3-busy: 725.8 M insns; inline 82.16%, memory helper 5.05% (29.5% of 17.11% loads/stores), H_EXEC 12.79%, block interpreter 0.00%; 3.64 insns/dispatch; overflow helper 0.02% (taken 0.00%); exits end/left/trap/cut/trap_pre ['15.7%', '80.1%', '0.0%', '4.2%', '0.0%']
+H_EXEC: Entry 5.88%, Call8 3.36%, Callx8 2.52%, Jx 0.84%, Rsr 0.09%, Wsr 0.03%, L32e 0.02%, S32e 0.02%, Rsil 0.01%, Call0 0.01%, RetN 0.01%, Rotw 0.00%, Rfwo 0.00%, Rfwu 0.00%, RetwN 0.00%
+SR: rsr 234 0.05%, rsr 235 0.02%, wsr 230 0.01%, rsr 230 0.01%, wsr 12 0.00%, rsr 177 0.00%, rsr 228 0.00%, wsr 177 0.00%
+mem helpers: read periph-apb 83.0%, write periph-apb 17.0%, write dram 0.1%, write iram 0.0%, read irom-mask 0.0%, read drom-mask 0.0%, read flash-dbus 0.0%, read iram 0.0%
+interp: none

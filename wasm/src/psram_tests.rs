@@ -1,10 +1,19 @@
 //! Qualification-only exports: deliberately absent from the production module.
 //! Run identical bus assertions in native tests and real wasm32, not a host mock.
 use super::*;
-use xtensa_lx7::bus::{Bus, Fault};
+use xtensa_lx7::bus::{Bus, Fault, TLB_ENTRIES};
 const LOW: u32 = 0x3f800000;
 fn map(b: &mut esp32::bus::SocBus, slot: u32, page: u32) {
     for base in [0x3ff11200, 0x3ff13200] { b.write32(base + slot * 4, page).unwrap(); }
+}
+/// Whether the table compiled code probes reaches any of the 4 MiB window. Dirty interrupt lines empty that table, so
+/// they are put aside for the look.
+fn psram_published(b: &mut esp32::bus::SocBus) -> bool {
+    let dirty = std::mem::replace(&mut b.irq_dirty, false);
+    let fm = b.fast_mem();
+    b.irq_dirty = dirty;
+    // SAFETY: the table has TLB_ENTRIES entries and lives in the bus, which is borrowed here.
+    fm.is_some_and(|fm| (0..TLB_ENTRIES).any(|i| { let e = unsafe { &*fm.tlb.add(i) }; e.lo < e.hi && e.lo < LOW + (4 << 20) && e.hi > LOW }))
 }
 fn enable(b: &mut esp32::bus::SocBus) {
     // IDF v5.1.4 esp_psram_impl_quad.c:1068-1125; v4.4.7 dport_reg.h.
@@ -79,7 +88,7 @@ pub extern "C" fn esp32sim_test_classic_psram() -> u32 {
             let e = unsafe { &mut *p };
             let MachineKind::Esp32(m) = &mut e.m else { panic!("classic factory") };
             let b = &mut m.bus;
-            assert!(b.fast_mem().is_none(), "classic publishes no raw fast-memory pointer");
+            assert!(!psram_published(b), "compiled code reaches PSRAM only through a helper");
             assert_eq!(b.read32(LOW), Err(Fault::Unmapped), "fresh machine has no stale mappings");
             enable(b);
             if size == 0 {
@@ -122,7 +131,7 @@ pub extern "C" fn esp32sim_test_classic_psram() -> u32 {
                 assert_eq!(b.read32(LOW), Ok(0x12345678), "cache restore retains original bytes");
                 m.reboot();
                 let b = &mut m.bus;
-                assert!(b.fast_mem().is_none(), "reset cannot leave published PSRAM pointers");
+                assert!(!psram_published(b), "reset cannot leave published PSRAM pointers");
                 for base in [0x3ff11200, 0x3ff13200] {
                     for slot in 0..128 { assert_eq!(b.read32(base + slot * 4), Ok(256), "reset clears every SRAM map"); }
                 }
@@ -163,13 +172,20 @@ pub unsafe extern "C" fn esp32sim_test_classic_reboot(e: *mut Emu) {
     assert!(m.stubs.is_empty());
     assert_eq!(m.stub_hits, 0, "no guest API interception");
     m.reboot();
-    assert!(m.bus.fast_mem().is_none());
+    assert!(!psram_published(&mut m.bus));
     assert_eq!(m.bus.read32(LOW), Err(Fault::Unmapped));
     e.out.clear();
 }
 
 #[test]
 fn classic_psram_abi_lifecycle() { assert_eq!(esp32sim_test_classic_psram(), 4); }
+
+/// The qualification's reboot step, which otherwise runs only with its retained firmware.
+#[test]
+fn classic_reboot_step() {
+    // SAFETY: e is checked, uniquely owned and not used after the delete.
+    unsafe { let e = esp32sim_new(b"esp32".as_ptr(), 5, 4, 4); assert!(!e.is_null()); esp32sim_test_classic_reboot(e); esp32sim_delete(e); }
+}
 
 /// The classic's compiled-block instruction count, the number the production
 /// `esp32sim_block_jit_insns` reports, for the PSRAM qualification; any other chip panics.
