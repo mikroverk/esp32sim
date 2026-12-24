@@ -924,12 +924,15 @@ impl Bus for SocBus {
 impl SocBus {
     fn cadence_active(&self) -> bool {
         let p = &self.periph;
-        p.i2s0.active() || p.i2s1.active()
+        // A controller that only transmits has a deadline, its next frame (`i2s_tx_deadline`), and
+        // so has the GDMA channel that feeds it.
+        let tx_only = [p.i2s0.tx_deadline().is_some(), p.i2s1.tx_deadline().is_some()];
+        (p.i2s0.active() && !tx_only[0]) || (p.i2s1.active() && !tx_only[1])
             || p.lcd_cam.cam_active() || p.lcd_cam.lcd_running()
             // EX157: a running GDMA IN channel is passive. Its only producers are the camera
             // (capture or VSYNC enabled), AES (dma_pending) and mem-to-mem (needs the OUT side running),
             // all listed here, so an armed-but-idle receive channel does not hold the cadence.
-            || p.gdma.out.iter().any(|c| c.running)
+            || p.gdma.out.iter().any(|c| c.running && !matches!((c.peri_sel, tx_only), (3, [true, _]) | (4, [_, true])))
             || p.wifi.link.on_air() || p.wifi.link.has_net() || !p.wifi.tx_pending.is_empty()
             || p.aes.dma_pending || p.sha.dma_pending
             || p.spi2.has_pending_transfer() || p.spi2.dma_tx_pending.is_some()
@@ -940,11 +943,18 @@ impl SocBus {
             || p.usb.int_ena & (1 << 1) != 0
     }
 
+    /// Cycles from the last flush to the next audio frame of a controller that only transmits.
+    #[inline]
+    fn i2s_tx_deadline(&self) -> Option<u64> {
+        match (self.periph.i2s0.tx_deadline(), self.periph.i2s1.tx_deadline()) { (Some(a), Some(b)) => Some(a.min(b)), (a, b) => a.or(b) }
+    }
+
     /// Refresh the cached deadline after host-side device configuration changes.
     /// Pending elapsed cycles are retained and count toward the new threshold.
     pub fn refresh_tick_budget(&mut self) {
         let cap = if self.cadence_active() { MAX_TICK_DEFER } else { QUIET_TICK_DEFER };
         let mut budget = self.periph.cycles_until_timer().clamp(1, cap);
+        if let Some(frame) = self.i2s_tx_deadline() { budget = budget.min(frame.clamp(1, u64::from(cap)) as u32); }
         if let Some((deadline, _)) = &self.spi2_scheduled {
             let until = u64::from(self.tick_pending).saturating_add(deadline.saturating_sub(self.cycles));
             budget = budget.min(until.clamp(1, u64::from(MAX_TICK_DEFER)) as u32);
