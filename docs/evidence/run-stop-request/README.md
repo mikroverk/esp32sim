@@ -160,11 +160,38 @@ this branch, `variant-field-only.patch` to `cbbc7a7b`; each was built with
 | main / main plus only the `stop` field in `Machine`, never read | 2.32 / 2.34, +0.9 %, slower 9/11 | |
 | main / branch with the flag in `HostIo` instead of `Machine` | 2.34 / 2.34, 0.0 %, slower 4/11 | 4.05 / 4.11, +1.5 %, slower 10/11 |
 
-Removing the per-round check does not remove the difference, and adding the field alone, never
-read, reproduces it on the C6. Moving the field into `HostIo` removes it on the C6 and makes the C3
-slower instead. So the C3 and C6 move by up to about 1.5 % with where the new field falls in
-`Machine`'s layout, which Rust chooses; the checks themselves cost less than these series resolve.
-The branch keeps the field in `Machine`: the C6 +0.9 %, the C3 +0.5 %.
+On this machine (M2 Pro), removing the per-round check did not remove the difference, and adding
+the field alone, never read, reproduced it on the C6; moving the field into `HostIo` removed it on
+the C6 and made the C3 slower instead. These series could not tell the checks' cost from the
+layout's. The review of #511 measured the same variants on an Apple M5 Max and found the code in
+the loop mattered there: this branch C6 +4.4 % and +4.8 %, C3 +3.5 % and +1.0 % (process CPU
+cycles, 9 pairs), and the same branch with the taken branch moved out of the loop even on both.
+
+### The taken branch out of line
+
+The check now leaves only a load and a branch not taken in the loops; taking the request and
+draining the console are in a `#[cold]`, `#[inline(never)]` function (`Machine::requested_stop`).
+`cpu-cold-path.txt`: process CPU cycles and host instructions from `/usr/bin/time -l`, against
+main `f4820fb1` built in the branch's own path, the CONTRIBUTING commands (S3 and classic for 300
+emulated seconds), alternating pairs, guest instructions and console identical in every pair:
+
+| Workload | Arm | Pairs | Cycles, main → branch | Branch slower | Host instructions | Load |
+| --- | --- | ---: | --- | ---: | ---: | --- |
+| C6 hello 30 s | cold path | 9 | 8.671 → 8.667 G, −0.0 % | 6/9 | +0.77 % | 16 to 25 |
+| C3 hello 30 s | cold path | 9 | 14.808 → 14.802 G, −0.0 % | 4/9 | +0.29 % | 19 to 21 |
+| S3 hello 300 s | cold path | 7 | 13.066 → 13.109 G, +0.3 % | 3/7 | +0.63 % | 17 to 19 |
+| classic hello 300 s | cold path | 7 | 6.317 → 6.325 G, +0.1 % | 4/7 | +0.09 % | 17 to 18 |
+| C6 hello 30 s | before it (`afc1a2c7`) | 9 | 8.638 → 8.626 G, −0.1 % | 4/9 | +0.46 % | 63 to 95 |
+| C3 hello 30 s | before it (`afc1a2c7`) | 9 | 14.960 → 15.041 G, +0.5 % | 6/9 | +0.27 % | 58 to 69 |
+| C6 hello 30 s | cold path, again | 9 | 8.588 → 8.520 G, −0.8 % | 4/9 | +0.74 % | 51 to 63 |
+| C3 hello 30 s | cold path, again | 9 | 14.642 → 14.760 G, +0.8 % | 6/9 | +0.28 % | 36 to 51 |
+
+The machine was heavily loaded by other work (load average 16 to 95), so these cycle counts
+resolve about a percent at best: neither form shows a cost beyond that here, and the cost the
+review found before the change did not show here either. Host instructions do not depend on the
+load: the C3 runs 0.28 % more with either form; the C6 0.46 % more before the change, about three
+instructions per 64-instruction round as the review counted, and 0.75 % after it. Two series in
+user seconds taken first, at load 9 to 71, are in the same file and were not used.
 
 ## Correctness
 
@@ -174,12 +201,19 @@ The branch keeps the field in `Machine`: the C6 +0.9 %, the C3 +0.5 %.
 - A board asks for a stop from `gpio_output_at`, from `uart_tx`, from both, on the classic ESP32 and
   the S3 with both cores busy and on the C3 and C6, on five schedules: rounds, a cost model,
   approximate timing, approximate timing with frontiers, and (S3) EX177 round batches with EX133
-  virtual quanta. Each stop is at most 64 CPU cycles after the event that asked (0 on the cost-model
-  and frontier paths), every event keeps its cycle, and the run stopped at every request is the run
-  never stopped: cycle, each core's instructions and pc, every event and its cycle.
+  virtual quanta, and (S3, core 0 alone) frontiers with virtual quanta. By device time or by any
+  core's own clock (CCOUNT, `mcycle`), whichever ran further, no core runs more than 64 CPU cycles
+  past the event that asked (1 under the cost model). Device time alone shows 0 on the frontier
+  path, where the core has already run the rest of its batch; an earlier version of this test
+  measured only device time. Every event keeps its cycle, and the run stopped at every request is
+  the run never stopped: cycle, each core's instructions and pc, every event and its cycle.
 - A controller asks from `send_h4` (the guest's `esp_vhci_host_send_packet`) on the four chips, and
-  on the S3 inside a virtual-quantum run too: one stop, within one round of the packet's cycle,
-  the same run as without the request.
+  on the S3 inside a virtual-quantum run, with frontiers, and with frontiers and virtual quanta:
+  one stop, the same run as without the request. By core 0's CCOUNT the core ran 64 CPU cycles
+  past the packet in the first three and 4096 in the last, where EX139's solo batch runs up to
+  4096 instructions and the hook is inside it.
+- The P4 and C6 pair (`CoSim`) and the USB host scripts' loop (`usb_host::run_machine_until`) run
+  on to their target past requests from a board, and equal the run with no request.
 - A board asks from `advance_to` at its own deadline while the core sleeps in `wfi` (C6), through
   `run` and `run_until_cycle`: each stop at the tick that asked.
 - `run_until_cycle` returns `RunUntil::Requested` at a request, never a host event's `Yield`, and a
@@ -195,7 +229,8 @@ The branch keeps the field in `Machine`: the C6 +0.9 %, the C3 +0.5 %.
 Mutations, each check removed once: the top of `run_unmodeled`'s loop, the virtual-quantum break,
 the round-batch break, `settle_modeled_time`, `run_until_cycle`'s check, the external quantum; and
 the request checked before `max_cycles` at the top of `run_unmodeled`'s loop and in
-`settle_modeled_time`; the C6 network taking a request for the slice's end. Each fails at least one of these
+`settle_modeled_time`; the C6 network taking a request for the slice's end; the P4 and C6 pair
+and the USB host loop returning on a request. Each fails at least one of these
 tests. Not caught: a virtual quantum broken by a request counted against virtual quanta
 (`vq_penalty`, neither raised nor cleared by it), which changes only CPU time, not the run.
 
@@ -205,16 +240,18 @@ tests. Not caught: a virtual quantum broken by a request counted against virtual
   same checks (the tests above), not a slicing measurement.
 - The harness measures esp32sim's CPU only. What a host spends per call is its own and is not
   measured here.
-- The noise of the harness series is about 4 % (above). Against main, the C6 and C3 are slower by
-  0.9 % and 0.5 % at `cbbc7a7b`, consistently; the variants above put this on `Machine`'s layout,
-  not on the checks, but a layout cost is still a cost of this change for these two chips.
+- The noise of the harness series is about 4 % (above). The cost with nothing asking differs
+  between machines: 0.9 % (C6) and 0.5 % (C3) here at `cbbc7a7b`, several percent on the
+  reviewer's M5 Max before the taken branch moved out of the loop, and no cost the cycle series
+  above resolve after it. Host instructions still rise by 0.1 % to 0.8 %.
 - Of the two tables against `150539ed`, the first was measured on an earlier form of the code (the
   request checked before `max_cycles`, `run_until_cycle` returning `Yield` for it). The second
   lacks only the C6 network's loop and `vq_penalty` left as it is on a request, neither on a path
   the hello demos take natively. The table against `cbbc7a7b` is of the code this branch has.
 - `slice_cost` reads thread CPU time on 64-bit macOS and Linux only.
-- A stop lands at the end of the round: up to 64 CPU cycles after the event natively, 256 on
-  wasm32. A host that needs the guest stopped at the event's own instruction still needs
+- A stop lands at the end of the round or batch: natively a core runs up to 64 CPU cycles past
+  the event, 256 on wasm32; on the approximate paths a quantum times the CPI plus stalls; with
+  frontiers and virtual quanta up to 4096 instructions for a request from a function hook. A host that needs the guest stopped at the event's own instruction still needs
   `run_until_cycle`'s host events (the C6 radio).
 - main was built in a second worktree (another path); EX276 saw such a main make the C3 look up to
   0.9 % slower. The C3 here is within that.
