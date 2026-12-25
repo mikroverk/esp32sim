@@ -1,6 +1,6 @@
 # EX285: the RV32 JIT on x86-64
 
-**In short:** on x86-64 Linux the C3, C6, P4 and S31 now compile their hot blocks to native code. CoreMark
+**In short:** on x86-64 Linux the C3, C5, C6, P4 and S31 now compile their hot blocks to native code. CoreMark
 runs 1.6 to 2.4 times faster than on main, Wi-Fi and BLE images use 11 to 30 % less CPU, and the guest does exactly
 the same work. One workload of twenty, a C3 station with a `--hostfwd` listener, is about 2 % slower on three of five CPUs.
 
@@ -20,6 +20,9 @@ on AArch64).
   core executed and a hash over the cycle, core, line and instruction count of every interrupt and exception. (The CLI's
   own `insns` counts slept cycles too, so it is the weaker check.) Instructions, trap hash, interrupt and exception
   counts, console SHA-256 and end-of-run report are equal in all five arms of every workload.
+- **C5 and S31 hello** are not in that file. With the same patch on x86-64 macOS (Rosetta 2), `RV32_JIT=0`, `--no-jit` and thresholds 32
+  and 0 agree too: `c5-hello`, 12 s with its restart, 6,773,321 instructions and 1,213 interrupts; the S31's hello, 5 s, 5,839,399 and
+  3,711,026 instructions and 1,007 interrupts. Trap hash and console are equal within each. CI's goldens cover both against main's values.
 - **Every timed run too:** 7,564 runs for the speed table, 7,440 for the thresholds, 1,470 for the layout and 4,242 on
   AArch64 have the same report and console within their workload, all with exit status 0.
 - **Differential tests** (`riscv-rv32/tests/blocks_differential.rs`), compiled code against the interpreter, pass on both
@@ -126,6 +129,7 @@ within -2.6 and +1.4 %, `p4-hello` -0.9 %. Forcing `flush` inline on AArch64 as 
 ## Limits
 
 - Shared cloud runners; one or a few jobs per CPU, and which CPU a job gets is GitHub's choice.
+- No speed was measured on the C5, which runs the same blocks and code generator.
 - No speed was measured on x86-64 macOS. The tests ran there under Rosetta 2, which is no measurement host (EX277).
 - Windows keeps the interpreter: another calling convention.
 - Raw runner logs are not kept here. The sample files hold every user time; the per-run hashes are in `identity.txt` only
