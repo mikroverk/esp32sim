@@ -29,7 +29,7 @@ impl Soc for Esp32 {
     /// The VHCI controller reads the clock, so a run over several quanta (EX133) stops in front of its
     /// hooks: the call is made once the finished rounds are closed.
     fn function_hook(core: &mut Cpu, bus: &mut SocBus) -> bool {
-        if bus.defer && bus.ble.hooks.binary_search(&core.pc).is_ok() { bus.defer_stop = true; return true; }
+        if bus.deferring() && bus.ble.hooks.binary_search(&core.pc).is_ok() { bus.defer_stop = true; return true; }
         crate::ble::intercept(core, bus)
     }
     fn new_core(i: usize) -> Cpu {
