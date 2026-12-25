@@ -104,8 +104,8 @@ jobs:
         run: |
           . ./tools/wasm-rustflags.sh
           cargo build --release --target wasm32-unknown-unknown -p esp32sim-wasm --features jit-profile,cpu-profile
-  # The test job above (x86-64) runs the goldens with the Xtensa JIT's x86-64 backend; the RV32
-  # JIT and the AArch64 backends are compiled only here, so they run with the JIT in here.
+  # The test job above (x86-64) runs the goldens with the x86-64 backends of the Xtensa and RV32
+  # JITs; the AArch64 backends are compiled only here, so they run with the JIT in here.
   native-aarch64:
     runs-on: ubuntu-24.04-arm
     steps:
