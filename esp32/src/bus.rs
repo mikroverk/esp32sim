@@ -142,8 +142,12 @@ impl SocBus {
         bus.publish_memory();
         bus
     }
+    /// The core stops in front of the access and makes it again at settled time (EX133).
+    #[cold]
+    fn refuse(&mut self) -> Fault { self.defer_stop = true; Fault::Prohibited }
     fn load<const N: usize>(&mut self, a: u32) -> Result<[u8; N], Fault> {
         if Self::is_periph(a) {
+            if self.defer { return Err(self.refuse()); }
             return Ok(self.periph_read(a, N as u32).to_le_bytes()[..N].try_into().unwrap());
         }
         match self.memory(a) {
@@ -153,6 +157,7 @@ impl SocBus {
     }
     fn store(&mut self, a: u32, bytes: &[u8]) -> Result<(), Fault> {
         if Self::is_periph(a) {
+            if self.defer { return Err(self.refuse()); }
             let mut value = [0; 4];
             value[..bytes.len()].copy_from_slice(bytes);
             self.periph_write(a, u32::from_le_bytes(value), bytes.len() as u32);
@@ -711,6 +716,8 @@ impl Bus for SocBus {
     fn defer_access(&mut self, addr: u32) -> bool {
         if self.defer && ((PERIPH_BASE - 4..PERIPH_END + 4).contains(&addr) || (AHB_LOW - 4..AHB_HIGH + 4).contains(&addr)) { self.defer_stop = true; true } else { false }
     }
+    #[inline(always)]
+    fn refuses_deferred(&self) -> bool { true }
     #[inline(always)]
     fn deferred(&self) -> bool { self.defer_stop }
     // Native only: the WASM backend's memory path on this bus is unmeasured (EX282).

@@ -9,7 +9,7 @@
 //! memory: only helpers can change it, as only helpers make AArch64 reload w26/w28.
 //! Scratch: rax, rcx, rdx, rsi, rdi, r8, r9; r10d carries "the bus wants the block to end",
 //! r11 the guest register index. Guest register `n` lives at `ar[(r12d + n) & 63]`.
-use super::host::{EXIT_CUT, EXIT_END, EXIT_LEFT, EXIT_TRAP, EXIT_TRAP_PRE, H_EXEC, H_OVERFLOW, H_PIE, H_RAISE_MEM, H_READ16, H_READ32, H_READ8, H_WRITE16, H_WRITE32, H_WRITE8};
+use super::host::{exec_helper, EXIT_CUT, EXIT_END, EXIT_LEFT, EXIT_TRAP, EXIT_TRAP_PRE, H_EXEC, H_OVERFLOW, H_RAISE_MEM, H_READ16, H_READ32, H_READ8, H_WRITE16, H_WRITE32, H_WRITE8};
 pub use super::host::{run, CodeCache, Helpers, AVAILABLE, CODE_CUT, CODE_END, CODE_LEFT, CODE_TRAP, CODE_TRAP_PRE, NONE};
 use super::x64::{mem, mem_idx, Alu, Asm, Cond, Label, Mem, Reg, Sh, R10, R11, R12, R13, R14, R15, R8, R9, RAX, RBP, RBX, RCX, RDI, RDX, RSI, RSP};
 use crate::block::BlockInsn;
@@ -304,6 +304,7 @@ pub fn compile(cc: &mut CodeCache, insns: &mut [BlockInsn], pc0: u32, fast: bool
                     a.mov_q(RDI, CPU); a.mov_ri(RSI, exc::LOAD_PROHIBITED);
                     if op == Op::L32r { a.mov_ri(RDX, immu); } else { ld_ar(a, RDX, s); add_imm(a, RDX, immu); }
                     a.mov_ri(RCX, pc);
+                    a.mov_q(R8, BUS);
                     a.call_m(mem(HELP, H_RAISE_MEM as i32)); a.jmp(tr);
                 }));
                 g.a.bind(done);
@@ -345,6 +346,7 @@ pub fn compile(cc: &mut CodeCache, insns: &mut [BlockInsn], pc0: u32, fast: bool
                     a.mov_q(RDI, CPU); a.mov_ri(RSI, exc::STORE_PROHIBITED);
                     ld_ar(a, RDX, s); add_imm(a, RDX, immu);
                     a.mov_ri(RCX, pc);
+                    a.mov_q(R8, BUS);
                     a.call_m(mem(HELP, H_RAISE_MEM as i32)); a.jmp(tr);
                 }));
                 g.a.bind(done);
@@ -404,7 +406,7 @@ pub fn compile(cc: &mut CodeCache, insns: &mut [BlockInsn], pc0: u32, fast: bool
 
             // ---- everything else: the interpreter
             _ => {
-                call_exec(a, insn_ptr, pc, if i.op == crate::decode::Op::Pie { H_PIE } else { H_EXEC });
+                call_exec(a, insn_ptr, pc, exec_helper(&i));
                 g.after_exec(next);
                 fell_through = false;
                 checked_w = 0;

@@ -85,10 +85,11 @@ impl CodeCache {
 // ------------------------------------------------------------------ helpers called from generated code
 /// Function pointers the generated code calls; field order is the offset table below.
 #[repr(C)]
-pub struct Helpers { read8: *const (), read16: *const (), read32: *const (), write8: *const (), write16: *const (), write32: *const (), exec: *const (), raise_mem: *const (), overflow: *const (), pie: *const () }
+pub struct Helpers { read8: *const (), read16: *const (), read32: *const (), write8: *const (), write16: *const (), write32: *const (), exec: *const (), raise_mem: *const (), overflow: *const (), pie: *const (), exec_mem: *const () }
 pub(super) const H_READ8: u32 = 0; pub(super) const H_READ16: u32 = 8; pub(super) const H_READ32: u32 = 16;
 pub(super) const H_WRITE8: u32 = 24; pub(super) const H_WRITE16: u32 = 32; pub(super) const H_WRITE32: u32 = 40;
 pub(super) const H_EXEC: u32 = 48; pub(super) const H_RAISE_MEM: u32 = 56; pub(super) const H_OVERFLOW: u32 = 64; pub(super) const H_PIE: u32 = 72;
+pub(super) const H_EXEC_MEM: u32 = 80;
 
 /// Loads return the value in the low word, bit 32 = fault, bit 33 = the bus wants the block to end.
 macro_rules! read_helper {
@@ -131,6 +132,22 @@ extern "C" fn h_exec<B: Bus>(cpu: *mut Cpu, bus: *mut B, insn: *const BlockInsn,
     bus.note_pc(pc);
     match exec_insn(cpu, bus, &i.insn) { Ok(()) => (bus.block_break() as u32) << 1, Err(t) => { cpu.jit_trap = Some(t); 1 } }
 }
+/// `h_exec` for an instruction that may access data memory (`exec::accesses_memory`). A run over several
+/// quanta (EX133) stops in front of a device register, which must be asked before the instruction runs:
+/// the interpreter would turn the bus's refusal into a guest exception. The result is a trap with none
+/// stored, and `block::retire` takes the instruction off the count.
+extern "C" fn h_exec_mem<B: Bus>(cpu: *mut Cpu, bus: *mut B, insn: *const BlockInsn, pc: u32) -> u32 {
+    {
+        // SAFETY: as for h_exec; these borrows end before it takes its own.
+        let (i, cpu, bus) = unsafe { (*insn, &mut *cpu, &mut *bus) };
+        if bus.refuses_deferred() && crate::exec::defer_instruction(cpu, bus, &i.insn) { cpu.pc = pc; return 1; }
+    }
+    h_exec(cpu, bus, insn, pc)
+}
+/// The helper that runs `i` in the interpreter.
+pub(super) fn exec_helper(i: &crate::decode::Insn) -> u32 {
+    if i.op == crate::decode::Op::Pie { H_PIE } else if crate::exec::accesses_memory(i) { H_EXEC_MEM } else { H_EXEC }
+}
 /// A PIE instruction straight into `pie::exec`, skipping `exec_insn`'s dispatch. PIE never
 /// transfers control, so its tail is `exec_insn`'s fall-through tail: the zero-overhead loop
 /// back-edge, then the PC. Same calling convention and result bits as `h_exec`.
@@ -140,6 +157,7 @@ extern "C" fn h_pie<B: Bus>(cpu: *mut Cpu, bus: *mut B, insn: *const BlockInsn, 
     let i = unsafe { *insn };
     let (cpu, bus) = unsafe { (&mut *cpu, &mut *bus) };
     cpu.pc = pc;
+    if bus.refuses_deferred() && crate::exec::defer_instruction(cpu, bus, &i.insn) { return 1; }
     bus.note_pc(pc);
     match crate::pie::exec(cpu, bus, &i.insn) {
         Ok(()) => {
@@ -154,11 +172,13 @@ extern "C" fn h_pie<B: Bus>(cpu: *mut Cpu, bus: *mut B, insn: *const BlockInsn, 
         Err(t) => { cpu.jit_trap = Some(t); 1 }
     }
 }
-extern "C" fn h_raise_mem(cpu: *mut Cpu, cause: u32, addr: u32, pc: u32) {
-    // SAFETY: Compiled blocks pass the exclusive CPU pointer supplied to `run`, and the helper
-    // returns before generated code resumes.
-    let cpu = unsafe { &mut *cpu };
+extern "C" fn h_raise_mem<B: Bus>(cpu: *mut Cpu, cause: u32, addr: u32, pc: u32, bus: *const B) {
+    // SAFETY: Compiled blocks pass the exclusive CPU and bus pointers supplied to `run`, and the
+    // helper returns before generated code resumes.
+    let (cpu, bus) = unsafe { (&mut *cpu, &*bus) };
     cpu.pc = pc;
+    // not a fault: the bus refused a device register (`Bus::refuses_deferred`)
+    if bus.refuses_deferred() && bus.deferred() { return; }
     let t = cpu.raise_mem(cause, addr);
     cpu.jit_trap = Some(t);
 }
@@ -175,8 +195,8 @@ impl Helpers {
         Helpers {
             read8: h_read8::<B> as *const (), read16: h_read16::<B> as *const (), read32: h_read32::<B> as *const (),
             write8: h_write8::<B> as *const (), write16: h_write16::<B> as *const (), write32: h_write32::<B> as *const (),
-            exec: h_exec::<B> as *const (), raise_mem: h_raise_mem as *const (), overflow: h_overflow as *const (),
-            pie: h_pie::<B> as *const (),
+            exec: h_exec::<B> as *const (), raise_mem: h_raise_mem::<B> as *const (), overflow: h_overflow as *const (),
+            pie: h_pie::<B> as *const (), exec_mem: h_exec_mem::<B> as *const (),
         }
     }
 
@@ -189,7 +209,7 @@ impl Helpers {
 
 // The generated code loads use these byte offsets and pointer width directly.
 const _: () = {
-    assert!(std::mem::size_of::<Helpers>() == 80);
+    assert!(std::mem::size_of::<Helpers>() == 88);
     assert!(std::mem::align_of::<Helpers>() == 8);
     assert!(std::mem::offset_of!(Helpers, read8) == H_READ8 as usize);
     assert!(std::mem::offset_of!(Helpers, read16) == H_READ16 as usize);
@@ -201,6 +221,7 @@ const _: () = {
     assert!(std::mem::offset_of!(Helpers, raise_mem) == H_RAISE_MEM as usize);
     assert!(std::mem::offset_of!(Helpers, overflow) == H_OVERFLOW as usize);
     assert!(std::mem::offset_of!(Helpers, pie) == H_PIE as usize);
+    assert!(std::mem::offset_of!(Helpers, exec_mem) == H_EXEC_MEM as usize);
 };
 
 /// Run compiled code. Returns `done | code << 16`; see the EXIT_* codes.

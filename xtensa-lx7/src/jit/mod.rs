@@ -34,7 +34,7 @@ mod native {
     use crate::decode::Op;
     use crate::state::{exc, Cpu};
     pub use super::host::{run, CodeCache, Helpers, AVAILABLE, NONE, CODE_CUT, CODE_END, CODE_LEFT, CODE_TRAP, CODE_TRAP_PRE};
-    use super::host::{EXIT_CUT, EXIT_END, EXIT_LEFT, EXIT_TRAP, EXIT_TRAP_PRE, H_EXEC, H_OVERFLOW, H_PIE, H_RAISE_MEM, H_READ16, H_READ32, H_READ8, H_WRITE16, H_WRITE32, H_WRITE8};
+    use super::host::{exec_helper, EXIT_CUT, EXIT_END, EXIT_LEFT, EXIT_TRAP, EXIT_TRAP_PRE, H_EXEC, H_OVERFLOW, H_RAISE_MEM, H_READ16, H_READ32, H_READ8, H_WRITE16, H_WRITE32, H_WRITE8};
 
     // ------------------------------------------------------------------ the compiler
     const OFF_PC: u32 = std::mem::offset_of!(Cpu, pc) as u32;
@@ -296,6 +296,7 @@ mod native {
                         a.mov_x(0, CPU); a.mov32(1, exc::LOAD_PROHIBITED);
                         if op == Op::L32r { a.mov32(2, immu); } else { a.add_imm(IDX, WB4, s as u32); a.and_mask(IDX, IDX, 6, 0); a.ldr_idx(2, AR, IDX); a.add_imm32(2, 2, immu, 9); }
                         a.mov32(3, pc);
+                        a.mov_x(4, BUS);
                         a.ldr_x(9, HELP, H_RAISE_MEM); a.blr(9); a.b(tr);
                     }));
                     g.a.bind(done);
@@ -333,6 +334,7 @@ mod native {
                         a.mov_x(0, CPU); a.mov32(1, exc::STORE_PROHIBITED);
                         a.add_imm(IDX, WB4, s as u32); a.and_mask(IDX, IDX, 6, 0); a.ldr_idx(2, AR, IDX); a.add_imm32(2, 2, immu, 9);
                         a.mov32(3, pc);
+                        a.mov_x(4, BUS);
                         a.ldr_x(9, HELP, H_RAISE_MEM); a.blr(9); a.b(tr);
                     }));
                     g.a.bind(done);
@@ -395,7 +397,7 @@ mod native {
                     g.a.mov_x(0, CPU); g.a.mov_x(1, BUS);
                     g.a.mov64(2, (&raw const *block_insn) as u64);
                     g.a.mov32(3, pc);
-                    g.call(if i.op == crate::decode::Op::Pie { H_PIE } else { H_EXEC });
+                    g.call(exec_helper(&i));
                     let tr = g.exit_trap;
                     g.a.tbnz(0, 0, tr);
                     g.a.lsr_imm(12, 0, 1);
