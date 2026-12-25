@@ -80,6 +80,13 @@ with tracking issues where available that list items and what "done" means:
    default `SocBus` methods, reboot survivors and register reset values declared by each device,
    and one interrupt-routing block; one crate that builds machines for the CLI and the browser
    (groundwork for several boards in lock-step); usage errors instead of panics in the CLI.
+13b. **Device models as a shared source crate** — todo: the sensors, displays and other parts a board
+   wires to its pins (`esp-soc/src/devices`) in one crate with no chip or board code, built from
+   source by esp32sim and, pinned to a commit, by [sbc-emu](https://github.com/joakimeriksson/sbc-emu),
+   whose copies of some of them have drifted. First the I2C models, with no change in behaviour;
+   then SPI, one way to set sensor values from the host, and recorded bus exchanges as tests that
+   other simulators can replay. A C interface for Cooja-NG or Renode follows when one of them
+   needs it. Peripherals inside the chip stay where they are.
 14. **ESP32-S31 (RISC-V, dual core)** — in (#354, #358, #359, #360, #363; started in #320): IDF
    v6.1 firmware from the mask ROM, Zb*/Zc*/hardware loops/PIE subset, decoded RV32 blocks
    (#356), and the Espressif ESP-Mosaico (`--board mosaico`): display, touch, WiFi with WPA2,
