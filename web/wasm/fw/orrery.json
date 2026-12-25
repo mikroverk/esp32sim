@@ -12,5 +12,5 @@
   "ptable": "public/orrery-ptable.bin",
   "app": "public/orrery.bin"
  },
- "_note": "ORRERY (GPL-3.0, github.com/joakimeriksson/esp32 commit 356c76c, directory orrery-cardputer-adv; licences in public/orrery-NOTICE.txt): the FM-1 module github.com/joakimeriksson/orrery-fm1 on the Cardputer ADV model, the ST7789V2 over SPI, the TCA8418's keys and the ES8311's audio from I2S. Not yet run on a real Cardputer ADV."
+ "_note": "ORRERY (GPL-3.0, github.com/joakimeriksson/esp32 commit 1014fac, directory orrery-cardputer-adv; licences in public/orrery-NOTICE.txt): the FM-1 module github.com/joakimeriksson/orrery-fm1 on the Cardputer ADV model, the ST7789V2 over SPI, the TCA8418's keys and the ES8311's audio from I2S. Not yet run on a real Cardputer ADV."
 }

@@ -4,8 +4,8 @@ Licences of the ORRERY firmware for the Cardputer ADV
 Files: orrery-bootloader.bin, orrery-ptable.bin, orrery.bin
 
 ORRERY, a band in one instrument, for M5Stack's Cardputer ADV (ESP32-S3). Built by Joakim Eriksson
-with ESP-IDF v5.5.4 from https://github.com/joakimeriksson/esp32 at commit 356c76c (branch
-orrery-cardputer-adv, pull request 8), directory orrery-cardputer-adv, with `idf.py build`.
+with ESP-IDF v5.5.4 from https://github.com/joakimeriksson/esp32 at commit 1014fac (branch
+orrery-planets, pull request 10), directory orrery-cardputer-adv, with `idf.py build`.
 
 The application (main/ and orrery/, the latter https://github.com/joakimeriksson/orrery-fm1 at
 7599ac7 with the change in orrery.patch) is GPL-3.0-only; its text is below. As the GPL requires,

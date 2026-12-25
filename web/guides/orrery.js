@@ -117,6 +117,7 @@
       <li>${K('-')} and ${K('Del')} (Backspace) move the piano down and up an octave on most pages.</li>
       <li>Hold ${K('Opt')} (right Alt/Option) and press ${K('1')} or ${K('Q')}: a filter sweep over everything.</li>
       <li>${K('Enter')} plays the page's part alone; again brings the others back.</li>
+      <li>After a minute without a key the screen shows the planets; pressing ${K('G0')} twice shows them at once. Any key brings the page back.</li>
       <li>If the sound breaks up, look at the speed above the screen: below 100% this computer cannot keep up. The first half minute is the slowest.</li>
       <li>Reloading the page starts ORRERY from the beginning, without your changes.</li>
       <li><a href="https://github.com/joakimeriksson/orrery-fm1/blob/main/MANUAL.md" target="_blank" rel="noopener">The whole manual</a>, written for the FM-1: its EDIT is STRINGS here, GLO is LEAD, ENV is BASS and LFO is DRUMS.</li></ul>
