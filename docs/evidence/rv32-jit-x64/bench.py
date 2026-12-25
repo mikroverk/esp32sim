@@ -89,7 +89,7 @@ for wl in (a.workloads.split(",") if a.workloads else W):
             rep = "\n".join(l for l in rep.splitlines() if l and not l.startswith("[emu] blocks:"))
             m = re.search(r"(\d+) insns.*?(\d+) exceptions, (\d+) interrupts", rep)
             work = "insns={} exc={} irq={}".format(*m.groups()) if m else "none"
-            # a build with idle-skip-rv32/census.patch also reports the instructions executed and a hash of every trap
+            # a build with census.patch also reports the instructions executed and a hash of every trap
             m = re.search(r"\[census\] executed (\[.*?\]).*?trap_hash (\w+)", rep)
             if m: work += f" executed={m[1].replace(' ', '')} traps={m[2]}"
             jit = re.search(r"jit: (\d+) compiled, (\d+) KB", err)
