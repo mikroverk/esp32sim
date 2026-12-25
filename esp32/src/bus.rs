@@ -40,6 +40,9 @@ const MMU_APP: u32 = 0x3ff1_2000;
 const MMU_INVALID: u32 = 1 << 8;
 pub(crate) const PAGE: usize = 0x1_0000;
 const WDEV_RND: u32 = 0x3ff7_5144;
+/// The AHB alias of the APB peripherals.
+const AHB_LOW: u32 = 0x6000_0000;
+const AHB_HIGH: u32 = 0x6004_0000;
 
 fn merge(old: u32, value: u32, addr: u32, size: u32) -> u32 {
     let (shift, mask) = match size { 1 => ((addr & 3) * 8, 0xff), 2 => ((addr & 2) * 8, 0xffff), _ => return value };
@@ -81,6 +84,10 @@ pub struct SocBus {
     pub(crate) ena_hold: u8,
     /// Unmapped `0x5000_2000..0x6000_0000` PIF reads since boot (first logged under `--log-periph` / `--debug mmio`).
     pub(crate) pif_zero_reads: u64,
+    /// EX133: a lone core runs over several quanta, and stops in front of a device register or a
+    /// VHCI hook (`defer_stop`), which need device time settled.
+    pub(crate) defer: bool,
+    pub(crate) defer_stop: bool,
 }
 
 /// Re-derivations of the interrupt lines (`refresh_irq`) a newly enabled UART interrupt waits for. The first is the
@@ -126,6 +133,8 @@ impl SocBus {
             ble: Default::default(),
             ena_hold: 0,
             pif_zero_reads: 0,
+            defer: false,
+            defer_stop: false,
             deep_sleep: false,
             psram: Vec::new(),
         };
@@ -273,8 +282,8 @@ impl SocBus {
         }
     }
     fn ahb_to_apb(addr: u32) -> Option<u32> {
-        (0x6000_0000..0x6004_0000).contains(&addr)
-            .then(|| addr - 0x6000_0000 + 0x3ff4_0000)
+        (AHB_LOW..AHB_HIGH).contains(&addr)
+            .then(|| addr - AHB_LOW + 0x3ff4_0000)
     }
     fn is_periph(addr: u32) -> bool {
         (PERIPH_BASE..PERIPH_END).contains(&addr) || Self::ahb_to_apb(addr).is_some()
@@ -695,6 +704,15 @@ impl Bus for SocBus {
     fn block_break(&self) -> bool {
         self.irq_dirty
     }
+    #[inline(always)]
+    fn defer_armed(&self) -> bool { self.defer }
+    /// A MAC16 load moves its base register by 4 before it reads, so the ends are 4 bytes wider.
+    #[inline(always)]
+    fn defer_access(&mut self, addr: u32) -> bool {
+        if self.defer && ((PERIPH_BASE - 4..PERIPH_END + 4).contains(&addr) || (AHB_LOW - 4..AHB_HIGH + 4).contains(&addr)) { self.defer_stop = true; true } else { false }
+    }
+    #[inline(always)]
+    fn deferred(&self) -> bool { self.defer_stop }
     // Native only: the WASM backend's memory path on this bus is unmeasured (EX282).
     #[cfg(not(target_arch = "wasm32"))]
     #[inline(always)]

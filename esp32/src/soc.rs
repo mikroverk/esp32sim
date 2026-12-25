@@ -24,7 +24,12 @@ impl Soc for Esp32 {
     const IDLE_CHUNK: u64 = 512;
     const ROM_DATA_TABLE: &'static [&'static str] = &["_data_start"];
     fn function_hooks(bus: &SocBus) -> &[u32] { &bus.ble.hooks }
-    fn function_hook(core: &mut Cpu, bus: &mut SocBus) -> bool { crate::ble::intercept(core, bus) }
+    /// The VHCI controller reads the clock, so a run over several quanta (EX133) stops in front of its
+    /// hooks: the call is made once the finished rounds are closed.
+    fn function_hook(core: &mut Cpu, bus: &mut SocBus) -> bool {
+        if bus.defer && bus.ble.hooks.binary_search(&core.pc).is_ok() { bus.defer_stop = true; return true; }
+        crate::ble::intercept(core, bus)
+    }
     fn new_core(i: usize) -> Cpu {
         let mut c = Cpu::new(if i == 0 { 0xcdcd } else { 0xabab });
         c.lx6 = true;
@@ -148,6 +153,24 @@ impl esp_soc::SocBus for SocBus {
         if self.deep_sleep || self.periph.untimed_activity() { return 0; }
         self.cpu_cycles_for_bus(u64::from(u32::MAX >> 1))
     }
+    // Native only: not measured in the browser build, whose memory path on this bus is another one (EX282).
+    fn can_run_ahead(&self) -> bool { cfg!(not(target_arch = "wasm32")) }
+    /// `next_deadline`, and the Wi-Fi link's next time. A device that names no time keeps single
+    /// rounds, and so does a board on the UART pins that names none: it is asked for input every round.
+    fn run_ahead_limit(&self) -> u64 {
+        let p = &self.periph;
+        if self.deep_sleep || p.untimed_device() || !p.wifi.tx_pending.is_empty() { return 0; }
+        if self.pins_active && self.board.uses_uart_pins() && self.board.next_deadline().is_none() { return 0; }
+        let mut limit = u64::MAX;
+        if p.wifi_air() {
+            let due = p.wifi.link.quiet_until().saturating_mul(periph::CPU_HZ / 1_000_000);
+            if due <= self.cycles { return 0; }
+            limit = self.cpu_cycles_for_bus(due - self.cycles);
+        }
+        esp_soc::SocBus::next_deadline(self).map_or(limit, |d| limit.min(d))
+    }
+    fn set_defer(&mut self, on: bool) { self.defer = on; self.defer_stop = false; }
+    fn take_deferred(&mut self) -> bool { std::mem::take(&mut self.defer_stop) }
     fn irq_dirty(&mut self) -> &mut bool {
         &mut self.irq_dirty
     }
