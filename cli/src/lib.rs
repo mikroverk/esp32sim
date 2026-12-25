@@ -40,6 +40,7 @@ fn help(chip: &str, code: i32) -> ! {
     eprintln!("                        SPI     SCLK:MOSI:CS:DC:ssd1351|ssd1351-128x96  a colour OLED");
     eprintln!("                        SPI     SCLK:MOSI:CS:RS:nt7534|st7565  a 128x64 monochrome panel");
     eprintln!("                        SPI     SCLK:MOSI:CS:st7920  a 128x64 ST7920 in serial mode (CS active high)");
+    eprintln!("                        SPI     SCLK:MOSI:CS:DC:RST:BUSY:ssd1677  an 800x480 black/white e-paper");
     eprintln!("                        QSPI    HOST:WIDTH:HEIGHT:XOFF:co5300  a panel on a GP-SPI host");
     eprintln!("                        8080    WR:RS:CS:D0:D1:D2:D3:D4:D5:D6:D7:ili9341|ili9486|ili9488  a GPIO-driven 8-bit parallel panel");
     eprintln!("                        GPIO    SCLK:CS:SO:max6675  a thermocouple converter read by toggling SCLK and CS");

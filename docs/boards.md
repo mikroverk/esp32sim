@@ -672,6 +672,7 @@ Models, and where they answer:
 | `ft5x06` | I2C 0x38 to 0x3E | touch panel points |
 | `sh1106` | I2C 0x3C or 0x3D | 128×64 monochrome OLED; the glass shows GDDRAM columns 2..129 |
 | `st7920` | `SCLK:MOSI:CS:st7920`, three output pins | 128×64 graphic LCD in serial mode (below); GDRAM only, no text |
+| `ssd1677` | `SCLK:MOSI:CS:DC:RST:BUSY:ssd1677`, five output pins and the BUSY input | 800×480 black/white e-paper, the 4.26" GDEQ0426T82 glass (below) |
 | `ws2812` | any output pin | addressable strip on an RMT channel |
 | `st7735` / `ili9341` | three output pins + D/C | 160×80 / 240×320 panel; the `ili9341` glass shows the RAM's columns reversed, as the 2.4"/2.8" modules are wired, so Adafruit_ILI9341's and TFT_eSPI's rotation 0 (MADCTL 0x48, MX \| BGR) is upright |
 | `ili9486` / `ili9488` | three output pins + D/C | 320×480 panel; SPI uses three-byte RGB666 even if COLMOD 0x55 is requested (ILI9486_SPEC_V001 §7.7.2; ILI9488_IDT_V100_20121128 §4.7.2.2); SPI-to-16-bit front ends are not modelled |
@@ -735,6 +736,15 @@ Display Control, Entry Mode, standby) and Set Graphic RAM Address, vertical then
 8..15 on its lower half (Table 7, p. 15), while the display and graphics are both on. DDRAM, CGRAM and
 the character ROMs are not modelled, so text-mode writes show nothing; scroll and line reverse are
 ignored. `examples/custom-st7920-spi` draws with U8g2 either way.
+
+**SSD1677 e-paper.** `SCLK:MOSI:CS:DC:RST:BUSY:ssd1677` wires the 4.26" GDEQ0426T82 glass (Waveshare's
+4.26inch e-Paper HAT). RAM writes do not show until a refresh (0x22, 0x20) finishes and BUSY falls: 4 s
+for a full refresh at the sensed temperature, 1.567 s for the fast one, 0.5 s for a partial one. Modelled
+from the SSD1677 datasheet Rev 1.0: both 960×680 RAM planes, X and Y windows, counters and data entry
+modes, 0x21 on the black/white plane, SWRESET, and deep sleep, which holds BUSY high until RST pulses
+low. The page shows the glass, so GxEPD2's rotation 0 is upright. Not modelled: 4 grey levels and loaded
+waveforms, red pigment, dithering, pattern fill, reads and the flashing of a refresh.
+`examples/custom-ssd1677-spi` draws with GxEPD2.
 
 ## `none` — bare module
 
