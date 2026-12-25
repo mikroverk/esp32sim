@@ -16,8 +16,9 @@ with tracking issues where available that list items and what "done" means:
 
 1. **WiFi (full, unmodified)** — done: open and WPA2-PSK both associate through the closed blob,
    and outbound TCP/UDP reaches the real network through a user-mode NAT, TLS included
-   ([wifi-plan.md](wifi-plan.md), [networking-plan.md](networking-plan.md)). Remaining: UDP inbound,
-   multicast/mDNS, and a `--net tap` backend for real LAN presence. TCP inbound is `--hostfwd`.
+   ([wifi-plan.md](wifi-plan.md), [networking-plan.md](networking-plan.md)). Inbound TCP and UDP
+   is `--hostfwd`; the guest as an access point takes a virtual station (`--wifi-sta`), also
+   beside `--wifi` (AP+STA, #389). Remaining: multicast/mDNS, WPA3, and a `--net tap` backend for real LAN presence.
 2. **Testing** — hermetic CPU/SoC/board suites, conformance firmware, CI tiers
    ([testing-plan.md](testing-plan.md)). Milestone 1 (no silent skips, shared CPU harness,
    parser robustness) first. CI runs the goldens on x86 and on AArch64 with the native JIT, and
@@ -29,12 +30,13 @@ with tracking issues where available that list items and what "done" means:
    AArch64 JIT are in (SID player 93 → 193 Minsn/s, 2.1× real time; Atech 210; every output
    bit-identical with `--no-jit`). The inline TLB for loads/stores and the wasm backend for the
    browser build are in too. Left inside the JIT: register caching, inlined call/entry/retw; then
-   NEON for the PIE lanes. `tools/bench.py` is the yardstick. The RISC-V chips (C3, C6, P4)
-   still fetch and decode every instruction, though the C6's fetch and both RV32 decoders are
-   inlined into the step since #310. A per-PC decode memo did not pay (EX249 in #310:
-   about as costly per hit as decoding), so their next step is a decoded-block cache like the
-   LX7's ([EX001](experiments.md#ex001)/[EX003](experiments.md#ex003)), behind the same
-   page-version checks.
+   NEON for the PIE lanes. `tools/bench.py` is the yardstick. The RISC-V chips run
+   decoded blocks, with a JIT on AArch64 and in the browser (S31 #374, C3/C6/P4 #383: CoreMark
+   2.9-3.7x, [EX270](experiments.md#ex270)); on x86-64 the Xtensa cores have a JIT (#502,
+   [EX277](experiments.md#ex277)) and the RISC-V ones do not. The classic ESP32 skips idle time in
+   the native CLI (#489, [EX274](experiments.md#ex274)). Left for the browser: firmware that
+   busy-polls `millis()` runs below real time in Chrome, 0.37x on the classic ESP32 and 0.57x on
+   the S3 when measured in #454 ([EX272](experiments.md#ex272)).
 5. **ESP32-C3 (RISC-V)** — a draft is in ([esp32c3.md](esp32c3.md)): RV32IMC decoder verified
    against objdump, the C3 memory map and interrupt matrix, and unmodified IDF firmware booting
    from the mask ROM through the bootloader into FreeRTOS and `app_main` — verified against a
@@ -46,14 +48,22 @@ with tracking issues where available that list items and what "done" means:
    a Waveshare ESP32-C6-LCD-1.47, 203/204 console lines identical over three boots. The board is
    in (`waveshare-c6-lcd147`: ST7789 on SPI2+GDMA, WS2812 on the C6 RMT, BOOT button) and its
    802.15.4 energy-scan firmware runs with a synthetic spectrum from the MAC model. A second
-   board is in (`xiao-esp32c6`: low-active user LED on GPIO 15, BOOT button, RF switch). Left: TF
-   card, I2C on the C6 layout, watchdogs, real radios.
+   board is in (`xiao-esp32c6`: low-active user LED on GPIO 15, BOOT button, RF switch). WiFi,
+   BLE hosts (NimBLE and, since #492, Bluedroid), an 802.15.4 radio, I2C and deep sleep are in.
+   Left: TF card, watchdogs.
+5c. **ESP32-C5 (RISC-V, RV32IMAC)** — early ([esp32c5.md](esp32c5.md), #493): boots from its mask
+   ROM, `hello_world` compared with a Waveshare ESP32-C5-MINI-KIT, and that board's LED and button
+   (`waveshare-c5-mini`). Left: WiFi 6, BLE, 802.15.4, GDMA and most peripherals, and the browser
+   page.
 6. **More boards** — board models for the S3, C6, P4 and classic ESP32 are in; [boards.md](boards.md)
-   lists them and how to add one. The latest are the Ulanzi TC001 (#311) and the AI-Thinker
-   ESP32-CAM with host JPEG (#328). Next candidates as firmware needs them; `--board waveshare-*`
-   variants share the codec/PSRAM/I2C work.
+   lists them and how to add one. New in 0.5.0: the Waveshare Touch-AMOLED-1.75 (#458), the M5Stack
+   Cardputer ADV (#460), ESP32-WROOM-32 (#500) and the Waveshare UGV Rover's ESP32 (#390), a board
+   in another process (`--board socket:`, #388), and more than forty device models. Next candidates
+   as firmware needs them; `--board waveshare-*` variants share the codec/PSRAM/I2C work.
 7. **Peripherals on demand** — LEDC, PCNT, ADC, SPI2/3 masters, I2S RX and the LCD side of
-   LCD_CAM are in ([peripherals.md](peripherals.md)). Left: the RX sides of RMT and UART DMA, TWAI,
+   LCD_CAM are in ([peripherals.md](peripherals.md)), and since 0.5.0 the S3's USB-OTG and SDMMC host
+   (#380), LEDC fades, PCNT and MCPWM on more chips (#381), and deep sleep with an RTC timer wake on
+   the S3, C3 and C6 (#487). Left: light sleep, the RX sides of RMT and UART DMA, TWAI,
    LCD_CAM's i8080 mode. Each appears as "unknown register" in the log when a firmware needs it.
 8. **PIE completeness** — FFT, GPIO and s32 instruction groups (decoded, not executed).
 9. **Browser build (WebAssembly)** — done ([wasm.md](wasm.md)): the emulator in the page,
@@ -64,8 +74,8 @@ with tracking issues where available that list items and what "done" means:
    `.github/workflows/release.yml`. Left: `cargo install esp32sim`, a `--net`/`--board` aware
    `examples/` runner.
 11. **ESP8266 (Xtensa LX106)** — todo ([#214](https://github.com/mikroverk/esp32sim/issues/214)):
-   the call0 subset of the LX7 decoder, the ESP8266 ROM and memory map, UART/GPIO/FRC timers/HSPI,
-   then its own Wi-Fi MAC model, since the SDK drives different hardware than the ESP32.
+   an interpreter-only LX106 core profile is in (#337), which no chip selects yet; left are
+   the ESP8266 ROM and memory map, UART/GPIO/FRC timers/HSPI, and then its own Wi-Fi MAC model, since the SDK drives different hardware than the ESP32.
 12. **ESP32-P4 (RISC-V, dual HP core)** — in progress ([#215](https://github.com/mikroverk/esp32sim/issues/215)):
    F, CLIC, L2MEM/PSRAM, SDMMC, USB-OTG and Wi-Fi from an
    emulated C6 over ESP-Hosted (`--coproc`) are there, rev ≥ 3 runs the Waveshare
@@ -80,13 +90,15 @@ with tracking issues where available that list items and what "done" means:
    default `SocBus` methods, reboot survivors and register reset values declared by each device,
    and one interrupt-routing block; one crate that builds machines for the CLI and the browser
    (groundwork for several boards in lock-step); usage errors instead of panics in the CLI.
-13b. **Device models as a shared source crate** — todo: the sensors, displays and other parts a board
-   wires to its pins (`esp-soc/src/devices`) in one crate with no chip or board code, built from
-   source by esp32sim and, pinned to a commit, by [sbc-emu](https://github.com/joakimeriksson/sbc-emu),
-   whose copies of some of them have drifted. First the I2C models, with no change in behaviour;
-   then SPI, one way to set sensor values from the host, and recorded bus exchanges as tests that
-   other simulators can replay. A C interface for Cooja-NG or Renode follows when one of them
-   needs it. Peripherals inside the chip stay where they are.
+13b. **Device models in a repository of their own** — idea: the sensors, displays and other parts a
+   board wires to its pins (`esp-soc/src/devices`), with no chip or board code, as source that
+   esp32sim and [sbc-emu](https://github.com/joakimeriksson/sbc-emu) both build, pinned to a commit;
+   sbc-emu's copies of some of them have drifted. In steps: a crate inside this workspace, I2C
+   models first, with no change in behaviour; then SPI, one way to set sensor values from the host,
+   and recorded bus exchanges as tests that other simulators can replay; then, once the interface
+   has settled, the move to its own repository. To decide before the move: esp32sim builds without
+   outside crates today, and a new device with its board would take two pull requests. A C interface
+   for Cooja-NG or Renode follows when one of them needs it. Peripherals inside the chip stay here.
 14. **ESP32-S31 (RISC-V, dual core)** — in (#354, #358, #359, #360, #363; started in #320): IDF
    v6.1 firmware from the mask ROM, Zb*/Zc*/hardware loops/PIE subset, decoded RV32 blocks
    (#356), and the Espressif ESP-Mosaico (`--board mosaico`): display, touch, WiFi with WPA2,
