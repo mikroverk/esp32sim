@@ -125,6 +125,9 @@ impl Default for Blocks {
 
 impl Blocks {
     /// Forget every block (a reset, new boundaries, `--no-jit`), and their code.
+    // Cold, but `Machine::run` inlined it on x86-64 before the JIT made it larger; left to a call, that
+    // loop's code moves and idle rounds cost up to 18% more on some CPUs (EX285).
+    #[cfg_attr(target_arch = "x86_64", inline(always))]
     pub fn flush(&mut self) {
         if !self.entries.is_empty() { self.entries.iter_mut().for_each(|e| *e = EMPTY); self.flushes += 1; }
         self.arena.clear();
