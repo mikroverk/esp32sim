@@ -1,0 +1,270 @@
+diff --git a/emu-core/src/core.rs b/emu-core/src/core.rs
+index 8e631786..ba18c473 100644
+--- a/emu-core/src/core.rs
++++ b/emu-core/src/core.rs
+@@ -139,6 +139,7 @@ pub trait Core {
+     /// pcs the machine intercepts (stubs, probes) as a bloom over `pc_bit`: a fast path must
+     /// stop at every one of them so the machine can look.
+     fn set_boundaries(&mut self, _bloom: u64) {}
++    fn census_hooks(_pcs: &[u32]) {}
+     /// Preserve individual fast-path block callbacks instead of combining repeated blocks.
+     fn set_block_observation(&mut self, _enabled: bool) {}
+     /// Throw away decoded/compiled code (after loading an image or changing boundaries).
+diff --git a/esp-soc/src/machine.rs b/esp-soc/src/machine.rs
+index 4b446ba0..a395c4b6 100644
+--- a/esp-soc/src/machine.rs
++++ b/esp-soc/src/machine.rs
+@@ -725,6 +725,7 @@ impl<S: Soc> Machine<S> {
+         let (cpi, max_quantum) = if APPROXIMATE { self.approximate_jit_timing.unwrap() } else { (1, self.quantum as u32) };
+         self.stub_bloom = self.stubs.keys().chain(S::function_hooks(&self.bus)).fold(0, |m, &pc| m | pc_bit(pc));
+         self.probe_bloom = self.fn_probes.keys().fold(0, |m, &pc| m | pc_bit(pc));
++        S::Core::census_hooks(&self.stubs.keys().chain(S::function_hooks(&self.bus)).chain(self.fn_probes.keys()).copied().collect::<Vec<_>>());
+         for c in &mut self.cores {
+             c.set_boundaries(self.stub_bloom | self.probe_bloom);
+             c.set_block_observation(self.probes.contains(Wants::BLOCK | Wants::TRAP_PC));
+diff --git a/xtensa-lx7/src/block.rs b/xtensa-lx7/src/block.rs
+index cf399231..97226270 100644
+--- a/xtensa-lx7/src/block.rs
++++ b/xtensa-lx7/src/block.rs
+@@ -128,6 +128,7 @@ pub struct BlockCache {
+     /// parameter resuming at that PC, region epoch); PC 1 when none. See `jit::resume`.
+     #[cfg(target_arch = "wasm32")]
+     pub(crate) memo: (u32, u32, u32, u64, u32),
++    pub found: crate::dispatch_census::Found,
+     pub builds: u64,
+     pub flushes: u64,
+     /// native code for blocks, when the host supports it and `jit_enabled`
+@@ -185,7 +186,7 @@ impl BlockCache {
+                      bridged: 0,
+                      #[cfg(target_arch = "wasm32")]
+                      memo: (1, 0, 0, 0, 1),
+-                     entries: vec![Entry::EMPTY; ENTRIES + VICTIMS], arena: Vec::with_capacity(ARENA_MAX + MAX_LEN), extras: Vec::new(), resume: (0, 0, 1), alias_pc: 1, alias_head: (1, 1), aliases: vec![(1, 0, 0, 0); if ALIAS { ALIASES } else { 0 }], builds: 0, flushes: 0,
++                     entries: vec![Entry::EMPTY; ENTRIES + VICTIMS], arena: Vec::with_capacity(ARENA_MAX + MAX_LEN), extras: Vec::new(), resume: (0, 0, 1), alias_pc: 1, alias_head: (1, 1), aliases: vec![(1, 0, 0, 0); if ALIAS { ALIASES } else { 0 }], found: crate::dispatch_census::Found::Built, builds: 0, flushes: 0,
+                      #[cfg(feature = "wasm-jit-tests")]
+                      alias_hits: 0,
+                      #[cfg(all(target_arch = "wasm32", feature = "wasm-jit-profile"))]
+@@ -492,8 +493,8 @@ fn run_block_profiled<B: Bus>(cpu: &mut Cpu, bus: &mut B, budget: u32) -> (u32,
+ #[cfg_attr(all(target_arch = "wasm32", feature = "wasm-cpu-profile"), inline(never))]
+ fn run_block_inner<B: Bus>(cpu: &mut Cpu, bus: &mut B, budget: u32) -> (u32, Option<Trap>) {
+     // memo-s2: the common no-interrupt case without the call and its returned Option
+-    if cpu.check_interrupts_pending() != 0 { if let Some(t) = cpu.check_interrupts() { return (1, Some(t)); } }
+-    if cpu.waiting { cpu.advance_ccount(cpu.approximate_cpi); return (1, None); }
++    if cpu.check_interrupts_pending() != 0 { if let Some(t) = cpu.check_interrupts() { crate::dispatch_census::get().other("interrupt_taken"); return (1, Some(t)); } }
++    if cpu.waiting { crate::dispatch_census::get().other("waiting"); cpu.advance_ccount(cpu.approximate_cpi); return (1, None); }
+     // EX277: a lazy compile found the cache short; between blocks no arena index is in use
+     #[cfg(not(target_arch = "wasm32"))]
+     if LAZY && cpu.blocks.short { cpu.blocks.short = false; cpu.blocks.flush(); }
+@@ -512,7 +513,29 @@ fn run_block_inner<B: Bus>(cpu: &mut Cpu, bus: &mut B, budget: u32) -> (u32, Opt
+     cpu.blocks.resume.2 = 1;
+     cpu.blocks.alias_pc = 1;
+ 
+-    run_decoded(cpu, bus, budget, ei, k, end)
++    let census = crate::dispatch_census::get();
++    let en = cpu.blocks.entries[ei as usize];
++    let ops: Vec<BlockInsn> = cpu.blocks.arena[k as usize..end as usize].to_vec();
++    let pc = cpu.pc;
++    let limit0 = (end - k).min(budget);
++    let limit = timer_limit(cpu, limit0);
++    let timer = timer_limit(cpu, u32::MAX);
++    let hook = |pc: u32| crate::dispatch_census::get().hooks.contains(&pc);
++    let bloom = |cpu: &Cpu, pc: u32| cpu.boundary_bloom & pc_bit(pc) != 0;
++    let d = crate::dispatch_census::Dispatch { core: (cpu.prid != 0xcdcd) as usize, pc, budget, whole: end - k, limit0, limit, timer, found: cpu.blocks.found, compiled: en.code != crate::jit::NONE,
++        exact_head: must_start_block(&ops[0].insn), bloom: bloom(cpu, pc), hook: hook(pc), head: en.pc };
++    let pending = cpu.check_interrupts_pending() != 0;
++    census.enter(&d, pending);
++    let before = cpu.insn_count;
++    let lbeg = cpu.lbeg;
++    let r = run_decoded(cpu, bus, budget, ei, k, end);
++    let done = (cpu.insn_count - before) as u32;
++    let dirty = bus.block_break();
++    let next = ops[..done as usize].iter().fold(pc, |p, i| p.wrapping_add(i.insn.len as u32));
++    let exit = if r.1.is_none() && done < ops.len() as u32 && done == limit && cpu.pc == next && !dirty { crate::jit::CODE_CUT } else { 0 };
++    let must = bus.fetch(next).is_ok_and(|b| must_start_block(&decode(next, b)));
++    if done > 0 || r.1.is_some() { census.leave(&d, &ops, done, r.0, exit, dirty, cpu.pc, lbeg, r.1.clone(), |p| crate::dispatch_census::cut_reason(must, bloom(cpu, p), hook(p), en.n as usize)); }
++    r
+ }
+ 
+ /// A store may bump a code-page version without changing this block's instructions.
+@@ -620,14 +643,14 @@ fn find_block<B: Bus>(cpu: &mut Cpu, bus: &mut B) -> Result<(u32, u32, u32), Tra
+             (e.pc != 1 && BlockCache::valid(e, bus.page_versions()) && rk >= e.start && rk < e.start + e.n as u32)
+                 .then_some((rei, rk, e.start + e.n as u32))
+         } else { None };
+-        if let Some(hit) = resumed { hit } else {
++        if let Some(hit) = resumed { cpu.blocks.found = crate::dispatch_census::Found::Resume; hit } else {
+             let ei = BlockCache::index(pc);
+             let e = &cpu.blocks.entries[ei];
+-            if e.pc == pc && BlockCache::valid(e, bus.page_versions()) { (ei as u32, e.start, e.start + e.n as u32) }
+-            else if let Some(hit) = (VICTIMS != 0).then(|| victim_lookup(cpu, bus.page_versions(), pc)).flatten() { hit }
++            if e.pc == pc && BlockCache::valid(e, bus.page_versions()) { let r = (ei as u32, e.start, e.start + e.n as u32); cpu.blocks.found = crate::dispatch_census::Found::Slot; r }
++            else if let Some(hit) = (VICTIMS != 0).then(|| victim_lookup(cpu, bus.page_versions(), pc)).flatten() { cpu.blocks.found = crate::dispatch_census::Found::Victim; hit }
+             else if let Some(hit) = (ALIAS && cpu.blocks.alias_pc == pc && !cpu.price_control && !cpu.blocks.observed
+                 && cpu.boundary_bloom & pc_bit(pc) == 0).then(|| alias_lookup(cpu, bus.page_versions(), pc).or_else(|| head_lookup(cpu, bus, pc))).flatten() { hit }
+-            else { let (ei, s, n) = build(cpu, bus, pc)?; (ei, s, s + n as u32) }
++            else { let (ei, s, n) = build(cpu, bus, pc)?; cpu.blocks.found = crate::dispatch_census::Found::Built; (ei, s, s + n as u32) }
+         }
+     })
+ }
+diff --git a/xtensa-lx7/src/core.rs b/xtensa-lx7/src/core.rs
+index a3809ef5..9b9c3d40 100644
+--- a/xtensa-lx7/src/core.rs
++++ b/xtensa-lx7/src/core.rs
+@@ -42,6 +42,7 @@ impl emu_core::Core for Cpu {
+     #[cfg(target_arch = "wasm32")]
+     fn run_prepared<B: Bus>(&mut self, bus: &mut B, budget: u32) -> Option<(u32, Option<Trap>)> { crate::block::run_memo(self, bus, budget) }
+     fn set_boundaries(&mut self, bloom: u64) { if self.boundary_bloom != bloom { self.blocks.flush(); self.boundary_bloom = bloom; } }
++    fn census_hooks(pcs: &[u32]) { let h = &mut crate::dispatch_census::get().hooks; h.clear(); h.extend_from_slice(pcs); }
+     fn set_block_observation(&mut self, enabled: bool) { self.blocks.observed = enabled; }
+     fn flush_caches(&mut self) { self.blocks.flush(); }
+     fn set_jit(&mut self, on: bool) { self.blocks.jit_enabled = on; }
+diff --git a/xtensa-lx7/src/dispatch_census.rs b/xtensa-lx7/src/dispatch_census.rs
+new file mode 100644
+index 00000000..a1ef4092
+--- /dev/null
++++ b/xtensa-lx7/src/dispatch_census.rs
+@@ -0,0 +1,134 @@
++//! Dispatch census for the native Xtensa block path (diagnostic patch, never timed): how long a dispatch
++//! is, why it ended, and which of the edges between two dispatches compiled code could follow itself.
++//! Counts only; printed as `key value` lines at process exit. Single-threaded machine assumed.
++use crate::block::{BlockInsn, MAX_LEN};
++use crate::Op;
++use std::collections::{BTreeMap, HashMap};
++
++/// How the dispatch found its block.
++#[derive(Clone, Copy, PartialEq, Debug)]
++pub enum Found { Resume, Slot, Victim, Built }
++/// Why a decoded block has no further instruction, for a last instruction that does not end one itself.
++#[derive(Clone, Copy)]
++pub enum Cut { BloomExact, BloomFalse, MustStart, MaxLen, Fetch }
++
++pub struct Dispatch { pub core: usize, pub pc: u32, pub budget: u32, pub whole: u32, pub limit0: u32, pub limit: u32, pub timer: u32, pub found: Found, pub compiled: bool,
++    /// first instruction needs the exact CCOUNT/INTERRUPT state
++    pub exact_head: bool, pub bloom: bool, pub hook: bool, pub head: u32 }
++
++#[derive(Default)]
++struct Core { prev: Option<Prev>, chain: [(u64, u64); 6] }
++struct Prev { left: u32, edge: Edge, head: u32, clean: bool }
++#[derive(Clone, Copy, PartialEq)]
++enum Edge { Static, Dynamic, Cut, Other }
++
++#[derive(Default)]
++pub struct Census { n: BTreeMap<String, u64>, len: Vec<u64>, whole_len: Vec<u64>, cores: [Core; 2], last: HashMap<u32, u32>, chains: [Vec<u64>; 6], round_len: Vec<u64>, in_round: u64, timer_dist: [u64; 5], pub hooks: Vec<u32> }
++
++static mut CENSUS: Option<Census> = None;
++extern "C" { fn atexit(f: extern "C" fn()) -> i32; }
++extern "C" fn at_exit() { get().report(); }
++#[allow(static_mut_refs)]
++pub fn get() -> &'static mut Census {
++    // SAFETY: diagnostic build, one machine on one thread.
++    unsafe { if CENSUS.is_none() { CENSUS = Some(Census { chains: std::array::from_fn(|_| vec![0; 130]), round_len: vec![0; 130], len: vec![0; 65], whole_len: vec![0; 65], ..Default::default() }); atexit(at_exit); } CENSUS.as_mut().unwrap() }
++}
++
++const CHAINS: [&str; 6] = ["static+bloom", "static+exact-hooks", "static+dynamic+bloom", "static+dynamic+exact-hooks", "loop-in-rust(any edge)+bloom", "loop-in-rust(any edge)+exact-hooks"];
++
++impl Census {
++    fn add(&mut self, k: &str, v: u64) { if let Some(x) = self.n.get_mut(k) { *x += v; } else { self.n.insert(k.to_string(), v); } }
++
++    /// Before the block runs: judge the edge that led here.
++    pub fn enter(&mut self, d: &Dispatch, irq_pending: bool) {
++        let c = d.core & 1;
++        self.add("dispatches", 1);
++        self.add(match d.found { Found::Resume => "found.resume", Found::Slot => "found.slot", Found::Victim => "found.victim", Found::Built => "found.built" }, 1);
++        if !d.compiled { self.add("not_compiled", 1); }
++        if d.limit < d.limit0 { self.add("timer.limited", 1); }
++        self.timer_dist[if d.timer <= 32 { 0 } else if d.timer <= 64 { 1 } else if d.timer <= 1024 { 2 } else if d.timer <= 65536 { 3 } else { 4 }] += 1;
++        let prev = self.cores[c].prev.take();
++        let same_round = matches!(&prev, Some(p) if p.left == d.budget && p.left != 0);
++        if !same_round { self.add("rounds", 1); let l = self.in_round.min(129) as usize; self.round_len[l] += 1; self.in_round = 0; }
++        self.in_round += 1;
++        let mut follow = [false; 6];
++        if let (Some(p), true) = (&prev, same_round) {
++            let kind = match p.edge { Edge::Static => "static", Edge::Dynamic => "dynamic", Edge::Cut => "cut", Edge::Other => "other" };
++            self.add(&format!("edge.{kind}"), 1);
++            let ok = p.clean && !irq_pending && d.compiled && d.found != Found::Built;
++            if p.edge == Edge::Dynamic { let same = self.last.insert(p.head, d.pc) == Some(d.pc); self.add(if same { "edge.dynamic.same_target" } else { "edge.dynamic.new_target" }, 1); }
++            if !p.clean { self.add(&format!("edge.{kind}.stop.lines_dirty"), 1); }
++            else if irq_pending { self.add(&format!("edge.{kind}.stop.irq_pending"), 1); }
++            else if d.found == Found::Built { self.add(&format!("edge.{kind}.stop.not_decoded"), 1); }
++            else if !d.compiled { self.add(&format!("edge.{kind}.stop.not_compiled"), 1); }
++            else if d.hook { self.add(&format!("edge.{kind}.stop.hook"), 1); }
++            else if d.bloom { self.add(&format!("edge.{kind}.stop.bloom_false"), 1); }
++            else { self.add(&format!("edge.{kind}.free"), 1); }
++            if ok && d.exact_head { self.add(&format!("edge.{kind}.exact_head"), 1); }
++            if ok && d.budget < d.whole { self.add(&format!("edge.{kind}.short_of_budget"), 1); }
++            if p.edge == Edge::Static && p.head >> 12 != d.pc >> 12 { self.add("edge.static.other_4k_page", 1); }
++            if p.edge == Edge::Static && p.head == d.pc { self.add("edge.static.self", 1); }
++            let (b, h) = (ok && !d.bloom, ok && !d.hook);
++            let (s, dy) = (p.edge == Edge::Static, p.edge == Edge::Static || p.edge == Edge::Dynamic);
++            follow = [b && s, h && s, b && dy, h && dy, b, h];
++        }
++        for i in 0..6 {
++            let ch = &mut self.cores[c].chain[i];
++            if follow[i] { ch.0 += 1; } else { let l = ch.0.min(129) as usize; self.chains[i][l] += 1; *ch = (1, 0); }
++        }
++    }
++
++    /// The block ran: `ops` from its first executed instruction to the block's end, `done` of them retired.
++    pub fn leave(&mut self, d: &Dispatch, ops: &[BlockInsn], done: u32, used: u32, exit: u32, dirty: bool, pc: u32, lbeg: u32, trap: Option<crate::exec::Trap>, cut: impl Fn(u32) -> Cut) {
++        self.add("instructions", done as u64);
++        self.len[done.min(64) as usize] += 1; self.whole_len[(ops.len() as u32).min(64) as usize] += 1;
++        let mut edge = Edge::Other;
++        let next = ops[..done as usize].iter().fold(d.pc, |p, i| p.wrapping_add(i.insn.len as u32));
++        let why: String = if let Some(t) = trap { match t { crate::exec::Trap::Exception(c) if c >= 0x200 => "trap.window".into(), t => format!("trap.{t:?}") } }
++        else if done < ops.len() as u32 {
++            if exit == crate::jit::CODE_CUT { edge = Edge::Cut; if d.limit < d.limit0 { "cut.timer".into() } else { "cut.budget".into() } }
++            else if dirty { edge = Edge::Cut; "lines_dirty.mid".into() }
++            else if pc == lbeg { edge = Edge::Static; "loop_back.mid".into() } else { "moved_pc.mid".into() }
++        } else {
++            let last = ops[done as usize - 1].insn;
++            use Op::*;
++            match last.op {
++                J => { edge = Edge::Static; "jump".into() }
++                Beqz | Bnez | Bltz | Bgez | BeqzN | BnezN | Beqi | Bnei | Blti | Bgei | Bltui | Bgeui | Bnone | Beq | Blt | Bltu | Ball | Bbc | Bbci | Bany | Bne | Bge | Bgeu | Bnall | Bbs | Bbsi | Bf | Bt
++                    => { edge = Edge::Static; if pc == next { "branch.not_taken".into() } else { "branch.taken".into() } }
++                Call0 | Call4 | Call8 | Call12 => { edge = Edge::Static; "call".into() }
++                Callx0 | Callx4 | Callx8 | Callx12 => { edge = Edge::Dynamic; "callx".into() }
++                Jx => { edge = Edge::Dynamic; "jx".into() }
++                Ret | RetN => { edge = Edge::Dynamic; "ret".into() }
++                Retw | RetwN => { edge = Edge::Dynamic; "retw".into() }
++                Loop | Loopnez | Loopgtz => { edge = Edge::Static; "loop_setup".into() }
++                Rfwo | Rfwu => "rfwo_rfwu".into(),
++                Rsil | Wsr | Xsr | Rfe | Rfi | Rotw | Waiti | Isync | Excw | Rfde | Rfue | Rfme => format!("special.{:?}", last.op),
++                _ if pc != next => { edge = Edge::Static; "loop_back.end".into() }
++                _ => { edge = Edge::Static; match cut(next) { Cut::BloomExact => "split.hook".into(), Cut::BloomFalse => "split.bloom_false".into(), Cut::MustStart => "split.exact_state_insn".into(), Cut::MaxLen => "split.max_len".into(), Cut::Fetch => "split.fetch".into() } }
++            }
++        };
++        self.add(&format!("end.{why}"), 1);
++        self.add(&format!("endinsns.{why}"), done as u64);
++        let left = d.budget.saturating_sub(used);
++        if left == 0 { self.add("round_done", 1); }
++        self.cores[d.core & 1].prev = Some(Prev { left, edge, head: d.head, clean: !dirty && trap.is_none() });
++    }
++    pub fn other(&mut self, k: &str) { self.add(k, 1); }
++
++    fn report(&mut self) {
++        let mut s = String::new();
++        use std::fmt::Write;
++        for (k, v) in &self.n { let _ = writeln!(s, "{k} {v}"); }
++        let row = |v: &[u64]| v.iter().enumerate().filter(|(_, &c)| c != 0).map(|(i, c)| format!("{i}:{c}")).collect::<Vec<_>>().join(" ");
++        let _ = writeln!(s, "hist.insns_per_dispatch {}", row(&self.len));
++        let _ = writeln!(s, "hist.block_length {}", row(&self.whole_len));
++        let _ = writeln!(s, "hist.dispatches_per_round {}", row(&self.round_len));
++        let _ = writeln!(s, "hist.ccompare_distance <=32:{} <=64:{} <=1024:{} <=65536:{} more:{}", self.timer_dist[0], self.timer_dist[1], self.timer_dist[2], self.timer_dist[3], self.timer_dist[4]);
++        for (i, name) in CHAINS.iter().enumerate() { let _ = writeln!(s, "chain.{} {}", name.replace(' ', "_"), row(&self.chains[i])); }
++        match std::env::var("ESP32SIM_CENSUS_OUT") { Ok(p) => std::fs::write(p, s).unwrap(), Err(_) => eprint!("{s}") }
++    }
++}
++pub fn cut_reason(must_start: bool, bloom: bool, hook: bool, n: usize) -> Cut {
++    if hook { Cut::BloomExact } else if must_start { Cut::MustStart } else if bloom { Cut::BloomFalse } else if n == MAX_LEN { Cut::MaxLen } else { Cut::Fetch }
++}
+diff --git a/xtensa-lx7/src/lib.rs b/xtensa-lx7/src/lib.rs
+index 159fddac..b8149dc7 100644
+--- a/xtensa-lx7/src/lib.rs
++++ b/xtensa-lx7/src/lib.rs
+@@ -15,6 +15,7 @@ pub mod pie_table;
+ #[cfg(feature = "wasm-jit-profile")]
+ pub mod census;
+ pub mod block;
++pub mod dispatch_census;
+ pub mod jit;
+ pub use emu_core::{Bus, Core, Fault, FlatRam};
+ pub use decode::{decode, Insn, Op};

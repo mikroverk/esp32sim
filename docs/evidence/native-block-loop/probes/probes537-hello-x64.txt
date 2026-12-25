@@ -1,0 +1,28 @@
+fw:
+classic-hello-NOTICE.txt
+classic-hello-bootloader.bin
+classic-hello-ptable.bin
+classic-hello_world.bin
+schematik-tdisplay-NOTICE.txt
+schematik-tdisplay-app.bin
+schematik-tdisplay-bootloader.bin
+schematik-tdisplay-ptable.bin
+schematik-tdisplay-sources.tar.gz
+
+rom:
+esp32_rev300_rom.elf
+0 load=10.62 classic-hello p-base537 user=0.20378 hinsns=800778653 hcycles=611037977 | stop: Halted — core0 4610037 + core1 668621 insns; emulated 3.000s (720000000 cycles); 3174 exceptions, 597 interrupts | console=14b58ddac382 irq=7b832a0335f6
+0 load=10.62 classic-hello p-small537 user=0.178305 hinsns=685816308 hcycles=530622805 | stop: Halted — core0 4610037 + core1 668621 insns; emulated 3.000s (720000000 cycles); 3174 exceptions, 597 interrupts | console=14b58ddac382 irq=7b832a0335f6
+0 load=10.62 classic-hello p-chain537 user=0.131946 hinsns=535737485 hcycles=392761988 | stop: Halted — core0 4610037 + core1 668621 insns; emulated 3.000s (720000000 cycles); 3174 exceptions, 597 interrupts | console=14b58ddac382 irq=7b832a0335f6
+1 load=10.62 classic-hello p-small537 user=0.168049 hinsns=685754394 hcycles=491899848 | stop: Halted — core0 4610037 + core1 668621 insns; emulated 3.000s (720000000 cycles); 3174 exceptions, 597 interrupts | console=14b58ddac382 irq=7b832a0335f6
+1 load=10.62 classic-hello p-chain537 user=0.135625 hinsns=535746108 hcycles=397240042 | stop: Halted — core0 4610037 + core1 668621 insns; emulated 3.000s (720000000 cycles); 3174 exceptions, 597 interrupts | console=14b58ddac382 irq=7b832a0335f6
+1 load=10.62 classic-hello p-base537 user=0.189217 hinsns=800777886 hcycles=560487526 | stop: Halted — core0 4610037 + core1 668621 insns; emulated 3.000s (720000000 cycles); 3174 exceptions, 597 interrupts | console=14b58ddac382 irq=7b832a0335f6
+2 load=10.49 classic-hello p-chain537 user=0.159617 hinsns=535732600 hcycles=487408734 | stop: Halted — core0 4610037 + core1 668621 insns; emulated 3.000s (720000000 cycles); 3174 exceptions, 597 interrupts | console=14b58ddac382 irq=7b832a0335f6
+2 load=10.49 classic-hello p-base537 user=0.203428 hinsns=800754598 hcycles=605580061 | stop: Halted — core0 4610037 + core1 668621 insns; emulated 3.000s (720000000 cycles); 3174 exceptions, 597 interrupts | console=14b58ddac382 irq=7b832a0335f6
+2 load=10.49 classic-hello p-small537 user=0.165976 hinsns=685824507 hcycles=490627756 | stop: Halted — core0 4610037 + core1 668621 insns; emulated 3.000s (720000000 cycles); 3174 exceptions, 597 interrupts | console=14b58ddac382 irq=7b832a0335f6
+3 load=10.49 classic-hello p-base537 user=0.176091 hinsns=800759502 hcycles=532282985 | stop: Halted — core0 4610037 + core1 668621 insns; emulated 3.000s (720000000 cycles); 3174 exceptions, 597 interrupts | console=14b58ddac382 irq=7b832a0335f6
+3 load=10.49 classic-hello p-small537 user=0.158141 hinsns=685739563 hcycles=473325884 | stop: Halted — core0 4610037 + core1 668621 insns; emulated 3.000s (720000000 cycles); 3174 exceptions, 597 interrupts | console=14b58ddac382 irq=7b832a0335f6
+3 load=10.49 classic-hello p-chain537 user=0.129874 hinsns=535732968 hcycles=392643076 | stop: Halted — core0 4610037 + core1 668621 insns; emulated 3.000s (720000000 cycles); 3174 exceptions, 597 interrupts | console=14b58ddac382 irq=7b832a0335f6
+4 load=10.49 classic-hello p-small537 user=0.169713 hinsns=685834555 hcycles=487145871 | stop: Halted — core0 4610037 + core1 668621 insns; emulated 3.000s (720000000 cycles); 3174 exceptions, 597 interrupts | console=14b58ddac382 irq=7b832a0335f6
+4 load=10.49 classic-hello p-chain537 user=0.136068 hinsns=536068889 hcycles=405790992 | stop: Halted — core0 4610037 + core1 668621 insns; emulated 3.000s (720000000 cycles); 3174 exceptions, 597 interrupts | console=14b58ddac382 irq=7b832a0335f6
+4 load=10.49 classic-hello p-base537 user=0.186869 hinsns=800825140 hcycles=542840037 | stop: Halted — core0 4610037 + core1 668621 insns; emulated 3.000s (720000000 cycles); 3174 exceptions, 597 interrupts | console=14b58ddac382 irq=7b832a0335f6
