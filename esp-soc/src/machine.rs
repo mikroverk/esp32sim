@@ -187,10 +187,12 @@ pub struct Machine<S: Soc> {
 const QUANTUM: u64 = if cfg!(target_arch = "wasm32") { 256 } else { 64 };
 const GPIO_WAVEFORM_TIMING_ERROR: &str = "GPIO waveform decoding cannot be combined with a timing model";
 /// EX133 default for `Machine::vq_max` (`Soc::VQ_DEFAULT`); a build can pin another with `ESP32SIM_VQ_BUILD=<n>`.
-pub(crate) const VQ_DEFAULT: u64 = match option_env!("ESP32SIM_VQ_BUILD") {
+pub(crate) const VQ_DEFAULT: u64 = vq_default(if cfg!(target_arch = "wasm32") { 1024 } else { 1 });
+/// `quanta`, or what the build pins for every chip.
+pub const fn vq_default(quanta: u64) -> u64 { match option_env!("ESP32SIM_VQ_BUILD") {
     Some(s) => { let b = s.as_bytes(); let (mut i, mut v) = (0, 0u64); while i < b.len() { v = v * 10 + (b[i] - b'0') as u64; i += 1; } v }
-    None => if cfg!(target_arch = "wasm32") { 1024 } else { 1 },
-};
+    None => quanta,
+} }
 /// EX177 default for `Machine::bb_max`; a build pins another with `ESP32SIM_BB_BUILD=<n>`.
 /// Enabled on wasm32; only a bus that honors deferral can batch rounds at all.
 const BB_DEFAULT: u64 = match option_env!("ESP32SIM_BB_BUILD") {
@@ -948,7 +950,9 @@ impl<S: Soc> Machine<S> {
         // consumes its last slot. Preserve the ordinary path's pre-tick return.
         let completed = if stop.is_some() { pos.saturating_sub(1) / self.quantum } else { pos / self.quantum };
         if busy == 0 { self.run_steps += pos - completed * self.quantum; }
-        if completed > 0 { if let Some(s) = self.vq_close_rounds(completed, on, n, busy) { return Err(s); } }
+        // the browser build closes them one by one: a single step measured slower there (EX177, fold s2)
+        let (steps, rounds) = if cfg!(target_arch = "wasm32") { (completed, 1) } else { (u64::from(completed > 0), completed) };
+        for _ in 0..steps { if let Some(s) = self.vq_close_rounds(rounds, on, n, busy) { return Err(s); } }
         if let Some(s) = stop {
             for (core, &enabled) in self.cores.iter_mut().zip(on).take(busy) {
                 if enabled { core.idle_advance(self.quantum as u32); }

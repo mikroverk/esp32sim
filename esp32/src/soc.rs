@@ -23,7 +23,7 @@ impl Soc for Esp32 {
     const CORES: usize = 2;
     const IDLE_CHUNK: u64 = 512;
     /// 64Ki instructions: the console drain ends a run there at the latest.
-    const VQ_DEFAULT: u64 = if cfg!(target_arch = "wasm32") { 1 } else { 1024 };
+    const VQ_DEFAULT: u64 = esp_soc::machine::vq_default(if cfg!(target_arch = "wasm32") { 1 } else { 1024 });
     const ROM_DATA_TABLE: &'static [&'static str] = &["_data_start"];
     fn function_hooks(bus: &SocBus) -> &[u32] { &bus.ble.hooks }
     /// The VHCI controller reads the clock, so a run over several quanta (EX133) stops in front of its
