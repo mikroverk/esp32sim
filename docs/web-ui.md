@@ -84,6 +84,12 @@ Text frames:
 Binary frame type 3: camera picture, `w u16le, h u16le`, RGBA8888 — used by the picture
 upload and the webcam (4 fps). Frames up to 8 MB are accepted.
 
+Binary frame type 7: live microphone audio, `controller u8` (the I2S controller, as in `--mic-wav`), `channels u8`
+(1, to both slots, or 2), `rate u32le` (8000–96000 Hz), then int16le samples; at most 64 KiB a message, 20 ms is a good
+size. It replaces `--mic-wav` or `--i2s-tone` on that controller, is resampled by zero-order hold (no filter), starts once 60 ms
+wait, and keeps the newest 240 ms, so a run slower than real time drops audio instead of lagging behind. What is heard
+depends on when it arrives: use `--mic-wav` for a repeatable run. `run.html` does not send it.
+
 ## GPIO trace
 
 The page's **GPIO trace** panel (`web/gpiotrace.js`) shows the last edges of the pins you name and

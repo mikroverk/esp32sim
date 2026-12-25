@@ -604,13 +604,19 @@ applies a touch at time zero. `adc` and `adcwave` also support classic ADC pads.
 
 ## I2S microphone input
 
-Standard I2S RX supports 16/24/32-bit mono or stereo on S3 controllers 0/1,
-C3/C6 controller 0 and S31 controllers 0/1 (through the AHB-GDMA, also as the
-full-duplex slave RX that runs on the TX clock, as ESP-IDF sets it up when TX and
-RX share a port). S3 controller 0 also accepts PDM-to-PCM RX at 16 bits.
+Standard I2S RX supports 16/24/32-bit mono or stereo, and TDM RX up to 16 slots, on
+S3 controllers 0/1, C3/C6 controller 0 and S31 controllers 0/1 (through the AHB-GDMA).
+S3, C3 and S31 also run the full-duplex slave RX on the TX clock, as ESP-IDF sets it
+up when TX and RX share a port. S3 controller 0 also accepts PDM-to-PCM RX at 16 bits.
 `--i2s-tone 0:1000:0.5` supplies a continuous 1 kHz sine at half full scale;
 `--mic-wav 0:speech.wav` plays a recording once; omit both for silence. The
 source survives software resets.
+
+In TDM the stereo pair repeats over the slots: left on slots 0, 2, 4..., right on 1, 3, 5....
+An ES7210 sends MIC1, MIC3, MIC2, MIC4 in slots 0 to 3, so on a board that wires the
+speaker reference to MIC3 the left channel is the voice and the right one the echo
+reference. Give such a board a stereo file with a silent right channel: a mono file
+puts the voice on the reference too, and the echo canceller removes it.
 
 Rust hosts use `SocBus::i2s_input(port)` to access `PcmInput`. `push(&[[left, right]])`
 queues signed 16-bit stereo frames at the firmware's programmed sample rate.
@@ -625,7 +631,7 @@ pads each sample to 4 bytes. An unprogrammed RX_EOF_NUM uses the hardware reset 
 
 Input attaches to a controller at the PCM/DMA boundary. It does not simulate GPIO
 wiring, serial bit timing, or PDM filter response. Raw PDM, external slave clocks,
-more than two slots, companding, and reversed bit/byte order are unsupported.
+companding, and reversed bit/byte order are unsupported.
 C3/C6 and S3 controller 1 have no hardware PDM-to-PCM converter, so their raw PDM
 mode does not consume this PCM source. Existing I2S TX capture is unchanged.
 

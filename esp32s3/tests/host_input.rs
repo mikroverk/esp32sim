@@ -1,5 +1,5 @@
 //! Host messages are untrusted even when a browser normally sends small inputs.
-use esp_soc::{board::BoardModel, picture::Picture, web::WebServer, ScriptAction, Stop};
+use esp_soc::{board::BoardModel, picture::Picture, soc::SocBus, web::WebServer, ScriptAction, Stop};
 use std::sync::{Arc, Mutex};
 
 struct InputBoard(Arc<Mutex<Vec<Picture>>>);
@@ -49,6 +49,34 @@ fn camera_input_rejects_invalid_sizes_and_preserves_valid_rgb() {
     assert_eq!(pictures[0].rgb, [10, 20, 30, 40, 50, 60]);
     assert_eq!(machine.bus.cycles, 0);
     assert!(web.poll_incoming_bin().is_empty());
+}
+
+#[test]
+fn microphone_input_rejects_invalid_messages_and_reaches_the_receiver() {
+    let (mut machine, web, _) = fixture();
+    let message = |port: u8, channels: u8, rate: u32, samples: &[i16]| {
+        let mut message = vec![7, port, channels];
+        message.extend_from_slice(&rate.to_le_bytes());
+        message.extend(samples.iter().flat_map(|s| s.to_le_bytes()));
+        message
+    };
+    let voice: Vec<i16> = [321, -45].repeat(960);
+    for message in [vec![7], message(9, 2, 16000, &voice), message(0, 0, 16000, &voice), message(0, 3, 16000, &voice), message(0, 2, 0, &voice)] { web.push_incoming_bin(message); }
+    web.push_incoming_bin(message(0, 2, 16000, &voice));
+    web.push_incoming_bin(message(1, 1, 16000, &voice[..1920]));
+    assert!(matches!(machine.run(0), Stop::MaxInsns));
+    let mut heard = |port: usize| {
+        let mut i2s = esp_periph::i2s::I2s::new(160_000_000);
+        std::mem::swap(i2s.rx_input(), machine.bus.i2s_input(port).unwrap());
+        // a two-slot 16-bit receiver at 8 kHz, so 20000 cycles are one frame
+        i2s.write(0x30, (1 << 26) | (2 << 27) | 25);
+        i2s.write(0x28, (24 << 7) | (15 << 13) | (15 << 18) | (15 << 24));
+        i2s.write(0x50, (1 << 16) | 3);
+        i2s.write(0x20, 4);
+        i2s.receive_input(20000, false)
+    };
+    assert_eq!(heard(0), [321i16.to_le_bytes(), (-45i16).to_le_bytes()].concat());
+    assert_eq!(heard(1), [321i16.to_le_bytes(); 2].concat(), "mono goes to both lanes");
 }
 
 #[test]
