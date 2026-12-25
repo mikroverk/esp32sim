@@ -17,8 +17,36 @@ impl Efuse {
         e.ram.write(0x1d0, 0);
         e
     }
-    pub fn read(&self, off: u32) -> u32 { self.ram.read(off) }
+    /// A key block whose RD_DIS bit (RD_REPEAT_DATA0 bits 0-5) is set reads as zero.
+    pub fn read(&self, off: u32) -> u32 {
+        if (0x9c..0x15c).contains(&off) && self.ram.read(0x30) >> ((off - 0x9c) / 0x20) & 1 != 0 { return 0; }
+        self.ram.read(off)
+    }
     pub fn write(&mut self, off: u32, v: u32) { match off { 0x1d4 => {} /* CMD: read/pgm done immediately */ _ => self.ram.write(off, v) } }
+
+    fn burn_block(&mut self, off: u32, data: &[u8; 32]) {
+        for (i, b) in data.chunks(4).enumerate() { self.ram.write(off + 4 * i as u32, u32::from_le_bytes([b[0], b[1], b[2], b[3]])); }
+    }
+    /// BLOCK3 (BLOCK_USR_DATA) as `espefuse burn_block_data BLOCK3` leaves it (IDF v5.4.3 efuse_reg.h:1195).
+    pub fn burn_user_data(&mut self, data: &[u8; 32]) { self.burn_block(0x7c, data); }
+    /// BLOCK_KEY`n` (0-5; others are ignored) as `espefuse burn_key BLOCK_KEYn FILE HMAC_UP` leaves it:
+    /// the key, KEY_PURPOSE_n = 8, the key read-protected, the key and its purpose write-protected
+    /// (IDF v5.4.3 efuse_reg.h:150-466, :1305-1785; efuse/esp32s3/esp_efuse_table.csv:38-43, :115-131).
+    pub fn burn_hmac_key(&mut self, n: u32, key: &[u8; 32]) {
+        if n > 5 { return; }
+        self.burn_block(0x9c + 0x20 * n, key);
+        let (off, shift) = Self::purpose_field(n);
+        self.ram.write(off, self.ram.read(off) & !(0xf << shift) | crate::hmac::PURPOSE_HMAC_UP << shift);
+        self.ram.write(0x2c, self.ram.read(0x2c) | 1 << (8 + n) | 1 << (23 + n));
+        self.ram.write(0x30, self.ram.read(0x30) | 1 << n);
+    }
+    fn purpose_field(n: u32) -> (u32, u32) { if n < 2 { (0x34, 24 + 4 * n) } else { (0x38, 4 * (n - 2)) } }
+    /// KEY_PURPOSE_n and the key, which the crypto blocks see whatever RD_DIS says; zeros for no such block.
+    pub fn key(&self, n: u32) -> (u32, [u8; 32]) {
+        if n > 5 { return (0, [0; 32]); }
+        let (off, shift) = Self::purpose_field(n);
+        (self.ram.read(off) >> shift & 0xf, std::array::from_fn(|i| self.ram.read(0x9c + 0x20 * n + (i as u32 & !3)).to_le_bytes()[i & 3]))
+    }
 }
 
 impl Device for Efuse {
@@ -29,6 +57,28 @@ impl Device for Efuse {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_burnt_hmac_key_is_hidden_from_software_and_kept_for_the_hardware() {
+        for n in 0..6 {
+            let mut e = Efuse::new([0; 6]);
+            let key: [u8; 32] = std::array::from_fn(|i| i as u8 + 1);
+            e.burn_hmac_key(n, &key);
+            assert_eq!(e.key(n), (8, key));
+            assert!((0..8).all(|i| e.read(0x9c + 0x20 * n + 4 * i) == 0), "KEY{n} is read-protected");
+            assert_eq!((e.read(0x2c), e.read(0x30)), (1 << (8 + n) | 1 << (23 + n), 1 << n));
+            assert!((0..6).filter(|&k| k != n).all(|k| e.key(k) == (0, [0; 32])));
+        }
+    }
+
+    #[test]
+    fn user_data_reads_back_in_byte_order() {
+        let mut e = Efuse::new([0; 6]);
+        let mut data = [0u8; 32];
+        data[..6].copy_from_slice(b"SN1234");
+        e.burn_user_data(&data);
+        assert_eq!((e.read(0x7c).to_le_bytes(), e.read(0x80).to_le_bytes()), (*b"SN12", *b"34\0\0"));
+    }
 
     /// IDF v5.5.5 esp32s3 efuse_reg.h: SPI_PAD_CONFIG_CLK is RD_MAC_SPI_SYS_1 (0x48) bits 16..21,
     /// WAFER_VERSION_MINOR_LO is RD_MAC_SPI_SYS_3 (0x50) bits 18..20. A nonzero CLK pad makes the
