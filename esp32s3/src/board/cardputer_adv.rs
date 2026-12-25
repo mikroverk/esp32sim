@@ -181,6 +181,7 @@ impl<T: I2cDevice> I2cDevice for InternalI2c<T> {
     fn read(&mut self) -> u8 { self.0.lock().unwrap().read() }
     fn stop(&mut self) { self.0.lock().unwrap().stop(); }
     fn stretch_ns(&mut self) -> u64 { self.0.lock().unwrap().stretch_ns() }
+    fn stretch_before_ack_ns(&mut self) -> u64 { self.0.lock().unwrap().stretch_before_ack_ns() }
 }
 
 /// Address-only software I2C probe used by M5GFX before it opens a hardware
@@ -505,8 +506,10 @@ mod i2c_tests {
             fn write(&mut self, _: u8) -> bool { true }
             fn read(&mut self) -> u8 { 0 }
             fn stretch_ns(&mut self) -> u64 { 1234 }
+            fn stretch_before_ack_ns(&mut self) -> u64 { 5678 }
         }
-        assert_eq!(InternalI2c(Arc::new(Mutex::new(Holder))).stretch_ns(), 1234);
+        let mut bus = InternalI2c(Arc::new(Mutex::new(Holder)));
+        assert_eq!((bus.stretch_ns(), bus.stretch_before_ack_ns()), (1234, 5678));
     }
 }
 
