@@ -1,0 +1,9 @@
+# python3 -I mutate.py .   (esp-soc vhci::tests, esp32 ble::tests::machine_, esp32c6 ble::tests::hooks_are_), on 949198ff
+killed: VHCI: hooks left unsorted (ble::vhci::tests::enable_leaves_hooks_the_sorted_keys_of_kinds, ble::tests::machine_follows_a_second_enable_restore_flash_patch_and_stubs_between_runs)
+killed: VHCI: one hook left out (ble::vhci::tests::enable_leaves_hooks_the_sorted_keys_of_kinds)
+killed: VHCI: intercept tests pc & !3 (ble::tests::machine_follows_a_second_enable_restore_flash_patch_and_stubs_between_runs)
+SURVIVED: VHCI: no exact test (map only, as on main)
+killed: C6: hooks left unsorted (ble::tests::hooks_are_the_sorted_keys_and_a_halfword_hook_is_hit_exactly)
+killed: C6: one hook left out (ble::tests::hooks_are_the_sorted_keys_and_a_halfword_hook_is_hit_exactly)
+killed: C6: intercept tests pc & !3 (ble::tests::hooks_are_the_sorted_keys_and_a_halfword_hook_is_hit_exactly)
+SURVIVED: C6: no exact test (map only, as on main)

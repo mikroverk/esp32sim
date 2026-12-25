@@ -100,6 +100,7 @@ enum Receive {
 #[derive(Default)]
 pub struct Ble {
     pub session: Session,
+    /// The keys of `kinds`, sorted: `intercept` binary-searches it before it hashes (EX280).
     pub hooks: Vec<u32>,
     kinds: HashMap<u32, Hook>,
     symbols: HashMap<&'static str, u32>,
@@ -155,6 +156,7 @@ impl Ble {
         next.kinds.insert(base + INIT_NEXT, Hook::InitNext);
         next.kinds.insert(base + TASK_NEXT, Hook::TaskNext);
         next.hooks = next.kinds.keys().copied().collect();
+        next.hooks.sort_unstable();
         next.lines = std::mem::take(&mut self.lines);
         *self = next;
         Ok(())
@@ -439,7 +441,16 @@ fn code(bus: &mut SocBus, pc: u32) -> bool {
     pc & 1 == 0 && ((FLASH_LOW..FLASH_HIGH).contains(&pc) || (SRAM_LOW..SRAM_HIGH).contains(&pc)) && bus.fetch(pc).is_ok()
 }
 
+/// The substitution at the core's pc, if there is one. The machine asks at every pc in a bucket of
+/// its 64-bit bloom, nearly all of them no hook (EX280): the sorted `hooks` answer those without
+/// hashing the pc.
+#[inline(always)]
 pub fn intercept(cpu: &mut Cpu, bus: &mut SocBus) -> bool {
+    bus.ble.hooks.binary_search(&cpu.pc).is_ok() && hit(cpu, bus)
+}
+
+#[inline(never)]
+fn hit(cpu: &mut Cpu, bus: &mut SocBus) -> bool {
     let Some(&hook) = bus.ble.kinds.get(&cpu.pc) else {
         return false;
     };
@@ -650,6 +661,31 @@ mod tests {
         symbols.insert("esp_bt_controller_init".into(), ENTRY);
         bus.ble.enable(&symbols, 0x200, "v5.5.4").unwrap();
         (bus, symbols)
+    }
+
+    /// `intercept` binary-searches `hooks`: they are the sorted keys of `kinds` for both adapters, and
+    /// a hook at a halfword pc (as in IDF v5.5.4 `gatt_server`, `esp_bt_controller_get_status` at
+    /// 0x4200ddf6) is hit while the pcs beside it are not (EX280).
+    #[test]
+    fn hooks_are_the_sorted_keys_and_a_halfword_hook_is_hit_exactly() {
+        for (mut bus, mut symbols) in [fixture(), vhci_fixture()] {
+            let mut keys: Vec<u32> = bus.ble.kinds.keys().copied().collect();
+            keys.sort_unstable();
+            assert_eq!(bus.ble.hooks, keys, "{}", bus.ble.adapter.name());
+            const STATUS: u32 = FLASH_LOW + 0xf6;
+            symbols.insert("esp_bt_controller_get_status".into(), STATUS);
+            bus.ble.enable(&symbols, 0x200, "v5.5.4").unwrap();
+            assert!(bus.ble.hooks.windows(2).all(|w| w[0] < w[1]) && bus.ble.hooks.contains(&STATUS));
+            bus.ble.status = 2;
+            for pc in [STATUS & !3, STATUS + 2, STATUS - 1] {
+                let mut cpu = caller(pc, 0);
+                assert!(!intercept(&mut cpu, &mut bus), "{pc:#x} is no hook");
+                assert_eq!(cpu.pc, pc);
+            }
+            let mut cpu = caller(STATUS, 0);
+            assert!(intercept(&mut cpu, &mut bus));
+            assert_eq!((cpu.pc, cpu.x[10]), (RETURN, 2));
+        }
     }
 
     #[test]

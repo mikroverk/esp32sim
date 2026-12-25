@@ -1,0 +1,12 @@
+1 pocket-tank main user=59.39 insns=1177505189870 cycles=196624024916
+1 pocket-tank inline user=58.18 insns=1172534875746 cycles=194263450335
+1 pocket-tank cold user=59.52 insns=1175995872339 cycles=198195908128
+1 pocket-tank noinline user=58.18 insns=1177809100274 cycles=193758833598
+2 pocket-tank inline user=57.90 insns=1172495349405 cycles=192927188698
+2 pocket-tank cold user=59.45 insns=1175975254359 cycles=197971252399
+2 pocket-tank noinline user=58.35 insns=1177814386380 cycles=194473503438
+2 pocket-tank main user=57.93 insns=1177324894558 cycles=193215863860
+3 pocket-tank cold user=58.11 insns=1175992317082 cycles=193791999075
+3 pocket-tank noinline user=58.43 insns=1177844400635 cycles=194790506104
+3 pocket-tank main user=58.12 insns=1177337039260 cycles=193714414297
+3 pocket-tank inline user=56.56 insns=1172467572482 cycles=190536838163

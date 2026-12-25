@@ -342,6 +342,47 @@ mod tests {
         assert_eq!(m.cores[0].pc, RETURN);
         assert_eq!(m.cores[0].get_ar(10), 2);
     }
+    /// A second enable's hooks, a stub added or removed between runs and the hooks kept by
+    /// `restore_flash_patch` are what the machine dispatches; `intercept` tests the sorted `hooks`
+    /// exactly, so a pc beside a hook at a halfword is no hook (EX280).
+    #[test]
+    fn machine_follows_a_second_enable_restore_flash_patch_and_stubs_between_runs() {
+        use esp_soc::{Soc as _, SocBus as _};
+        let (bus, symbols) = fixture();
+        let mut m = esp_soc::Machine::<crate::Esp32>::new([0; 6], bus);
+        m.quantum = 1;
+        // One instruction from a function entry: true when it returned to the caller with `a10`.
+        let call = |m: &mut esp_soc::Machine<crate::Esp32>, pc: u32| -> Option<u32> {
+            m.cores[0] = caller(pc, 0);
+            assert!(matches!(m.run(1), esp_soc::Stop::MaxInsns));
+            (m.cores[0].pc == RETURN).then(|| m.cores[0].get_ar(10))
+        };
+        let status = symbols["esp_bt_controller_get_status"];
+        m.bus.ble.status = 2;
+        assert_eq!(call(&mut m, status), Some(2));
+
+        const MOVED: u32 = 0x1002;
+        let moved: HashMap<String, u32> = symbols.iter().map(|(name, &pc)| (name.clone(), if pc >= BASE { pc + MOVED } else { pc })).collect();
+        for &pc in moved.values().filter(|&&pc| pc >= BASE) { m.bus.load_bytes(pc, &[0x36, 0x41, 0, 0x90, 0, 0]).unwrap(); }
+        m.bus.ble.enable(&moved, 0x400, &SocBus::abi()).unwrap();
+        let hooks = crate::Esp32::function_hooks(&m.bus);
+        assert!(hooks.contains(&(status + MOVED)) && !hooks.contains(&status));
+        m.bus.ble.status = 2;
+        assert_eq!(call(&mut m, status), None, "the first enable's entry runs the guest's code");
+        assert_eq!(call(&mut m, status + MOVED), Some(2));
+        for pc in [(status + MOVED) & !3, status + MOVED + 1] {
+            let mut cpu = caller(pc, 0);
+            assert!(!intercept(&mut cpu, &mut m.bus), "{pc:#x} is no hook");
+        }
+        m.bus.restore_flash_patch();
+        assert_eq!(call(&mut m, status + MOVED), Some(2), "restore_flash_patch keeps the hooks");
+
+        let stub = SEND_CB;
+        m.stubs.insert(stub, 5);
+        assert_eq!(call(&mut m, stub), Some(5));
+        m.stubs.clear();
+        assert_eq!(call(&mut m, stub), None, "a removed stub runs the guest's code");
+    }
     #[test]
     fn host_writes_under_the_trampoline_survive_a_reboot_and_enable_puts_the_code_back() {
         use esp_soc::SocBus as _;

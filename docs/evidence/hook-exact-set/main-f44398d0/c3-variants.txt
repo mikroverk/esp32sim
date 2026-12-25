@@ -1,0 +1,9 @@
+1 c3-hello main user=4.15 insns=78540633685 cycles=13839625316
+1 c3-hello branch user=5.06 insns=78567503835 cycles=16715069828
+1 c3-hello inlinehit user=4.16 insns=78535051228 cycles=13955760744
+2 c3-hello branch user=4.95 insns=78539769553 cycles=16611062095
+2 c3-hello inlinehit user=4.18 insns=78530970393 cycles=13947564722
+2 c3-hello main user=4.16 insns=78541746667 cycles=13852835458
+3 c3-hello inlinehit user=4.21 insns=78534072484 cycles=13961092321
+3 c3-hello main user=4.13 insns=78526754643 cycles=13825166564
+3 c3-hello branch user=5.00 insns=78553016190 cycles=16687663408
