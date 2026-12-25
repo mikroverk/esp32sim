@@ -61,7 +61,7 @@ components (LVGL, Waveshare's BSP, ESP-IDF and others) are in `public/p4-scintil
 `3f95af3053c5a110384b8a77af4ba52123634ab0663cc356445b58ad1dcbf2f8`).
 
 `orrery.json` boots `public/orrery*`, ORRERY for the Cardputer ADV, built from
-[joakimeriksson/esp32](https://github.com/joakimeriksson/esp32) at commit `356c76c`, directory
+[joakimeriksson/esp32](https://github.com/joakimeriksson/esp32) at commit `1014fac`, directory
 `orrery-cardputer-adv`, with ESP-IDF v5.5.4. Its application is GPL-3.0-only; that text, where the
 source is and the licences of the linked components are in `public/orrery-NOTICE.txt`. Committed here
 (500 KB app).
