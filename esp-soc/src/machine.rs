@@ -69,6 +69,8 @@ pub struct HostIo {
     tails: [Vec<u8>; 2],
     /// sockets carrying a UART's bytes both ways (`uart_tcp::UartTcp`)
     pub uart_tcp: Vec<crate::uart_tcp::UartTcp>,
+    /// `--uart1-link`: what the guest sent on UART1 since the last exchange (`uart_link::UartLink`)
+    pub uart1_link: Option<Vec<u8>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -492,6 +494,7 @@ impl<S: Soc> Machine<S> {
                 }
             } }
             if i > 0 && !d.is_empty() && !self.host.uart_tcp.is_empty() { for b in &mut self.host.uart_tcp { if b.uart + 1 == i { b.send(&d); } } }
+            if i == 2 { if let Some(out) = &mut self.host.uart1_link { out.extend_from_slice(&d); } }
             if let Some(w) = &self.web { if !d.is_empty() { {
                 // `data` is text; when the bytes are not valid UTF-8 (a binary protocol, or a character split across
                 // two drains) `hex` carries them exactly, so a client can tell and use the raw bytes.

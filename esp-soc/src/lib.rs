@@ -30,6 +30,7 @@ pub mod rotate;
 pub mod soc;
 pub mod uart;
 pub mod uart_tcp;
+pub mod uart_link;
 pub mod usb_host;
 pub mod web;
 pub mod wifi;
