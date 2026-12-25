@@ -92,6 +92,8 @@ pub trait BoardModel {
     fn uart_tx(&mut self, _cycle: VirtualCycle, _route: crate::uart::UartRoute, _byte: u8) {}
     /// Completed device-to-chip bytes to deliver at the next device tick. Pin numbers name
     /// chip GPIOs. The callback receives the current bus cycle for pacing. Unrouted input is dropped; a baud mismatch raises UART FRM_ERR.
+    /// A board that names a `next_deadline` must count the replies it holds back in it: an idle machine
+    /// skips to that cycle, and asks for no input before.
     fn uart_rx(&mut self, _cycle: VirtualCycle) -> Vec<crate::uart::UartInput> { Vec::new() }
     fn gpio_events(&self) -> u64 { 0 }
     /// Devices on the I2C buses: (bus, 7-bit address, device).

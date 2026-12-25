@@ -1,0 +1,23 @@
+# insns.sh, 3 emulated seconds, smallest of 3 runs, host instructions retired. main: df873fe5. first: 330f5d60.
+# branch: b32e8232, the NAT test first in idle_skip_limit. reordered: cfb1f800, Machine::idle_chunk asks the bus last.
+c3-hello 3s --irq-latency main=8489415284 first=8749878166 branch=8735465469 reordered=8443668354
+c6-hello 3s --irq-latency main=5327395325 first=5561404527 branch=5541165575 reordered=5375307906
+c3-wifi 3s --irq-latency main=10997990562 first=11766185327 branch=11926888244 reordered=10976991823
+c6-wifi 3s --irq-latency main=7688452801 first=8441897722 branch=8592052044 reordered=7733888523
+c3-hostfwd 3s  main=10611454023 first=11399417178 branch=10795484013 reordered=10842352777
+c6-hostfwd 3s  main=7498143415 first=8240827377 branch=7657383787 reordered=7711392199
+# the S3, whose scheduler shares Machine::idle_chunk: main against cfb1f800
+s3-hello 10s  main=2506243379 reordered=2506501157
+s3-http 10s  main=16303670241 reordered=16325340720
+s3-tank 5s  main=175164948998 reordered=175506322419
+# the review fixes: 7b75518e against the same with them, both built without LTO, 3 s
+c3-hello 3s  prev=485583282 new=485452282
+c3-gatt 3s  prev=2149522061 new=2150312603
+c3-wifi 3s  prev=2292059708 new=2293457842
+c6-hello 3s  prev=451149088 new=451209284
+c6-wifi 3s  prev=2365364231 new=2365059531
+c3-hello 3s --irq-latency prev=15439748711 new=15456728241
+c6-hello 3s --irq-latency prev=6609769814 new=6631556682
+c3-wifi 3s --irq-latency prev=18320880411 new=18332723369
+c3-hostfwd 3s  prev=18220592683 new=18241236404
+c6-hostfwd 3s  prev=9420830854 new=9436724650

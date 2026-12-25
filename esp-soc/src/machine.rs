@@ -748,6 +748,11 @@ impl<S: Soc> Machine<S> {
                 // deadlines alone do not include CCOMPARE or host-script actions.
                 let limit = self.idle_chunk().min(max_insns - n).min(self.bus.cpu_cycles_for_bus(self.max_cycles - self.bus.cycles()));
                 let chunk = self.idle_budget(limit, &on);
+                // A skip passes the rounds that would have printed what waits; `--exit-on` may end the run on it.
+                if chunk > S::IDLE_CHUNK {
+                    self.drain_console();
+                    if self.bus.cycles() >= self.max_cycles { return Stop::Halted; }
+                }
                 for (i, &enabled) in on.iter().enumerate().take(S::CORES) { if enabled { self.cores[i].idle_advance(chunk as u32); } }
                 n += chunk;
                 self.run_steps += chunk;
@@ -1053,8 +1058,9 @@ impl<S: Soc> Machine<S> {
     /// sees no difference between steps either (no observers, real-time pacing or display push).
     #[inline]
     pub fn idle_chunk(&self) -> u64 {
-        let skip = self.bus.idle_skip_limit();
-        if skip > S::IDLE_CHUNK && self.probes.0 == 0 && !self.rt.enabled && self.web.is_none() { skip } else { S::IDLE_CHUNK }
+        // asked last: a host that keeps the chunk must not pay for the limit in every idle round
+        if self.probes.0 != 0 || self.rt.enabled || self.web.is_some() { return S::IDLE_CHUNK; }
+        self.bus.idle_skip_limit().max(S::IDLE_CHUNK)
     }
 
     /// Positive idle advance bounded by device work, enabled cores' wakeups and host actions.

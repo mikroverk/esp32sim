@@ -232,6 +232,16 @@ impl VirtualSta {
             && (self.state == StaLink::Listening || now_us < self.last_beacon_us + BEACON_LOSS_US)
     }
 
+    /// The first time at which `idle_at` is false, if nothing reaches the station before: 0 when it
+    /// has work at once, `u64::MAX` when only a frame can give it some. It follows the same timers.
+    pub fn idle_until(&self) -> u64 {
+        let joined = self.state == StaLink::Joined;
+        if joined && self.host && self.dhcp == Dhcp::Idle { return 0; }
+        let keepalive = if joined { self.keepalive_due_us() } else { u64::MAX };
+        let beacon = if self.state == StaLink::Listening { u64::MAX } else { self.last_beacon_us + BEACON_LOSS_US };
+        self.queue.iter().map(|a| a.at_us).chain(self.deadline_us).chain([keepalive, beacon]).min().unwrap_or(u64::MAX)
+    }
+
     /// Time-driven behaviour: give up a join step, retransmit DHCP or move the lease on whose time
     /// is up, start DHCP once joined, send a keep-alive that is due, then return the frames due at
     /// or before `now_us`.
