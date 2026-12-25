@@ -102,18 +102,18 @@ blocks aligned to 32 bytes (`main-al`, `branch-al`, `-C llvm-args=-align-all-nof
 
 - main moves by -9 to +36 % when only that attribute changes, and by up to -19 % with aligned blocks.
 - The branch with `flush` inlined is faster than main on `c6-station-hostfwd` on all six CPUs, and on `p4-hello` on five
-  (+1.9 % on the EPYC 9V74 in that run, +0.3 % in the speed runs). `c3-station-hostfwd` pays 1 to 2 % on four CPUs.
+  (+1.9 % on the EPYC 9V74 in that run, +0.3 % in the speed runs). `c3-station-hostfwd` pays for it: 1 to 2 % slower than main on four CPUs, where
+  `f07b2394` was 0 to 5 % faster (`branch` in `layout.txt`, `h32` in the threshold files).
 
 So `783aaace` restores main's inlining on x86-64 only.
 
 **Tried instead, not kept:** `#[cold] #[inline(never)]` on `State::forget` and no attribute on `flush`, on every architecture. The
 compiler then inlines `flush` by itself. Arm `cold` in `speed-2.txt` and `aarch64-2.txt`, in the same jobs as `783aaace`: it removes the
 loss on `c3-station-hostfwd` (-0.5 to -5.7 % against main on four CPUs) but gives up part of the gain on `p4-hello` (EPYC 9V45 +2.8 %
-against main, `783aaace` -9.0 %) and `p4-scintilla`, and on the Neoverse-N2 it costs `p4-coremark` +2.9 %, `s31-mosaico` +1.7 % and
-`p4-scintilla` +1.5 % against main. AArch64 was to stay as it is, so the x86-64 attribute stays.
+against main, `783aaace` -9.0 %) and `p4-scintilla`, and on the Neoverse-N2 it puts `p4-coremark` at +2.9 % against main (`783aaace` +1.5 % in the
+same jobs), `s31-mosaico` at +1.7 % (-0.7 %) and `p4-scintilla` at +1.5 % (0.0 %). AArch64 was to stay as it is, so the x86-64 attribute stays.
 
-This is a property of these builds, not a guarantee: the next
-change to the machine loop can move it again.
+The layout is a property of these builds, not a guarantee: the next change to the machine loop can move it again.
 
 ## AArch64
 
