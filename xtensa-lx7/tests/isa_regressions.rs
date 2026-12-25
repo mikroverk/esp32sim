@@ -22,6 +22,29 @@ fn custom_slots_decode_their_actual_pie_table_entries() {
 }
 
 #[test]
+fn mv_qr_copies_a_q_register_and_touches_no_memory() {
+    // xtensa-esp32s3-elf-as (esp-14.2.0); libopus celt_pitch_xcorr_c uses the first two.
+    for (raw, text) in [(0x8f0024_u32, "mv.qr\tq0, q1"), (0x9f0424, "mv.qr\tq2, q3"), (0xaf8004, "mv.qr\tq5, q0"), (0x8f0c04, "mv.qr\tq0, q6"), (0x9f8804, "mv.qr\tq3, q4")] {
+        let insn = decode(BASE, raw.to_le_bytes());
+        assert_eq!((insn.op, insn.len), (Op::Pie, 3), "{raw:06x}");
+        assert_eq!(pie::format(insn.raw, insn.imm as usize), text);
+    }
+    for dst in 0..8_u32 {
+        for source in 0..8_u32 {
+            let raw = 0x8f0004 | (dst >> 1) << 20 | (dst & 1) << 15 | (source >> 1) << 10 | (source & 1) << 5;
+            let (mut cpu, mut ram) = fft_state();
+            cpu.ps = 0;
+            for (n, q) in cpu.qr.iter_mut().enumerate() { *q = u128::MAX / (n as u128 + 3); }
+            let (mut expect, ar) = (cpu.qr, cpu.ar);
+            expect[dst as usize] = expect[source as usize];
+            ram.mem[..4].copy_from_slice(&raw.to_le_bytes());
+            step(&mut cpu, &mut ram).unwrap();
+            assert_eq!((cpu.qr, cpu.ar, cpu.pc), (expect, ar, BASE + 3), "q{dst} <- q{source}");
+        }
+    }
+}
+
+#[test]
 fn custom_pie_slots_load_and_store_float_registers() {
     // TRM 1.8.28 / 1.8.68 and the checked-in objdump corpus:
     // ee.ldf.64.xp f13,f0,a4,a8; ee.stf.64.xp f0,f2,a6,a8.
