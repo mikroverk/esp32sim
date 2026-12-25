@@ -446,6 +446,44 @@ fn a_store_into_its_own_block_takes_effect_at_once() {
     assert!(c.blocks.builds >= 2, "the block was rebuilt after the store");
 }
 
+/// An atomic (`h_exec`, no native code) that rewrites the next instruction of its own compiled
+/// block: the rest of the block must not run as it was compiled.
+#[test]
+fn an_atomic_into_its_own_block_takes_effect_at_once() {
+    for kind in 0..4 {
+        // amoswap.w zero, t1, (s0) ; addi ra, ra, 1 (becomes addi ra, ra, 100) ; ebreak
+        let prog = [0x2f | 2 << 12 | 8 << 15 | 6 << 20 | 1 << 27, i_type(0x13, 0, 1, 1, 1), 0x0010_0073];
+        let mut bus = TestBus::new();
+        for (k, w) in prog.iter().enumerate() { bus.ram[0x200 + 4 * k..][..4].copy_from_slice(&w.to_le_bytes()); }
+        let mut bus_b = bus.clone();
+        let (mut a, mut b) = (core(kind), core(kind));
+        for c in [&mut a, &mut b] { c.pc = CODE; c.mtvec = HANDLER; c.x[8] = CODE + 4; c.x[6] = i_type(0x13, 0, 1, 1, 100); }
+        a.blocks.set_jit_hot(1); b.set_jit(false);
+        let (ra, rb) = (a.run(&mut bus, 100), b.run(&mut bus_b, 100));
+        assert_eq!((ra, state(&a)), (rb, state(&b)), "kind {kind}");
+        if kind != 0 { assert_eq!(b.x[1], 100, "kind {kind}: the core has atomics"); }
+    }
+}
+
+/// `jalr` whose link register is its base (`jalr ra, off(ra)`, a far call): the target comes from
+/// the old value. Bit 0 of the sum is dropped.
+#[test]
+fn a_jalr_through_its_own_link_register() {
+    for (rd, rs1) in [(1, 1), (0, 1), (1, 5), (5, 5)] { for (base, off) in [(CODE + 0x40, 0), (CODE + 0x40, 1), (CODE + 0x41, 0), (CODE + 0x44, -4), (CODE - 0x7bf, 2047)] {
+        let prog = [i_type(0x13, 0, 10, 10, 1), i_type(0x67, 0, rd, rs1, off)];
+        let mut bus = TestBus::new();
+        for (k, w) in prog.iter().enumerate() { bus.ram[0x200 + 4 * k..][..4].copy_from_slice(&w.to_le_bytes()); }
+        bus.ram[0x240..][..4].copy_from_slice(&0x0000_006fu32.to_le_bytes());
+        let mut bus_b = bus.clone();
+        let (mut a, mut b) = (core(0), core(0));
+        for c in [&mut a, &mut b] { c.pc = CODE; c.mtvec = HANDLER; c.x[rs1 as usize] = base; }
+        a.blocks.set_jit_hot(1); b.set_jit(false);
+        let (ra, rb) = (a.run(&mut bus, 5), b.run(&mut bus_b, 5));
+        assert_eq!((ra, state(&a)), (rb, state(&b)), "jalr x{rd}, {off}(x{rs1}) with {base:08x}");
+        assert_eq!(b.pc, CODE + 0x40);
+    } }
+}
+
 /// A bus without code versions keeps the interpreter: no block is ever built.
 #[test]
 fn a_bus_without_versions_never_builds() {
