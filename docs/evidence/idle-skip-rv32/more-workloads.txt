@@ -1,0 +1,17 @@
+# cmp.sh, main df873fe5 against b32e8232, both + census.patch, 9 emulated seconds
+same c3-wifi [census] executed [23234360] idle_cycles 1416727680 busy_rounds 363630 trap_hash c8801a642dc6d703 0 exceptions, 1650 interrupts console fa906d7b5de7 | idle_rounds 22140096 -> idle_rounds 146312
+same c6-wifi [census] executed [28726963] idle_cycles 1411241792 busy_rounds 449347 trap_hash d381bc617876d686 0 exceptions, 1647 interrupts console d06e6011e0e6 | idle_rounds 22054593 -> idle_rounds 145001
+same c3-softap [census] executed [21221608] idle_cycles 1418742784 busy_rounds 332144 trap_hash 131407170922892b 0 exceptions, 1396 interrupts console bf477df3078a | idle_rounds 22172259 -> idle_rounds 5432
+same c6-softap [census] executed [159106930] idle_cycles 1280864384 busy_rounds 2486494 trap_hash acd7f314bac86cae 0 exceptions, 1708 interrupts console e58159dbc6ea | idle_rounds 20018291 -> idle_rounds 5089
+same c3-softapsta [census] executed [21805114] idle_cycles 1418159488 busy_rounds 341258 trap_hash 463609b87a4600be 0 exceptions, 1460 interrupts console 9478318e0236 | idle_rounds 22163295 -> idle_rounds 5566
+same c6-softapsta [census] executed [160146464] idle_cycles 1279823168 busy_rounds 2502763 trap_hash 76f7276e402c2ce6 0 exceptions, 1771 interrupts console 835e2e8685ac | idle_rounds 20002092 -> idle_rounds 5441
+same c3-apsta [census] executed [159576481] idle_cycles 1280381120 busy_rounds 2494045 trap_hash 6f8d837c2d184bb4 0 exceptions, 2229 interrupts console a3b40bb5c91c | idle_rounds 20011252 -> idle_rounds 81215
+same c6-apsta [census] executed [173325371] idle_cycles 1266643840 busy_rounds 2708690 trap_hash c268c509261744ae 0 exceptions, 2196 interrupts console be9b19c794f4 | idle_rounds 19796511 -> idle_rounds 74840
+same c3-tls [census] executed [20327157] idle_cycles 1419310272 busy_rounds 323277 trap_hash 7a4b2f22b7492521 0 exceptions, 9696 interrupts console 8767f57e84de | idle_rounds 22213671 -> idle_rounds 97687
+same c6-tls [census] executed [27055319] idle_cycles 1412672704 busy_rounds 426989 trap_hash a1b5c17af82bde96 0 exceptions, 9688 interrupts console 1248061c84d6 | idle_rounds 22109570 -> idle_rounds 97136
+same c3-gattfull [census] executed [14614444] idle_cycles 1425330048 busy_rounds 229218 trap_hash 4b574b71f1f1c57e 0 exceptions, 1888 interrupts console d12cd00d0765 | idle_rounds 22276942 -> idle_rounds 8271
+same c3-adv [census] executed [9808807] idle_cycles 1430174528 busy_rounds 153523 trap_hash c003d4040934dbfe 0 exceptions, 1313 interrupts console 8062480f91f4 | idle_rounds 22351060 -> idle_rounds 4525
+same c3-server [census] executed [12940705] idle_cycles 1427023552 busy_rounds 202757 trap_hash 02b895d72ab63d86 0 exceptions, 2252 interrupts console d5d0fd469cae | idle_rounds 22303285 -> idle_rounds 7464
+same c6-energy [census] executed [804832273] idle_cycles 634984126 busy_rounds 12578374 trap_hash 027b05ee88f769e0 0 exceptions, 25794 interrupts console 720c0e65fa18 | idle_rounds 10054579 -> idle_rounds 237682
+same c6-contiki [census] executed [59720775] idle_cycles 1380062272 busy_rounds 936527 trap_hash 49eb10b177d58041 0 exceptions, 11715 interrupts console 101f1060911f | idle_rounds 21601312 -> idle_rounds 58988
+same c6-xiao [census] executed [3637706] idle_cycles 1436336768 busy_rounds 57238 trap_hash 85c16e23895ee698 0 exceptions, 918 interrupts console 7c25321d6761 | idle_rounds 22446351 -> idle_rounds 4547

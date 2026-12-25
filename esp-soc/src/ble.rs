@@ -15,6 +15,9 @@ use std::collections::VecDeque;
 /// `advance_to` must drain the link's `to_controller` queue into controller-owned
 /// state, even for actions deferred until a later connection event. A Session
 /// bounds same-cycle exchanges to 64 rounds; remaining actions wait for the next poll.
+/// A packet's cycle is the last `advance_to` before its `send_h4`. A controller that forwards the
+/// guest's packets to a host that must answer in time can end the run there with a clone of
+/// `Machine::stop_request` ([`crate::StopRequest`]), as a board can.
 pub trait HciController {
     fn send_h4(&mut self, packet: &[u8]);
     fn poll_h4(&mut self) -> Option<Vec<u8>>;

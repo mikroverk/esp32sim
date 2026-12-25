@@ -245,6 +245,18 @@ Things that cost real time to find out, recorded so they do not have to be found
   after that point is sample-identical. The Atech WAV, whose script is what the regression
   checks, is bit-identical. Lengthening the *idle* step from 512 to 2048 cycles (+3 %) did change
   the Atech WAV, so it was rejected: bit-identical regression output is the bar.
+- **An idle skip must end on the rounds the chunk would have made** ([EX283](experiments.md#ex283)).
+  Alarms fire at their own cycle whatever the step, because `next_deadline` lands on them. But some
+  work is done by the first scheduling round that finds it due: a beacon carries that round's time in
+  its timestamp, so skipping straight to its due cycle would change the frame. Giving it a deadline
+  would have changed `run_until_cycle` as well. On the C3 and C6 it bounds `idle_skip_limit` instead,
+  in whole chunks and at least one chunk short (`whole_chunks_before`), and the last steps are the
+  ones main takes: the cycle of every trap is unchanged. What has no bound at all keeps the chunk
+  while it runs: the C3's RTC watchdog, I2S RX, MCPWM, the deep-sleep wake timers, LEDC overflow and
+  plain-duty interrupts, a BLE event queued behind another, a board on UART pins that names
+  no deadline, and a NAT the host may still answer.
+  The S3 stayed at the chunk: its steps are already 512 cycles (256 with Wi-Fi), so an idle second
+  costs about 20 ms of host CPU, or 66 ms with Wi-Fi.
 - **Cache the instruction-fetch *mapping*, never the bytes.** Superseded by the TLB above, but the
   rule stands: code rewritten in place must fetch fresh, and every MMU change must invalidate.
 - **`lto = "fat"`, `codegen-units = 1`**: 11 % for a 7-second build. `-C target-cpu=native` gains
@@ -422,6 +434,44 @@ the Atech counts and the remainder of the panel count. Existing audio hashes are
 The native performance follow-up changes no goldens; exact-PC observers are now separately
 opted into so ordinary trap analysis need not pay their fragmentation cost.
 
+
+## Host stop requests (December 2026)
+
+- **A callback ends `run` through a shared handle, at a round boundary.** `Machine::stop_request`
+  returns a `StopRequest` (an `Arc<AtomicBool>`) that a board, a BLE controller or another host
+  thread calls `request()` on; `run` returns `Stop::Requested`. It is read where a run can already
+  end: the top of `run_unmodeled`'s loop, which every round, idle skip, virtual-quantum run (EX133)
+  and round batch (EX177) reaches, `settle_modeled_time` on the cost-model and frontier paths,
+  `run_until_cycle` (its own `RunUntil::Requested`, so a caller never takes it for a host event's
+  `Yield`) and the browser's external quantum. Inside a virtual-quantum run and a
+  round batch it only breaks them where a deferred access or a sleep already does, so the rest of
+  the round finishes the ordinary way; a virtual quantum broken by a request does not count
+  against virtual quanta (`vq_penalty`). The taken branch is out of line (`#[cold]`), so the
+  loops keep only a load and a branch not taken.
+- **A stop never cuts a round.** A `max_cycles` cut ends the round early and so changes the
+  interleaving of two busy cores; a request waits for the round's end, so a run that is stopped
+  and run again is the run that was not stopped, instruction for instruction (each console stream;
+  the merged console orders streams by when they were drained). The price is the bound, by the
+  core's own clock: one quantum after the event (64 instructions natively, 256 on wasm32); on the
+  approximate and frontier paths one quantum times the CPI plus stalls, and with frontiers and
+  virtual quanta up to a 4096-instruction solo batch (EX139) for a request from a function hook
+  such as VHCI's `send_h4`; one instruction under a cost model. A host that must answer within a
+  latency of microseconds needs no more.
+- **Why not trait methods or a stop cycle.** `BoardModel::take_stop` and `HciController::take_stop`
+  would be polled each round (two virtual calls per round on every chip) or after each callback
+  (a line at 13 call sites over six chip buses, easy to miss in the next one). A stop cycle read
+  beside `max_cycles` must be read at the ten places `max_cycles` bounds work, and cuts rounds. A
+  callback return value changes every board's signature. The handle needs no trait, bus or JIT
+  change and covers every callback, including tick-time ones, on every chip and core.
+- **Requests are sticky; `max_cycles`, the `max_insns` budget and resets come first.** A request
+  made in the round that reaches `max_cycles` or the budget, or resets, is returned by the next
+  run, once `max_cycles` allows it, before it executes anything, on every path; a host event in
+  the same round is returned first by `run_until_cycle`. A host that does not want a pending
+  request calls `clear()`. The library's own run loops (the C6 network, the Cooja bridge, the P4
+  and C6 pair, the USB host scripts, the wasm slices) ask for nothing and run on to their target
+  past a request. `request` releases and `take` acquires, so data another thread wrote before
+  asking is visible when the run returns for it. `Stop` and `RunUntil` gained a variant, so an
+  exhaustive `match` outside this repository needs an arm for it.
 
 ## BLE controller substitution
 

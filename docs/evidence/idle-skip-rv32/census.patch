@@ -1,0 +1,91 @@
+diff --git a/cli/src/lib.rs b/cli/src/lib.rs
+--- a/cli/src/lib.rs
++++ b/cli/src/lib.rs
+@@ -1385,6 +1385,7 @@ fn report<S: Soc>(m: &mut Machine<S>, o: &Opts, stop: Option<Stop>, dt: f64) {
+     let total = m.insns();
+     let per: String = if S::CORES == 1 { format!("{}", total) } else { m.cores.iter().enumerate().map(|(i, c)| format!("core{} {}", i, c.insn_count())).collect::<Vec<_>>().join(" + ") };
+     let reason = match &stop { Some(stop) => format!("{:?}", stop), None => "interrupted by a signal".to_string() };
++    esp_soc::machine::census::report(&m.cores.iter().map(|c| emu_core::Core::executed(c)).collect::<Vec<_>>());
+     eprintln!("\n[emu] stop: {} — {} insns in {:.1}s wall = {:.1} Minsn/s; emulated {:.3}s ({} cycles); {} exceptions, {} interrupts",
+               reason, per, dt, total as f64 / dt / 1e6, m.seconds(), m.bus.cycles(), m.exceptions, m.interrupts);
+     if let Some(Stop::Unimplemented(pc, raw)) = stop {
+diff --git a/emu-core/src/core.rs b/emu-core/src/core.rs
+--- a/emu-core/src/core.rs
++++ b/emu-core/src/core.rs
+@@ -102,6 +102,8 @@ pub trait Core {
+     /// Halted by `waiti`/`wfi` until an interrupt arrives.
+     fn waiting(&self) -> bool;
+     fn insn_count(&self) -> u64;
++    /// Measurement only: instructions executed. `insn_count` of a RISC-V core counts the cycles slept as well.
++    fn executed(&self) -> u64 { self.insn_count() }
+     /// Present the SoC's interrupt state. Called after the machine re-derives it; must be cheap.
+     fn set_irq(&mut self, irq: Self::Irq);
+     /// An interrupt could be taken now (the idle skip is only allowed when this is false).
+diff --git a/esp-soc/src/machine.rs b/esp-soc/src/machine.rs
+--- a/esp-soc/src/machine.rs
++++ b/esp-soc/src/machine.rs
+@@ -579,9 +579,10 @@ impl<S: Soc> Machine<S> {
+         }
+         match trap {
+             None => {}
+-            Some(Trap::Exception(_)) => { self.exceptions += 1; }
++            Some(Trap::Exception(_)) => { self.exceptions += 1; census::event(self.bus.cycles(), core, 0xffff, self.cores[core].executed()); }
+             Some(Trap::Interrupt(irq)) => {
+                 self.interrupts += 1;
++                census::event(self.bus.cycles(), core, irq, self.cores[core].executed());
+                 // A CLIC local ID (`riscv_rv32::exec::CLIC_IRQ_LOCAL`) is no CPU line: counted, not listed per line.
+                 if let Some(n) = self.irq_hist[core].get_mut(irq as usize) { *n += 1; }
+                 S::interrupt_taken(&mut self.bus, core, irq);
+@@ -743,6 +744,7 @@ impl<S: Soc> Machine<S> {
+                 // deadlines alone do not include CCOMPARE or host-script actions.
+                 let limit = self.idle_chunk().min(max_insns - n).min(self.bus.cpu_cycles_for_bus(self.max_cycles - self.bus.cycles()));
+                 let chunk = self.idle_budget(limit, &on);
++                census::idle(chunk);
+                 for (i, &enabled) in on.iter().enumerate().take(S::CORES) { if enabled { self.cores[i].idle_advance(chunk as u32); } }
+                 n += chunk;
+                 self.run_steps += chunk;
+@@ -752,6 +754,7 @@ impl<S: Soc> Machine<S> {
+                 if n & 0xffff < chunk { self.drain_console(); }
+                 continue;
+             }
++            census::busy();
+             // EX133/EX144 virtual quanta: one core alone is busy, so nothing outside it can change until the
+             // next device deadline. Let it run several quanta in one budget; the rounds it spans are
+             // closed afterwards exactly as the per-quantum schedule would have closed them. A device
+@@ -1446,3 +1449,25 @@ impl<S: Soc> Machine<S> {
+         out
+     }
+ }
++
++/// Measurement only: idle rounds and their sizes, busy rounds, and a hash over (bus cycle, core,
++/// line, instructions executed) of every interrupt and exception taken.
++pub mod census {
++    use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
++    static IDLE: AtomicU64 = AtomicU64::new(0);
++    static IDLE_CYCLES: AtomicU64 = AtomicU64::new(0);
++    static BUSY: AtomicU64 = AtomicU64::new(0);
++    static HASH: AtomicU64 = AtomicU64::new(0xcbf2_9ce4_8422_2325);
++    static SIZES: [AtomicU64; 33] = [const { AtomicU64::new(0) }; 33];
++    pub fn idle(n: u64) { IDLE.fetch_add(1, Relaxed); IDLE_CYCLES.fetch_add(n, Relaxed); SIZES[(64 - n.leading_zeros() as usize).min(32)].fetch_add(1, Relaxed); }
++    pub fn busy() { BUSY.fetch_add(1, Relaxed); }
++    pub fn event(cycle: u64, core: usize, irq: u32, insns: u64) {
++        let mut h = HASH.load(Relaxed);
++        for v in [cycle, core as u64, u64::from(irq), insns] { h = (h ^ v).wrapping_mul(0x0000_0100_0000_01b3).rotate_left(23); }
++        HASH.store(h, Relaxed);
++    }
++    pub fn report(insns: &[u64]) {
++        let sizes: Vec<String> = SIZES.iter().enumerate().filter(|(_, n)| n.load(Relaxed) > 0).map(|(b, n)| format!("<{}:{}", 1u64 << b, n.load(Relaxed))).collect();
++        eprintln!("[census] executed {insns:?} idle_rounds {} idle_cycles {} busy_rounds {} trap_hash {:016x} sizes {}", IDLE.load(Relaxed), IDLE_CYCLES.load(Relaxed), BUSY.load(Relaxed), HASH.load(Relaxed), sizes.join(" "));
++    }
++}
+diff --git a/riscv-rv32/src/core.rs b/riscv-rv32/src/core.rs
+--- a/riscv-rv32/src/core.rs
++++ b/riscv-rv32/src/core.rs
+@@ -18,6 +18,7 @@ impl emu_core::Core for Cpu {
+     fn set_pc(&mut self, pc: u32) { self.pc = pc; }
+     fn waiting(&self) -> bool { self.waiting }
+     fn insn_count(&self) -> u64 { self.insn_count }
++    fn executed(&self) -> u64 { self.retired_count }
+     fn set_irq(&mut self, line: Option<u32>) { self.irq = line; }
+     /// A CLIC core in CLINT mode takes nothing the SoC presents (`exec::step_outcome`).
+     fn irq_pending(&self) -> bool { self.irq.is_some() }   // CLINT mode on a CLIC core delivers too (exec.rs)

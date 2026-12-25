@@ -187,6 +187,13 @@ impl I2s {
         self.acc %= self.cpu_hz;
         n
     }
+    /// CPU cycles from the last `frames_due` until it next returns a frame, while the transmitter
+    /// is the only direction running: nothing is due from this controller before then. `None` when
+    /// RX runs (its input is sampled as time passes) or the controller is stopped.
+    pub fn tx_deadline(&self) -> Option<u64> {
+        if !self.tx_running() || self.rx_running() || self.sample_rate == 0 { return None; }
+        Some((self.cpu_hz - self.acc).div_ceil(self.sample_rate as u64))
+    }
 }
 
 impl Device for I2s {

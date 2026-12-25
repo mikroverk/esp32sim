@@ -25,9 +25,13 @@ chip resets; firmware must reconfigure the UART and pins after reset.
 This is a completed-byte interface for ordinary, non-inverted 8N1 serial. It does
 not simulate wire timing, parity, flow control, inverted signals or clock gating.
 Both callbacks receive emulated CPU bus cycles. A model can queue replies and
-return them from `uart_rx` when their deadline has passed. Delivery occurs at
-the next device tick, not at individual serial bit boundaries. The existing
-host console queues and `SocBus::uart_input` retain their behavior.
+return them from `uart_rx` when their deadline has passed. If the board implements
+`BoardModel::next_deadline`, that must include the next queued reply: while every
+core sleeps, the machine skips to the deadline and does not call `uart_rx` before.
+On the C3 and C6 a board with UART pins that returns `None` is still polled every
+64 cycles. Delivery occurs at the next device tick, not at individual serial bit
+boundaries. The existing host console queues and `SocBus::uart_input` retain their
+behavior.
 
 `--board socket:` puts the far end of these callbacks in another process, with
 the receive side paced at the line rate ([socket-board.md](socket-board.md)).

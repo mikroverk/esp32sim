@@ -1,0 +1,12 @@
+diff --git a/esp-soc/src/machine.rs b/esp-soc/src/machine.rs
+index fe3dc35f..3097e716 100644
+--- a/esp-soc/src/machine.rs
++++ b/esp-soc/src/machine.rs
+@@ -735,7 +735,6 @@ impl<S: Soc> Machine<S> {
+             if self.bus.cycles() >= self.max_cycles { self.drain_console(); return Stop::Halted; }
+             // Every round, idle skip, virtual-quantum run and round batch ends here, so a request a
+             // callback made in one ends the run within that round; no round is cut short for it.
+-            if self.stop.take() { self.drain_console(); return Stop::Requested; }
+             for (i, state) in on.iter_mut().enumerate().take(S::CORES).skip(1) {
+                 *state = match S::core_state(&self.bus, i) {
+                     CoreState::Reset => { self.core_held[i] = true; false }

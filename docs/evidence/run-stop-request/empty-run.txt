@@ -1,0 +1,3 @@
+mode=empty calls=200000 wall_s=0.0078 cpu_s=0.0078 cpu_per_call_us=0.039 insns=[0, 0] console_bytes=4177 console_fnv=d3b30a4907799372
+mode=empty calls=200000 wall_s=0.0075 cpu_s=0.0075 cpu_per_call_us=0.038 insns=[0, 0] console_bytes=4177 console_fnv=d3b30a4907799372
+mode=empty calls=200000 wall_s=0.0099 cpu_s=0.0083 cpu_per_call_us=0.041 insns=[0, 0] console_bytes=4177 console_fnv=d3b30a4907799372

@@ -1,0 +1,6 @@
+0.5 ble connect
+0.7 ble read-uuid 4fafc201-1fb5-459e-8fcc-c5c9c331914b beb5483e-36e1-4688-b7f5-ea07361b26a8
+3.1 ble disconnect
+5.7 ble connect
+5.9 ble read-uuid 4fafc201-1fb5-459e-8fcc-c5c9c331914b beb5483e-36e1-4688-b7f5-ea07361b26a8
+7.7 ble central-stop

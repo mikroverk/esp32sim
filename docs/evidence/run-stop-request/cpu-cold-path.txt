@@ -1,0 +1,276 @@
+# Process CPU cycles and host instructions (/usr/bin/time -l), main f4820fb1 against this branch, both built
+# in the branch's own path, alternating pairs. 'branch' is the code at the row's label.
+
+# cold path (39b3680e), series 1: C6, C3 hello 30 s, 9 pairs
+c6 main cycles=8820203193 host_insns=48947158367 guest=480000000030.000s console=bd69fbb9ac5c load=16.33
+c6 branch cycles=8794390399 host_insns=49354099837 guest=480000000030.000s console=bd69fbb9ac5c load=19.91
+c6 main cycles=8583851762 host_insns=48945393524 guest=480000000030.000s console=bd69fbb9ac5c load=19.91
+c6 branch cycles=8570531495 host_insns=49318297762 guest=480000000030.000s console=bd69fbb9ac5c load=22.80
+c6 main cycles=8696587669 host_insns=48954387959 guest=480000000030.000s console=bd69fbb9ac5c load=22.80
+c6 branch cycles=8719483541 host_insns=49330706288 guest=480000000030.000s console=bd69fbb9ac5c load=24.57
+c6 main cycles=8777778197 host_insns=48946787975 guest=480000000030.000s console=bd69fbb9ac5c load=24.29
+c6 branch cycles=8353682218 host_insns=49317488614 guest=480000000030.000s console=bd69fbb9ac5c load=24.29
+c6 main cycles=8541081695 host_insns=48940977698 guest=480000000030.000s console=bd69fbb9ac5c load=23.86
+c6 branch cycles=8597336365 host_insns=49309301055 guest=480000000030.000s console=bd69fbb9ac5c load=23.07
+c6 main cycles=8671114744 host_insns=48936967879 guest=480000000030.000s console=bd69fbb9ac5c load=23.07
+c6 branch cycles=8791719523 host_insns=49311117363 guest=480000000030.000s console=bd69fbb9ac5c load=22.59
+c6 main cycles=8549067882 host_insns=48938187324 guest=480000000030.000s console=bd69fbb9ac5c load=22.59
+c6 branch cycles=8667173682 host_insns=49308303262 guest=480000000030.000s console=bd69fbb9ac5c load=22.54
+c6 main cycles=8637838835 host_insns=48934802253 guest=480000000030.000s console=bd69fbb9ac5c load=21.85
+c6 branch cycles=8647254083 host_insns=49311947151 guest=480000000030.000s console=bd69fbb9ac5c load=21.85
+c6 main cycles=8708932295 host_insns=48939671744 guest=480000000030.000s console=bd69fbb9ac5c load=21.55
+c6 branch cycles=8725261764 host_insns=49321665093 guest=480000000030.000s console=bd69fbb9ac5c load=21.55
+c3 main cycles=14845722071 host_insns=78555398694 guest=480000000030.000s console=3b9d8d3eb053 load=21.25
+c3 branch cycles=14804715838 host_insns=78768837713 guest=480000000030.000s console=3b9d8d3eb053 load=20.75
+c3 main cycles=14718091647 host_insns=78531363841 guest=480000000030.000s console=3b9d8d3eb053 load=20.21
+c3 branch cycles=14923063393 host_insns=78757343733 guest=480000000030.000s console=3b9d8d3eb053 load=19.87
+c3 main cycles=14880426827 host_insns=78535151143 guest=480000000030.000s console=3b9d8d3eb053 load=19.56
+c3 branch cycles=14801815896 host_insns=78758581522 guest=480000000030.000s console=3b9d8d3eb053 load=20.48
+c3 main cycles=14969583648 host_insns=78540516017 guest=480000000030.000s console=3b9d8d3eb053 load=20.20
+c3 branch cycles=14847680030 host_insns=78755771283 guest=480000000030.000s console=3b9d8d3eb053 load=20.18
+c3 main cycles=14577103905 host_insns=78524575837 guest=480000000030.000s console=3b9d8d3eb053 load=20.01
+c3 branch cycles=14959115680 host_insns=78756669574 guest=480000000030.000s console=3b9d8d3eb053 load=19.93
+c3 main cycles=14924164669 host_insns=78561545502 guest=480000000030.000s console=3b9d8d3eb053 load=19.69
+c3 branch cycles=14722018651 host_insns=78758632060 guest=480000000030.000s console=3b9d8d3eb053 load=19.72
+c3 main cycles=14808060215 host_insns=78530971259 guest=480000000030.000s console=3b9d8d3eb053 load=19.50
+c3 branch cycles=14728209215 host_insns=78750288777 guest=480000000030.000s console=3b9d8d3eb053 load=19.30
+c3 main cycles=14649572729 host_insns=78528292361 guest=480000000030.000s console=3b9d8d3eb053 load=19.27
+c3 branch cycles=14739560132 host_insns=78767643680 guest=480000000030.000s console=3b9d8d3eb053 load=18.93
+c3 main cycles=14540236132 host_insns=78528360833 guest=480000000030.000s console=3b9d8d3eb053 load=18.86
+c3 branch cycles=14677481358 host_insns=78758837812 guest=480000000030.000s console=3b9d8d3eb053 load=18.71
+
+# cold path, series 1: S3 and classic hello 300 s, 7 pairs
+s3300 main cycles=13065503892 host_insns=70046119191 guest=core0114319846+core165836201300.000s console=5f6db98bbe6f load=18.81
+s3300 branch cycles=12888651300 host_insns=70463741054 guest=core0114319846+core165836201300.000s console=5f6db98bbe6f load=18.67
+s3300 main cycles=13193687727 host_insns=70017351701 guest=core0114319846+core165836201300.000s console=5f6db98bbe6f load=18.45
+s3300 branch cycles=13144241464 host_insns=70476998265 guest=core0114319846+core165836201300.000s console=5f6db98bbe6f load=18.26
+s3300 main cycles=12936092257 host_insns=70034909451 guest=core0114319846+core165836201300.000s console=5f6db98bbe6f load=18.26
+s3300 branch cycles=13108720715 host_insns=70474738533 guest=core0114319846+core165836201300.000s console=5f6db98bbe6f load=17.99
+s3300 main cycles=13047611131 host_insns=70037046362 guest=core0114319846+core165836201300.000s console=5f6db98bbe6f load=17.75
+s3300 branch cycles=13183610259 host_insns=70452182897 guest=core0114319846+core165836201300.000s console=5f6db98bbe6f load=17.69
+s3300 main cycles=13013057636 host_insns=70036216139 guest=core0114319846+core165836201300.000s console=5f6db98bbe6f load=17.48
+s3300 branch cycles=13320234031 host_insns=70492154301 guest=core0114319846+core165836201300.000s console=5f6db98bbe6f load=17.60
+s3300 main cycles=13116652986 host_insns=70037324162 guest=core0114319846+core165836201300.000s console=5f6db98bbe6f load=17.31
+s3300 branch cycles=13100524894 host_insns=70479446555 guest=core0114319846+core165836201300.000s console=5f6db98bbe6f load=17.21
+s3300 main cycles=13070417769 host_insns=70026561475 guest=core0114319846+core165836201300.000s console=5f6db98bbe6f load=17.19
+s3300 branch cycles=13067735777 host_insns=70469120979 guest=core0114319846+core165836201300.000s console=5f6db98bbe6f load=17.19
+classic300 main cycles=6395135113 host_insns=31247881193 guest=core0157911827+core144380830300.000s console=0a10fcfdfb66 load=17.57
+classic300 branch cycles=6265673591 host_insns=31285944682 guest=core0157911827+core144380830300.000s console=0a10fcfdfb66 load=17.57
+classic300 main cycles=6206914237 host_insns=31248878144 guest=core0157911827+core144380830300.000s console=0a10fcfdfb66 load=17.53
+classic300 branch cycles=6349153691 host_insns=31277834463 guest=core0157911827+core144380830300.000s console=0a10fcfdfb66 load=17.53
+classic300 main cycles=6351249277 host_insns=31253543989 guest=core0157911827+core144380830300.000s console=0a10fcfdfb66 load=17.33
+classic300 branch cycles=6208053838 host_insns=31266561491 guest=core0157911827+core144380830300.000s console=0a10fcfdfb66 load=17.33
+classic300 main cycles=6138999019 host_insns=31246916634 guest=core0157911827+core144380830300.000s console=0a10fcfdfb66 load=17.33
+classic300 branch cycles=6500563474 host_insns=31286409771 guest=core0157911827+core144380830300.000s console=0a10fcfdfb66 load=17.30
+classic300 main cycles=6317163255 host_insns=31259022476 guest=core0157911827+core144380830300.000s console=0a10fcfdfb66 load=17.30
+classic300 branch cycles=6321953036 host_insns=31279529303 guest=core0157911827+core144380830300.000s console=0a10fcfdfb66 load=17.27
+classic300 main cycles=6266847549 host_insns=31235395248 guest=core0157911827+core144380830300.000s console=0a10fcfdfb66 load=17.27
+classic300 branch cycles=6342273707 host_insns=31278114135 guest=core0157911827+core144380830300.000s console=0a10fcfdfb66 load=17.25
+classic300 main cycles=6390798747 host_insns=31269691278 guest=core0157911827+core144380830300.000s console=0a10fcfdfb66 load=17.25
+classic300 branch cycles=6325062516 host_insns=31254603532 guest=core0157911827+core144380830300.000s console=0a10fcfdfb66 load=17.31
+
+# before the cold path (afc1a2c7): C6, C3, 9 pairs
+c6 main cycles=8887131280 host_insns=49005530606 guest=480000000030.000s console=bd69fbb9ac5c load=94.75
+c6 branch cycles=8635113341 host_insns=49185885314 guest=480000000030.000s console=bd69fbb9ac5c load=94.75
+c6 main cycles=8749666470 host_insns=48965612731 guest=480000000030.000s console=bd69fbb9ac5c load=91.89
+c6 branch cycles=8794993736 host_insns=49182810329 guest=480000000030.000s console=bd69fbb9ac5c load=89.50
+c6 main cycles=8711821486 host_insns=48942578811 guest=480000000030.000s console=bd69fbb9ac5c load=89.50
+c6 branch cycles=8897532852 host_insns=49182524424 guest=480000000030.000s console=bd69fbb9ac5c load=85.93
+c6 main cycles=8624429257 host_insns=48941893886 guest=480000000030.000s console=bd69fbb9ac5c load=83.30
+c6 branch cycles=8586305004 host_insns=49161054457 guest=480000000030.000s console=bd69fbb9ac5c load=83.30
+c6 main cycles=8531623279 host_insns=48939623512 guest=480000000030.000s console=bd69fbb9ac5c load=81.19
+c6 branch cycles=8535765811 host_insns=49157680726 guest=480000000030.000s console=bd69fbb9ac5c load=81.19
+c6 main cycles=8591900370 host_insns=48939003599 guest=480000000030.000s console=bd69fbb9ac5c load=76.53
+c6 branch cycles=8571252309 host_insns=49160283824 guest=480000000030.000s console=bd69fbb9ac5c load=72.40
+c6 main cycles=8638463748 host_insns=48934699643 guest=480000000030.000s console=bd69fbb9ac5c load=72.40
+c6 branch cycles=8485009606 host_insns=49156033225 guest=480000000030.000s console=bd69fbb9ac5c load=68.29
+c6 main cycles=8691596786 host_insns=48937411216 guest=480000000030.000s console=bd69fbb9ac5c load=68.29
+c6 branch cycles=8626083050 host_insns=49168200010 guest=480000000030.000s console=bd69fbb9ac5c load=64.58
+c6 main cycles=8600239090 host_insns=48953532658 guest=480000000030.000s console=bd69fbb9ac5c load=63.33
+c6 branch cycles=8723231232 host_insns=49174777801 guest=480000000030.000s console=bd69fbb9ac5c load=63.33
+c3 main cycles=14801909988 host_insns=78563948371 guest=480000000030.000s console=3b9d8d3eb053 load=64.03
+c3 branch cycles=14940875705 host_insns=78764549789 guest=480000000030.000s console=3b9d8d3eb053 load=58.68
+c3 main cycles=15055457994 host_insns=78668318745 guest=480000000030.000s console=3b9d8d3eb053 load=58.46
+c3 branch cycles=15040644694 host_insns=78838574549 guest=480000000030.000s console=3b9d8d3eb053 load=58.74
+c3 main cycles=15184470584 host_insns=78746534506 guest=480000000030.000s console=3b9d8d3eb053 load=65.74
+c3 branch cycles=14882050573 host_insns=78784993368 guest=480000000030.000s console=3b9d8d3eb053 load=68.33
+c3 main cycles=14827773541 host_insns=78540625003 guest=480000000030.000s console=3b9d8d3eb053 load=68.70
+c3 branch cycles=15059830764 host_insns=78820968533 guest=480000000030.000s console=3b9d8d3eb053 load=68.88
+c3 main cycles=14886467711 host_insns=78569324335 guest=480000000030.000s console=3b9d8d3eb053 load=68.93
+c3 branch cycles=15249691857 host_insns=78814955117 guest=480000000030.000s console=3b9d8d3eb053 load=69.09
+c3 main cycles=15129687796 host_insns=78557570664 guest=480000000030.000s console=3b9d8d3eb053 load=68.68
+c3 branch cycles=15168293862 host_insns=78764197907 guest=480000000030.000s console=3b9d8d3eb053 load=68.63
+c3 main cycles=15051742098 host_insns=78551748703 guest=480000000030.000s console=3b9d8d3eb053 load=68.66
+c3 branch cycles=14968651965 host_insns=78766942319 guest=480000000030.000s console=3b9d8d3eb053 load=67.48
+c3 main cycles=14826981710 host_insns=78592486938 guest=480000000030.000s console=3b9d8d3eb053 load=67.77
+c3 branch cycles=15154852321 host_insns=78778413267 guest=480000000030.000s console=3b9d8d3eb053 load=66.34
+c3 main cycles=14959543209 host_insns=78590069721 guest=480000000030.000s console=3b9d8d3eb053 load=64.68
+c3 branch cycles=15008248674 host_insns=78779451294 guest=480000000030.000s console=3b9d8d3eb053 load=63.27
+
+# cold path, series 2: C6, C3, 9 pairs
+c6 main cycles=8650027889 host_insns=48964086213 guest=480000000030.000s console=bd69fbb9ac5c load=63.27
+c6 branch cycles=8437843255 host_insns=49314708312 guest=480000000030.000s console=bd69fbb9ac5c load=59.96
+c6 main cycles=8614868154 host_insns=48950915269 guest=480000000030.000s console=bd69fbb9ac5c load=57.00
+c6 branch cycles=8520452504 host_insns=49313674632 guest=480000000030.000s console=bd69fbb9ac5c load=57.00
+c6 main cycles=8448657074 host_insns=48935614081 guest=480000000030.000s console=bd69fbb9ac5c load=54.60
+c6 branch cycles=8420210259 host_insns=49307914147 guest=480000000030.000s console=bd69fbb9ac5c load=54.60
+c6 main cycles=8394269396 host_insns=48935271014 guest=480000000030.000s console=bd69fbb9ac5c load=52.07
+c6 branch cycles=8683048002 host_insns=49363626260 guest=480000000030.000s console=bd69fbb9ac5c load=51.18
+c6 main cycles=8503597670 host_insns=48965024482 guest=480000000030.000s console=bd69fbb9ac5c load=51.18
+c6 branch cycles=8558135505 host_insns=49325235071 guest=480000000030.000s console=bd69fbb9ac5c load=51.17
+c6 main cycles=8373772857 host_insns=48939441222 guest=480000000030.000s console=bd69fbb9ac5c load=51.47
+c6 branch cycles=8472567771 host_insns=49324038111 guest=480000000030.000s console=bd69fbb9ac5c load=51.47
+c6 main cycles=8723537321 host_insns=48991840479 guest=480000000030.000s console=bd69fbb9ac5c load=51.76
+c6 branch cycles=8543047003 host_insns=49324034076 guest=480000000030.000s console=bd69fbb9ac5c load=50.73
+c6 main cycles=8678691519 host_insns=48993908569 guest=480000000030.000s console=bd69fbb9ac5c load=50.73
+c6 branch cycles=8288322648 host_insns=49318074716 guest=480000000030.000s console=bd69fbb9ac5c load=50.52
+c6 main cycles=8587921100 host_insns=48967342696 guest=480000000030.000s console=bd69fbb9ac5c load=50.87
+c6 branch cycles=8746487276 host_insns=49337097943 guest=480000000030.000s console=bd69fbb9ac5c load=50.87
+c3 main cycles=14736125631 host_insns=78558301655 guest=480000000030.000s console=3b9d8d3eb053 load=50.32
+c3 branch cycles=14848752158 host_insns=78809298999 guest=480000000030.000s console=3b9d8d3eb053 load=50.87
+c3 main cycles=14629447883 host_insns=78533561976 guest=480000000030.000s console=3b9d8d3eb053 load=49.84
+c3 branch cycles=14837827186 host_insns=78793782198 guest=480000000030.000s console=3b9d8d3eb053 load=49.85
+c3 main cycles=14840468911 host_insns=78578066323 guest=480000000030.000s console=3b9d8d3eb053 load=49.38
+c3 branch cycles=14616296323 host_insns=78757593507 guest=480000000030.000s console=3b9d8d3eb053 load=49.11
+c3 main cycles=14587205506 host_insns=78536638136 guest=480000000030.000s console=3b9d8d3eb053 load=47.42
+c3 branch cycles=14842132062 host_insns=78771254412 guest=480000000030.000s console=3b9d8d3eb053 load=45.38
+c3 main cycles=15018406318 host_insns=78593365514 guest=480000000030.000s console=3b9d8d3eb053 load=44.55
+c3 branch cycles=14553082696 host_insns=78768614788 guest=480000000030.000s console=3b9d8d3eb053 load=41.78
+c3 main cycles=14482845887 host_insns=78534531045 guest=480000000030.000s console=3b9d8d3eb053 load=40.36
+c3 branch cycles=14701867735 host_insns=78757947743 guest=480000000030.000s console=3b9d8d3eb053 load=38.65
+c3 main cycles=14707650282 host_insns=78538103574 guest=480000000030.000s console=3b9d8d3eb053 load=37.40
+c3 branch cycles=14759842652 host_insns=78757945651 guest=480000000030.000s console=3b9d8d3eb053 load=37.76
+c3 main cycles=14642089995 host_insns=78533183847 guest=480000000030.000s console=3b9d8d3eb053 load=37.86
+c3 branch cycles=14603772241 host_insns=78751329455 guest=480000000030.000s console=3b9d8d3eb053 load=38.03
+c3 main cycles=14573381841 host_insns=78533517137 guest=480000000030.000s console=3b9d8d3eb053 load=37.55
+c3 branch cycles=14773937780 host_insns=78759969120 guest=480000000030.000s console=3b9d8d3eb053 load=36.30
+
+# user seconds (/usr/bin/time -p), cold path, two series, load 9 to 71: discarded as too noisy
+c6 main user=2.41 insns=4800000000 30.000s console=bd69fbb9ac5c load=8.79
+c6 branch user=2.49 insns=4800000000 30.000s console=bd69fbb9ac5c load=8.79
+c6 main user=2.51 insns=4800000000 30.000s console=bd69fbb9ac5c load=10.01
+c6 branch user=2.40 insns=4800000000 30.000s console=bd69fbb9ac5c load=10.01
+c6 main user=2.52 insns=4800000000 30.000s console=bd69fbb9ac5c load=10.81
+c6 branch user=2.46 insns=4800000000 30.000s console=bd69fbb9ac5c load=10.81
+c6 main user=2.39 insns=4800000000 30.000s console=bd69fbb9ac5c load=10.26
+c6 branch user=2.38 insns=4800000000 30.000s console=bd69fbb9ac5c load=10.26
+c6 main user=2.78 insns=4800000000 30.000s console=bd69fbb9ac5c load=12.00
+c6 branch user=2.89 insns=4800000000 30.000s console=bd69fbb9ac5c load=15.76
+c6 main user=2.73 insns=4800000000 30.000s console=bd69fbb9ac5c load=17.14
+c6 branch user=3.06 insns=4800000000 30.000s console=bd69fbb9ac5c load=17.14
+c6 main user=2.86 insns=4800000000 30.000s console=bd69fbb9ac5c load=19.38
+c6 branch user=2.93 insns=4800000000 30.000s console=bd69fbb9ac5c load=20.47
+c6 main user=2.97 insns=4800000000 30.000s console=bd69fbb9ac5c load=20.11
+c6 branch user=2.94 insns=4800000000 30.000s console=bd69fbb9ac5c load=20.74
+c6 main user=2.97 insns=4800000000 30.000s console=bd69fbb9ac5c load=20.28
+c6 branch user=2.84 insns=4800000000 30.000s console=bd69fbb9ac5c load=21.78
+c3 main user=5.06 insns=4800000000 30.000s console=3b9d8d3eb053 load=24.68
+c3 branch user=4.96 insns=4800000000 30.000s console=3b9d8d3eb053 load=31.20
+c3 main user=5.02 insns=4800000000 30.000s console=3b9d8d3eb053 load=32.55
+c3 branch user=5.00 insns=4800000000 30.000s console=3b9d8d3eb053 load=34.10
+c3 main user=4.86 insns=4800000000 30.000s console=3b9d8d3eb053 load=39.39
+c3 branch user=4.99 insns=4800000000 30.000s console=3b9d8d3eb053 load=39.52
+c3 main user=4.86 insns=4800000000 30.000s console=3b9d8d3eb053 load=42.28
+c3 branch user=4.93 insns=4800000000 30.000s console=3b9d8d3eb053 load=44.50
+c3 main user=4.79 insns=4800000000 30.000s console=3b9d8d3eb053 load=51.34
+c3 branch user=4.81 insns=4800000000 30.000s console=3b9d8d3eb053 load=53.71
+c3 main user=4.90 insns=4800000000 30.000s console=3b9d8d3eb053 load=58.30
+c3 branch user=4.91 insns=4800000000 30.000s console=3b9d8d3eb053 load=62.44
+c3 main user=4.95 insns=4800000000 30.000s console=3b9d8d3eb053 load=66.49
+c3 branch user=5.01 insns=4800000000 30.000s console=3b9d8d3eb053 load=71.27
+c3 main user=5.02 insns=4800000000 30.000s console=3b9d8d3eb053 load=70.28
+c3 branch user=5.02 insns=4800000000 30.000s console=3b9d8d3eb053 load=65.86
+c3 main user=4.96 insns=4800000000 30.000s console=3b9d8d3eb053 load=63.38
+c3 branch user=4.91 insns=4800000000 30.000s console=3b9d8d3eb053 load=60.60
+s3300 main user=4.61 insns=[emu] stop: Halted — core0 114319846 + core1 65836201 insns in 5.6s wall = 32.3 Minsn/s; emulated 300.000s (72000000000 cycles); 271224 exceptions, 60299 interrupts console=5f6db98bbe6f load=57.51
+s3300 branch user=4.52 insns=[emu] stop: Halted — core0 114319846 + core1 65836201 insns in 5.8s wall = 30.9 Minsn/s; emulated 300.000s (72000000000 cycles); 271224 exceptions, 60299 interrupts console=5f6db98bbe6f load=56.51
+s3300 main user=4.59 insns=[emu] stop: Halted — core0 114319846 + core1 65836201 insns in 5.3s wall = 34.2 Minsn/s; emulated 300.000s (72000000000 cycles); 271224 exceptions, 60299 interrupts console=5f6db98bbe6f load=53.50
+s3300 branch user=4.44 insns=[emu] stop: Halted — core0 114319846 + core1 65836201 insns in 5.0s wall = 36.1 Minsn/s; emulated 300.000s (72000000000 cycles); 271224 exceptions, 60299 interrupts console=5f6db98bbe6f load=50.74
+s3300 main user=4.61 insns=[emu] stop: Halted — core0 114319846 + core1 65836201 insns in 13.6s wall = 13.3 Minsn/s; emulated 300.000s (72000000000 cycles); 271224 exceptions, 60299 interrupts console=5f6db98bbe6f load=49.71
+s3300 branch user=4.62 insns=[emu] stop: Halted — core0 114319846 + core1 65836201 insns in 13.8s wall = 13.0 Minsn/s; emulated 300.000s (72000000000 cycles); 271224 exceptions, 60299 interrupts console=5f6db98bbe6f load=50.22
+s3300 main user=4.45 insns=[emu] stop: Halted — core0 114319846 + core1 65836201 insns in 9.3s wall = 19.4 Minsn/s; emulated 300.000s (72000000000 cycles); 271224 exceptions, 60299 interrupts console=5f6db98bbe6f load=49.87
+s3300 branch user=4.51 insns=[emu] stop: Halted — core0 114319846 + core1 65836201 insns in 8.7s wall = 20.7 Minsn/s; emulated 300.000s (72000000000 cycles); 271224 exceptions, 60299 interrupts console=5f6db98bbe6f load=50.04
+s3300 main user=4.42 insns=[emu] stop: Halted — core0 114319846 + core1 65836201 insns in 7.2s wall = 24.9 Minsn/s; emulated 300.000s (72000000000 cycles); 271224 exceptions, 60299 interrupts console=5f6db98bbe6f load=50.12
+s3300 branch user=4.51 insns=[emu] stop: Halted — core0 114319846 + core1 65836201 insns in 8.0s wall = 22.4 Minsn/s; emulated 300.000s (72000000000 cycles); 271224 exceptions, 60299 interrupts console=5f6db98bbe6f load=50.74
+s3300 main user=4.46 insns=[emu] stop: Halted — core0 114319846 + core1 65836201 insns in 7.0s wall = 25.9 Minsn/s; emulated 300.000s (72000000000 cycles); 271224 exceptions, 60299 interrupts console=5f6db98bbe6f load=51.97
+s3300 branch user=4.37 insns=[emu] stop: Halted — core0 114319846 + core1 65836201 insns in 6.1s wall = 29.7 Minsn/s; emulated 300.000s (72000000000 cycles); 271224 exceptions, 60299 interrupts console=5f6db98bbe6f load=52.93
+s3300 main user=4.55 insns=[emu] stop: Halted — core0 114319846 + core1 65836201 insns in 6.7s wall = 26.8 Minsn/s; emulated 300.000s (72000000000 cycles); 271224 exceptions, 60299 interrupts console=5f6db98bbe6f load=53.32
+s3300 branch user=4.60 insns=[emu] stop: Halted — core0 114319846 + core1 65836201 insns in 6.3s wall = 28.7 Minsn/s; emulated 300.000s (72000000000 cycles); 271224 exceptions, 60299 interrupts console=5f6db98bbe6f load=52.81
+classic300 main user=2.16 insns=[emu] stop: Halted — core0 157911827 + core1 44380830 insns in 2.7s wall = 74.8 Minsn/s; emulated 300.000s (72000000000 cycles); 273400 exceptions, 60171 interrupts console=0a10fcfdfb66 load=52.81
+classic300 branch user=2.10 insns=[emu] stop: Halted — core0 157911827 + core1 44380830 insns in 2.5s wall = 81.5 Minsn/s; emulated 300.000s (72000000000 cycles); 273400 exceptions, 60171 interrupts console=0a10fcfdfb66 load=51.79
+classic300 main user=2.11 insns=[emu] stop: Halted — core0 157911827 + core1 44380830 insns in 2.7s wall = 76.1 Minsn/s; emulated 300.000s (72000000000 cycles); 273400 exceptions, 60171 interrupts console=0a10fcfdfb66 load=52.52
+classic300 branch user=2.18 insns=[emu] stop: Halted — core0 157911827 + core1 44380830 insns in 2.8s wall = 71.5 Minsn/s; emulated 300.000s (72000000000 cycles); 273400 exceptions, 60171 interrupts console=0a10fcfdfb66 load=52.52
+classic300 main user=2.20 insns=[emu] stop: Halted — core0 157911827 + core1 44380830 insns in 2.8s wall = 73.4 Minsn/s; emulated 300.000s (72000000000 cycles); 273400 exceptions, 60171 interrupts console=0a10fcfdfb66 load=52.88
+classic300 branch user=2.10 insns=[emu] stop: Halted — core0 157911827 + core1 44380830 insns in 2.5s wall = 80.1 Minsn/s; emulated 300.000s (72000000000 cycles); 273400 exceptions, 60171 interrupts console=0a10fcfdfb66 load=52.88
+classic300 main user=2.13 insns=[emu] stop: Halted — core0 157911827 + core1 44380830 insns in 3.1s wall = 66.1 Minsn/s; emulated 300.000s (72000000000 cycles); 273400 exceptions, 60171 interrupts console=0a10fcfdfb66 load=53.05
+classic300 branch user=2.14 insns=[emu] stop: Halted — core0 157911827 + core1 44380830 insns in 4.0s wall = 50.3 Minsn/s; emulated 300.000s (72000000000 cycles); 273400 exceptions, 60171 interrupts console=0a10fcfdfb66 load=52.33
+classic300 main user=2.13 insns=[emu] stop: Halted — core0 157911827 + core1 44380830 insns in 3.0s wall = 66.5 Minsn/s; emulated 300.000s (72000000000 cycles); 273400 exceptions, 60171 interrupts console=0a10fcfdfb66 load=52.33
+classic300 branch user=2.13 insns=[emu] stop: Halted — core0 157911827 + core1 44380830 insns in 2.7s wall = 74.1 Minsn/s; emulated 300.000s (72000000000 cycles); 273400 exceptions, 60171 interrupts console=0a10fcfdfb66 load=49.98
+classic300 main user=2.34 insns=[emu] stop: Halted — core0 157911827 + core1 44380830 insns in 3.3s wall = 61.2 Minsn/s; emulated 300.000s (72000000000 cycles); 273400 exceptions, 60171 interrupts console=0a10fcfdfb66 load=47.42
+classic300 branch user=2.18 insns=[emu] stop: Halted — core0 157911827 + core1 44380830 insns in 2.8s wall = 72.6 Minsn/s; emulated 300.000s (72000000000 cycles); 273400 exceptions, 60171 interrupts console=0a10fcfdfb66 load=47.42
+classic300 main user=2.10 insns=[emu] stop: Halted — core0 157911827 + core1 44380830 insns in 2.5s wall = 80.9 Minsn/s; emulated 300.000s (72000000000 cycles); 273400 exceptions, 60171 interrupts console=0a10fcfdfb66 load=48.58
+classic300 branch user=2.08 insns=[emu] stop: Halted — core0 157911827 + core1 44380830 insns in 2.5s wall = 81.7 Minsn/s; emulated 300.000s (72000000000 cycles); 273400 exceptions, 60171 interrupts console=0a10fcfdfb66 load=48.58
+c6 main user=2.87 insns=4800000000 30.000s console=bd69fbb9ac5c load=49.82
+c6 branch user=2.93 insns=4800000000 30.000s console=bd69fbb9ac5c load=50.23
+c6 main user=2.88 insns=4800000000 30.000s console=bd69fbb9ac5c load=50.23
+c6 branch user=2.93 insns=4800000000 30.000s console=bd69fbb9ac5c load=49.65
+c6 main user=2.96 insns=4800000000 30.000s console=bd69fbb9ac5c load=48.96
+c6 branch user=2.99 insns=4800000000 30.000s console=bd69fbb9ac5c load=49.28
+c6 main user=2.92 insns=4800000000 30.000s console=bd69fbb9ac5c load=49.28
+c6 branch user=2.86 insns=4800000000 30.000s console=bd69fbb9ac5c load=49.26
+c6 main user=2.92 insns=4800000000 30.000s console=bd69fbb9ac5c load=49.00
+c6 branch user=2.93 insns=4800000000 30.000s console=bd69fbb9ac5c load=49.00
+c6 main user=2.86 insns=4800000000 30.000s console=bd69fbb9ac5c load=49.00
+c6 branch user=2.88 insns=4800000000 30.000s console=bd69fbb9ac5c load=48.44
+c6 main user=2.83 insns=4800000000 30.000s console=bd69fbb9ac5c load=47.36
+c6 branch user=2.93 insns=4800000000 30.000s console=bd69fbb9ac5c load=46.61
+c6 main user=2.93 insns=4800000000 30.000s console=bd69fbb9ac5c load=46.24
+c6 branch user=2.95 insns=4800000000 30.000s console=bd69fbb9ac5c load=46.22
+c6 main user=2.83 insns=4800000000 30.000s console=bd69fbb9ac5c load=46.22
+c6 branch user=2.91 insns=4800000000 30.000s console=bd69fbb9ac5c load=47.09
+c3 main user=5.01 insns=4800000000 30.000s console=3b9d8d3eb053 load=47.64
+c3 branch user=4.95 insns=4800000000 30.000s console=3b9d8d3eb053 load=47.75
+c3 main user=4.96 insns=4800000000 30.000s console=3b9d8d3eb053 load=43.17
+c3 branch user=5.04 insns=4800000000 30.000s console=3b9d8d3eb053 load=41.88
+c3 main user=4.96 insns=4800000000 30.000s console=3b9d8d3eb053 load=40.61
+c3 branch user=5.00 insns=4800000000 30.000s console=3b9d8d3eb053 load=38.76
+c3 main user=4.88 insns=4800000000 30.000s console=3b9d8d3eb053 load=38.38
+c3 branch user=4.97 insns=4800000000 30.000s console=3b9d8d3eb053 load=37.07
+c3 main user=4.95 insns=4800000000 30.000s console=3b9d8d3eb053 load=35.54
+c3 branch user=5.07 insns=4800000000 30.000s console=3b9d8d3eb053 load=34.27
+c3 main user=5.11 insns=4800000000 30.000s console=3b9d8d3eb053 load=33.92
+c3 branch user=5.11 insns=4800000000 30.000s console=3b9d8d3eb053 load=33.53
+c3 main user=5.02 insns=4800000000 30.000s console=3b9d8d3eb053 load=32.29
+c3 branch user=4.99 insns=4800000000 30.000s console=3b9d8d3eb053 load=31.12
+c3 main user=5.08 insns=4800000000 30.000s console=3b9d8d3eb053 load=30.95
+c3 branch user=5.05 insns=4800000000 30.000s console=3b9d8d3eb053 load=30.96
+c3 main user=5.10 insns=4800000000 30.000s console=3b9d8d3eb053 load=31.76
+c3 branch user=5.01 insns=4800000000 30.000s console=3b9d8d3eb053 load=32.82
+s3300 main user=4.48 insns=[emu] stop: Halted — core0 114319846 + core1 65836201 insns in 5.3s wall = 33.9 Minsn/s; emulated 300.000s (72000000000 cycles); 271224 exceptions, 60299 interrupts console=5f6db98bbe6f load=37.67
+s3300 branch user=4.43 insns=[emu] stop: Halted — core0 114319846 + core1 65836201 insns in 5.2s wall = 34.4 Minsn/s; emulated 300.000s (72000000000 cycles); 271224 exceptions, 60299 interrupts console=5f6db98bbe6f load=37.37
+s3300 main user=4.43 insns=[emu] stop: Halted — core0 114319846 + core1 65836201 insns in 5.2s wall = 34.8 Minsn/s; emulated 300.000s (72000000000 cycles); 271224 exceptions, 60299 interrupts console=5f6db98bbe6f load=35.90
+s3300 branch user=4.47 insns=[emu] stop: Halted — core0 114319846 + core1 65836201 insns in 5.2s wall = 34.7 Minsn/s; emulated 300.000s (72000000000 cycles); 271224 exceptions, 60299 interrupts console=5f6db98bbe6f load=34.95
+s3300 main user=4.39 insns=[emu] stop: Halted — core0 114319846 + core1 65836201 insns in 5.2s wall = 34.9 Minsn/s; emulated 300.000s (72000000000 cycles); 271224 exceptions, 60299 interrupts console=5f6db98bbe6f load=33.83
+s3300 branch user=4.31 insns=[emu] stop: Halted — core0 114319846 + core1 65836201 insns in 4.6s wall = 39.3 Minsn/s; emulated 300.000s (72000000000 cycles); 271224 exceptions, 60299 interrupts console=5f6db98bbe6f load=32.72
+s3300 main user=4.54 insns=[emu] stop: Halted — core0 114319846 + core1 65836201 insns in 5.0s wall = 36.3 Minsn/s; emulated 300.000s (72000000000 cycles); 271224 exceptions, 60299 interrupts console=5f6db98bbe6f load=32.03
+s3300 branch user=4.55 insns=[emu] stop: Halted — core0 114319846 + core1 65836201 insns in 5.2s wall = 34.8 Minsn/s; emulated 300.000s (72000000000 cycles); 271224 exceptions, 60299 interrupts console=5f6db98bbe6f load=31.06
+s3300 main user=4.59 insns=[emu] stop: Halted — core0 114319846 + core1 65836201 insns in 6.1s wall = 29.5 Minsn/s; emulated 300.000s (72000000000 cycles); 271224 exceptions, 60299 interrupts console=5f6db98bbe6f load=30.58
+s3300 branch user=4.48 insns=[emu] stop: Halted — core0 114319846 + core1 65836201 insns in 5.8s wall = 31.2 Minsn/s; emulated 300.000s (72000000000 cycles); 271224 exceptions, 60299 interrupts console=5f6db98bbe6f load=30.45
+s3300 main user=4.39 insns=[emu] stop: Halted — core0 114319846 + core1 65836201 insns in 5.6s wall = 32.0 Minsn/s; emulated 300.000s (72000000000 cycles); 271224 exceptions, 60299 interrupts console=5f6db98bbe6f load=31.13
+s3300 branch user=4.49 insns=[emu] stop: Halted — core0 114319846 + core1 65836201 insns in 5.8s wall = 31.3 Minsn/s; emulated 300.000s (72000000000 cycles); 271224 exceptions, 60299 interrupts console=5f6db98bbe6f load=34.07
+s3300 main user=4.48 insns=[emu] stop: Halted — core0 114319846 + core1 65836201 insns in 5.7s wall = 31.4 Minsn/s; emulated 300.000s (72000000000 cycles); 271224 exceptions, 60299 interrupts console=5f6db98bbe6f load=34.94
+s3300 branch user=4.46 insns=[emu] stop: Halted — core0 114319846 + core1 65836201 insns in 6.1s wall = 29.8 Minsn/s; emulated 300.000s (72000000000 cycles); 271224 exceptions, 60299 interrupts console=5f6db98bbe6f load=36.31
+classic300 main user=2.08 insns=[emu] stop: Halted — core0 157911827 + core1 44380830 insns in 2.6s wall = 77.9 Minsn/s; emulated 300.000s (72000000000 cycles); 273400 exceptions, 60171 interrupts console=0a10fcfdfb66 load=38.44
+classic300 branch user=2.08 insns=[emu] stop: Halted — core0 157911827 + core1 44380830 insns in 2.6s wall = 77.1 Minsn/s; emulated 300.000s (72000000000 cycles); 273400 exceptions, 60171 interrupts console=0a10fcfdfb66 load=38.44
+classic300 main user=2.13 insns=[emu] stop: Halted — core0 157911827 + core1 44380830 insns in 2.7s wall = 74.4 Minsn/s; emulated 300.000s (72000000000 cycles); 273400 exceptions, 60171 interrupts console=0a10fcfdfb66 load=40.41
+classic300 branch user=2.24 insns=[emu] stop: Halted — core0 157911827 + core1 44380830 insns in 2.9s wall = 70.3 Minsn/s; emulated 300.000s (72000000000 cycles); 273400 exceptions, 60171 interrupts console=0a10fcfdfb66 load=40.41
+classic300 main user=2.09 insns=[emu] stop: Halted — core0 157911827 + core1 44380830 insns in 2.6s wall = 76.9 Minsn/s; emulated 300.000s (72000000000 cycles); 273400 exceptions, 60171 interrupts console=0a10fcfdfb66 load=42.22
+classic300 branch user=2.12 insns=[emu] stop: Halted — core0 157911827 + core1 44380830 insns in 2.7s wall = 73.9 Minsn/s; emulated 300.000s (72000000000 cycles); 273400 exceptions, 60171 interrupts console=0a10fcfdfb66 load=42.22
+classic300 main user=2.08 insns=[emu] stop: Halted — core0 157911827 + core1 44380830 insns in 2.7s wall = 76.0 Minsn/s; emulated 300.000s (72000000000 cycles); 273400 exceptions, 60171 interrupts console=0a10fcfdfb66 load=43.16
+classic300 branch user=2.16 insns=[emu] stop: Halted — core0 157911827 + core1 44380830 insns in 2.7s wall = 74.6 Minsn/s; emulated 300.000s (72000000000 cycles); 273400 exceptions, 60171 interrupts console=0a10fcfdfb66 load=44.43
+classic300 main user=2.07 insns=[emu] stop: Halted — core0 157911827 + core1 44380830 insns in 2.6s wall = 77.2 Minsn/s; emulated 300.000s (72000000000 cycles); 273400 exceptions, 60171 interrupts console=0a10fcfdfb66 load=44.43
+classic300 branch user=2.07 insns=[emu] stop: Halted — core0 157911827 + core1 44380830 insns in 2.7s wall = 75.5 Minsn/s; emulated 300.000s (72000000000 cycles); 273400 exceptions, 60171 interrupts console=0a10fcfdfb66 load=45.20
+classic300 main user=2.16 insns=[emu] stop: Halted — core0 157911827 + core1 44380830 insns in 2.8s wall = 72.9 Minsn/s; emulated 300.000s (72000000000 cycles); 273400 exceptions, 60171 interrupts console=0a10fcfdfb66 load=45.20
+classic300 branch user=2.09 insns=[emu] stop: Halted — core0 157911827 + core1 44380830 insns in 2.6s wall = 78.1 Minsn/s; emulated 300.000s (72000000000 cycles); 273400 exceptions, 60171 interrupts console=0a10fcfdfb66 load=45.34
+classic300 main user=2.14 insns=[emu] stop: Halted — core0 157911827 + core1 44380830 insns in 2.7s wall = 74.9 Minsn/s; emulated 300.000s (72000000000 cycles); 273400 exceptions, 60171 interrupts console=0a10fcfdfb66 load=45.34
+classic300 branch user=2.08 insns=[emu] stop: Halted — core0 157911827 + core1 44380830 insns in 2.6s wall = 77.3 Minsn/s; emulated 300.000s (72000000000 cycles); 273400 exceptions, 60171 interrupts console=0a10fcfdfb66 load=46.35

@@ -370,6 +370,11 @@ impl Peripherals {
         }
         if addr == PERIPH_BASE + 0xc0018 && v & (1 << 11) != 0 { self.ledc = Ledc::new(LedcLayout::C3); }
         if addr == PERIPH_BASE + 0xc0010 || addr == PERIPH_BASE + 0xc0018 {
+            // I2C_EXT0_RST: see `I2c::reset`.
+            if addr == PERIPH_BASE + 0xc0018 && v & (1 << 7) != 0 {
+                self.i2c.reset(); self.refresh_optional(0x13);
+                self.pin_irqs_enabled = self.spi2.int_ena | self.rmt.rmt.int_ena != 0;
+            }
             self.ledc.clock_enabled = self.system.read(0x10) & (1 << 11) != 0 && self.system.read(0x18) & (1 << 11) == 0;
             self.refresh_optional(0x19);
         }
@@ -381,6 +386,17 @@ impl Peripherals {
         }
         self.refresh_work();
         pin_block
+    }
+
+    /// Whether a device advances with time and neither `cycles_until_timer` nor the bounds of
+    /// `idle_skip_limit` say when it next acts (EX283): deep sleep's wake timer; the RTC watchdog
+    /// (RTC_CNTL_WDTCONFIG0_REG 0x90, WDT_EN bit 31: IDF v5.5.5
+    /// components/soc/esp32c3/register/soc/rtc_cntl_reg.h, v4.4.8
+    /// components/soc/esp32c3/include/soc/rtc_cntl_reg.h); I2S RX, whose DMA is fed by the round; an
+    /// LEDC interrupt other than a fade's end; and a BLE event waiting for the one before it.
+    pub(crate) fn untimed_activity(&self) -> bool {
+        self.rtc.deep_sleep || self.rtc.ram.read(0x90) & (1 << 31) != 0 || self.i2s_rx || self.ledc.untimed_interrupt()
+            || self.ble_lc.event_queued()
     }
 
     /// Recompute after MMIO or host AP configuration, not on idle scheduler rounds.
