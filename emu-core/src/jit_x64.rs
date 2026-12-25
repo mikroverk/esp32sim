@@ -20,9 +20,9 @@ impl Cond { pub fn invert(self) -> Cond {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Alu { Add = 0, Or = 1, And = 4, Sub = 5, Xor = 6, Cmp = 7 }
 
-/// Shift operations (the `/digit` of opcodes 0xC1, 0xD1 and 0xD3).
+/// Shift and rotate operations (the `/digit` of opcodes 0xC1, 0xD1 and 0xD3).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Sh { Shl = 4, Shr = 5, Sar = 7 }
+pub enum Sh { Rol = 0, Ror = 1, Shl = 4, Shr = 5, Sar = 7 }
 
 /// A memory operand `[base + index * (1 << scale) + disp]`.
 #[derive(Clone, Copy)]
@@ -110,6 +110,7 @@ impl Asm {
     pub fn load_s16(&mut self, dst: Reg, m: Mem) { self.op_rm(false, false, &[0x0f, 0xbf], dst, m); }
     pub fn movzx8(&mut self, dst: Reg, src: Reg) { self.op_rr(false, true, &[0x0f, 0xb6], dst, src); }
     pub fn movzx16(&mut self, dst: Reg, src: Reg) { self.op_rr(false, false, &[0x0f, 0xb7], dst, src); }
+    pub fn movsx8(&mut self, dst: Reg, src: Reg) { self.op_rr(false, true, &[0x0f, 0xbe], dst, src); }
     pub fn movsx16(&mut self, dst: Reg, src: Reg) { self.op_rr(false, false, &[0x0f, 0xbf], dst, src); }
     /// `movsxd dst64, src32`
     pub fn movsxd(&mut self, dst: Reg, src: Reg) { self.op_rr(true, false, &[0x63], dst, src); }
@@ -140,6 +141,13 @@ impl Asm {
         if i8::try_from(imm as i32).is_ok() { self.op_rm(false, false, &[0x83], op as u8, m); self.b(imm as u8); }
         else { self.op_rm(false, false, &[0x81], op as u8, m); self.d32(imm); }
     }
+    /// `op qword [m], imm` (sign-extended imm8 or imm32)
+    pub fn alu_mi_q(&mut self, op: Alu, m: Mem, imm: i32) {
+        if i8::try_from(imm).is_ok() { self.op_rm(true, false, &[0x83], op as u8, m); self.b(imm as u8); }
+        else { self.op_rm(true, false, &[0x81], op as u8, m); self.d32(imm as u32); }
+    }
+    /// `op dst, dword [m]`
+    pub fn alu_rm(&mut self, op: Alu, dst: Reg, m: Mem) { self.op_rm(false, false, &[(op as u8) << 3 | 3], dst, m); }
     pub fn test(&mut self, a: Reg, b: Reg) { self.op_rr(false, false, &[0x85], b, a); }
     pub fn test_ri(&mut self, r: Reg, imm: u32) { if r == RAX { self.b(0xa9); } else { self.op_rr(false, false, &[0xf7], 0, r); } self.d32(imm); }
     pub fn add(&mut self, d: Reg, s: Reg) { self.alu(Alu::Add, d, s); }
@@ -155,10 +163,17 @@ impl Asm {
     /// sign-extend eax into edx
     pub fn cdq(&mut self) { self.b(0x99); }
     pub fn bsr(&mut self, dst: Reg, src: Reg) { self.op_rr(false, false, &[0x0f, 0xbd], dst, src); }
+    /// ZF = `src` is 0 (then `dst` is undefined), else `dst` = its lowest set bit
+    pub fn bsf(&mut self, dst: Reg, src: Reg) { self.op_rr(false, false, &[0x0f, 0xbc], dst, src); }
+    pub fn bswap(&mut self, r: Reg) { self.rex(false, 0, 0, r, false); self.b(0x0f); self.b(0xc8 + (r & 7)); }
     /// CF = bit (`bit` mod 32) of `r`
     pub fn bt(&mut self, r: Reg, bit: Reg) { self.op_rr(false, false, &[0x0f, 0xa3], bit, r); }
     /// CF = that bit, then clear it
     pub fn btr(&mut self, r: Reg, bit: Reg) { self.op_rr(false, false, &[0x0f, 0xb3], bit, r); }
+    /// CF = that bit, then set it
+    pub fn bts(&mut self, r: Reg, bit: Reg) { self.op_rr(false, false, &[0x0f, 0xab], bit, r); }
+    /// CF = that bit, then flip it
+    pub fn btc(&mut self, r: Reg, bit: Reg) { self.op_rr(false, false, &[0x0f, 0xbb], bit, r); }
     /// `inc dword [m]`
     pub fn inc_m(&mut self, m: Mem) { self.op_rm(false, false, &[0xff], 0, m); }
     /// Shift by an immediate (the one-bit form for 1, as clang picks).
@@ -295,6 +310,25 @@ mod tests {
         t!("shr eax, cl", a.shift_cl(Sh::Shr, RAX));
         t!("sar eax, cl", a.shift_cl(Sh::Sar, RAX));
         t!("shr rax, cl", a.shift_cl_q(Sh::Shr, RAX));
+        t!("rol eax, cl", a.shift_cl(Sh::Rol, RAX));
+        t!("ror r9d, cl", a.shift_cl(Sh::Ror, R9));
+        t!("ror eax, 7", a.shift(Sh::Ror, RAX, 7));
+        t!("ror eax, 1", a.shift(Sh::Ror, RAX, 1));
+        t!("movsx eax, al", a.movsx8(RAX, RAX));
+        t!("movsx ecx, sil", a.movsx8(RCX, RSI));
+        t!("add qword ptr [rbx + 0x210], 7", a.alu_mi_q(Alu::Add, mem(RBX, 0x210), 7));
+        t!("add qword ptr [r12 + 8], 0x1234", a.alu_mi_q(Alu::Add, mem(R12, 8), 0x1234));
+        t!("cmp dword ptr [r13 + 0x1230], 5", a.alu_mi(Alu::Cmp, mem(R13, 0x1230), 5));
+        t!("add eax, dword ptr [rbx + 0x44]", a.alu_rm(Alu::Add, RAX, mem(RBX, 0x44)));
+        t!("cmp r9d, dword ptr [r13 + 0x1230]", a.alu_rm(Alu::Cmp, R9, mem(R13, 0x1230)));
+        t!("sub eax, dword ptr [rsp + 8]", a.alu_rm(Alu::Sub, RAX, mem(RSP, 8)));
+        t!("bsf eax, eax", a.bsf(RAX, RAX));
+        t!("bsf ecx, r10d", a.bsf(RCX, R10));
+        t!("bswap eax", a.bswap(RAX));
+        t!("bswap r9d", a.bswap(R9));
+        t!("bts eax, ecx", a.bts(RAX, RCX));
+        t!("btc eax, ecx", a.btc(RAX, RCX));
+        t!("btc r8d, r9d", a.btc(R8, R9));
         t!("push rbx", a.push(RBX));
         t!("push r15", a.push(R15));
         t!("pop rbp", a.pop(RBP));
