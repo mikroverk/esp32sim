@@ -8,13 +8,13 @@ sltiu signed: killed
 maxu signed: killed
 sext.b zero-extends: killed
 bltu signed: killed
+jalr links first: killed
 mulhu sign-extends: killed
-jalr links first: SURVIVED
 a trap's pc overwritten: killed
 load that stops loses its value: killed
 one page's version checked: killed
 no version test in a transition: killed
-no stale test after h_exec: SURVIVED
+no stale test after h_exec: killed
 an exit counts one less: killed
 no budget test in a transition: killed
 no stale test after a store: killed

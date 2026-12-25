@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """table.py [--samples] FILE...: medians of bench.py's output, or of a samples file, per CPU model and workload.
 
-Every arm is compared with `main`: the change of the median user time, and in how many pairs of one round
+Every arm is compared with `main` of the same jobs: the change of the median user time, and in how many pairs of one round
 it was slower. `# <CPU model>` starts a job. --samples prints the user times alone, a line per job, workload and
 arm in round order: the form kept here. A run that failed or did other work than the first one is counted."""
 import collections, re, statistics as S, sys
@@ -32,6 +32,7 @@ for cpu in sorted(set(jobs)):
         m = t[cpu, wl, "main"]; row = [f"{S.median(m.values()):.2f}"]
         for a in arms:
             if a == "main": continue
-            v = t[cpu, wl, a]; both = [k for k in v if k in m]
-            row.append(f"{(S.median(v.values()) / S.median(m.values()) - 1) * 100:+.1f}% ({sum(v[k] > m[k] for k in both)}/{len(both)})")
+            v = t[cpu, wl, a]; both = [k for k in v if k in m]    # an arm may be in some of the jobs only
+            if not both: row.append("-"); continue
+            row.append(f"{(S.median(v[k] for k in both) / S.median(m[k] for k in both) - 1) * 100:+.1f}% ({sum(v[k] > m[k] for k in both)}/{len(both)})")
         print(f"| {wl} | " + " | ".join(row) + " |")

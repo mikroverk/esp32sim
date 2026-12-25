@@ -1,16 +1,17 @@
 # EX285: the RV32 JIT on x86-64
 
 **In short:** on x86-64 Linux the C3, C6, P4 and S31 now compile their hot blocks to native code. CoreMark
-runs 1.6 to 2.4 times faster than on main, Wi-Fi and BLE images use 14 to 31 % less CPU (with a `--hostfwd` listener 14 % less to 2 % more), and the guest does exactly
-the same work. One workload of twenty is about 2 % slower on two of four CPUs.
+runs 1.6 to 2.4 times faster than on main, Wi-Fi and BLE images use 11 to 30 % less CPU, and the guest does exactly
+the same work. One workload of twenty, a C3 station with a `--hostfwd` listener, is about 2 % slower on three of five CPUs.
 
 Before this change `riscv-rv32/src/jit.rs` had AArch64 and WebAssembly backends, and x86-64 hosts ran the decoded
 blocks through the interpreter. `jit/x64.rs` mirrors the AArch64 emitter; `jit/host.rs` holds the executable memory,
 the helper table and the call into compiled code for both.
 
 Main is `60e94fc3`. The backend is `f07b2394`, two more tests are `61bd54f3`, and `783aaace` keeps `Blocks::flush` inline
-on x86-64 (see "Code layout"). Speed and identity below are `783aaace`; thresholds, layout and AArch64 are `f07b2394`,
-whose emitter is the same; the attribute does not apply on AArch64.
+on x86-64 (see "Code layout"). `ad7cb8c6` only adds a CI step. Speed and identity below
+are `783aaace`; thresholds, layout and most AArch64 runs are `f07b2394`, whose emitter is the same (the attribute does not apply
+on AArch64).
 
 ## Correctness
 
@@ -19,7 +20,7 @@ whose emitter is the same; the attribute does not apply on AArch64.
   core executed and a hash over the cycle, core, line and instruction count of every interrupt and exception. (The CLI's
   own `insns` counts slept cycles too, so it is the weaker check.) Instructions, trap hash, interrupt and exception
   counts, console SHA-256 and end-of-run report are equal in all five arms of every workload.
-- **Every timed run too:** 2,604 runs for the speed table, 7,440 for the thresholds, 1,470 for the layout and 2,754 on
+- **Every timed run too:** 7,564 runs for the speed table, 7,440 for the thresholds, 1,470 for the layout and 4,242 on
   AArch64 have the same report and console within their workload, all with exit status 0.
 - **Differential tests** (`riscv-rv32/tests/blocks_differential.rs`), compiled code against the interpreter, pass on both
   native backends. New: every native instruction on 17 x 17 edge operands, with `rd` equal to either source and x0;
@@ -27,49 +28,52 @@ whose emitter is the same; the attribute does not apply on AArch64.
   memory; `jalr` through its own link register; an atomic that rewrites the next instruction of its block.
 - **Mutants:** 24 faults in the x86-64 emitter (`mutate.py`, `mutants.txt`). The tests of `f07b2394` killed 22. The two
   survivors, linking before reading the base of `jalr` and no version check after `h_exec`, were real gaps; the last
-  two tests above were added for them and kill both.
+  two tests above were added for them (`61bd54f3`), and with them all 24 are killed.
 - **Encoder:** 19 encodings were added to `emu-core/src/jit_x64.rs`; all 263 match clang's assembler.
-- **CI** on the contributor's fork at `f07b2394`: the full workflow passed, 2,877 tests on x86-64 and 248 on AArch64.
-  Goldens are unchanged and none was regenerated.
+- **The block interpreter keeps its test.** Until now the x86-64 CI job ran these tests without a JIT. With one on every native
+  host, a fault in `block::run` (the `plain_end` test dropped, so a self-loop can skip the interrupt test) passed 13 of 13; with
+  `RV32_JIT=0` the random programs catch it. CI now runs the file that way too.
+- **Goldens** are unchanged and none was regenerated.
 
 ## Speed
 
-`bench.py` on GitHub `ubuntu-24.04` runners, rustc 1.101.0. Each job alternates main, the branch with `RV32_JIT=0` and the
-branch, 7 rounds (3 for CoreMark and Scintilla), the order rotating every round. Ten jobs were started; three failed to
-download the ROMs and measured nothing. Change of the median user time against main:
+`bench.py` on GitHub `ubuntu-24.04` runners, rustc 1.101.0. Each job alternates main and the branch
+(and other arms), 7 rounds (3 for CoreMark and Scintilla), the order rotating every round. Two runs of ten jobs; three jobs
+failed to download the ROMs and measured nothing, which leaves 17. Change of the median user time against main:
 
-| workload | AMD EPYC 7763 (1 job) | AMD EPYC 9V45 (1 job) | AMD EPYC 9V74 (1 job) | Intel Xeon 6975P-C (4 jobs) |
-|---|---|---|---|---|
-| c3-coremark | 20.39 s, -52.2 % | 10.81 s, -53.8 % | 16.45 s, -55.1 % | 12.56 s, -46.2 % |
-| c6-coremark | 20.49 s, -58.8 % | 10.08 s, -58.1 % | 15.33 s, -59.1 % | 11.59 s, -50.7 % |
-| p4-coremark | 24.55 s, -45.7 % | 13.03 s, -49.2 % | 20.03 s, -47.9 % | 16.62 s, -37.6 % |
-| p4-scintilla | 10.77 s, -16.6 % | 5.87 s, -21.9 % | 8.43 s, -13.2 % | 9.11 s, -12.1 % |
-| c3-http | 0.51 s, -21.9 % | 0.28 s, -25.5 % | 0.40 s, -24.9 % | 0.33 s, -14.9 % |
-| c6-http | 0.60 s, -28.9 % | 0.32 s, -30.1 % | 0.47 s, -30.7 % | 0.39 s, -19.7 % |
-| c3-gatt | 0.29 s, -21.4 % | 0.15 s, -21.3 % | 0.22 s, -17.6 % | 0.18 s, -14.0 % |
-| c6-gatt | 0.33 s, -25.5 % | 0.16 s, -19.8 % | 0.24 s, -20.0 % | 0.20 s, -17.1 % |
-| c3-gatt-flood | 1.66 s, -20.7 % | 0.91 s, -27.6 % | 1.26 s, -20.4 % | 1.08 s, -15.2 % |
-| c6-gatt-flood | 1.74 s, -25.2 % | 0.93 s, -26.4 % | 1.28 s, -23.0 % | 1.11 s, -18.5 % |
-| c3-wifi-station | 0.46 s, -21.0 % | 0.26 s, -23.4 % | 0.36 s, -23.6 % | 0.30 s, -14.1 % |
-| c6-wifi-station | 0.52 s, -26.2 % | 0.28 s, -29.0 % | 0.40 s, -29.5 % | 0.33 s, -17.2 % |
-| c3-station-hostfwd | 2.92 s, +1.9 % | 1.57 s, -3.1 % | 2.24 s, -2.7 % | 2.04 s, +2.1 % |
-| c6-station-hostfwd | 2.36 s, -13.8 % | 1.00 s, -8.0 % | 1.50 s, -8.0 % | 1.28 s, -6.7 % |
-| c3-crypto-tls | 1.46 s, -34.4 % | 0.80 s, -38.6 % | 1.11 s, -36.3 % | 0.92 s, -25.0 % |
-| c6-crypto-tls | 0.61 s, -28.1 % | 0.32 s, -28.7 % | 0.47 s, -29.3 % | 0.38 s, -19.2 % |
-| c3-hello | 0.17 s, -28.5 % | 0.09 s, -25.8 % | 0.13 s, -26.2 % | 0.10 s, -17.3 % |
-| c6-hello | 0.18 s, -31.6 % | 0.09 s, -30.7 % | 0.14 s, -32.6 % | 0.10 s, -21.2 % |
-| p4-hello | 32.25 s, -13.6 % | 16.46 s, -2.5 % | 25.84 s, -1.6 % | 31.69 s, -0.8 % |
-| s31-mosaico | 9.73 s, -19.6 % | 5.19 s, -18.9 % | 7.46 s, -20.7 % | 6.17 s, -9.3 % |
+| workload | AMD EPYC 7763 (3 jobs) | AMD EPYC 9V45 (4 jobs) | AMD EPYC 9V74 (5 jobs) | Intel Xeon Platinum 8573C (1 job) | Intel Xeon 6975P-C (4 jobs) |
+|---|---|---|---|---|---|
+| c3-coremark | 20.52 s, -52.3 % | 11.08 s, -52.5 % | 16.44 s, -54.8 % | 16.23 s, -46.0 % | 12.56 s, -46.2 % |
+| c6-coremark | 20.08 s, -58.0 % | 10.32 s, -57.7 % | 15.33 s, -59.1 % | 15.06 s, -50.0 % | 11.59 s, -50.7 % |
+| p4-coremark | 24.55 s, -45.7 % | 13.25 s, -49.9 % | 20.03 s, -47.9 % | 20.46 s, -39.0 % | 16.62 s, -37.6 % |
+| p4-scintilla | 10.86 s, -16.6 % | 5.90 s, -19.7 % | 8.44 s, -13.3 % | 10.30 s, -9.2 % | 9.11 s, -12.1 % |
+| c3-http | 0.51 s, -22.2 % | 0.28 s, -25.1 % | 0.40 s, -24.8 % | 0.43 s, -14.3 % | 0.33 s, -14.9 % |
+| c6-http | 0.60 s, -28.4 % | 0.33 s, -30.2 % | 0.47 s, -30.4 % | 0.50 s, -18.6 % | 0.39 s, -19.7 % |
+| c3-gatt | 0.29 s, -21.4 % | 0.16 s, -20.0 % | 0.22 s, -17.1 % | 0.23 s, -10.9 % | 0.18 s, -14.0 % |
+| c6-gatt | 0.33 s, -25.4 % | 0.17 s, -20.7 % | 0.24 s, -21.0 % | 0.25 s, -15.4 % | 0.20 s, -17.1 % |
+| c3-gatt-flood | 1.66 s, -20.0 % | 0.94 s, -24.9 % | 1.26 s, -20.7 % | 1.40 s, -15.3 % | 1.08 s, -15.2 % |
+| c6-gatt-flood | 1.74 s, -24.6 % | 0.97 s, -27.2 % | 1.29 s, -23.4 % | 1.44 s, -18.4 % | 1.11 s, -18.5 % |
+| c3-wifi-station | 0.46 s, -21.0 % | 0.26 s, -23.1 % | 0.36 s, -23.5 % | 0.39 s, -13.9 % | 0.30 s, -14.1 % |
+| c6-wifi-station | 0.51 s, -25.9 % | 0.28 s, -28.2 % | 0.40 s, -29.0 % | 0.43 s, -17.1 % | 0.33 s, -17.2 % |
+| c3-station-hostfwd | 2.92 s, +1.8 % | 1.57 s, -2.5 % | 2.24 s, -2.6 % | 2.76 s, +2.0 % | 2.04 s, +2.1 % |
+| c6-station-hostfwd | 2.37 s, -14.1 % | 1.02 s, -8.0 % | 1.51 s, -7.4 % | 1.81 s, -3.3 % | 1.28 s, -6.7 % |
+| c3-crypto-tls | 1.46 s, -34.5 % | 0.81 s, -37.4 % | 1.11 s, -36.2 % | 1.17 s, -24.5 % | 0.92 s, -25.0 % |
+| c6-crypto-tls | 0.61 s, -28.1 % | 0.33 s, -29.3 % | 0.47 s, -28.8 % | 0.49 s, -19.5 % | 0.38 s, -19.2 % |
+| c3-hello | 0.17 s, -27.9 % | 0.09 s, -24.3 % | 0.13 s, -26.0 % | 0.13 s, -15.3 % | 0.10 s, -17.3 % |
+| c6-hello | 0.18 s, -33.0 % | 0.09 s, -30.7 % | 0.13 s, -31.3 % | 0.13 s, -20.3 % | 0.10 s, -21.2 % |
+| p4-hello | 32.53 s, -13.4 % | 17.91 s, -8.7 % | 25.36 s, +0.3 % | 33.85 s, -10.1 % | 31.69 s, -0.8 % |
+| s31-mosaico | 9.77 s, -20.0 % | 5.25 s, -18.9 % | 7.48 s, -20.9 % | 7.94 s, -11.0 % | 6.17 s, -9.3 % |
 
-The seconds are main's. `speed.txt` has every sample; `table.py speed.txt` prints this with the `RV32_JIT=0` arm and the
-number of pairs the branch was slower in.
+The seconds are main's. `speed.txt` and `speed-2.txt` have every sample; `table.py speed.txt speed-2.txt` prints this
+as arm `h32`, with the other arms and the number of pairs each was slower in.
 
-- The JIT was slower than main in no pair of eighteen workloads. `p4-hello`, where the P4 mostly idles, was slower
-  in some pairs on two CPUs and faster in the median on all four.
-- `c3-station-hostfwd` is +1.9 % on the EPYC 7763 (7 of 7 pairs) and +2.1 % on the Xeon 6975P-C (28 of 28), and faster on
-  the other two. A `--hostfwd` listener keeps the 64-cycle idle steps (EX283), so nearly all of that run is the machine
+- The JIT was slower than main in no pair of eighteen workloads. `p4-hello`, where the P4 mostly idles, is +0.3 %
+  on the EPYC 9V74 (slower in 21 of 35 pairs) and 1 to 13 % faster on the other four.
+- `c3-station-hostfwd` is +1.8 % on the EPYC 7763, +2.0 % on the Xeon 8573C and +2.1 % on the Xeon 6975P-C, slower in
+  every one of 56 pairs, and 3 % faster on the other two. A `--hostfwd` listener keeps the 64-cycle idle steps (EX283), so nearly all of that run is the machine
   loop, which this change does not edit; see "Code layout".
-- `RV32_JIT=0` is between -14 % and +5 % against main: on main the x86-64 build had no JIT to switch off.
+- `RV32_JIT=0` (seven jobs) is between -14 % and +5 % against main: on main the x86-64 build had no JIT to switch off. It is
+  slower on `c3-station-hostfwd` (up to +4.7 %) and, on the Xeon 6975P-C, on `s31-mosaico` (+3.5 %, 27 of 28 pairs).
 
 Workloads: `*-hello`, `*-wifi-station`, `*-crypto-tls` and `s31-mosaico` are the committed demo images, `p4-scintilla` is
 fetched by `tools/fetch-p4-firmware.sh`; `http`, `gatt` and `coremark` are ESP-IDF v5.5.4 builds of
@@ -98,17 +102,26 @@ blocks aligned to 32 bytes (`main-al`, `branch-al`, `-C llvm-args=-align-all-nof
 
 - main moves by -9 to +36 % when only that attribute changes, and by up to -19 % with aligned blocks.
 - The branch with `flush` inlined is faster than main on `c6-station-hostfwd` on all six CPUs, and on `p4-hello` on five
-  (+1.9 % on the EPYC 9V74 in that run, -1.6 % in the speed run). `c3-station-hostfwd` pays 1 to 2 % on four CPUs.
+  (+1.9 % on the EPYC 9V74 in that run, +0.3 % in the speed runs). `c3-station-hostfwd` pays 1 to 2 % on four CPUs.
 
-So `783aaace` restores main's inlining on x86-64 only. This is a property of these builds, not a guarantee: the next
+So `783aaace` restores main's inlining on x86-64 only.
+
+**Tried instead, not kept:** `#[cold] #[inline(never)]` on `State::forget` and no attribute on `flush`, on every architecture. The
+compiler then inlines `flush` by itself. Arm `cold` in `speed-2.txt` and `aarch64-2.txt`, in the same jobs as `783aaace`: it removes the
+loss on `c3-station-hostfwd` (-0.5 to -5.7 % against main on four CPUs) but gives up part of the gain on `p4-hello` (EPYC 9V45 +2.8 %
+against main, `783aaace` -9.0 %) and `p4-scintilla`, and on the Neoverse-N2 it costs `p4-coremark` +2.9 %, `s31-mosaico` +1.7 % and
+`p4-scintilla` +1.5 % against main. AArch64 was to stay as it is, so the x86-64 attribute stays.
+
+This is a property of these builds, not a guarantee: the next
 change to the machine loop can move it again.
 
 ## AArch64
 
-`aarch64.txt`: three `ubuntu-24.04-arm` jobs (Neoverse-N2), main against `f07b2394`, with a second run of main's binary
-as the A/A arm. The AArch64 code generator is untouched, and its memory and helpers moved to `jit/host.rs`. 19 workloads are
-within -1.0 and +1.0 % (A/A -0.3 to +0.4 %). `p4-hello` is +1.8 % (27 of 27 pairs); with aligned blocks main and the branch are
-+0.6 and +0.7 % there, so it is layout too. The attribute of `783aaace` is x86-64 only: on AArch64 it made `p4-hello` 1 % slower.
+`aarch64.txt` and `aarch64-2.txt`: six `ubuntu-24.04-arm` jobs, main against the branch (arm `h32`: `f07b2394` in the first file, `783aaace`
+in the second); `main2` is a second run of main's binary. The AArch64 code generator is untouched, and its memory and helpers moved to
+`jit/host.rs`. On the Neoverse-N2 (five jobs) 19 workloads are within -0.6 and +1.0 % (A/A -0.3 to +0.4 %), and `p4-hello` is +1.8 %, slower in
+all 41 pairs. With aligned blocks main and the branch are +0.6 and +0.7 % there, so it is layout too. On the Neoverse-V3 (one job) all are
+within -2.6 and +1.4 %, `p4-hello` -0.9 %. Forcing `flush` inline on AArch64 as well made `p4-hello` 1 % slower.
 
 ## Limits
 
