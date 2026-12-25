@@ -61,7 +61,8 @@ pub fn run_machine_until<S: Soc>(m: &mut Machine<S>, t_ns: u64, insns: &mut u64,
         m.max_cycles = limit;
         if script_stop { m.max_cycles = 0; return Err("the script stopped the run".into()); }
         match stop {
-            Stop::Halted | Stop::MaxInsns => {}
+            // a board's stop request is for a host that links the library; the run goes on
+            Stop::Halted | Stop::MaxInsns | Stop::Requested => {}
             Stop::SwReset => {
                 let cause = m.bus.reset_cause();
                 eprintln!("[emu] chip reset at t={:.3}s: cause {:#x} ({})", m.seconds(), cause, esp_periph::reset_cause_name(cause));

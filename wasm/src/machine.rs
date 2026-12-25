@@ -57,6 +57,8 @@ impl<S: Soc> MachineApi for Machine<S> {
             match self.run(u64::MAX) {
                 Stop::Halted | Stop::MaxInsns => return 0,
                 Stop::SwReset => reboot(self),
+                // nothing in the page requests one; finish the slice
+                Stop::Requested => {}
                 Stop::Unimplemented(pc, raw) => { log(&format!("[emu] unimplemented instruction at {:08x} {} (raw {:#x})", pc, self.sym(pc), raw)); return 2; }
                 Stop::Ebreak(pc) => { log(&format!("[emu] ebreak at {:08x} {}", pc, self.sym(pc))); return 3; }
                 Stop::Breakpoint(_) => return 3,
