@@ -804,7 +804,8 @@ impl<S: Soc> Machine<S> {
             if busy != usize::MAX {
                 let k = self.vq_quanta(max_insns - n, n, &on, busy);
                 if k > 1 {
-                    match self.vq_run(k, &on, &mut n, busy) {
+                    let ran = if S::VQ_DEFAULT > 1 && cfg!(not(target_arch = "wasm32")) { self.vq_run_apart(k, &on, &mut n, busy) } else { self.vq_run(k, &on, &mut n, busy) };
+                    match ran {
                         Err(stop) => return stop,
                         Ok(None) => continue,
                         Ok(Some(at)) => { resume_at = at; resume_core = busy; }
@@ -922,10 +923,8 @@ impl<S: Soc> Machine<S> {
 
     /// EX133/EX144: run `busy` alone for up to `k` quanta and close the rounds it completed. `Some` is
     /// how far it got into the round it stopped in, which the scheduling loop finishes the ordinary
-    /// way; `None` is a stop at a round boundary. Out of line natively: the loop's ordinary rounds
-    /// measured slower with a second copy of the dispatch in it.
-    #[cfg_attr(target_arch = "wasm32", inline(always))]
-    #[cfg_attr(not(target_arch = "wasm32"), inline(never))]
+    /// way; `None` is a stop at a round boundary.
+    #[inline(always)]
     fn vq_run(&mut self, k: u64, on: &[bool; 4], n: &mut u64, busy: usize) -> Result<Option<u64>, Stop> {
         let total = (k * self.quantum) as u32;
         let mut left = total;
@@ -962,6 +961,11 @@ impl<S: Soc> Machine<S> {
         }
         Ok(if pos > 0 && pos.is_multiple_of(self.quantum) { None } else { Some(pos % self.quantum) })
     }
+
+    /// `vq_run` out of line, for a chip that uses it natively: its ordinary rounds measured slower with a
+    /// second copy of the dispatch in the loop. The S3's idle rounds measured slower with the call in it.
+    #[inline(never)]
+    fn vq_run_apart(&mut self, k: u64, on: &[bool; 4], n: &mut u64, busy: usize) -> Result<Option<u64>, Stop> { self.vq_run(k, on, n, busy) }
 
     /// EX133/EX144: how many quanta the sole busy core may run in one budget. Every bound keeps the boundaries
     /// inside the run free of work: no device flush, script event, page push, peer wake-up, console
