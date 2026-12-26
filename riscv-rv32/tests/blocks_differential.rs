@@ -282,6 +282,92 @@ fn blocks_match_the_interpreter_on_random_programs() {
     assert!(blocks > programs, "the programs must exercise blocks");
 }
 
+/// Every instruction the JIT compiles, on every pair of edge operands, against the interpreter: the
+/// host's own rules for shift counts, flags, division and extension must not show. Each runs with
+/// the result in a register of its own, over either operand, from x0 and into x0.
+#[test]
+fn native_instructions_match_on_edge_operands() {
+    const EDGE: [u32; 17] = [0, 1, 2, 5, 31, 32, 33, 63, 0x7f, 0x80, 0x7fff, 0x8000, 0xffff, 0x7fff_ffff, 0x8000_0000, 0x8000_0001, 0xffff_ffff];
+    type Enc = Box<dyn Fn(u32, u32, u32) -> u32>;
+    let mut ops: Vec<Enc> = Vec::new();
+    // the base ISA and M, sub and sra, then Zba, Zbb and Zbs with two registers
+    let reg = (0..8).map(|f3| (0, f3)).chain((0..8).map(|f3| (1, f3))).chain([(0x20, 0), (0x20, 5),
+        (0x10, 2), (0x10, 4), (0x10, 6), (0x20, 7), (0x20, 6), (0x20, 4), (5, 4), (5, 5), (5, 6), (5, 7), (0x30, 1), (0x30, 5), (0x24, 1), (0x24, 5), (0x34, 1), (0x14, 1)]);
+    for (f7, f3) in reg { ops.push(Box::new(move |rd, a, b| r_type(f7, f3, rd, a, b))); }
+    for f3 in [0, 2, 3, 4, 6, 7] { for imm in [0, 1, -1, 127, 128, -128, -129, 2047, -2048] { ops.push(Box::new(move |rd, a, _| i_type(0x13, f3, rd, a, imm))); } }
+    // slli, srli, srai, then rori, bclri, bexti, binvi, bseti
+    for (imm, f3) in [(0, 1), (0, 5), (0x400, 5), (0x600, 5), (0x480, 1), (0x480, 5), (0x680, 1), (0x280, 1)] {
+        for sh in [0, 1, 7, 8, 30, 31] { ops.push(Box::new(move |rd, a, _| i_type(0x13, f3, rd, a, imm | sh))); }
+    }
+    // clz, ctz, cpop, sext.b, sext.h, rev8, orc.b, zext.h
+    for (imm, f3) in [(0x600, 1), (0x601, 1), (0x602, 1), (0x604, 1), (0x605, 1), (0x698, 5), (0x287, 5)] { ops.push(Box::new(move |rd, a, _| i_type(0x13, f3, rd, a, imm))); }
+    ops.push(Box::new(|rd, a, _| r_type(4, 4, rd, a, 0)));
+    let mut compiled = 0;
+    for (k, op) in ops.iter().enumerate() {
+        let prog = [op(5, 6, 7), op(28, 0, 7), op(29, 6, 0), op(30, 0, 0), op(31, 6, 6), op(0, 6, 7),
+            i_type(0x13, 0, 18, 6, 0), i_type(0x13, 0, 19, 7, 0), op(18, 18, 7), op(19, 6, 19), 0x0000_006f];
+        let mut bus = TestBus::new();
+        for (n, w) in prog.iter().enumerate() { bus.ram[0x200 + 4 * n..][..4].copy_from_slice(&w.to_le_bytes()); }
+        let mut bus_b = bus.clone();
+        let (mut a, mut b) = (core(3), core(3));
+        a.blocks.set_jit_hot(1); b.set_jit(false);
+        for x in EDGE { for y in EDGE {
+            for c in [&mut a, &mut b] { c.pc = CODE; c.mtvec = HANDLER; c.x = [0; 32]; c.x[6] = x; c.x[7] = y; }
+            let (ra, rb) = (a.run(&mut bus, 11), b.run(&mut bus_b, 11));
+            assert_eq!((ra, state(&a)), (rb, state(&b)), "op {k} ({:08x}) on {x:08x}, {y:08x}", prog[0]);
+        } }
+        compiled += a.blocks.compiled();
+    }
+    if riscv_rv32::jit::AVAILABLE && std::env::var_os("RV32_JIT").is_none_or(|v| v != "0") { assert!(compiled >= ops.len() as u64, "{compiled} regions of {} programs", ops.len()); }
+}
+
+/// Both ways of every conditional branch inside a region, over the edge operands, x0 on either side.
+#[test]
+fn branches_match_on_edge_operands() {
+    const EDGE: [u32; 7] = [0, 1, 0x7fff_ffff, 0x8000_0000, 0x8000_0001, 0xffff_fffe, 0xffff_ffff];
+    for f3 in [0, 1, 4, 5, 6, 7] { for (rs1, rs2) in [(6, 7), (0, 7), (6, 0), (6, 6)] {
+        // b?? rs1, rs2, +12 ; addi x5, x5, 1 ; j +8 ; addi x5, x5, 2 ; j .
+        let prog = [b_type(0x63, f3, rs1, rs2, 12), i_type(0x13, 0, 5, 5, 1), j_type(0, 8), i_type(0x13, 0, 5, 5, 2), 0x0000_006f];
+        let mut bus = TestBus::new();
+        for (n, w) in prog.iter().enumerate() { bus.ram[0x200 + 4 * n..][..4].copy_from_slice(&w.to_le_bytes()); }
+        let mut bus_b = bus.clone();
+        let (mut a, mut b) = (core(0), core(0));
+        a.blocks.set_jit_hot(1); b.set_jit(false);
+        for x in EDGE { for y in EDGE {
+            for c in [&mut a, &mut b] { c.pc = CODE; c.mtvec = HANDLER; c.x = [0; 32]; c.x[6] = x; c.x[7] = y; }
+            let (ra, rb) = (a.run(&mut bus, 6), b.run(&mut bus_b, 6));
+            assert_eq!((ra, state(&a), bus.last_pc), (rb, state(&b), bus_b.last_pc), "funct3 {f3} x{rs1}, x{rs2} on {x:08x}, {y:08x}");
+        } }
+    } }
+}
+
+/// Loads extend from their width, stores write only theirs, a load into x0 still reads and one that
+/// ends the dispatch keeps its value; each at the start, middle and end of a block.
+#[test]
+fn loads_and_stores_match_at_every_width() {
+    for value in [0x8081_7f80u32, 0x7f80_8000, 0xffff_ffff, 0x0000_8080] {
+        for f3 in [0, 1, 2, 4, 5] { for off in [0, 1, 2, 3, -4] { for rd in [0, 5, 8] { for base in [DATA + 8, MMIO + 8, MMIO + 0xc, 0x10] {
+            let load = i_type(0x03, f3, rd, 8, off);
+            let store = s_type(if f3 > 2 { f3 - 4 } else { f3 }, 9, 6, off);
+            let prog = [load, i_type(0x13, 0, 10, rd, 1), store, load, i_type(0x13, 0, 11, rd, 1), store, load, 0x0000_006f];
+            let mut bus = TestBus::new();
+            for (n, w) in prog.iter().enumerate() { bus.ram[0x200 + 4 * n..][..4].copy_from_slice(&w.to_le_bytes()); }
+            bus.ram[(DATA - RAM) as usize..][..32].copy_from_slice(&value.to_le_bytes().repeat(8));
+            bus.regs = [value; 4];
+            let mut bus_b = bus.clone();
+            let (mut a, mut b) = (core(0), core(0));
+            a.blocks.set_jit_hot(1); b.set_jit(false);
+            for c in [&mut a, &mut b] { c.pc = CODE; c.mtvec = HANDLER; c.x[8] = base; c.x[9] = DATA + 16; c.x[6] = !value; }
+            for _ in 0..6 {
+                bus.brk = false; bus_b.brk = false;
+                let (ra, rb) = (a.run(&mut bus, 9), b.run(&mut bus_b, 9));
+                assert_eq!((ra, state(&a), bus.last_pc, bus.reads), (rb, state(&b), bus_b.last_pc, bus_b.reads), "funct3 {f3} offset {off} rd x{rd} base {base:08x}");
+                assert!(bus.ram == bus_b.ram && bus.regs == bus_b.regs && bus.accesses == bus_b.accesses);
+            }
+        } } } }
+    }
+}
+
 /// A store in one block rewrites the next block of its region, on another version page: going
 /// there must run what was stored, not what was compiled.
 #[test]
@@ -358,6 +444,44 @@ fn a_store_into_its_own_block_takes_effect_at_once() {
     assert_eq!((used, trap), (4, None));
     assert_eq!(c.x[10], 5, "the stored instruction ran, not the stale one");
     assert!(c.blocks.builds >= 2, "the block was rebuilt after the store");
+}
+
+/// An atomic (`h_exec`, no native code) that rewrites the next instruction of its own compiled
+/// block: the rest of the block must not run as it was compiled.
+#[test]
+fn an_atomic_into_its_own_block_takes_effect_at_once() {
+    for kind in 0..4 {
+        // amoswap.w zero, t1, (s0) ; addi ra, ra, 1 (becomes addi ra, ra, 100) ; ebreak
+        let prog = [0x2f | 2 << 12 | 8 << 15 | 6 << 20 | 1 << 27, i_type(0x13, 0, 1, 1, 1), 0x0010_0073];
+        let mut bus = TestBus::new();
+        for (k, w) in prog.iter().enumerate() { bus.ram[0x200 + 4 * k..][..4].copy_from_slice(&w.to_le_bytes()); }
+        let mut bus_b = bus.clone();
+        let (mut a, mut b) = (core(kind), core(kind));
+        for c in [&mut a, &mut b] { c.pc = CODE; c.mtvec = HANDLER; c.x[8] = CODE + 4; c.x[6] = i_type(0x13, 0, 1, 1, 100); }
+        a.blocks.set_jit_hot(1); b.set_jit(false);
+        let (ra, rb) = (a.run(&mut bus, 100), b.run(&mut bus_b, 100));
+        assert_eq!((ra, state(&a)), (rb, state(&b)), "kind {kind}");
+        if kind != 0 { assert_eq!(b.x[1], 100, "kind {kind}: the core has atomics"); }
+    }
+}
+
+/// `jalr` whose link register is its base (`jalr ra, off(ra)`, a far call): the target comes from
+/// the old value. Bit 0 of the sum is dropped.
+#[test]
+fn a_jalr_through_its_own_link_register() {
+    for (rd, rs1) in [(1, 1), (0, 1), (1, 5), (5, 5)] { for (base, off) in [(CODE + 0x40, 0), (CODE + 0x40, 1), (CODE + 0x41, 0), (CODE + 0x44, -4), (CODE - 0x7bf, 2047)] {
+        let prog = [i_type(0x13, 0, 10, 10, 1), i_type(0x67, 0, rd, rs1, off)];
+        let mut bus = TestBus::new();
+        for (k, w) in prog.iter().enumerate() { bus.ram[0x200 + 4 * k..][..4].copy_from_slice(&w.to_le_bytes()); }
+        bus.ram[0x240..][..4].copy_from_slice(&0x0000_006fu32.to_le_bytes());
+        let mut bus_b = bus.clone();
+        let (mut a, mut b) = (core(0), core(0));
+        for c in [&mut a, &mut b] { c.pc = CODE; c.mtvec = HANDLER; c.x[rs1 as usize] = base; }
+        a.blocks.set_jit_hot(1); b.set_jit(false);
+        let (ra, rb) = (a.run(&mut bus, 5), b.run(&mut bus_b, 5));
+        assert_eq!((ra, state(&a)), (rb, state(&b)), "jalr x{rd}, {off}(x{rs1}) with {base:08x}");
+        assert_eq!(b.pc, CODE + 0x40);
+    } }
 }
 
 /// A bus without code versions keeps the interpreter: no block is ever built.

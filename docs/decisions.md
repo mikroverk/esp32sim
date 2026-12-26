@@ -280,6 +280,16 @@ Things that cost real time to find out, recorded so they do not have to be found
   helpers never fill anything. While the interrupt lines are dirty the JIT gets an empty table: a helper
   ends the block there (`block_break`), an inline access would not. The entries point into the bus's
   buffers, so replace the flash only through `set_flash_size`.
+- **The RV32 JIT's x86-64 backend mirrors the AArch64 one, and nothing else differs** (EX285).
+  `riscv-rv32/src/jit/x64.rs` has the same exits, helper calls and per-block counters, so one
+  oracle (the block interpreter) and one set of tests cover both. Where the hosts force a
+  difference: System V keeps six registers across calls, so the initial budget lives in the frame
+  and "instructions used" is that budget less the one left, worked out only where a region is
+  left. `div` and `idiv` fault on a zero divisor and on `i32::MIN / -1`, so 0 and -1 are answered
+  before the divide. `bsr` and `bsf` set no result for 0, so `clz` and `ctz` select 32 by the zero
+  flag. Shifts and bit tests take their count modulo 32 as RISC-V does and need no mask.
+  Guest registers stay in memory, as on AArch64: x86 reads them as operands, and an
+  allocator would be a different JIT.
 - **What is left** (exclusive time, SID): ~36 % generated code, ~29 % the dispatch between
   blocks (lookup, validation, bounds, prologue/epilogue), ~9 % slow-path memory, ~6 %
   fallbacks. Direct block chaining is next; register caching and inlining `call8`/`entry`/

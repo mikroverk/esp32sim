@@ -72,7 +72,9 @@ web/          index.html: the landing page; run.html: board drawing, console, We
 wasm/         esp32sim-wasm: C ABI over Machine plus the guarded browser-JIT handoff
 wasm-jit/     receipt-priced wasm emitter; first SRAM opcode slice, shared-memory sidecars
 riscv-rv32/   RV32IMAC decoder (sampled objdump checks), interpreter, disassembler; RV32F
-              (soft-float) and its lazy-FPU traps for the ESP32-P4, behind misa.F
+              (soft-float) and its lazy-FPU traps for the ESP32-P4, behind misa.F;
+              block.rs the decoded blocks, jit.rs their JIT (the AArch64 and WebAssembly
+              backends inside, jit/x64.rs the x86-64 one, jit/host.rs what the native two share)
 esp32c3/      the C3 SoC: memory map, interrupt matrix, cache controller, RNG; peripheral models
               shared with esp32s3 where the IP is identical
 esp32c6/      the C6 SoC: unified memory map and MMU, interrupt matrix + PLIC/INTPRI, L1 cache,
@@ -135,7 +137,7 @@ tools/        PIE table generator (TRM-derived), bench.py (interleaved A/B bench
   back into `exec_insn` for that one instruction and continues natively. Guest registers are
   addressed as `ar[(windowbase*4 + n) & 63]` from the window base cached at block entry;
   the window-overflow pre-check is emitted once per frame count per block. The encoders,
-  `emu-core/src/jit_a64.rs` (about 100 instructions) and `emu-core/src/jit_x64.rs` (244 encodings
+  `emu-core/src/jit_a64.rs` (about 100 instructions) and `emu-core/src/jit_x64.rs` (263 encodings
   in its fixture), are checked against fixtures clang assembled; code lives in a `MAP_JIT`
   region on macOS and an RWX mapping on Linux (x86-64 needs no instruction-cache maintenance). The browser build has a second backend
   (`jit/wasm*.rs`): hot blocks become WebAssembly functions in the module's function table, with

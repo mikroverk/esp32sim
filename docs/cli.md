@@ -227,7 +227,7 @@ Pads, units and the voltage curve are in [peripherals.md](peripherals.md#host-ad
 | `--vcd F` | GPIO edges and interrupt lines as a VCD waveform (1 ps units); retains block execution |
 | `--debug AREAS` | what the model prints: device names or prefixes (`spi`, `usb`, `i2c`, `wifi`, `gdma`, `sha`, `rsa`, `lcd_cam`, `sdmmc`, `usb_otg` for the USB-OTG core and the host's link; `usb` also takes USB-Serial/JTAG), `net`, `wifi-frames`, `aes`, `rom`, `mmio`, `rt`; also `ESP_EMU_DEBUG=a,b` |
 | `--log-periph` | log the first access to every unknown peripheral register |
-| `--no-jit` | run blocks through the interpreter instead of native code (AArch64 and x86-64 hosts on macOS and Linux compile blocks to machine code by default; the RISC-V chips only on AArch64); the two must produce identical results, so this is the oracle when something looks wrong |
+| `--no-jit` | run blocks through the interpreter instead of native code (AArch64 and x86-64 hosts on macOS and Linux compile blocks to machine code by default); the two must produce identical results, so this is the oracle when something looks wrong |
 | `--stop-after-exceptions N` | stop after N exceptions |
 | `--regtrace F`, `--regtrace-from-pc PC`, `--regtrace-max N` | register trace file for `hw/compare.py` |
 
@@ -235,8 +235,8 @@ Environment: `ESP_EMU_DEBUG=wifi,spi,net` is `--debug` for every run (the older
 `ESP_EMU_DEBUG_SPI`, `ESP_EMU_DEBUG_NET`, `ESP_EMU_LOG_ALL`, `ESP_EMU_RT_LOG`... still work as aliases).
 `RV32_JIT=0` keeps the RISC-V chips' decoded blocks (C3, C5, C6, P4 and S31) but runs them through the interpreter
 (`--no-jit` runs no blocks either), and `RV32_JIT_HOT=N` compiles a block after N whole runs instead of 32.
-Both are read once per process. The RV32 JIT has AArch64 and WebAssembly backends; on other hosts the blocks run
-without it. The Xtensa JIT (classic ESP32, S3) also has an x86-64 backend. There, `XTENSA_JIT_HOT=N`
+Both are read once per process. The RV32 JIT has AArch64, x86-64 (both on macOS and Linux) and WebAssembly backends;
+on other hosts the blocks run without it. The Xtensa JIT (classic ESP32, S3) has the same three. On x86-64, `XTENSA_JIT_HOT=N`
 compiles an Xtensa block at its Nth entry (default 32; 0 compiles it as it is decoded); a resumed
 continuation after a budget cut counts as an entry. A value that is not a number from 0 to 65535 is
 ignored and the default used. On AArch64 every block is compiled as it is decoded and the variable
