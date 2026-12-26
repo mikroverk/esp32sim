@@ -348,13 +348,27 @@ pub(crate) fn word_access(cpu: &Cpu, i: &Insn) -> Option<u32> {
     }
 }
 
+/// Whether `defer_instruction` has anything to ask for `i`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn accesses_memory(i: &Insn) -> bool {
+    use Op::*;
+    matches!(i.op, L8ui | L16ui | L16si | S8i | S16i | L32i | L32iN | L32ai | L32r | S32i | S32iN | S32ri | S32nb | L32e | S32e | S32c1i
+        | Lsi | Ssi | Lsx | Ssx | Lsip | Ssip | Lsxp | Ssxp | Mac16 | Pie)
+}
+
+/// The address of a byte or halfword access: the classic ESP32's registers take those too.
+#[inline]
+fn narrow_access(cpu: &Cpu, i: &Insn) -> Option<u32> {
+    matches!(i.op, Op::L8ui | Op::L16ui | Op::L16si | Op::S8i | Op::S16i).then(|| cpu.get_ar(i.s).wrapping_add(i.imm as u32))
+}
+
 /// Stop before a potentially observable access while executing virtual quanta.
 /// PIE and MAC16 load bases are visible ARs. Conservatively scan them rather than
 /// extracting extension operands again; the bus includes their small pre-offsets.
 #[inline]
 pub(crate) fn defer_instruction<B: Bus>(cpu: &Cpu, bus: &mut B, i: &Insn) -> bool {
     if !bus.defer_armed() { return false; }
-    if let Some(addr) = word_access(cpu, i) { return bus.defer_access(addr); }
+    if let Some(addr) = word_access(cpu, i).or_else(|| narrow_access(cpu, i)) { return bus.defer_access(addr); }
     if i.op == Op::Pie || (i.op == Op::Mac16 && matches!((i.raw >> 20) & 15, 0 | 1 | 4 | 5 | 8 | 9)) {
         return (0..16).any(|r| bus.defer_access(cpu.get_ar(r)));
     }
@@ -876,5 +890,43 @@ mod lx6_config_tests {
                 }
             }
         }
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod deferral_tests {
+    use super::*;
+    /// Every address is a device register, and a run over several quanta is on.
+    struct Device { armed: bool, touched: bool }
+    impl Bus for Device {
+        fn note_code_page(&mut self, _: u32) {}
+        fn read8(&mut self, _: u32) -> Result<u8, crate::Fault> { self.touched = true; Ok(0) }
+        fn read16(&mut self, _: u32) -> Result<u16, crate::Fault> { self.touched = true; Ok(0) }
+        fn read32(&mut self, _: u32) -> Result<u32, crate::Fault> { self.touched = true; Ok(0) }
+        fn write8(&mut self, _: u32, _: u8) -> Result<(), crate::Fault> { self.touched = true; Ok(()) }
+        fn write16(&mut self, _: u32, _: u16) -> Result<(), crate::Fault> { self.touched = true; Ok(()) }
+        fn write32(&mut self, _: u32, _: u32) -> Result<(), crate::Fault> { self.touched = true; Ok(()) }
+        fn fetch(&mut self, _: u32) -> Result<[u8; 4], crate::Fault> { Ok([0; 4]) }
+        fn page_versions(&self) -> &[u32] { &[] }
+        fn defer_armed(&self) -> bool { self.armed }
+        fn defer_access(&mut self, _: u32) -> bool { true }
+    }
+    /// No LX6 instruction reaches a device register unasked, and `accesses_memory` leaves none out that
+    /// is asked: over every opcode and r, t field, with s fixed (it names the base register).
+    #[test]
+    fn every_lx6_data_access_is_asked_first() {
+        let mut asked = 0;
+        let mut cpu = Cpu { lx6: true, ..Cpu::default() };
+        for raw in (0..1u32 << 24).filter(|raw| (raw >> 8) & 15 == 4) {
+            let i = crate::decode(0x4008_0000, (raw & 0xff_ffff).to_le_bytes());
+            (cpu.pc, cpu.ps) = (0x4008_0000, 0);
+            let mut bus = Device { armed: true, touched: false };
+            let defer = defer_instruction(&cpu, &mut bus, &i);
+            assert!(!defer || accesses_memory(&i), "{i:?}: asked, but not through the memory helper");
+            if defer { asked += 1; continue; }
+            let _ = exec_insn(&mut cpu, &mut bus, &i);
+            assert!(!bus.touched, "{i:?} reaches a register unasked");
+        }
+        assert!(asked > 10_000);
     }
 }

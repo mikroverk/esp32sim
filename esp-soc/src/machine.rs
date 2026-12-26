@@ -186,11 +186,13 @@ pub struct Machine<S: Soc> {
 /// 64 native (M3 CLI at 256: Pocket Tank 5.4% slower, cheap native quantum switches lose to +15% spin-waiting).
 const QUANTUM: u64 = if cfg!(target_arch = "wasm32") { 256 } else { 64 };
 const GPIO_WAVEFORM_TIMING_ERROR: &str = "GPIO waveform decoding cannot be combined with a timing model";
-/// EX133 default for `Machine::vq_max`; a build can pin another with `ESP32SIM_VQ_BUILD=<n>`.
-const VQ_DEFAULT: u64 = match option_env!("ESP32SIM_VQ_BUILD") {
+/// EX133 default for `Machine::vq_max` (`Soc::VQ_DEFAULT`); a build can pin another with `ESP32SIM_VQ_BUILD=<n>`.
+pub(crate) const VQ_DEFAULT: u64 = vq_default(if cfg!(target_arch = "wasm32") { 1024 } else { 1 });
+/// `quanta`, or what the build pins for every chip.
+pub const fn vq_default(quanta: u64) -> u64 { match option_env!("ESP32SIM_VQ_BUILD") {
     Some(s) => { let b = s.as_bytes(); let (mut i, mut v) = (0, 0u64); while i < b.len() { v = v * 10 + (b[i] - b'0') as u64; i += 1; } v }
-    None => if cfg!(target_arch = "wasm32") { 1024 } else { 1 },
-};
+    None => quanta,
+} }
 /// EX177 default for `Machine::bb_max`; a build pins another with `ESP32SIM_BB_BUILD=<n>`.
 /// Enabled on wasm32; only a bus that honors deferral can batch rounds at all.
 const BB_DEFAULT: u64 = match option_env!("ESP32SIM_BB_BUILD") {
@@ -202,7 +204,7 @@ impl<S: Soc> Machine<S> {
     pub fn new(mac: [u8; 6], bus: S::Bus) -> Self {
         Machine {
             web_restart: false, web_ble_att: false, button_reset: false, mac, reboots: 0, stubs: HashMap::new(), stub_bloom: 0, probe_bloom: 0, stub_hits: 0, fn_probes: HashMap::new(),
-            cores: (0..S::CORES).map(|i| S::new_core_with_bus(i, &bus)).collect(), core_held: (0..S::CORES).map(|i| i > 0).collect(), quantum: QUANTUM, run_steps: 0, vq_stats: [0; 4], vq_skip: 0, vq_penalty: 0, vq_max: std::env::var("ESP32SIM_VQ").ok().and_then(|v| v.parse().ok()).unwrap_or(VQ_DEFAULT),
+            cores: (0..S::CORES).map(|i| S::new_core_with_bus(i, &bus)).collect(), core_held: (0..S::CORES).map(|i| i > 0).collect(), quantum: QUANTUM, run_steps: 0, vq_stats: [0; 4], vq_skip: 0, vq_penalty: 0, vq_max: std::env::var("ESP32SIM_VQ").ok().and_then(|v| v.parse().ok()).unwrap_or(S::VQ_DEFAULT),
             bb_max: std::env::var("ESP32SIM_BB").ok().and_then(|v| v.parse().ok()).unwrap_or(BB_DEFAULT).min(4096), bb_stats: [0; 8],
             bus, symbols: BTreeMap::new(),
             dbg: Debug { stop_on_unimplemented: true, stop_after_exceptions: u64::MAX },
@@ -565,7 +567,8 @@ impl<S: Soc> Machine<S> {
                 let (args, ret) = (cpu.probe_args(&mut self.bus), cpu.return_address(&mut self.bus));
                 eprintln!("[fn] i={} t={:.4}s c{} {}({}) ret={:#x}", cpu.insn_count(), self.bus.cycles() as f64 / S::CPU_HZ as f64, core, name, args, ret);
             }
-            if S::function_hook(cpu, &mut self.bus) { return (1, None); }
+            // a bus that lets no hook run at unsettled time stops in front of it, as of a register access
+            if S::function_hook(cpu, &mut self.bus) { return (u32::from(!self.bus.deferred()), None); }
             if let Some(&ret) = self.stubs.get(&pc) { cpu.return_from_stub(&mut self.bus, ret); self.stub_hits += 1; return (1, None); }
         }
         let (used, trap) = cpu.run(&mut self.bus, budget);
@@ -732,7 +735,8 @@ impl<S: Soc> Machine<S> {
         // Per-instruction observers need the slow hooks; only exact-PC trap observers use bounded fragments.
         let blocks = !self.probes.contains(Wants::INSN);
         let slow_path = self.probes.contains(Wants::NO_IDLE_SKIP);
-        let can_defer = !APPROXIMATE && self.vq_max > 1 && self.bus.can_defer();
+        // a function probe prints the time of its call, which a run over several quanta has not settled yet
+        let can_defer = !APPROXIMATE && self.vq_max > 1 && self.fn_probes.is_empty() && self.bus.can_run_ahead();
         // EX177: round batching needs the same deferral guard, several cores and a loop whose
         // boundaries do nothing a bound cannot see. Real-time pacing and observers keep it off.
         let can_batch = !APPROXIMATE && self.bb_max > 1 && S::CORES > 1 && self.bus.can_defer()
@@ -798,44 +802,14 @@ impl<S: Soc> Machine<S> {
                 }
             } else { usize::MAX };
             if busy != usize::MAX {
-                let k = self.vq_quanta(max_insns - n, &on, busy);
+                let k = self.vq_quanta(max_insns - n, n, &on, busy);
                 if k > 1 {
-                    let total = (k * self.quantum) as u32;
-                    let mut left = total;
-                    let (mut stop, mut asked) = (None, false);
-                    self.bus.set_defer(true);
-                    while left > 0 {
-                        let (used, s) = self.step_blocks(busy, left);
-                        left -= used.min(left);
-                        if s.is_some() { stop = s; break; }
-                        if self.bus.take_deferred() { self.vq_stats[2] += 1; break; }
-                        if self.cores[busy].waiting() { self.vq_stats[3] += 1; break; }
-                        // a VHCI hook can request a stop here (device writes are deferred out of the
-                        // run); the rest of the round then finishes the ordinary way
-                        if self.stop.is_requested() { asked = true; break; }
+                    let ran = if S::VQ_DEFAULT > 1 && cfg!(not(target_arch = "wasm32")) { self.vq_run_apart(k, &on, &mut n, busy) } else { self.vq_run(k, &on, &mut n, busy) };
+                    match ran {
+                        Err(stop) => return stop,
+                        Ok(None) => continue,
+                        Ok(Some(at)) => { resume_at = at; resume_core = busy; }
                     }
-                    self.bus.set_defer(false);
-                    let pos = (total - left) as u64;
-                    self.vq_stats[0] += 1; self.vq_stats[1] += pos / self.quantum;
-                    // a stop request is the host's, not a sign that virtual quanta do not pay here
-                    if !asked { if pos < 2 * self.quantum { self.vq_penalty = (self.vq_penalty * 2 + 1).min(255); self.vq_skip = self.vq_penalty; } else { self.vq_penalty = 0; } }
-                    // A stopping instruction belongs to the unfinished round, even when it
-                    // consumes its last slot. Preserve the ordinary path's pre-tick return.
-                    let completed = if stop.is_some() { pos.saturating_sub(1) / self.quantum } else { pos / self.quantum };
-                    if busy == 0 { self.run_steps += pos - completed * self.quantum; }
-                    for _ in 0..completed {
-                        if let Some(s) = self.vq_close_round(&on, &mut n, busy) { return s; }
-                    }
-                    if let Some(s) = stop {
-                        for (core, &enabled) in self.cores.iter_mut().zip(&on).take(busy) {
-                            if enabled { core.idle_advance(self.quantum as u32); }
-                        }
-                        if busy > 0 && on[0] { self.run_steps += self.quantum; }
-                        self.drain_console(); return s;
-                    }
-                    if pos > 0 && pos.is_multiple_of(self.quantum) { continue; }
-                    resume_at = pos % self.quantum;
-                    resume_core = busy;
                 }
             }
             // EX177: every enabled core is busy, so the schedule of the next rounds is already
@@ -947,29 +921,84 @@ impl<S: Soc> Machine<S> {
         Stop::SwReset
     }
 
+    /// EX133/EX144: run `busy` alone for up to `k` quanta and close the rounds it completed. `Some` is
+    /// how far it got into the round it stopped in, which the scheduling loop finishes the ordinary
+    /// way; `None` is a stop at a round boundary.
+    #[inline(always)]
+    fn vq_run(&mut self, k: u64, on: &[bool; 4], n: &mut u64, busy: usize) -> Result<Option<u64>, Stop> {
+        let total = (k * self.quantum) as u32;
+        let mut left = total;
+        let (mut stop, mut asked) = (None, false);
+        self.bus.set_defer(true);
+        while left > 0 {
+            let (used, s) = self.step_blocks(busy, left);
+            left -= used.min(left);
+            if s.is_some() { stop = s; break; }
+            if self.bus.take_deferred() { self.vq_stats[2] += 1; break; }
+            if self.cores[busy].waiting() { self.vq_stats[3] += 1; break; }
+            // a VHCI hook can request a stop here (device writes are deferred out of the
+            // run); the rest of the round then finishes the ordinary way
+            if self.stop.is_requested() { asked = true; break; }
+        }
+        self.bus.set_defer(false);
+        let pos = (total - left) as u64;
+        self.vq_stats[0] += 1; self.vq_stats[1] += pos / self.quantum;
+        // a stop request is the host's, not a sign that virtual quanta do not pay here
+        if !asked { if pos < 2 * self.quantum { self.vq_penalty = (self.vq_penalty * 2 + 1).min(255); self.vq_skip = self.vq_penalty; } else { self.vq_penalty = 0; } }
+        // A stopping instruction belongs to the unfinished round, even when it
+        // consumes its last slot. Preserve the ordinary path's pre-tick return.
+        let completed = if stop.is_some() { pos.saturating_sub(1) / self.quantum } else { pos / self.quantum };
+        if busy == 0 { self.run_steps += pos - completed * self.quantum; }
+        // the browser build closes them one by one: a single step measured slower there (EX177, fold s2)
+        let (steps, rounds) = if cfg!(target_arch = "wasm32") { (completed, 1) } else { (u64::from(completed > 0), completed) };
+        for _ in 0..steps { if let Some(s) = self.vq_close_rounds(rounds, on, n, busy) { return Err(s); } }
+        if let Some(s) = stop {
+            for (core, &enabled) in self.cores.iter_mut().zip(on).take(busy) {
+                if enabled { core.idle_advance(self.quantum as u32); }
+            }
+            if busy > 0 && on[0] { self.run_steps += self.quantum; }
+            self.drain_console(); return Err(s);
+        }
+        Ok(if pos > 0 && pos.is_multiple_of(self.quantum) { None } else { Some(pos % self.quantum) })
+    }
+
+    /// `vq_run` out of line, for a chip that uses it natively: its ordinary rounds measured slower with a
+    /// second copy of the dispatch in the loop. The S3's idle rounds measured slower with the call in it.
+    #[inline(never)]
+    fn vq_run_apart(&mut self, k: u64, on: &[bool; 4], n: &mut u64, busy: usize) -> Result<Option<u64>, Stop> { self.vq_run(k, on, n, busy) }
+
     /// EX133/EX144: how many quanta the sole busy core may run in one budget. Every bound keeps the boundaries
-    /// inside the run free of work: no device flush, script event, page push, peer wake-up,
-    /// cycle or instruction limit may fall due before the last of them.
-    fn vq_quanta(&self, insns_left: u64, on: &[bool], busy: usize) -> u64 {
-        let Some(deadline) = self.bus.next_deadline() else { return 1 };
+    /// inside the run free of work: no device flush, script event, page push, peer wake-up, console
+    /// drain, cycle or instruction limit may fall due before the last of them. Times on the bus's
+    /// clock are converted to CPU cycles, the unit of a quantum (the same on a fixed-clock chip).
+    fn vq_quanta(&self, insns_left: u64, n: u64, on: &[bool], busy: usize) -> u64 {
         if self.rt.enabled { return 1; }
+        let deadline = self.bus.run_ahead_limit();
+        if deadline <= self.quantum { return 1; }
         let now = self.bus.cycles();
+        let until = |at: u64| self.bus.cpu_cycles_for_bus(at.saturating_sub(now));
         let mut k = self.vq_max.min(deadline.div_ceil(self.quantum)).min(insns_left.div_ceil(self.quantum))
-            .min(self.max_cycles.saturating_sub(now) / self.quantum);
+            .min(until(self.max_cycles) / self.quantum)
+            // the console is drained when the scheduling counter crosses a 64Ki boundary, and
+            // `--exit-on` ends the run there
+            .min((0x1_0000 - (n & 0xffff)).div_ceil(self.quantum));
         for (i, (core, &enabled)) in self.cores.iter().zip(on).enumerate() {
             if enabled && i != busy { if let Some(wake) = core.cycles_until_wake() { k = k.min(wake / self.quantum); } }
         }
-        if let Some((at, _)) = self.script.events.get(self.script.pos) { k = k.min(at.saturating_sub(now).div_ceil(self.quantum)); }
-        if self.web.is_some() { k = k.min(self.ws.push_interval.saturating_sub(now.wrapping_sub(self.ws.last_push_cycles)).div_ceil(self.quantum)); }
+        if let Some((at, _)) = self.script.events.get(self.script.pos) { k = k.min(until(*at).div_ceil(self.quantum)); }
+        if self.web.is_some() { k = k.min(until(self.ws.last_push_cycles.saturating_add(self.ws.push_interval)).div_ceil(self.quantum)); }
         k.max(1)
     }
 
-    /// EX133/EX144: close one quantum that the busy core ran alone, as the scheduling loop does.
-    fn vq_close_round(&mut self, on: &[bool], n: &mut u64, busy: usize) -> Option<Stop> {
-        for (i, (core, &enabled)) in self.cores.iter_mut().zip(on).enumerate() { if enabled && i != busy { core.idle_advance(self.quantum as u32); } }
-        *n += self.quantum;
-        self.run_steps += self.quantum;
-        self.after_round(self.quantum);
+    /// EX133/EX144: close the `rounds` whole quanta the busy core ran alone. `vq_quanta` leaves work
+    /// only at the last of their boundaries, so one step over all of them does what the scheduling
+    /// loop does in one per round (as EX177 closes a batch).
+    fn vq_close_rounds(&mut self, rounds: u64, on: &[bool], n: &mut u64, busy: usize) -> Option<Stop> {
+        let cycles = rounds * self.quantum;
+        for (i, (core, &enabled)) in self.cores.iter_mut().zip(on).enumerate() { if enabled && i != busy { core.idle_advance(cycles as u32); } }
+        *n += cycles;
+        self.run_steps += cycles;
+        self.after_round(cycles);
         if self.bus.sw_reset() { self.drain_console(); return Some(Stop::SwReset); }
         if self.bus.cycles() >= self.max_cycles { self.drain_console(); return Some(Stop::Halted); }
         if *n & 0xffff < self.quantum { self.drain_console(); }
