@@ -314,3 +314,64 @@ fn native_code_ends_the_block_where_a_device_asks() {
     }
     assert!(breaks > 800 && jitted > 10_000, "only {breaks} device breaks, {jitted} instructions natively");
 }
+
+/// `Core::run` goes on from block to block; the machine used to be asked after each one. On
+/// random programs, in rounds of 64 instructions as the machine schedules them, with a CCOMPARE
+/// due every few blocks and a device whose accesses toggle an interrupt line: every trap, every
+/// point where the machine must look at the bus, and the final state must be those of one block
+/// per call, with the interpreter and with native code.
+#[test]
+fn consecutive_blocks_match_one_block_per_call() {
+    const LINE: u32 = 1; // external, level-triggered, priority 1
+    let timers = xtensa_lx7::state::TIMER_INTERRUPT;
+    let mut rng = Rng(0xa54f_f53a_5f1d_36f1);
+    let pool = pool(&mut rng);
+    let (mut calls, mut device, mut timer) = ([0u64; 2], 0usize, 0usize);
+    for case in 0..300 {
+        let (code, starts) = program(&mut rng, &pool);
+        let data: Vec<u8> = (0..DATA_LEN).map(|_| rng.next() as u8).collect();
+        let mut c = cpu(&mut rng, &starts);
+        c.intenable = LINE | 1 << timers[0] | 1 << timers[1];
+        for mode in [Mode::Tlb, Mode::Device] {
+            let period = 20 + rng.below(200);
+            let mut results = Vec::new();
+            for (single, jit) in [(true, false), (false, false), (false, true)] {
+                let (mut c, mut b) = (c.clone(), DiffBus::new(&code, &data, mode));
+                c.blocks.jit_enabled = jit;
+                let (mut events, mut lines) = (Vec::new(), 0);
+                let arm = |c: &mut Cpu, i: u32| { c.write_sr(xtensa_lx7::state::sr::CCOMPARE0 + i, c.ccount.wrapping_add(period / (1 + 2 * i))); };
+                arm(&mut c, 0); arm(&mut c, 1);
+                for _ in 0..12 {
+                    let mut left = 64u32;
+                    while left > 0 {
+                        let (used, trap) = if single { run_block(&mut c, &mut b, left) } else { emu_core::Core::run(&mut c, &mut b, left) };
+                        calls[usize::from(!single)] += 1;
+                        assert!(used > 0 && used <= left);
+                        left -= used;
+                        if let Some(t) = trap {
+                            events.push((c.insn_count, c.pc, Some(t)));
+                            // what a handler does: acknowledge the source and unmask (the vectors hold random code)
+                            match t {
+                                Trap::Interrupt(0) => { lines = 0; emu_core::Core::set_irq(&mut c, 0); }
+                                Trap::Interrupt(i) => arm(&mut c, timers.iter().position(|&t| t == i).unwrap() as u32),
+                                _ => {}
+                            }
+                            c.ps &= !(ps::EXCM | ps::INTLEVEL_MASK);
+                        }
+                        if std::mem::take(&mut b.brk) { lines ^= LINE; emu_core::Core::set_irq(&mut c, lines); events.push((c.insn_count, c.pc, None)); }
+                    }
+                }
+                results.push((state(&c, &b), c.interrupt, events));
+            }
+            assert!(results[1] == results[0], "case {case} {mode:?}: interpreter");
+            assert!(results[2] == results[0], "case {case} {mode:?}: native code");
+            let count = |want: &dyn Fn(u32) -> bool| results[0].2.iter().filter(|e| matches!(e.2, Some(Trap::Interrupt(i)) if want(i))).count();
+            device += count(&|i| i == 0);
+            timer += count(&|i| i != 0);
+        }
+    }
+    // random code traps and touches the device often; the calls saved are the block edges crossed (none if every
+    // block is its own call), and how many there are depends on the instruction pool
+    assert!(calls[0] > calls[1] / 2 + 20_000, "runs must span blocks: {calls:?}");
+    assert!(device > 100 && timer > 100, "only {device} device and {timer} timer interrupts");
+}

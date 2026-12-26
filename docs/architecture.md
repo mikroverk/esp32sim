@@ -124,7 +124,8 @@ tools/        PIE table generator (TRM-derived), bench.py (interleaved A/B bench
   accesses to start a block, ending a block when the bus reports an interrupt-line change, and
   comparing the actual `pc` with the fall-through address after every instruction. Blocks are
   validated by the write-versions of the pages they were decoded from (256-byte pages, see
-  decisions.md). `step()` — one instruction per call, with a 16K-entry decode cache — remains
+  decisions.md). On native hosts one `Core::run` call goes on from block to block until the
+  machine has something to do (`run_blocks`, [EX285](experiments.md#ex285)). `step()` — one instruction per call, with a 16K-entry decode cache — remains
   for tracing, profiling, breakpoints and watchpoints.
 - **JIT** (`jit/`, AArch64 and x86-64 on macOS/Linux; `x64.rs` mirrors the AArch64 emitter and
   `host.rs` holds what both share): every block is also compiled to native code (on x86-64 at

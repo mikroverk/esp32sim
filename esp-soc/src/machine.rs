@@ -585,7 +585,7 @@ impl<S: Soc> Machine<S> {
     /// Common completion boundary for blocks and individual instructions. Keeping block
     /// callbacks here makes BLOCK observers compose with observers that force single-stepping.
     /// `pc` is the dispatch-start address, including for trap and Simcall reporting;
-    /// the WASM wrapper may have chained through later blocks before it returns.
+    /// without a BLOCK or TRAP_PC observer the core may have run later blocks before it returned.
     #[cfg_attr(target_arch = "wasm32", inline)]
     #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
     fn observe_execution(&mut self, core: usize, pc: u32, used: u32, trap: Option<Trap>) -> Option<Stop> {

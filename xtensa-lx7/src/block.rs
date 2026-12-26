@@ -460,11 +460,31 @@ fn decode_block<B: Bus>(cpu: &mut Cpu, bus: &mut B, pc0: u32) -> Option<(u32, u3
 /// WASM may repeat an admitted hardware-loop prefix within that same budget.
 /// Returns `(iterations, trap)` where iterations is what a loop over `step()` would have
 /// consumed: executed instructions, plus one for a trap taken before an instruction ran.
+#[cfg_attr(not(target_arch = "wasm32"), inline(never))]
 pub fn run_block<B: Bus>(cpu: &mut Cpu, bus: &mut B, budget: u32) -> (u32, Option<Trap>) {
     let result = run_block_profiled(cpu, bus, budget);
     // Trap entry is independent of instruction retirement and profiling.
     if cpu.price_control && matches!(result.1, Some(Trap::Exception(_) | Trap::Interrupt(_))) { cpu.timing_extra += 6; }
     result
+}
+
+/// `Core::run` on native hosts: consecutive blocks within one budget, back to the machine only
+/// where it has something to do between two blocks. It takes a trap, re-derives interrupt lines a
+/// device access may have moved (`block_break`, which a reset request also raises), looks at a stub
+/// or probe address, finishes a round whose device access was deferred (`deferred`; that dispatch
+/// may have run nothing, so going on would repeat it forever) and handles a sleeping core. Every
+/// block still starts with the interrupt test and its own CCOMPARE limit. Block observers and
+/// the timing models act on or charge for each block, so they get one block per call.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn run_blocks<B: Bus>(cpu: &mut Cpu, bus: &mut B, budget: u32) -> (u32, Option<Trap>) {
+    if cpu.blocks.observed || cpu.approximate_timing || cpu.price_control { return run_block(cpu, bus, budget); }
+    let mut used = 0;
+    loop {
+        let (n, trap) = run_block_inner(cpu, bus, budget - used);
+        used += n;
+        if trap.is_some() || used >= budget || bus.block_break() || bus.deferred() || cpu.waiting
+            || cpu.boundary_bloom & pc_bit(cpu.pc) != 0 { return (used, trap); }
+    }
 }
 
 fn run_block_profiled<B: Bus>(cpu: &mut Cpu, bus: &mut B, budget: u32) -> (u32, Option<Trap>) {
@@ -489,6 +509,8 @@ fn run_block_profiled<B: Bus>(cpu: &mut Cpu, bus: &mut B, budget: u32) -> (u32, 
 }
 
 // Keep this boundary visible to a sampling profiler without adding per-block clocks.
+// Native: inline in the loop of `run_blocks`; a call per block costs half of what the loop saves.
+#[cfg_attr(not(target_arch = "wasm32"), inline(always))]
 #[cfg_attr(all(target_arch = "wasm32", feature = "wasm-cpu-profile"), inline(never))]
 fn run_block_inner<B: Bus>(cpu: &mut Cpu, bus: &mut B, budget: u32) -> (u32, Option<Trap>) {
     // memo-s2: the common no-interrupt case without the call and its returned Option

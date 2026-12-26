@@ -25,7 +25,7 @@ impl emu_core::Core for Cpu {
     fn irq_pending(&self) -> bool { self.check_interrupts_pending() != 0 }
     fn irq_bits(irq: &u32) -> u32 { *irq }
     fn advance_cycles(&mut self, cycles: u32) { self.advance_ccount(cycles) }
-    fn set_approximate_cpi(&mut self, cycles: u32) { self.approximate_cpi = cycles.max(1); }
+    fn set_approximate_cpi(&mut self, cycles: u32) { self.approximate_cpi = cycles.max(1); self.approximate_timing = true; }
     fn step_charges_cpi(&self) -> bool { true }
     fn take_timing_extra(&mut self) -> u32 { std::mem::take(&mut self.timing_extra) }
     /// EX257: a sleeping core with no CCOMPARE line both enabled and not yet raised (the usual
@@ -38,6 +38,9 @@ impl emu_core::Core for Cpu {
         self.timer_wake(armed)
     }
     fn step<B: Bus>(&mut self, bus: &mut B) -> StepOutcome { crate::exec::step_outcome(self, bus) }
+    #[cfg(not(target_arch = "wasm32"))]
+    fn run<B: Bus>(&mut self, bus: &mut B, budget: u32) -> (u32, Option<Trap>) { crate::block::run_blocks(self, bus, budget) }
+    #[cfg(target_arch = "wasm32")]
     fn run<B: Bus>(&mut self, bus: &mut B, budget: u32) -> (u32, Option<Trap>) { crate::block::run_block(self, bus, budget) }
     #[cfg(target_arch = "wasm32")]
     fn run_prepared<B: Bus>(&mut self, bus: &mut B, budget: u32) -> Option<(u32, Option<Trap>)> { crate::block::run_memo(self, bus, budget) }
