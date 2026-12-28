@@ -1,0 +1,82 @@
+classic main user=0.20 insns=core0 16634667 + core1 4500635 30.000s console=79376f4b3332 load=9.90
+classic branch user=0.21 insns=core0 16634667 + core1 4500635 30.000s console=79376f4b3332 load=9.90
+classic main user=0.20 insns=core0 16634667 + core1 4500635 30.000s console=79376f4b3332 load=9.90
+classic branch user=0.21 insns=core0 16634667 + core1 4500635 30.000s console=79376f4b3332 load=9.90
+classic main user=0.20 insns=core0 16634667 + core1 4500635 30.000s console=79376f4b3332 load=9.90
+classic branch user=0.20 insns=core0 16634667 + core1 4500635 30.000s console=79376f4b3332 load=9.90
+classic main user=0.22 insns=core0 16634667 + core1 4500635 30.000s console=79376f4b3332 load=9.90
+classic branch user=0.21 insns=core0 16634667 + core1 4500635 30.000s console=79376f4b3332 load=9.90
+classic main user=0.21 insns=core0 16634667 + core1 4500635 30.000s console=79376f4b3332 load=9.90
+classic branch user=0.21 insns=core0 16634667 + core1 4500635 30.000s console=79376f4b3332 load=9.90
+s3 main user=0.37 insns=core0 11925252 + core1 6774203 30.000s console=8d0fefd490f9 load=9.90
+s3 branch user=0.36 insns=core0 11925252 + core1 6774203 30.000s console=8d0fefd490f9 load=9.90
+s3 main user=0.37 insns=core0 11925252 + core1 6774203 30.000s console=8d0fefd490f9 load=9.90
+s3 branch user=0.37 insns=core0 11925252 + core1 6774203 30.000s console=8d0fefd490f9 load=9.34
+s3 main user=0.37 insns=core0 11925252 + core1 6774203 30.000s console=8d0fefd490f9 load=9.34
+s3 branch user=0.36 insns=core0 11925252 + core1 6774203 30.000s console=8d0fefd490f9 load=9.34
+s3 main user=0.37 insns=core0 11925252 + core1 6774203 30.000s console=8d0fefd490f9 load=9.34
+s3 branch user=0.37 insns=core0 11925252 + core1 6774203 30.000s console=8d0fefd490f9 load=9.34
+s3 main user=0.37 insns=core0 11925252 + core1 6774203 30.000s console=8d0fefd490f9 load=9.34
+s3 branch user=0.37 insns=core0 11925252 + core1 6774203 30.000s console=8d0fefd490f9 load=9.34
+c3 main user=4.12 insns=4800000000 30.000s console=3b9d8d3eb053 load=8.92
+c3 branch user=4.15 insns=4800000000 30.000s console=3b9d8d3eb053 load=9.08
+c3 main user=4.19 insns=4800000000 30.000s console=3b9d8d3eb053 load=9.56
+c3 branch user=4.33 insns=4800000000 30.000s console=3b9d8d3eb053 load=9.27
+c3 main user=4.25 insns=4800000000 30.000s console=3b9d8d3eb053 load=8.93
+c3 branch user=4.20 insns=4800000000 30.000s console=3b9d8d3eb053 load=8.93
+c3 main user=4.46 insns=4800000000 30.000s console=3b9d8d3eb053 load=9.26
+c3 branch user=4.83 insns=4800000000 30.000s console=3b9d8d3eb053 load=12.06
+c3 main user=4.72 insns=4800000000 30.000s console=3b9d8d3eb053 load=16.29
+c3 branch user=4.65 insns=4800000000 30.000s console=3b9d8d3eb053 load=16.26
+pocket main user=60.16 insns=core0 4391915504 + core1 6139361632 30.000s console=305dfcc60e96 load=11.04
+pocket branch user=60.50 insns=core0 4391915504 + core1 6139361632 30.000s console=305dfcc60e96 load=8.20
+pocket main user=58.25 insns=core0 4391915504 + core1 6139361632 30.000s console=305dfcc60e96 load=6.26
+pocket branch user=57.58 insns=core0 4391915504 + core1 6139361632 30.000s console=305dfcc60e96 load=4.47
+pocket main user=59.24 insns=core0 4391915504 + core1 6139361632 30.000s console=305dfcc60e96 load=3.90
+pocket branch user=59.05 insns=core0 4391915504 + core1 6139361632 30.000s console=305dfcc60e96 load=4.35
+pocket main user=60.87 insns=core0 4391915504 + core1 6139361632 30.000s console=305dfcc60e96 load=9.88
+pocket branch user=58.61 insns=core0 4391915504 + core1 6139361632 30.000s console=305dfcc60e96 load=7.31
+pocket main user=58.98 insns=core0 4391915504 + core1 6139361632 30.000s console=305dfcc60e96 load=5.98
+pocket branch user=63.53 insns=core0 4391915504 + core1 6139361632 30.000s console=305dfcc60e96 load=9.21
+c6 main user=2.38 insns=4800000000 30.000s console=bd69fbb9ac5c load=16.63
+c6 branch user=2.37 insns=4800000000 30.000s console=bd69fbb9ac5c load=15.86
+c6 main user=2.38 insns=4800000000 30.000s console=bd69fbb9ac5c load=15.86
+c6 branch user=2.36 insns=4800000000 30.000s console=bd69fbb9ac5c load=15.15
+c6 main user=2.38 insns=4800000000 30.000s console=bd69fbb9ac5c load=15.15
+c6 branch user=2.36 insns=4800000000 30.000s console=bd69fbb9ac5c load=14.42
+c6 main user=2.36 insns=4800000000 30.000s console=bd69fbb9ac5c load=14.42
+c6 branch user=2.35 insns=4800000000 30.000s console=bd69fbb9ac5c load=13.58
+c6 main user=2.36 insns=4800000000 30.000s console=bd69fbb9ac5c load=13.58
+c6 branch user=2.40 insns=4800000000 30.000s console=bd69fbb9ac5c load=12.89
+c6 main user=2.38 insns=4800000000 30.000s console=bd69fbb9ac5c load=12.89
+c6 branch user=2.36 insns=4800000000 30.000s console=bd69fbb9ac5c load=12.26
+c6 main user=2.37 insns=4800000000 30.000s console=bd69fbb9ac5c load=12.26
+c6 branch user=2.37 insns=4800000000 30.000s console=bd69fbb9ac5c load=11.76
+c3 main user=4.15 insns=4800000000 30.000s console=3b9d8d3eb053 load=11.76
+c3 branch user=4.13 insns=4800000000 30.000s console=3b9d8d3eb053 load=11.22
+c3 main user=4.15 insns=4800000000 30.000s console=3b9d8d3eb053 load=10.80
+c3 branch user=4.19 insns=4800000000 30.000s console=3b9d8d3eb053 load=10.42
+c3 main user=4.15 insns=4800000000 30.000s console=3b9d8d3eb053 load=10.14
+c3 branch user=4.14 insns=4800000000 30.000s console=3b9d8d3eb053 load=9.89
+c3 main user=4.22 insns=4800000000 30.000s console=3b9d8d3eb053 load=10.62
+c3 branch user=4.28 insns=4800000000 30.000s console=3b9d8d3eb053 load=10.89
+c3 main user=4.54 insns=4800000000 30.000s console=3b9d8d3eb053 load=12.10
+c3 branch user=4.49 insns=4800000000 30.000s console=3b9d8d3eb053 load=14.41
+c3 main user=4.55 insns=4800000000 30.000s console=3b9d8d3eb053 load=14.94
+c3 branch user=4.28 insns=4800000000 30.000s console=3b9d8d3eb053 load=14.47
+c3 main user=4.26 insns=4800000000 30.000s console=3b9d8d3eb053 load=13.95
+c3 branch user=4.16 insns=4800000000 30.000s console=3b9d8d3eb053 load=13.31
+classic300 main user=2.07 insns=core0 157911827 + core1 44380830 300.000s console=0a10fcfdfb66 load=11.49
+classic300 branch user=2.02 insns=core0 157911827 + core1 44380830 300.000s console=0a10fcfdfb66 load=11.49
+classic300 main user=2.00 insns=core0 157911827 + core1 44380830 300.000s console=0a10fcfdfb66 load=11.61
+classic300 branch user=2.10 insns=core0 157911827 + core1 44380830 300.000s console=0a10fcfdfb66 load=11.61
+classic300 main user=2.11 insns=core0 157911827 + core1 44380830 300.000s console=0a10fcfdfb66 load=11.61
+classic300 branch user=2.01 insns=core0 157911827 + core1 44380830 300.000s console=0a10fcfdfb66 load=11.24
+classic300 main user=2.02 insns=core0 157911827 + core1 44380830 300.000s console=0a10fcfdfb66 load=11.24
+classic300 branch user=2.01 insns=core0 157911827 + core1 44380830 300.000s console=0a10fcfdfb66 load=10.82
+classic300 main user=2.01 insns=core0 157911827 + core1 44380830 300.000s console=0a10fcfdfb66 load=10.82
+classic300 branch user=2.11 insns=core0 157911827 + core1 44380830 300.000s console=0a10fcfdfb66 load=10.91
+classic300 main user=2.02 insns=core0 157911827 + core1 44380830 300.000s console=0a10fcfdfb66 load=10.91
+classic300 branch user=2.01 insns=core0 157911827 + core1 44380830 300.000s console=0a10fcfdfb66 load=10.68
+classic300 main user=2.14 insns=core0 157911827 + core1 44380830 300.000s console=0a10fcfdfb66 load=10.68
+classic300 branch user=2.21 insns=core0 157911827 + core1 44380830 300.000s console=0a10fcfdfb66 load=11.19

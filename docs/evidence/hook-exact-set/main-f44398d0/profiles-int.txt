@@ -1,0 +1,30 @@
+== classic-gatt-idle
+samples=11934 leaf-in-binary=8114 hook-test=519 (4.35% of all samples)
+     787  6.59%  xtensa_lx7::exec::exec_insn::
+     747  6.26%  <alloc::vec::Vec>::as_slice
+     522  4.37%  ::advance_ccount
+== s3-gatt-idle
+samples=28478 leaf-in-binary=24115 hook-test=611 (2.15% of all samples)
+    2882 10.12%  <esp_soc::machine::Machine>::run_unmodeled::
+    2557  8.98%  <alloc::vec::Vec>::as_slice
+    1706  5.99%  ::advance_ccount
+== c6-gatt-idle
+samples=42201 leaf-in-binary=41804 hook-test=57 (0.14% of all samples)
+   11244 26.64%  ::tick
+    4766 11.29%  ::next_deadline
+    2795  6.62%  <emu_core::clock::ClockTree>::advance::<::tick::{closure#0}>
+== classic-gatt-flood
+samples=50557 leaf-in-binary=29571 hook-test=1713 (3.39% of all samples)
+    2760  5.46%  <alloc::vec::Vec>::as_slice
+    2419  4.78%  xtensa_lx7::exec::exec_insn::
+    1870  3.70%  ::advance_ccount
+== s3-gatt-flood
+samples=63602 leaf-in-binary=40508 hook-test=2712 (4.26% of all samples)
+    3954  6.22%  <alloc::vec::Vec>::as_slice
+    2872  4.52%  ::advance_ccount
+    2784  4.38%  xtensa_lx7::exec::exec_insn::
+== c6-gatt-flood
+samples=75006 leaf-in-binary=63633 hook-test=1517 (2.02% of all samples)
+   11247 14.99%  ::tick
+    5490  7.32%  ::next_deadline
+    3685  4.91%  riscv_rv32::block::run::

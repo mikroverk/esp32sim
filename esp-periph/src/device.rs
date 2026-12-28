@@ -40,6 +40,12 @@ pub trait Device {
     fn debug(&mut self, _on: bool) {}
 }
 
+/// How far an idle machine may skip, in whole steps of `chunk` cycles, when something `due` cycles
+/// ahead is done by the first round that reaches it rather than at its own cycle (`next_deadline`).
+/// The skip ends at least a chunk short of it, so the last steps are the ones a machine that never
+/// skips takes, and the round that finds it due is the same.
+pub fn whole_chunks_before(due: u64, chunk: u64) -> u64 { due.saturating_sub(chunk + 1) / chunk * chunk }
+
 impl<T: Device> Device for Box<T> {
     fn read(&mut self, off: u32) -> u32 { (**self).read(off) }
     fn write(&mut self, off: u32, v: u32) -> WriteEffect { (**self).write(off, v) }
@@ -49,4 +55,20 @@ impl<T: Device> Device for Box<T> {
     fn has_deadline(&self) -> bool { (**self).has_deadline() }
     fn next_deadline(&self) -> Option<u64> { (**self).next_deadline() }
     fn debug(&mut self, on: bool) { (**self).debug(on); }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The skip never lands within a chunk of `due`, and stays on the grid of the chunk.
+    #[test]
+    fn whole_chunks_stop_a_chunk_short() {
+        for due in 0..1000 {
+            let skip = whole_chunks_before(due, 64);
+            assert_eq!(skip % 64, 0);
+            assert!(skip == 0 || due - skip > 64, "{skip} for {due}");
+            assert!(due <= 128 || due - skip <= 128, "{skip} for {due}: a chunk too few");
+        }
+    }
 }

@@ -1,0 +1,15 @@
+# census-main.patch on main 150539ed (one run each; emulated seconds in brackets)
+classic-gatt-census [60 s] [census] hook_pcs=11 bloom_bits=11 block_starts=17023824 bloom_pass=7860868 exact=6106 hook_hits=6106 steps=0 step_pass=0 step_exact=0
+s3-gatt-census [30 s] [census] hook_pcs=11 bloom_bits=10 block_starts=10210219 bloom_pass=3484441 exact=3120 hook_hits=3120 steps=0 step_pass=0 step_exact=0
+c6-gatt-census [30 s] [census] hook_pcs=9 bloom_bits=9 block_starts=3086183 bloom_pass=2479172 exact=3059 hook_hits=3059 steps=0 step_pass=0 step_exact=0
+classic-gatt-flood [10 s] [census] hook_pcs=11 bloom_bits=11 block_starts=34414273 bloom_pass=14762598 exact=4717 hook_hits=4717 steps=0 step_pass=0 step_exact=0
+s3-gatt-flood [10 s] [census] hook_pcs=11 bloom_bits=10 block_starts=40289816 bloom_pass=15728703 exact=4731 hook_hits=4731 steps=0 step_pass=0 step_exact=0
+c6-gatt-flood [10 s] [census] hook_pcs=9 bloom_bits=9 block_starts=15276954 bloom_pass=13192460 exact=2864 hook_hits=2864 steps=0 step_pass=0 step_exact=0
+
+# census-wide.patch on the branch (V1), 60 emulated seconds each
+classic-gatt idle [census] block_starts=17023824 bloom64_pass=7860868 exact=6106 wide256_pass=1997888 wide1024_pass=494354 wide4096_pass=49312
+s3-gatt idle [census] block_starts=15469219 bloom64_pass=5563441 exact=6120 wide256_pass=1870953 wide1024_pass=168565 wide4096_pass=14756
+c6-gatt idle [census] block_starts=4001183 bloom64_pass=3193172 exact=6059 wide256_pass=1055756 wide1024_pass=161997 wide4096_pass=45013
+classic-gatt flood [census] block_starts=190238651 bloom64_pass=79372486 exact=29717 wide256_pass=19894753 wide1024_pass=5670422 wide4096_pass=801439
+s3-gatt flood [census] block_starts=237436289 bloom64_pass=95810186 exact=29731 wide256_pass=26348928 wide1024_pass=5162855 wide4096_pass=481029
+c6-gatt flood [census] block_starts=88773472 bloom64_pass=77352188 exact=17864 wide256_pass=19788228 wide1024_pass=7336823 wide4096_pass=3093567

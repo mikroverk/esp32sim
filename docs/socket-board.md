@@ -203,5 +203,8 @@ or reads high without one.
   the S31 bus calls neither `uart_tx` nor `gpio_output_at`.
 - `--board socket:` with `--cooja` on the C6: two external processes driving one run.
 - SPI and I2C. An I2C read needs its answer at once, so forwarding it costs a round trip per byte.
+- Ending the run cleanly when the peer fails. The board still exits the process (see
+  [Time](#time)); `Machine::stop_request` would let it end the run at the round it fails in, with
+  the report and complete output files, but the CLI does not handle that stop yet.
 - Real devices on the far end with `--realtime`: stamping wall time as emulated time needs its own
   design.
