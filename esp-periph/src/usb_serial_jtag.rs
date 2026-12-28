@@ -34,8 +34,12 @@ pub struct UsbSerialJtag {
 }
 impl UsbSerialJtag {
     pub fn new(cpu_hz: u64) -> Self { UsbSerialJtag { sof_period: cpu_hz / 4000, connected: true, dbg: false, sof_count: 0, sof_acc: 0, tx_fifo: Vec::new(), tx_out: Vec::new(), rx_packets: Default::default(), rx_queued: 0, rx_dropped: 0, rx: Default::default(), int_raw: 0, int_ena: 0, conf0: 0, ram: RegRam::new() } }
-    /// advance by CPU cycles; raise SOF interrupt every 1 ms of emulated time
-    pub fn tick(&mut self, cycles: u64) { if !self.connected { return; } self.sof_acc += cycles; if self.sof_acc >= self.sof_period { self.sof_acc -= self.sof_period; self.int_raw |= 1 << 1; if self.dbg { self.sof_count += 1; } } /* 4x per tick: HWCDC's tick hook clears it each tick */ }
+    /// advance by CPU cycles; raise SOF interrupt every 1 ms of emulated time. A tick over several
+    /// periods (an idle machine's skip) leaves only the part of the last one: no backlog of raises.
+    pub fn tick(&mut self, cycles: u64) { if !self.connected { return; } self.sof_acc += cycles; if self.sof_acc >= self.sof_period { if self.dbg { self.sof_count += self.sof_acc / self.sof_period; } self.sof_acc %= self.sof_period; self.int_raw |= 1 << 1; } /* 4x per tick: HWCDC's tick hook clears it each tick */ }
+    /// CPU cycles until the next SOF, while its interrupt (INT_ENA bit 1) is enabled: only then can it
+    /// wake a core. Not a `next_deadline`: the SOF is raised at the end of the round it falls in.
+    pub fn sof_due(&self) -> Option<u64> { (self.connected && self.int_ena & 1 << 1 != 0).then(|| self.sof_period - self.sof_acc) }
     pub fn read(&mut self, off: u32) -> u32 {
         match off {
             0x0 => { let b = self.rx.pop_front().map(|b| b as u32).unwrap_or(0); self.present_packet(); b }
@@ -103,6 +107,22 @@ impl Device for UsbSerialJtag {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// One long tick leaves what the same time in short ones does: the raised bit, and the next SOF
+    /// at the same distance.
+    #[test]
+    fn a_long_tick_leaves_the_sof_phase_of_short_ones() {
+        let (mut long, mut short) = (UsbSerialJtag::new(160_000_000), UsbSerialJtag::new(160_000_000));
+        assert_eq!(long.sof_due(), None, "nothing to wake for with the interrupt off");
+        for u in [&mut long, &mut short] { u.write(0x10, 1 << 1); }
+        assert_eq!(long.sof_due(), Some(40_000));
+        long.tick(1_000_000 + 64);
+        for _ in 0..1_000_064 / 64 { short.tick(64); }
+        assert_eq!((long.sof_due(), long.int_raw), (short.sof_due(), short.int_raw));
+        long.write(0x14, 1 << 1);
+        long.tick(64);
+        assert!(!long.irq(), "no backlog of start-of-frame interrupts");
+    }
 
     /// A host that writes faster than the firmware reads fills the queue up to `RX_QUEUE_MAX`,
     /// counting each packet's cost; the rest is dropped and counted. What was queued comes out in

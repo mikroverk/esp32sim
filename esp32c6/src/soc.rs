@@ -17,6 +17,7 @@ impl Soc for C6 {
     const ROM_ELF: &'static str = "esp32c6_rev0_rom.elf";
     const CPU_HZ: u64 = periph::CPU_HZ;
     const CORES: usize = 1;
+    /// The idle step while `idle_skip_limit` allows no more (EX283).
     const IDLE_CHUNK: u64 = 64;
     /// the C6 ROM's initialiser table: 12-byte (dst_start, dst_end, rom_src) entries
     const ROM_DATA_TABLE: &'static [&'static str] = &["_data_table_start"];
@@ -93,6 +94,23 @@ impl esp_soc::SocBus for SocBus {
         let deadline = if self.uart_busy { deadline.into_iter().chain(self.uart_deadline()).min() } else { deadline };
         // work_pending is false on idle rounds; it covers both SPI and RX.
         if self.periph.work_pending && self.periph.optional.i2s0.rx_running() { Some(deadline.unwrap_or(u64::MAX).min(256)) } else { deadline }
+    }
+    /// EX283, the audit of docs/evidence/idle-skip-rv32. `next_deadline` covers SYSTIMER, the timer
+    /// groups, the 802.15.4 radio, a running RMT channel or I2C transaction, LEDC fades, UART input,
+    /// its receive timeout and a pending INT_ENA level, and the board. A device that keeps time
+    /// without one keeps the chunk while it runs. What a round does when it finds it due (the Wi-Fi
+    /// air and network, the USB start of frame) bounds the skip in whole chunks, so the same round
+    /// finds it. `cycles_until_timer` reads `u32::MAX` cycles as no timer: the skip stays below.
+    fn idle_skip_limit(&self) -> u64 {
+        let p = &self.periph;
+        let air = p.wifi_mac.link.on_air();
+        if air && p.wifi_mac.link.host_may_answer() || p.untimed_activity() { return 0; }
+        // a board on UART pins that names no deadline may answer at any cycle
+        if self.uart_pins && self.board.next_deadline().is_none() { return 0; }
+        let mut limit = u64::from(u32::MAX >> 1);
+        if air { limit = limit.min(self.cycles_until_us(p.wifi_mac.link.quiet_until())); }
+        if let Some(due) = p.usb.sof_due() { limit = limit.min(due); }
+        esp_periph::whole_chunks_before(limit, <crate::soc::C6 as Soc>::IDLE_CHUNK)
     }
     fn irq_dirty(&mut self) -> &mut bool { &mut self.irq_dirty }
     fn refresh_irq(&mut self) -> bool { self.periph.refresh_lines(); true }

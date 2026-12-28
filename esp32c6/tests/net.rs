@@ -72,3 +72,35 @@ fn supported_network_board_aliases_keep_the_selected_board() {
         assert_eq!(net.nodes[index].m.bus.board.name(), canonical);
     }
 }
+
+/// Asks for a stop at every deadline, 3 000 cycles apart.
+struct Asks { at: u64, stop: esp_soc::StopRequest, asked: std::rc::Rc<std::cell::Cell<u32>> }
+impl esp_soc::BoardModel for Asks {
+    fn name(&self) -> &'static str { "asks" }
+    fn uses_gpio_edges(&self) -> bool { true }
+    fn next_deadline(&self) -> Option<u64> { Some(self.at) }
+    fn advance_to(&mut self, cycle: u64) {
+        if cycle >= self.at { self.at += 3_000; self.stop.request(); self.asked.set(self.asked.get() + 1); }
+    }
+}
+
+/// A node whose board asks the run to stop still runs to each slice's end: the network forwards
+/// frames on the assumption that every node has reached it.
+#[test]
+fn a_stop_request_does_not_end_a_nodes_slice() {
+    let mut net = Network::new();
+    net.add([0x02, 0, 0, 0, 0, 1], 1 << 20, 0, 0.0, 0.0, "none").unwrap();
+    let asked = std::rc::Rc::new(std::cell::Cell::new(0));
+    let node = &mut net.nodes[0];
+    node.m.bus.board = Box::new(Asks { at: 1_000, stop: node.m.stop_request(), asked: asked.clone() });
+    node.m.bus.attach_board_devices();
+    // `wfi; j .-4` (riscv32-esp-elf-as -march=rv32imc, esp-14.2.0_20260121)
+    node.m.bus.load_bytes(0x4080_0000, &[0x73, 0x00, 0x50, 0x10, 0xf5, 0xbf]).unwrap();
+    node.m.cores[0].pc = 0x4080_0000;
+    node.booted = true;
+    for slice in 1..=4u64 {
+        net.run_until(slice * 1_000_000);
+        assert_eq!(net.nodes[0].now_ns(), slice * 1_000_000, "slice {slice}");
+    }
+    assert!(asked.get() > 100, "{}", asked.get());
+}

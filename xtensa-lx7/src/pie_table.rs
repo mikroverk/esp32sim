@@ -223,5 +223,6 @@ pub static OPS: &[PieInsn] = &[
     PieInsn { name: "ee.zero.q", len: 3, mask: 0xcf7fff, value: 0xcd7fa4, fields: &[Field { role: Role::Qa, pieces: &[(2, 1, 20), (0, 0, 15)], signed: false, scale: 1 }], kind: Kind::ZeroQ },
     PieInsn { name: "ee.zero.qacc", len: 3, mask: 0xffffff, value: 0x250844, fields: &[], kind: Kind::ZeroQacc },
     PieInsn { name: "ld.qr", len: 3, mask: 0xcf700f, value: 0xcd2004, fields: &[Field { role: Role::Qu, pieces: &[(2, 1, 20), (0, 0, 15)], signed: false, scale: 1 }, Field { role: Role::As, pieces: &[(3, 0, 4)], signed: false, scale: 1 }, Field { role: Role::Imm, pieces: &[(3, 0, 8)], signed: true, scale: 16 }], kind: Kind::LdQr },
+    PieInsn { name: "mv.qr", len: 3, mask: 0xcf73df, value: 0x8f0004, fields: &[Field { role: Role::Qu, pieces: &[(2, 1, 20), (0, 0, 15)], signed: false, scale: 1 }, Field { role: Role::Qs, pieces: &[(2, 1, 10), (0, 0, 5)], signed: false, scale: 1 }], kind: Kind::MvQr },
     PieInsn { name: "st.qr", len: 3, mask: 0xcf700f, value: 0xcd6004, fields: &[Field { role: Role::Qs, pieces: &[(2, 1, 20), (0, 0, 15)], signed: false, scale: 1 }, Field { role: Role::As, pieces: &[(3, 0, 4)], signed: false, scale: 1 }, Field { role: Role::Imm, pieces: &[(3, 0, 8)], signed: true, scale: 16 }], kind: Kind::StQr },
 ];
