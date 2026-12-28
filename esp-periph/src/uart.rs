@@ -11,6 +11,9 @@ const RX_FIFO_SIZE: usize = 128;
 /// each reply, so one packet is the most it ever has outstanding: a 16 KiB flash block, at worst doubled by SLIP
 /// escaping, plus its header. A host that can wait asks `input_room` first and never reaches it.
 const HOST_QUEUE_MAX: usize = 64 * 1024;
+/// Bytes still on a link's wire (`Uart::link_input`): 91 s at 115200 baud. The transmitter here sends without line rate,
+/// so firmware that writes faster than its baud would grow it without limit.
+pub const LINK_QUEUE_MAX: usize = 1 << 20;
 const INT_RXFIFO_FULL: u32 = 1 << 0;
 const INT_TXFIFO_EMPTY: u32 = 1 << 1;
 pub const INT_FRM_ERR: u32 = 1 << 3;
@@ -100,12 +103,12 @@ impl ToutRegs {
 /// `idle` is the time since the last byte entered the FIFO, in CPU cycles x 8 x baud (eighths of a bit time times the
 /// CPU clock, so a baud change counts the bits already waited at the old rate), and only advances while
 /// `tout_counting`: the timeout is enabled, bytes wait and it has not yet expired (`tout_expired`).
-pub struct Uart { pub tx_out: Vec<u8>, pub int_raw: u32, pub int_ena: u32, layout: UartLayout, rx: VecDeque<u8>, ram: RegRam, edges: u32, queue: VecDeque<u8>, credit: u64, idle: u64, tout_counting: bool, tout_expired: bool }
+pub struct Uart { pub tx_out: Vec<u8>, pub int_raw: u32, pub int_ena: u32, layout: UartLayout, rx: VecDeque<u8>, ram: RegRam, edges: u32, queue: VecDeque<u8>, credit: u64, link: VecDeque<u8>, link_credit: u64, idle: u64, tout_counting: bool, tout_expired: bool }
 impl Uart {
     pub fn new(layout: UartLayout) -> Self {
         let mut ram = RegRam::new();
         if let Some(t) = layout.rx_tout { ram.write(t.thr.0, t.reset << t.thr.1); }
-        Uart { tx_out: Vec::new(), int_raw: INT_ALWAYS, int_ena: 0, layout, rx: VecDeque::new(), ram, edges: 0, queue: VecDeque::new(), credit: 0, idle: 0, tout_counting: false, tout_expired: false }
+        Uart { tx_out: Vec::new(), int_raw: INT_ALWAYS, int_ena: 0, layout, rx: VecDeque::new(), ram, edges: 0, queue: VecDeque::new(), credit: 0, link: VecDeque::new(), link_credit: 0, idle: 0, tout_counting: false, tout_expired: false }
     }
     /// Bytes from the host into the receive FIFO; what does not fit is dropped and flagged RXFIFO_OVF.
     pub fn host_input(&mut self, data: &[u8]) {
@@ -146,10 +149,34 @@ impl Uart {
         self.queue.extend(&data[..take]);
         if take < data.len() { self.int_raw |= INT_RXFIFO_OVF; }
     }
+    /// Bytes another chip's transmitter put on this UART's wire (`--uart1-link`). `advance` moves each into the FIFO one
+    /// byte time after the one before it, the first included, whether or not the firmware reads: into a full FIFO it is
+    /// lost, flagged RXFIFO_OVF, as on silicon. Returns how many were taken: `LINK_QUEUE_MAX` bounds what waits.
+    pub fn link_input(&mut self, data: &[u8]) -> usize {
+        let take = data.len().min(LINK_QUEUE_MAX - self.link.len());
+        self.link.extend(&data[..take]);
+        take
+    }
+    /// Move the link bytes that are due into the FIFO. Returns whether any was, and the CPU cycles since the last one
+    /// that fitted.
+    fn advance_link(&mut self, cycles: u64, per_byte: u64) -> (bool, Option<u64>) {
+        self.link_credit += cycles;
+        let due = (self.link_credit / per_byte).min(self.link.len() as u64);
+        if due == 0 { return (false, None); }
+        self.link_credit -= due * per_byte;
+        if self.autobaud_on() { self.edges = self.edges.saturating_add(9 * due as u32).min(0x3ff); }
+        let stored = due.min((RX_FIFO_SIZE - self.rx.len()) as u64);
+        for (i, b) in self.link.drain(..due as usize).enumerate() { if (i as u64) < stored { self.rx.push_back(b); } }
+        if stored < due { self.int_raw |= INT_RXFIFO_OVF; }
+        let ago = (stored > 0).then(|| self.link_credit + (due - stored) * per_byte);
+        if stored > 0 { self.byte_arrived(0); self.refresh_rx_full(); }
+        if self.link.is_empty() { self.link_credit = 0; }
+        (true, ago)
+    }
     /// Host bytes waiting for room in the FIFO.
     pub fn has_queued(&self) -> bool { !self.queue.is_empty() }
-    /// Whether `advance` has work: host bytes queued, or a receive timeout counting. Chips tick the UART only then.
-    pub fn needs_time(&self) -> bool { self.tout_counting || !self.queue.is_empty() }
+    /// Whether `advance` has work: host or link bytes queued, or a receive timeout counting. Chips tick the UART only then.
+    pub fn needs_time(&self) -> bool { self.tout_counting || !self.queue.is_empty() || !self.link.is_empty() }
     fn pump(&mut self, max: usize) -> usize {
         let mut moved = 0;
         while moved < max && self.rx.len() < RX_FIFO_SIZE {
@@ -166,9 +193,10 @@ impl Uart {
     fn idle_rate(baud: Option<u32>) -> u64 { 8 * Self::line_baud(baud) }
     /// CPU cycles per byte at `baud` (10 bits per byte; 115200 when none is configured).
     fn cycles_per_byte(cpu_hz: u64, baud: Option<u32>) -> u64 { (cpu_hz * 10 / Self::line_baud(baud)).max(1) }
-    /// Release queued host bytes at 10 bits per byte, and count the receive timeout. `baud` is the configured rate
-    /// (115200 when none is set). Credit only accrues while a byte could move, so a full FIFO holds the line and no
-    /// burst follows when it drains. Returns whether the receive interrupt level may have changed.
+    /// Release queued host and link bytes at 10 bits per byte, and count the receive timeout. `baud` is the configured
+    /// rate (115200 when none is set). The host's credit only accrues while a byte could move, so a full FIFO holds the
+    /// line and no burst follows when it drains; a link's wire does not wait (`link_input`). Returns whether the receive
+    /// interrupt level may have changed.
     pub fn advance(&mut self, cycles: u64, cpu_hz: u64, baud: Option<u32>) -> bool {
         let mut changed = false;
         let mut counted = false;
@@ -183,6 +211,16 @@ impl Uart {
                 if moved > 0 { self.idle = self.credit.saturating_mul(Self::idle_rate(baud)); counted = true; changed = true; }
             }
         }
+        if !self.link.is_empty() {
+            let host = counted.then_some(self.idle);
+            let (moved, ago) = self.advance_link(cycles, Self::cycles_per_byte(cpu_hz, baud));
+            changed |= moved;
+            if let Some(ago) = ago {
+                let idle = ago.saturating_mul(Self::idle_rate(baud));
+                self.idle = host.map_or(idle, |host| host.min(idle));
+                counted = true;
+            }
+        }
         if self.tout_counting {
             if !counted { self.idle = self.idle.saturating_add(cycles.saturating_mul(Self::idle_rate(baud))); }
             if self.idle >= self.tout_eighths().unwrap_or(0).saturating_mul(cpu_hz) { self.tout_expired = true; self.refresh_tout(); changed = true; }
@@ -190,16 +228,18 @@ impl Uart {
         changed
     }
     /// CPU cycles until `advance` releases the next queued byte or the receive timeout expires, or None when neither
-    /// can happen without a guest access (no queue, or a full FIFO that only a read can open; no timeout counting).
+    /// can happen without a guest access (no queue, or a full FIFO that only a read can open to host bytes; no timeout
+    /// counting).
     /// An idle core must not be fast-forwarded past it.
     pub fn input_deadline(&self, cpu_hz: u64, baud: Option<u32>) -> Option<u64> {
         let input = (!self.queue.is_empty() && self.rx.len() < RX_FIFO_SIZE)
             .then(|| Self::cycles_per_byte(cpu_hz, baud).saturating_sub(self.credit).max(1));
+        let link = (!self.link.is_empty()).then(|| Self::cycles_per_byte(cpu_hz, baud).saturating_sub(self.link_credit).max(1));
         let tout = self.tout_counting.then(|| {
             let left = self.tout_eighths().unwrap_or(0).saturating_mul(cpu_hz).saturating_sub(self.idle);
             left.div_ceil(Self::idle_rate(baud)).max(1)
         });
-        input.into_iter().chain(tout).min()
+        input.into_iter().chain(link).chain(tout).min()
     }
     /// rx_tout_thrhd in eighths of a bit time while rx_tout_en is set; None while it is clear or the layout has no
     /// timeout.
@@ -472,6 +512,53 @@ mod tests {
         assert_eq!(tail, [1, 1, 2], "the wire byte arrives after the host bytes queued before it");
         u.wire_input(&[3; RX_FIFO_SIZE + 1]);
         assert_ne!(u.read(0x4) & INT_RXFIFO_OVF, 0, "with nothing queued, wire input overflows as on silicon");
+    }
+
+    #[test]
+    fn link_bytes_arrive_one_byte_time_apart_from_the_first() {
+        const HZ: u64 = 160_000_000;
+        let mut u = Uart::new(UartLayout::C3);
+        let (baud, per_byte) = (Some(9600), HZ * 10 / 9600);
+        assert_eq!(u.link_input(b"abc"), 3);
+        assert_eq!((u.rx_pending(), u.needs_time()), (0, true), "nothing arrives at once");
+        assert_eq!(u.input_deadline(HZ, baud), Some(per_byte));
+        assert!(!u.advance(per_byte - 1, HZ, baud));
+        assert_eq!(u.input_deadline(HZ, baud), Some(1));
+        assert!(u.advance(1, HZ, baud));
+        assert_eq!((u.rx_pending(), u.input_deadline(HZ, baud)), (1, Some(per_byte)));
+        assert!(u.advance(2 * per_byte, HZ, baud));
+        assert_eq!([u.read(0), u.read(0), u.read(0)], [b'a' as u32, b'b' as u32, b'c' as u32]);
+        assert!(!u.needs_time());
+        // An idle wire banks no time for the next byte.
+        u.advance(100 * per_byte, HZ, baud);
+        u.link_input(b"d");
+        assert_eq!(u.input_deadline(HZ, baud), Some(per_byte));
+    }
+
+    #[test]
+    fn link_bytes_nobody_reads_overflow_the_fifo_at_the_line_rate() {
+        const HZ: u64 = 160_000_000;
+        let mut u = Uart::new(UartLayout::C3);
+        let per_byte = HZ * 10 / 115_200;
+        let data: Vec<u8> = (0..200).collect();
+        u.link_input(&data);
+        for _ in 0..RX_FIFO_SIZE { u.advance(per_byte, HZ, None); }
+        assert_eq!((u.rx_pending(), u.read(0x4) & INT_RXFIFO_OVF), (RX_FIFO_SIZE, 0));
+        assert_eq!(u.input_deadline(HZ, None), Some(per_byte), "a full FIFO does not hold the wire");
+        assert!(u.advance(per_byte, HZ, None));
+        assert_ne!(u.read(0x4) & INT_RXFIFO_OVF, 0);
+        // One long step does what single ones do: 69 more are lost, and a read lets the next byte in.
+        u.advance(69 * per_byte, HZ, None);
+        let first = u.read(0);
+        u.advance(2 * per_byte, HZ, None);
+        let mut got = vec![first as u8];
+        while u.rx_pending() > 0 { got.push(u.read(0) as u8); }
+        assert_eq!(got[..RX_FIFO_SIZE], data[..RX_FIFO_SIZE]);
+        assert_eq!(got[RX_FIFO_SIZE..], [198]);
+        assert!(!u.needs_time());
+        // What waits is bounded; the caller learns how much was taken.
+        assert_eq!(u.link_input(&vec![0; LINK_QUEUE_MAX + 5]), LINK_QUEUE_MAX);
+        assert_eq!(u.link_input(&[0]), 0);
     }
 
     #[test]

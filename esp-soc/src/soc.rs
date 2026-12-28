@@ -294,6 +294,9 @@ pub trait SocBus: Bus {
     /// How many bytes `uart_input` takes for UART `n` now without dropping any (`Uart::input_room`). A host that can
     /// wait, such as `--uart-tcp`'s socket, sends no more and keeps the rest. Unbounded where the chip doesn't queue.
     fn uart_input_room(&self, _n: usize) -> usize { usize::MAX }
+    /// Bytes another chip's transmitter sent to UART `n` (`--uart1-link`): each arrives at the line rate and overflows a
+    /// full FIFO (`Uart::link_input`). How many were taken, or None where the chip has no such UART.
+    fn uart_link_input(&mut self, _n: usize, _data: &[u8]) -> Option<usize> { None }
     /// Release a host drive so the chip can resolve its pad pulls again.
     fn gpio_release_input(&mut self, _pin: u8) {}
     fn gpio_set_input(&mut self, pin: u8, level: bool);
