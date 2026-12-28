@@ -22,7 +22,16 @@ impl Efuse {
         if (0x9c..0x15c).contains(&off) && self.ram.read(0x30) >> ((off - 0x9c) / 0x20) & 1 != 0 { return 0; }
         self.ram.read(off)
     }
-    pub fn write(&mut self, off: u32, v: u32) { match off { 0x1d4 => {} /* CMD: read/pgm done immediately */ _ => self.ram.write(off, v) } }
+    /// The RD_* registers (0x2c RD_WR_DIS to 0x178 RD_SYS_PART2_DATA7) are read-only (RO in the S3's, C3's,
+    /// C5's, C6's and P4's efuse_reg.h, IDF v5.5.4): firmware cannot lift a read protection. The chips
+    /// seed them through `ram`.
+    pub fn write(&mut self, off: u32, v: u32) {
+        match off {
+            0x2c..=0x17b => {}
+            0x1d4 => {}                                                          // CMD: read/pgm done immediately
+            _ => self.ram.write(off, v),
+        }
+    }
 
     fn burn_block(&mut self, off: u32, data: &[u8; 32]) {
         for (i, b) in data.chunks(4).enumerate() { self.ram.write(off + 4 * i as u32, u32::from_le_bytes([b[0], b[1], b[2], b[3]])); }
@@ -78,6 +87,19 @@ mod tests {
         data[..6].copy_from_slice(b"SN1234");
         e.burn_user_data(&data);
         assert_eq!((e.read(0x7c).to_le_bytes(), e.read(0x80).to_le_bytes()), (*b"SN12", *b"34\0\0"));
+    }
+
+    #[test]
+    fn the_firmware_cannot_write_the_read_registers() {
+        let mut e = Efuse::new([0; 6]);
+        e.burn_hmac_key(0, &[0x5a; 32]);
+        for off in (0x2c..=0x178).step_by(4) {
+            let before = e.ram.read(off);
+            e.write(off, !before);
+            assert_eq!(e.ram.read(off), before, "{off:#x}");
+        }
+        assert_eq!(e.read(0x9c), 0, "KEY0 is still read-protected");
+        for off in [0x28, 0x1c8] { e.write(off, 0x55); assert_eq!(e.read(off), 0x55, "{off:#x} is writable"); }
     }
 
     /// IDF v5.5.5 esp32s3 efuse_reg.h: SPI_PAD_CONFIG_CLK is RD_MAC_SPI_SYS_1 (0x48) bits 16..21,

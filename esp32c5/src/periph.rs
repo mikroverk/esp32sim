@@ -223,7 +223,7 @@ impl Device for Pcr {
 pub struct EfuseC5(pub Efuse);
 impl Device for EfuseC5 {
     fn read(&mut self, off: u32) -> u32 { match off { 0x1d4 => 1, 0x1d8 => 0, _ => self.0.read(off) } }
-    fn write(&mut self, off: u32, v: u32) -> WriteEffect { if off != 0x1d8 && off != 0x1d4 { self.0.ram.write(off, v); } WriteEffect::NONE }
+    fn write(&mut self, off: u32, v: u32) -> WriteEffect { if off != 0x1d8 && off != 0x1d4 { self.0.write(off, v); } WriteEffect::NONE }
 }
 
 /// Seed the efuse block as an ESP32-C5HF4 v1.0 reads back. BLK1 (EFUSE_RD_MAC_SYS0 at 0x44): MAC in

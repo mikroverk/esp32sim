@@ -2139,3 +2139,33 @@ fn uart_busy_clears_once_the_fifo_is_drained() {
     bus.tick(1);
     assert!(!bus.uart_busy, "drained and expired: nothing needs time");
 }
+
+/// `esp_hmac_calculate`'s register sequence for a one-block message (IDF v5.5.4 hwcrypto_reg.h:92-109), at the
+/// HMAC block's address: the key goes from the eFuse to the HMAC block, and the firmware never reads it.
+#[test]
+fn hmac_takes_its_key_from_the_efuse_at_the_bus() {
+    const HMAC: u32 = 0x6003_e000;
+    fn digest(bus: &mut SocBus, key_id: u32, message: &[u8]) -> (u32, String) {
+        let mut block = [0u8; 64];
+        block[..message.len()].copy_from_slice(message);
+        block[message.len()] = 0x80;
+        block[56..].copy_from_slice(&(message.len() as u64 * 8 + 512).to_be_bytes());
+        for (off, value) in [(0x40, 1), (0x44, 8), (0x48, key_id), (0x4c, 1)] { bus.write32(HMAC + off, value).unwrap(); }
+        let error = bus.read32(HMAC + 0x68).unwrap();
+        for (i, word) in block.chunks(4).enumerate() { bus.write32(HMAC + 0x80 + 4 * i as u32, u32::from_le_bytes(word.try_into().unwrap())).unwrap(); }
+        bus.write32(HMAC + 0x50, 1).unwrap();
+        bus.write32(HMAC + 0xf4, 1).unwrap();
+        (error, (0..8).flat_map(|i| bus.read32(HMAC + 0xc0 + 4 * i).unwrap().to_le_bytes()).map(|b| format!("{b:02x}")).collect())
+    }
+    let mut bus = SocBus::new(1024, 1024, [0; 6]);
+    let mut key = [0; 32];
+    key[..4].copy_from_slice(b"Jefe");
+    bus.periph.efuse.burn_hmac_key(3, &key);
+    // RFC 4231 test case 2
+    let expected = (0, "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843".to_string());
+    assert_eq!(digest(&mut bus, 3, b"what do ya want for nothing?"), expected);
+    assert_eq!(digest(&mut bus, 2, b"what do ya want for nothing?"), (1, "0".repeat(64)), "a blank key block is a configuration error");
+    bus.write32(0x6000_7030, 0).unwrap();                               // RD_REPEAT_DATA0: RD_DIS is read-only
+    assert_eq!(bus.read32(0x6000_70fc).unwrap(), 0, "KEY3 stays read-protected");
+    assert_eq!(digest(&mut bus, 3, b"what do ya want for nothing?"), expected);
+}
