@@ -177,6 +177,24 @@ fn gpio_release_takes_the_pull_level() {
     }
 }
 
+/// gpio_reg.h (IDF v5.5.4): GPIO_PIN4_REG 0x98, its PAD_DRIVER bit 2 makes the pad open drain.
+#[test]
+fn an_open_drain_pad_driven_high_releases_the_line() {
+    let mut g = ClassicGpio::new();
+    g.write(IOMUX + IOMUX_OFFSETS[4], (2 << 12) | (1 << 9) | (1 << 8)); // GPIO function, input, pull-up
+    g.write(0x08, 1 << 4); // GPIO_OUT_W1TS_REG
+    g.write(0x24, 1 << 4); // GPIO_ENABLE_W1TS_REG
+    assert_eq!(g.driven(4), Some(true), "push-pull");
+    g.write(0x98, 1 << 2);
+    assert_eq!(g.driven(4), None, "open drain, high");
+    g.set_input(4, false);
+    assert!(!g.pad_level(4), "a device on the line pulls it low");
+    g.set_input(4, true);
+    assert!(g.pad_level(4), "and lets it go");
+    g.write(0x0c, 1 << 4); // GPIO_OUT_W1TC_REG
+    assert_eq!(g.driven(4), Some(false), "open drain, low");
+}
+
 #[test]
 fn gpio_irq_cached_queries_match_uncached_mixed_trace() {
     let mut p = Peripherals::new([0; 6]);

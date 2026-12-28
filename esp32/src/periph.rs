@@ -350,6 +350,8 @@ impl ClassicGpio {
         };
         level ^= cfg & (1 << 9) != 0;
         oe ^= cfg & (1 << 11) != 0;
+        // GPIO_PINn_PAD_DRIVER, bit 2 (gpio_reg.h, IDF v5.5.4): an open-drain pad driven high releases the line.
+        if level && self.gpio.pin[pin] & (1 << 2) != 0 { return None; }
         oe.then_some(level)
     }
     fn pad_level(&self, pin: usize) -> bool {
