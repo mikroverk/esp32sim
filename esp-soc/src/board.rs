@@ -415,7 +415,7 @@ pub fn validate_specs(specs: &[DeviceSpec]) -> Result<(), String> {
                 if round_cs.contains(cs) { return Err(format!("--device: two gc9d01/gc9a01 panels on CS pin {cs}")); }
                 round_cs.push(*cs);
                 match round_cs.len() {
-                    1 => Some("a TFT panel (st7735/ili9341/ili9486/ili9488/ili9225/gc9b72/gc9d01/gc9a01)"),
+                    1 => Some("a TFT panel (st7735/st7789/ili9341/ili9486/ili9488/ili9225/gc9b72/gc9d01/gc9a01)"),
                     2 => None,
                     _ => return Err("--device: this board already carries two gc9d01/gc9a01 panels".into()),
                 }
@@ -614,7 +614,7 @@ impl ConfigurableBoard {
                 }
                 DeviceSpec::Gc9 { size, sclk, mosi, cs, dc } => {
                     // RAM the size of the glass; esp_lcd_gc9d01 and esp_lcd_gc9a01 place pixels with the plain DCS commands.
-                    let tft = crate::devices::DcsPanel::new(size.into(), size.into());
+                    let tft = if size == 160 { crate::devices::DcsPanel::new(160, 160) } else { crate::devices::DcsPanel::gc9a01() };
                     let label = if size == 160 { "GC9D01 160×160 (SPI)" } else { "GC9A01 240×240 (SPI)" };
                     let spi = crate::devices::SpiBitBang::new(sclk, mosi, cs);
                     if board.tft.is_some() { board.second = Some(SecondTft { tft, label, spi, dc }); }
@@ -1867,7 +1867,7 @@ mod configurable_tests {
         let shown = |board: &ConfigurableBoard| {
             let ((w, h, first, _), (w2, h2, second, _)) = (board.display().unwrap(), board.extra_display(0, u64::MAX).unwrap());
             assert_eq!(((w, h, first.len()), (w2, h2, second.len())), ((160, 160, 160 * 160), (240, 240, 240 * 240)));
-            (first[0], second[0])
+            (first[0], second[239]) // the GC9A01's columns start from the right until B6h or MX
         };
         draw(&mut board, &[13], [0x00, 0x1f]);
         assert_eq!(shown(&board), (0, 0x001f), "only the second panel");

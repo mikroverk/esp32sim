@@ -471,7 +471,7 @@ fn the_second_panel_is_saved_next_to_the_first() {
         board.gpio_changes(&[(14, true)]);
         board.spi_transfer_pins(2, pins, &pixel, 0);
     }
-    let picture = |colour: u16, side: usize| { let mut px = vec![0u16; side * side]; px[0] = colour; px };
+    let picture = |colour: u16, side: usize, at: usize| { let mut px = vec![0u16; side * side]; px[at] = colour; px };
     let mut m = machine();
     m.bus.board = Box::new(board);
     let dir = std::env::temp_dir().join(format!("esp32sim-{}-two-panels", std::process::id()));
@@ -481,8 +481,8 @@ fn the_second_panel_is_saved_next_to_the_first() {
     assert_eq!(written, [first.to_str().unwrap(), second.to_str().unwrap()]);
     let saved = [&first, &second].map(|path| std::fs::read(path).unwrap());
     std::fs::remove_dir_all(&dir).unwrap();
-    assert!(saved[0] == capture("left", |path| esp_soc::png::write_png_rgb565(path, &picture(0xf800, 160), 160, 160, 3)), "the GC9D01, three times its size");
-    assert!(saved[1] == capture("right", |path| esp_soc::png::write_png_rgb565(path, &picture(0x001f, 240), 240, 240, 1)), "the GC9A01, at its own size");
+    assert!(saved[0] == capture("left", |path| esp_soc::png::write_png_rgb565(path, &picture(0xf800, 160, 0), 160, 160, 3)), "the GC9D01, three times its size");
+    assert!(saved[1] == capture("right", |path| esp_soc::png::write_png_rgb565(path, &picture(0x001f, 240, 239), 240, 240, 1)), "the GC9A01, at its own size, its columns from the right until B6h or MX");
 }
 
 /// The page turns the frames it gets and maps its touches back, so with `--display-rotate` the socket
