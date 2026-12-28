@@ -111,7 +111,7 @@ pub struct Machine<S: Soc> {
     /// one bit per pc bucket for `stubs` / `fn_probes`, so the common case costs a shift and a test
     /// instead of hashing every pc (a hash lookup per instruction cost ~16% of run time)
     stub_bloom: u64, probe_bloom: u64,
-    /// the pcs behind both blooms, sorted: a bloom hit is hashed only when it is one of them (EX284)
+    /// the pcs behind both blooms, sorted: native blocks are cut only there, not at every bloom hit (EX284)
     boundary_pcs: Vec<u32>,
     pub stub_hits: u64,
     /// function-entry tracing: pc -> name (`--trace-fn PREFIX`)
@@ -572,7 +572,7 @@ impl<S: Soc> Machine<S> {
         let cpu = &mut self.cores[core];
         let pc = cpu.pc();
         // stubs and probes are block boundaries, so testing them at block start is exact
-        if (self.stub_bloom | self.probe_bloom) & pc_bit(pc) != 0 && !cpu.waiting() && self.boundary_pcs.binary_search(&pc).is_ok() {
+        if (self.stub_bloom | self.probe_bloom) & pc_bit(pc) != 0 && !cpu.waiting() {
             if let Some(name) = self.fn_probes.get(&pc) {
                 let (args, ret) = (cpu.probe_args(&mut self.bus), cpu.return_address(&mut self.bus));
                 eprintln!("[fn] i={} t={:.4}s c{} {}({}) ret={:#x}", cpu.insn_count(), self.bus.cycles() as f64 / S::CPU_HZ as f64, core, name, args, ret);

@@ -64,4 +64,23 @@ seven builds, order reversed every round). "Full speed" lifts it for both from t
 | pocket-tank (2) | 16.000 (15.766-16.375) | 2.750 (2.609-2.906) | 5.125 (4.453-5.188) | 2.766 (2.609-2.922) |
 
 The RISC-V chips have no JIT on this host: their gain is EcoQoS alone. Windows' CPU times have a 15.6 ms resolution.
-Not measured: hosts that already had the JIT (Linux, macOS), where exact boundaries add a binary search to a bloom hit.
+All samples above predate two later changes: the merge with EX280, and dropping the machine's own search of the boundary
+pcs on a bloom hit, which EX280 made redundant.
+
+## AArch64, measured by the reviewer of #537
+
+Apple silicon, alternating rounds, guest instruction counts and console hashes identical. Medians against the base; the raw
+samples were not published. Exact boundaries with the machine's search, against main `7b6559d7`, 9 rounds, load about 10:
+
+| Demo (emulated s) | User time | Host instructions | Cycles |
+| --- | --- | --- | --- |
+| S3 `--ble` candle (60) | -14.7 % | -10.6 % | -15.4 % |
+| S3 `hello` (300) | +0.3 % | +0.5 % | +2.6 % (slower in 6 of 9) |
+| `c6-hello` (30) | -0.5 % | 0.0 % | -1.1 % |
+
+On top of #507 (EX280), 11 rounds, load about 5, user time:
+
+| Variant | S3 `hello` | S3 `--ble` candle |
+| --- | --- | --- |
+| with the machine's search | +2.6 % (cycles higher in 10 of 11) | -11.1 % |
+| without it (kept) | +0.3 % (5 of 11) | -12.5 % |

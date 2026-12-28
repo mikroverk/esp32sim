@@ -388,7 +388,7 @@ pub fn compile(cc: &mut CodeCache, insns: &mut [BlockInsn], pc0: u32, fast: bool
     let (cut_ecx, left_ecx, loop_shared) = (a.label(), a.label(), a.label());
     let mut g = Gen { a, exit_trap, exit_trap_pre, exit_left, cut_ecx, left_ecx, loop_shared, stubs: Vec::new() };
     let fma = std::arch::is_x86_feature_detected!("fma");
-    // windows already verified free within this block (reset when a helper may have rotated them)
+    // windows already verified free within this block (reset when a helper or ENTRY may have rotated them)
     let mut checked_w: u32 = 0;
 
     let (mut pc, last_ix) = (pc0, insns.len().saturating_sub(1));
@@ -400,9 +400,9 @@ pub fn compile(cc: &mut CodeCache, insns: &mut [BlockInsn], pc0: u32, fast: bool
         // budget: cut before this instruction if none left
         let cut = g.cut_stub(pc);
         g.a.test(LEFT, LEFT); g.a.jcc(Cond::E, cut);
-        // window overflow pre-check (exact decision in the helper); windowstart cannot change
-        // between two instructions of a block unless a helper ran, so each frame count is
-        // verified once
+        // window overflow pre-check (exact decision in the helper); between two instructions of a
+        // block only a helper or ENTRY, which rotates the window inline, can change windowstart or
+        // windowbase, and both reset checked_w, so each frame count is verified once
         if max_ar >= 4 && (max_ar / 4) as u32 > checked_w {
             let w = (max_ar / 4) as u32;
             checked_w = w;

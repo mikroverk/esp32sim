@@ -31,7 +31,8 @@ extern "C" {
     #[cfg(all(target_os = "linux", target_arch = "aarch64"))] fn __clear_cache(start: *mut c_void, end: *mut c_void);
 }
 
-pub struct CodeCache { base: *mut u8, size: usize, used: usize }
+/// On Windows only the first `committed` bytes of the range may be written (`commit`).
+pub struct CodeCache { base: *mut u8, size: usize, used: usize, #[cfg(windows)] committed: usize }
 // SAFETY: Moving the cache transfers ownership of its process-local mapping. Access to the
 // mapping remains synchronized through the cache.
 unsafe impl Send for CodeCache {}
@@ -57,6 +58,11 @@ impl Drop for CodeCache {
     }
 }
 
+/// Windows charges committed memory against RAM and the page file at once, written or not, so the cache commits this
+/// much at a time. Well over a block (`MAX_BLOCK_CODE`).
+#[cfg(windows)]
+const COMMIT_STEP: usize = 1 << 20;
+
 impl CodeCache {
     pub fn new(size: usize) -> Option<CodeCache> {
         // x86-64 needs MAP_JIT only under the hardened runtime, but accepts it without one
@@ -65,10 +71,28 @@ impl CodeCache {
         // SAFETY: A null address lets the operating system select the mapping. The length and
         // integer flags borrow no memory, and failure is checked before the pointer is stored.
         #[cfg(not(windows))] let p = unsafe { mmap(std::ptr::null_mut(), size, 7, flags, -1, 0) };
-        // SAFETY: as above. MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE; null on failure.
-        #[cfg(windows)] let p = unsafe { VirtualAlloc(std::ptr::null_mut(), size, 0x3000, 0x40) };
+        // SAFETY: as above. MEM_RESERVE, PAGE_EXECUTE_READWRITE; null on failure.
+        #[cfg(windows)] let p = unsafe { VirtualAlloc(std::ptr::null_mut(), size, 0x2000, 0x40) };
         if p as isize == -1 || p.is_null() { return None; }
-        Some(CodeCache { base: p as *mut u8, size, used: 0 })
+        #[cfg(not(windows))] return Some(CodeCache { base: p as *mut u8, size, used: 0 });
+        #[cfg(windows)] {
+            // Without the first step there is no room for any block: no JIT, as when the reservation fails.
+            let mut cache = CodeCache { base: p as *mut u8, size, used: 0, committed: 0 };
+            cache.commit(size.min(1)).then_some(cache)
+        }
+    }
+    /// Make the first `end` bytes writable. If the system has no memory for more, what is committed becomes the whole
+    /// cache: it is then flushed and filled again like any full one.
+    #[cfg(windows)]
+    fn commit(&mut self, end: usize) -> bool {
+        if end <= self.committed { return true; }
+        let to = end.next_multiple_of(COMMIT_STEP).min(self.size);
+        // SAFETY: The range lies in the reservation `new` made, past what is committed, so no live page changes.
+        // MEM_COMMIT, PAGE_EXECUTE_READWRITE; null on failure.
+        let p = unsafe { VirtualAlloc(self.base.add(self.committed) as *mut c_void, to - self.committed, 0x1000, 0x40) };
+        if p.is_null() { self.size = self.committed; return false; }
+        self.committed = to;
+        true
     }
     pub fn remaining(&self) -> usize { self.size - self.used }
     pub fn used(&self) -> usize { self.used }
@@ -77,8 +101,9 @@ impl CodeCache {
     pub(super) fn write(&mut self, code: &[u8]) -> Option<u32> {
         let bytes = code.len();
         if self.used + bytes > self.size { return None; }
+        #[cfg(windows)] if !self.commit(self.used + bytes) { return None; }
         let off = self.used;
-        // SAFETY: The bounds check keeps the destination range inside the owned mapping. The
+        // SAFETY: The checks above keep the destination range inside the owned, committed mapping. The
         // source slice is distinct, and the exclusive cache borrow prevents concurrent writes.
         // The cache-maintenance calls receive exactly the initialized code range.
         unsafe {
@@ -241,3 +266,35 @@ pub unsafe fn run<B: Bus>(code: *const u8, cpu: &mut Cpu, bus: &mut B, h: &Helpe
 }
 pub const CODE_END: u32 = EXIT_END; pub const CODE_LEFT: u32 = EXIT_LEFT; pub const CODE_TRAP: u32 = EXIT_TRAP;
 pub const CODE_CUT: u32 = EXIT_CUT; pub const CODE_TRAP_PRE: u32 = EXIT_TRAP_PRE;
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_code_cache_commits_as_code_is_written() {
+        let mut cache = CodeCache::new(3 * COMMIT_STEP / 2).unwrap();
+        assert_eq!((cache.committed, cache.remaining()), (COMMIT_STEP, 3 * COMMIT_STEP / 2));
+        assert_eq!(cache.write(&vec![0x90; COMMIT_STEP - 1]), Some(0));
+        assert_eq!(cache.committed, COMMIT_STEP);
+        assert_eq!(cache.write(&[0x90, 0xc3]), Some(COMMIT_STEP as u32 - 1), "across the step");
+        assert_eq!(cache.committed, 3 * COMMIT_STEP / 2, "the last step ends with the range");
+        assert_eq!(cache.write(&vec![0; COMMIT_STEP]), None, "full");
+        cache.reset();
+        assert_eq!((cache.committed, cache.write(&[0xc3])), (3 * COMMIT_STEP / 2, Some(0)), "a flush keeps the memory");
+    }
+
+    #[test]
+    fn a_failed_commit_leaves_a_smaller_cache() {
+        let mut cache = CodeCache::new(2 * COMMIT_STEP).unwrap();
+        // Nothing is reserved at the top of the address space, so committing there fails as it does without memory.
+        let base = std::mem::replace(&mut cache.base, std::ptr::without_provenance_mut(usize::MAX - 2 * COMMIT_STEP + 1));
+        assert!(!cache.commit(COMMIT_STEP + 1));
+        cache.base = base;
+        assert_eq!((cache.size, cache.committed), (COMMIT_STEP, COMMIT_STEP));
+        assert_eq!(cache.write(&vec![0x90; COMMIT_STEP]), Some(0));
+        assert_eq!(cache.write(&[0x90]), None);
+        cache.reset();
+        assert_eq!(cache.write(&[0x90]), Some(0));
+    }
+}

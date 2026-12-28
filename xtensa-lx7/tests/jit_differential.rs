@@ -162,7 +162,9 @@ fn cpu(rng: &mut Rng, starts: &[u32]) -> Cpu {
     for r in c.ar.iter_mut() { *r = rng.value(); }
     c.windowbase = rng.below(16);
     c.windowstart = (rng.next() & 0xffff) | 1 << c.windowbase;
-    c.ps = ps::WOE | rng.below(4) << ps::CALLINC_SHIFT;
+    // without WOE calls, ENTRY and RETW are illegal, and the window is not checked
+    c.ps = if rng.below(8) == 0 { 0 } else { ps::WOE } | rng.below(4) << ps::CALLINC_SHIFT;
+    c.approximate_pie_mode = [0, 0, 0, 1, 2][rng.below(5) as usize];
     c.vecbase = VECBASE;
     c.sar = if rng.below(2) == 0 { [0, 1, 31, 32, 33, 63][rng.below(6) as usize] } else { rng.below(64) };
     c.br = rng.next() & 0xffff;
@@ -180,7 +182,7 @@ fn cpu(rng: &mut Rng, starts: &[u32]) -> Cpu {
 /// First the registers of the AR file, the FPU and PIE.
 type State = (Vec<u32>, [u32; 12], [u32; 8], u64, Vec<u8>, Vec<u32>);
 fn state(c: &Cpu, b: &DiffBus) -> State {
-    (c.ar.iter().chain(&c.fr).chain(&c.qacc_l).chain(&c.qacc_h).chain(&c.accx).chain(&c.ua_state).chain([&c.sar_byte]).copied()
+    (c.ar.iter().chain(&c.fr).chain(&c.qacc_l).chain(&c.qacc_h).chain(&c.accx).chain(&c.ua_state).chain([&c.sar_byte, &(c.approximate_pie_events as u32), &(c.approximate_pie_cycles as u32)]).copied()
         .chain(c.qr.iter().flat_map(|q| (0..4).map(move |k| (q >> (32 * k)) as u32))).collect(), [c.pc, c.windowbase, c.windowstart, c.ps, c.sar, c.lbeg, c.lend, c.lcount, c.br, c.exccause, c.excvaddr, c.ccount], c.epc, c.insn_count, b.data.mem.clone(), b.ver.clone())
 }
 
@@ -276,6 +278,32 @@ fn native_code_matches_the_interpreter_on_edge_operands() {
     assert!(checked > 20_000, "only {checked} runs");
     // a single instruction a block: most runs reach native code (traps and fetch faults do not)
     assert!(jitted * 2 > checked as u64, "native code ran in only {jitted} of {checked} runs");
+}
+
+/// ENTRY rotates the window inside a block, so a frame checked before it says nothing about the registers after it:
+/// `or a12, a12, a12; entry a1, 32; or a12, a12, a12` with every WindowBase and call increment, and random WindowStart.
+#[test]
+fn a_window_overflow_after_entry_is_seen() {
+    let mut code = vec![0u8; CODE_LEN];
+    code[..9].copy_from_slice(&[0xc0, 0xcc, 0x20, 0x36, 0x41, 0x00, 0xc0, 0xcc, 0x20]);
+    let ops: Vec<_> = [0, 3, 6].map(|at| { let i = decode(CODE + at, code[at as usize..][..4].try_into().unwrap()); (i.op, i.len, i.t, i.imm) }).into();
+    assert_eq!(ops, [(Op::Or, 3, 12, 0), (Op::Entry, 3, ops[1].2, 32), (Op::Or, 3, 12, 0)]);
+    let mut rng = Rng(0x3c6e_f372_fe94_f82b);
+    let data = vec![0; DATA_LEN];
+    let (mut after, mut jitted) = (0, 0);
+    for case in 0..2000u32 {
+        let mut c = cpu(&mut rng, &[CODE, CODE]);
+        (c.pc, c.lcount, c.ps, c.windowbase) = (CODE, 0, ps::WOE | (case / 16 % 4) << ps::CALLINC_SHIFT, case % 16);
+        // the caller's own frames are free, so the first instruction passes
+        c.windowstart = (rng.next() & rng.next() & 0xffff & !(0xe_000e << c.windowbase >> 16 | 0xe << c.windowbase)) | 1 << c.windowbase;
+        let (want, want_trap, _) = run(c.clone(), DiffBus::new(&code, &data, Mode::Tlb), false, 3);
+        let (got, got_trap, n) = run(c.clone(), DiffBus::new(&code, &data, Mode::Tlb), true, 3);
+        assert_eq!(got_trap, want_trap, "case {case}: traps");
+        assert_eq!((got.0, got.1, got.2, got.3), (want.0, want.1, want.2, want.3), "case {case}: registers");
+        after += want_trap.iter().any(|(count, _)| *count == c.insn_count + 2) as u32;
+        jitted += n;
+    }
+    assert!(after > 200 && jitted > 2000, "{after} overflows after ENTRY, {jitted} instructions natively");
 }
 
 /// EX277: blocks compiled only at their third entry (`set_jit_hot`), on random programs run in
