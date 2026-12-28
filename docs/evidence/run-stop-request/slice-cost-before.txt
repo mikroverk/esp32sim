@@ -1,0 +1,10 @@
+mode=slice100us calls=200000 wall_s=0.1654 cpu_s=0.1646 cpu_per_call_us=0.823 insns=[5848579, 2345254] console_bytes=4177 console_fnv=d3b30a4907799372
+mode=slice1000us calls=20000 wall_s=0.1481 cpu_s=0.1473 cpu_per_call_us=7.364 insns=[5848579, 2345254] console_bytes=4177 console_fnv=d3b30a4907799372
+mode=slice100us calls=200000 wall_s=0.1622 cpu_s=0.1620 cpu_per_call_us=0.810 insns=[5848579, 2345254] console_bytes=4177 console_fnv=d3b30a4907799372
+mode=slice1000us calls=20000 wall_s=0.1495 cpu_s=0.1491 cpu_per_call_us=7.453 insns=[5848579, 2345254] console_bytes=4177 console_fnv=d3b30a4907799372
+mode=slice100us calls=200000 wall_s=0.1617 cpu_s=0.1613 cpu_per_call_us=0.807 insns=[5848579, 2345254] console_bytes=4177 console_fnv=d3b30a4907799372
+mode=slice1000us calls=20000 wall_s=0.1467 cpu_s=0.1465 cpu_per_call_us=7.323 insns=[5848579, 2345254] console_bytes=4177 console_fnv=d3b30a4907799372
+mode=slice100us calls=200000 wall_s=0.1608 cpu_s=0.1604 cpu_per_call_us=0.802 insns=[5848579, 2345254] console_bytes=4177 console_fnv=d3b30a4907799372
+mode=slice1000us calls=20000 wall_s=0.1456 cpu_s=0.1454 cpu_per_call_us=7.272 insns=[5848579, 2345254] console_bytes=4177 console_fnv=d3b30a4907799372
+mode=slice100us calls=200000 wall_s=0.1615 cpu_s=0.1613 cpu_per_call_us=0.807 insns=[5848579, 2345254] console_bytes=4177 console_fnv=d3b30a4907799372
+mode=slice1000us calls=20000 wall_s=0.1446 cpu_s=0.1444 cpu_per_call_us=7.218 insns=[5848579, 2345254] console_bytes=4177 console_fnv=d3b30a4907799372

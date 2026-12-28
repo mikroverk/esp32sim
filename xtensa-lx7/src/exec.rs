@@ -211,6 +211,13 @@ pub(crate) fn max_ar(i: &Insn) -> u8 {
 
 #[inline(always)]
 fn f32b(v: u32) -> f32 { f32::from_bits(v) }
+/// RECIP0.S / RSQRT0.S: the seed that compilers and esp-sr refine with two Newton steps (libgcc
+/// `__recipsf2`/`__rsqrtsf2`). Eight fraction bits of the true value: enough for the steps to
+/// converge, not the silicon's lookup table, so the last bits of a refined result may differ.
+pub(crate) fn fp_seed(v: u32, sqrt: bool) -> u32 {
+    let y = 1.0 / if sqrt { f32b(v).sqrt() } else { f32b(v) };
+    if y.is_nan() { 0x7fc0_0000 } else { y.to_bits() & 0xffff_8000 }
+}
 
 fn sat_i32(v: f32) -> u32 {
     if v.is_nan() { 0x8000_0000 } else if v >= 2147483648.0 { 0x7fff_ffff } else if v <= -2147483648.0 { 0x8000_0000 } else { (v as i32) as u32 }
@@ -332,9 +339,10 @@ macro_rules! st {
 pub(crate) fn word_access(cpu: &Cpu, i: &Insn) -> Option<u32> {
     use Op::*;
     match i.op {
-        L32i | L32iN | L32ai | S32i | S32iN | S32ri | S32nb | L32e | S32e | S32c1i | Lsi | Lsip | Ssi | Ssip
+        L32i | L32iN | L32ai | S32i | S32iN | S32ri | S32nb | L32e | S32e | S32c1i | Lsi | Ssi
             => Some(cpu.get_ar(i.s).wrapping_add(i.imm as u32)),
-        Lsx | Lsxp | Ssx | Ssxp => Some(cpu.get_ar(i.s).wrapping_add(cpu.get_ar(i.t))),
+        Lsx | Ssx => Some(cpu.get_ar(i.s).wrapping_add(cpu.get_ar(i.t))),
+        Lsip | Ssip | Lsxp | Ssxp => Some(cpu.get_ar(i.s)),
         L32r => Some(i.imm as u32),
         _ => None,
     }
@@ -740,18 +748,27 @@ pub(crate) fn exec_insn<B: Bus>(cpu: &mut Cpu, bus: &mut B, i: &Insn) -> Result<
         Iitlb | Idtlb | Witlb | Wdtlb => {}
 
         // ------------------------------------------------------------ FPU (coprocessor 0)
-        Lsi | Lsip => { cp0!(); let a = ar!(s).wrapping_add(immu); let v = ld!(cpu, bus, read32, a); cpu.fr[t as usize] = v; if i.op == Lsip { set!(s, a); } }
-        Ssi | Ssip => { cp0!(); let a = ar!(s).wrapping_add(immu); st!(cpu, bus, write32, a, cpu.fr[t as usize]); if i.op == Ssip { set!(s, a); } }
-        Lsx | Lsxp => { cp0!(); let a = ar!(s).wrapping_add(ar!(t)); let v = ld!(cpu, bus, read32, a); cpu.fr[r as usize] = v; if i.op == Lsxp { set!(s, a); } }
-        Ssx | Ssxp => { cp0!(); let a = ar!(s).wrapping_add(ar!(t)); st!(cpu, bus, write32, a, cpu.fr[r as usize]); if i.op == Ssxp { set!(s, a); } }
+        Lsi => { cp0!(); let a = ar!(s).wrapping_add(immu); let v = ld!(cpu, bus, read32, a); cpu.fr[t as usize] = v; }
+        Ssi => { cp0!(); let a = ar!(s).wrapping_add(immu); st!(cpu, bus, write32, a, cpu.fr[t as usize]); }
+        Lsx => { cp0!(); let a = ar!(s).wrapping_add(ar!(t)); let v = ld!(cpu, bus, read32, a); cpu.fr[r as usize] = v; }
+        Ssx => { cp0!(); let a = ar!(s).wrapping_add(ar!(t)); st!(cpu, bus, write32, a, cpu.fr[r as usize]); }
+        // Post-increment, on LX6 and LX7: the access is at AR[s] (esp-dsp dsps_fir_f32_aes3.S and
+        // _ae32.S: "a3 += 4, f15 = input[n]", "f1 = *(coeffs--)").
+        Lsip => { cp0!(); let a = ar!(s); let v = ld!(cpu, bus, read32, a); cpu.fr[t as usize] = v; set!(s, a.wrapping_add(immu)); }
+        Ssip => { cp0!(); let a = ar!(s); st!(cpu, bus, write32, a, cpu.fr[t as usize]); set!(s, a.wrapping_add(immu)); }
+        Lsxp => { cp0!(); let a = ar!(s); let v = ld!(cpu, bus, read32, a); cpu.fr[r as usize] = v; set!(s, a.wrapping_add(ar!(t))); }
+        Ssxp => { cp0!(); let a = ar!(s); st!(cpu, bus, write32, a, cpu.fr[r as usize]); set!(s, a.wrapping_add(ar!(t))); }
         AddS => { cp0!(); setf!(r, fr!(s) + fr!(t)); }
         SubS => { cp0!(); setf!(r, fr!(s) - fr!(t)); }
         MulS => { cp0!(); setf!(r, fr!(s) * fr!(t)); }
         MaddS => { cp0!(); setf!(r, fr!(s).mul_add(fr!(t), fr!(r))); }
         MsubS => { cp0!(); setf!(r, (-fr!(s)).mul_add(fr!(t), fr!(r))); }
-        // FP divide/sqrt sequences: like QEMU, the seed/iteration steps are no-ops and the
+        // FP divide/sqrt sequences: like QEMU, the DIV0/SQRT0/NEXP01/DIVN steps are no-ops and the
         // exact result is produced at MKDADJ.S (quotient) / MKSADJ.S (sqrt); ADDEXPM.S moves it.
-        MaddnS | DivnS => { cp0!(); }
+        // MADDN.S does compute: it never writes the inputs of those two or the moved result, and
+        // the reciprocal sequences (RECIP0.S/RSQRT0.S, no MKDADJ/MKSADJ) end with it.
+        MaddnS => { cp0!(); setf!(r, fr!(s).mul_add(fr!(t), fr!(r))); }
+        DivnS => { cp0!(); }
         RoundS => { cp0!(); let v = fr!(s) * (1u64 << imm) as f32; set!(r, sat_i32(v.round_ties_even())); }
         TruncS => { cp0!(); let v = fr!(s) * (1u64 << imm) as f32; set!(r, sat_i32(v.trunc())); }
         FloorS => { cp0!(); let v = fr!(s) * (1u64 << imm) as f32; set!(r, sat_i32(v.floor())); }
@@ -765,7 +782,8 @@ pub(crate) fn exec_insn<B: Bus>(cpu: &mut Cpu, bus: &mut B, i: &Insn) -> Result<
         Rfr => { cp0!(); set!(r, cpu.fr[s as usize]); }
         Wfr => { cp0!(); cpu.fr[r as usize] = ar!(s); }
         ConstS => { cp0!(); setf!(r, match imm { 0 => 0.0, 1 => 1.0, 2 => 2.0, 3 => 0.5, _ => 0.0 }); }
-        Div0S | Nexp01S | Recip0S | Rsqrt0S | Sqrt0S | AddexpS => { cp0!(); }
+        Div0S | Nexp01S | Sqrt0S | AddexpS => { cp0!(); }
+        Recip0S | Rsqrt0S => { cp0!(); cpu.fr[r as usize] = fp_seed(cpu.fr[s as usize], i.op == Rsqrt0S); }
         MkdadjS => { cp0!(); setf!(r, fr!(s) / fr!(r)); }
         MksadjS => { cp0!(); setf!(r, fr!(s).sqrt()); }
         AddexpmS => { cp0!(); cpu.fr[r as usize] = cpu.fr[s as usize]; }

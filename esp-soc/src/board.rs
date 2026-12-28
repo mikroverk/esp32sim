@@ -56,6 +56,12 @@ impl std::str::FromStr for PowerInput {
 }
 
 /// What a board does with the SoC's pin-level activity.
+///
+/// Callbacks have no bus access and cannot end a run themselves. A board that must hand an event
+/// to its host before the guest runs much further holds a clone of `Machine::stop_request` and
+/// calls [`StopRequest::request`](crate::StopRequest::request) in the callback: `run` returns
+/// `Stop::Requested` at the end of that scheduling round, and the cycle the callback was given is
+/// unchanged.
 pub trait BoardModel {
     fn name(&self) -> &'static str;
     /// GPIO output level changes, in order.
@@ -92,6 +98,8 @@ pub trait BoardModel {
     fn uart_tx(&mut self, _cycle: VirtualCycle, _route: crate::uart::UartRoute, _byte: u8) {}
     /// Completed device-to-chip bytes to deliver at the next device tick. Pin numbers name
     /// chip GPIOs. The callback receives the current bus cycle for pacing. Unrouted input is dropped; a baud mismatch raises UART FRM_ERR.
+    /// A board that names a `next_deadline` must count the replies it holds back in it: an idle machine
+    /// skips to that cycle, and asks for no input before.
     fn uart_rx(&mut self, _cycle: VirtualCycle) -> Vec<crate::uart::UartInput> { Vec::new() }
     fn gpio_events(&self) -> u64 { 0 }
     /// Devices on the I2C buses: (bus, 7-bit address, device).

@@ -137,11 +137,13 @@ impl Network {
         let start_ns = self.nodes[i].start_ns;
         let n = &mut self.nodes[i];
         let target = cycle_of_ns(target_ns.saturating_sub(start_ns));
-        let r = n.m.run_until_cycle(target);
+        // a board's stop request is for a host that links the library; the network runs the node
+        // on to the slice end, as if nothing had asked
+        let r = loop { match n.m.run_until_cycle(target) { RunUntil::Requested => continue, r => break r } };
         let streams = n.m.bus.console_take();
         if let Some(uart0) = streams.get(1) { n.console.extend_from_slice(uart0); }
         match r {
-            RunUntil::Reached => None,
+            RunUntil::Reached | RunUntil::Requested => None,  // Requested: not returned by the loop above
             RunUntil::Yield => {
                 let radio = &n.m.bus.periph.radio;
                 let (ch, frame) = (radio.channel(), radio.tx_frame.clone());
