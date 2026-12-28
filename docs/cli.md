@@ -604,7 +604,8 @@ applies a touch at time zero. `adc` and `adcwave` also support classic ADC pads.
 
 ## I2S microphone input
 
-Standard I2S RX supports 16/24/32-bit mono or stereo, and TDM RX up to 16 slots, on
+Standard I2S RX supports 16/24/32-bit mono or stereo, and TDM RX up to 16 slots (the S3, C3 and C6
+allow 128 bits in a frame, `I2S_LL_SLOT_FRAME_BIT_MAX` in IDF v5.5.4's `i2s_ll.h`: 8 slots of 16 bits), on
 S3 controllers 0/1, C3/C6 controller 0 and S31 controllers 0/1 (through the AHB-GDMA).
 S3, C3 and S31 also run the full-duplex slave RX on the TX clock, as ESP-IDF sets it
 up when TX and RX share a port. S3 controller 0 also accepts PDM-to-PCM RX at 16 bits.

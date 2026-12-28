@@ -59,11 +59,17 @@ pub struct Shared {
 }
 
 impl Shared {
+    /// Too many pictures: the new one is dropped. Too much audio: the oldest goes, so an emulator that stalled
+    /// goes on with the newest sound.
     fn take_bin(&mut self, d: Vec<u8>) {
         let mic = d.first() == Some(&7);
         if mic && d.len() > MIC_PIECE { return; }
-        let waiting = self.incoming_bin.iter().filter(|old| (old.first() == Some(&7)) == mic).count();
-        if waiting < if mic { MIC_WAITING } else { PICTURES_WAITING } { self.incoming_bin.push_back(d); }
+        let same_kind = |old: &Vec<u8>| (old.first() == Some(&7)) == mic;
+        if self.incoming_bin.iter().filter(|old| same_kind(old)).count() >= if mic { MIC_WAITING } else { PICTURES_WAITING } {
+            if !mic { return; }
+            if let Some(oldest) = self.incoming_bin.iter().position(same_kind) { self.incoming_bin.remove(oldest); }
+        }
+        self.incoming_bin.push_back(d);
     }
 }
 
