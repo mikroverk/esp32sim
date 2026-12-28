@@ -184,7 +184,7 @@ Where esp32sim differs from Espressif's esp-emu, whose flag names these follow:
 | Flag | Meaning |
 | --- | --- |
 | `--wav F` | audio captured from I2S (whichever controller played) |
-| `--tft-png F`, `--gram-png F` | display frame (visible, scaled) / raw GRAM. A board with several panels writes the others next to F as `NAME-2.png`, `NAME-3.png` |
+| `--tft-png F`, `--gram-png F` | display frame (visible, scaled) / raw GRAM. A board with several panels writes the others next to F as `NAME-2.png`, `NAME-3.png`, and names them all at the end of the run |
 | `--display-rotate 0\|90\|180\|270` | for a panel mounted turned: `--tft-png` saves the view turned that many degrees clockwise, a script's `touch` is a point of that view, and the `--web` page starts with it, as with its `?rotate=` (which still wins). `--gram-png` and the frames and touches on the web socket stay the panel's own. It is about the panel `--tft-png` saves, the first of several on `--board custom`. The page draws the Atech kit's TFT in a layout of its own, which does not turn. A board without a display refuses the option |
 | `--no-dump` | skip the register dump at exit |
 | `--adc PIN` | (repeatable) last completed ADC conversion on that GPIO: 12-bit raw count and generation |

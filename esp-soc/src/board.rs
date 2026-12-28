@@ -263,8 +263,8 @@ pub enum DeviceSpec {
     Ili9486 { sclk: u8, mosi: u8, cs: u8, dc: u8 },
     /// A 320×480 ILI9488 panel on SPI.
     Ili9488 { sclk: u8, mosi: u8, cs: u8, dc: u8 },
-    /// A round GC9D01 (160×160) or GC9A01 (240×240) panel on SPI, `size` pixels a side. Two may share SCLK, MOSI and
-    /// D/C, each on its own CS: a pair of eyes.
+    /// A round GC9D01 (160×160, GC9D01N DataSheet V1.1) or GC9A01 (240×240, GC9A01 Datasheet V1.0) panel on SPI,
+    /// `size` pixels a side. Two may share SCLK, MOSI and D/C, each on its own CS: a pair of eyes.
     Gc9 { size: u8, sclk: u8, mosi: u8, cs: u8, dc: u8 },
     /// A 176×220 ILI9225 module on SPI (the 2.2" one TFT_22_ILI9225 drives); RS is its D/C.
     Ili9225 { sclk: u8, mosi: u8, cs: u8, rs: u8 },
@@ -1845,6 +1845,36 @@ mod configurable_tests {
         assert!(refused(&["1:2:47:14:gc9d01", "1:2:13:14:gc9d01", "1:2:12:14:gc9d01"]), "there are two slots");
         assert!(refused(&["1:2:47:14:gc9d01", "2:1:41:40:st7735"]) && refused(&["2:1:41:40:st7735", "1:2:47:14:gc9a01"]));
         assert!(refused(&["1:2:47:14:gc9d01", "1:2:13:14:gc9d01", "2:1:41:40:st7735"]));
+    }
+
+    /// A mixed pair: the GC9A01's size and label, and software SPI, where each CS picks its panel and both low
+    /// reach both.
+    #[test]
+    fn a_mixed_pair_of_round_panels_takes_software_spi() {
+        let specs: Vec<_> = ["1:2:47:14:gc9d01", "1:2:13:14:gc9a01"].map(|s| DeviceSpec::parse(s).unwrap()).into();
+        let mut board = ConfigurableBoard::new(specs, 1_000_000_000);
+        assert_eq!([board.display_label(0), board.display_label(1)], ["GC9D01 160×160 (SPI)", "GC9A01 240×240 (SPI)"]);
+        let draw = |board: &mut ConfigurableBoard, selected: &[u8], pixel: [u8; 2]| {
+            let select = |level: bool| selected.iter().map(|&cs| (cs, level)).collect::<Vec<_>>();
+            board.gpio_changes(&[(47, true), (13, true)]);
+            board.gpio_changes(&select(false));
+            for (dc, bytes) in [(false, &[0x11, 0x29, 0x2c][..]), (true, &pixel)] {
+                board.gpio_changes(&[(14, dc)]);
+                for &byte in bytes { for bit in 0..8 { board.gpio_changes(&[(2, byte & (0x80 >> bit) != 0), (1, true), (1, false)]); } }
+            }
+            board.gpio_changes(&select(true));
+        };
+        let shown = |board: &ConfigurableBoard| {
+            let ((w, h, first, _), (w2, h2, second, _)) = (board.display().unwrap(), board.extra_display(0, u64::MAX).unwrap());
+            assert_eq!(((w, h, first.len()), (w2, h2, second.len())), ((160, 160, 160 * 160), (240, 240, 240 * 240)));
+            (first[0], second[0])
+        };
+        draw(&mut board, &[13], [0x00, 0x1f]);
+        assert_eq!(shown(&board), (0, 0x001f), "only the second panel");
+        draw(&mut board, &[47], [0xf8, 0x00]);
+        assert_eq!(shown(&board), (0xf800, 0x001f), "only the first panel");
+        draw(&mut board, &[47, 13], [0x07, 0xe0]);
+        assert_eq!(shown(&board), (0x07e0, 0x07e0), "both");
     }
 
     /// Clock 40 bytes into the bit-banged panel, one CS pulse.
