@@ -306,6 +306,57 @@ fn a_window_overflow_after_entry_is_seen() {
     assert!(after > 200 && jitted > 2000, "{after} overflows after ENTRY, {jitted} instructions natively");
 }
 
+/// With PS.WOE clear a windowed call or ENTRY is illegal and changes neither the window nor a register.
+#[test]
+fn windowed_calls_and_entry_are_illegal_without_woe() {
+    use Op::*;
+    let mut rng = Rng(0xa54f_f53a_5f1d_36f1);
+    let data = vec![0; DATA_LEN];
+    for (word, op) in [(0x15u32, Call4), (0x25, Call8), (0x35, Call12), (0x8d0, Callx4), (0x8e0, Callx8), (0x8f0, Callx12), (0x4136, Entry)] {
+        let mut code = vec![0u8; CODE_LEN];
+        code[..4].copy_from_slice(&word.to_le_bytes());
+        assert_eq!(decode(CODE, word.to_le_bytes()).op, op);
+        for case in 0..32u32 {
+            let mut c = cpu(&mut rng, &[CODE, CODE]);
+            let woe = case % 2 == 1;
+            (c.pc, c.lcount, c.ps, c.windowstart) = (CODE, 0, if woe { ps::WOE } else { 0 } | (case / 2 % 4) << ps::CALLINC_SHIFT, 1 << c.windowbase);
+            let (want, want_trap, _) = run(c.clone(), DiffBus::new(&code, &data, Mode::Tlb), false, 1);
+            let (got, got_trap, _) = run(c.clone(), DiffBus::new(&code, &data, Mode::Tlb), true, 1);
+            assert_eq!(want_trap.is_empty(), woe, "{op:?} case {case}");
+            assert_eq!(got_trap, want_trap, "{op:?} case {case}: traps");
+            assert_eq!((got.0, got.1, got.2, got.3), (want.0, want.1, want.2, want.3), "{op:?} case {case}: registers");
+        }
+    }
+}
+
+/// The PIE loads and stores a timing experiment charges (`approximate_pie_mode`), on mapped data: native code must
+/// leave them to the interpreter, which counts them, while a mode is on.
+#[test]
+fn native_code_charges_the_pie_timing_modes() {
+    use xtensa_lx7::pie::{Kind, OPS};
+    let mut rng = Rng(0x510e_527f_ade6_82d1);
+    let data: Vec<u8> = (0..DATA_LEN).map(|_| rng.next() as u8).collect();
+    for p in OPS.iter().filter(|p| matches!(p.kind, Kind::Vld128(_) | Kind::Vst128(_) | Kind::LdUsar(_) | Kind::SrcQ { .. } | Kind::LdQr | Kind::StQr)) {
+        let mut code = vec![0u8; CODE_LEN];
+        code[..4].copy_from_slice(&p.value.to_le_bytes());
+        let (mut charged, mut jitted) = (0, 0);
+        for case in 0..24u32 {
+            let mut c = cpu(&mut rng, &[CODE, CODE]);
+            for r in c.ar.iter_mut() { *r = DATA + 256 + rng.below(512); }
+            (c.pc, c.lcount, c.ps, c.windowstart, c.cpenable, c.approximate_pie_mode) = (CODE, 0, ps::WOE, 1 << c.windowbase, 0xff, case % 3);
+            let (want, want_trap, _) = run(c.clone(), DiffBus::new(&code, &data, Mode::Tlb), false, 1);
+            let (got, got_trap, n) = run(c.clone(), DiffBus::new(&code, &data, Mode::Tlb), true, 1);
+            assert_eq!((&got_trap, want_trap.len()), (&want_trap, 0), "{} case {case}: traps", p.name);
+            assert!(got == want, "{} case {case}, mode {}: state", p.name, case % 3);
+            // `state` keeps the event count two words before the eight Q registers
+            charged += want.0[want.0.len() - 34];
+            jitted += n;
+        }
+        if matches!(p.kind, Kind::Vld128(_) | Kind::Vst128(_) | Kind::LdUsar(_)) { assert_eq!(charged, 8, "{}", p.name); }
+        if cfg!(target_arch = "x86_64") { assert_eq!(jitted, 24, "{}: instructions natively", p.name); }
+    }
+}
+
 /// EX277: blocks compiled only at their third entry (`set_jit_hot`), on random programs run in
 /// slices of 1 to 7 instructions, so budget cuts resume mid-block both before and after a block
 /// is compiled. Same comparison as above. The lazy path exists only where the backend compiles
