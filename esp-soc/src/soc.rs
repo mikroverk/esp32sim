@@ -24,6 +24,49 @@ pub enum Stop {
     CostModel { core: usize, pc: u32, reason: String },
     /// A timing configuration or lifecycle event was rejected.
     CostModelLifecycle { kind: LifecycleKind, reason: String },
+    /// The host asked for the run to end ([`StopRequest`]): at the end of the scheduling round or
+    /// batch in which it asked. Run again to go on; the run continues as if it had not stopped.
+    Requested,
+}
+
+/// A host's request to end `Machine::run` (`Machine::stop_request`). A board or BLE controller
+/// callback holds a clone and calls [`request`](Self::request) when it records something the host
+/// must act on before the guest runs much further; `run` returns `Stop::Requested` at the end of
+/// the scheduling round or batch in which the request was made; `run_until_cycle` returns
+/// `RunUntil::Requested`. How far a core can run past the event that asked, by its own clock:
+/// - rounds (`run`, `run_until_cycle`, EX133 virtual quanta, EX177 round batches): one quantum,
+///   64 instructions natively and 256 on wasm32, each at one cycle;
+/// - approximate timing, with or without frontiers: one quantum of instructions times the CPI,
+///   plus memory stalls; with frontiers and virtual quanta a core running alone batches up to 4096
+///   instructions (EX139), so a request from a function hook (VHCI's `send_h4`) can land that
+///   late. A device register access ends such a batch before it, so a board's GPIO or UART
+///   callback is not delayed by it;
+/// - a cost model: the priced instruction that made it.
+///
+/// Device time (`cycles`) may stand behind the core at the stop: on the frontier path it has not
+/// yet caught up with the core's batch. A request made between runs ends the next run before it
+/// executes anything. When the run reaches `max_cycles` or the `max_insns` budget at the same
+/// round's end, or resets, that stop is returned first and the request ends the next run (once
+/// `max_cycles` allows one) before it executes anything; [`clear`](Self::clear) withdraws it. The
+/// machine clears the request when it returns for it. A run that is stopped and run again goes on
+/// with the same schedule, instruction for instruction, as one that was not; each console stream
+/// is the same, but the merged console (`console.all`, and stdout with more than one console on)
+/// orders the streams by when they were drained, as any slicing of a run does. `request` releases
+/// and the machine's `take` acquires, so what another thread wrote before `request` is visible to
+/// the host once the run returns for it.
+#[derive(Clone, Default, Debug)]
+pub struct StopRequest(std::sync::Arc<std::sync::atomic::AtomicBool>);
+impl StopRequest {
+    /// Ask the run to end at its next round boundary.
+    pub fn request(&self) { self.0.store(true, std::sync::atomic::Ordering::Release); }
+    /// Whether a request is pending.
+    #[inline]
+    pub fn is_requested(&self) -> bool { self.0.load(std::sync::atomic::Ordering::Relaxed) }
+    /// Whether a request was pending; clears it.
+    #[inline]
+    pub fn take(&self) -> bool { self.is_requested() && self.0.swap(false, std::sync::atomic::Ordering::Acquire) }
+    /// Withdraw a pending request.
+    pub fn clear(&self) { self.0.store(false, std::sync::atomic::Ordering::Relaxed); }
 }
 
 /// Why `Machine::run_until_cycle` returned.
@@ -31,8 +74,12 @@ pub enum Stop {
 pub enum RunUntil {
     /// device time is at (or, by the last instruction, just past) the target cycle
     Reached,
-    /// the bus flagged a host event (`SocBus::take_host_event`): time stands at the instruction that caused it
+    /// the bus flagged a host event (`SocBus::take_host_event`): time stands at the instruction that
+    /// caused it
     Yield,
+    /// a [`StopRequest`] was made in the round that ended here, or before the call; a host event in
+    /// the same round is returned first as `Yield`, and the request then ends the next call at once
+    Requested,
     Stop(Stop),
 }
 
@@ -181,9 +228,10 @@ pub trait SocBus: Bus {
     /// CPU cycles from the current device horizon to the next transition that may wake a core.
     fn next_deadline(&self) -> Option<u64> { None }
     /// How many CPU cycles a machine whose cores all sleep may skip in one step, when that is more
-    /// than `Soc::IDLE_CHUNK`: nonzero only while `next_deadline` bounds every timed change of the
-    /// bus, and no further than it can see. 0 (the default, for a bus nobody has audited) keeps
-    /// the chunk.
+    /// than `Soc::IDLE_CHUNK`: nonzero only while `next_deadline` or the limit itself bounds every
+    /// timed change of the bus, and no further than they can see. The limit bounds what a round does
+    /// when it finds it due, in whole chunks (`esp_periph::whole_chunks_before`, EX283). 0 (the
+    /// default, for a bus nobody has audited) keeps the chunk.
     fn idle_skip_limit(&self) -> u64 { 0 }
     fn irq_dirty(&mut self) -> &mut bool;
     /// Arm or disarm device-register deferral for a multi-quantum run (EX133); clears the flag.

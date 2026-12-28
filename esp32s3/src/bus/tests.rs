@@ -860,8 +860,10 @@ fn deferred_extension_bases_include_preoffset_boundary_crossings() {
 fn quiet_backstop_keeps_the_original_cadence_for_active_devices() {
     type Activation = (&'static str, fn(&mut Peripherals));
     let cases: &[Activation] = &[
-        ("i2s0", |p| p.i2s0.write(0x24, 1 << 2)),
-        ("i2s1", |p| p.i2s1.write(0x24, 1 << 2)),
+        ("i2s0-rx", |p| p.i2s0.write(0x20, 1 << 2)),
+        ("i2s1-rx", |p| p.i2s1.write(0x20, 1 << 2)),
+        ("i2s0-duplex", |p| { p.i2s0.write(0x24, 1 << 2); p.i2s0.write(0x20, 1 << 2); }),
+        ("gdma-out-other", |p| { p.i2s0.write(0x24, 1 << 2); p.gdma.out[0].peri_sel = 0; p.gdma.out[0].running = true; }),
         ("camera", |p| { p.lcd_cam.set_clock_enabled(true); p.lcd_cam.write(0x04, 1 << 29); p.lcd_cam.write(0x08, 1 << 29); }),
         ("camera-vsync", |p| { p.lcd_cam.set_clock_enabled(true); p.lcd_cam.write(0x04, 1 << 29); p.lcd_cam.write(0x64, 1 << 2); }),
         ("lcd", |p| { p.lcd_cam.lcd_user |= 1 << 27; p.lcd_cam.lcd_ctrl |= 1 << 31; }),
@@ -901,6 +903,28 @@ fn quiet_backstop_keeps_the_original_cadence_for_active_devices() {
     assert_eq!(bus.tick_budget, MAX_TICK_DEFER);
     bus.write32(0x6003_8010, 0).unwrap();
     assert_eq!(bus.tick_budget, QUIET_TICK_DEFER);
+}
+
+/// A controller that only transmits is flushed at its next frame, not polled: no frame is due a
+/// cycle before the budget ends and exactly one is at its end, from any phase.
+#[test]
+fn i2s_tx_sleeps_until_its_next_frame() {
+    for port in 0..2usize {
+        let mut bus = SocBus::new(1024, 1024, [0; 6]);
+        { let i2s = if port == 0 { &mut bus.periph.i2s0 } else { &mut bus.periph.i2s1 }; i2s.write(0x24, 1 << 2); }
+        bus.periph.gdma.out[2].peri_sel = 3 + port as u32;
+        bus.periph.gdma.out[2].running = true;
+        for phase in [0u64, 1, 777, 5000] {
+            let i2s = if port == 0 { &mut bus.periph.i2s0 } else { &mut bus.periph.i2s1 };
+            i2s.frames_due(phase);
+            let frame = i2s.tx_deadline().unwrap();
+            assert!(frame > u64::from(MAX_TICK_DEFER) || phase == 5000, "a frame at {} Hz is longer than the backstop", i2s.sample_rate);
+            bus.refresh_tick_budget();
+            assert_eq!(u64::from(bus.tick_budget), frame.min(u64::from(QUIET_TICK_DEFER)), "port {port}, phase {phase}");
+            let i2s = if port == 0 { &mut bus.periph.i2s0 } else { &mut bus.periph.i2s1 };
+            assert_eq!((i2s.frames_due(frame - 1), i2s.frames_due(1)), (0, 1), "port {port}, phase {phase}");
+        }
+    }
 }
 
 #[test]

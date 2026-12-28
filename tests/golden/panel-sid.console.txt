@@ -85,11 +85,11 @@ I (990) LVGL: Starting LVGL task
 I (1011) ES8311: Work in Slave mode
 I (1014) I2S_IF: No paired data, current mode: playback
 I (1014) I2S_IF: STD: TX, data_bit: 16, slot_bit: 16, ws_width: 16, slot_mode: STEREO, slot_mask: 0x3
-I (1015) I2S_IF: STD: TX, sample_rate_hz: 22050, mclk_multiple: 256, clk_src: 6
+I (1014) I2S_IF: STD: TX, sample_rate_hz: 22050, mclk_multiple: 256, clk_src: 6
 I (1029) Adev_Codec: Open codec device OK
 I (1030) sidplay: ready, 8 tunes embedded
-I (1080) ui: UI built
+I (1079) ui: UI built
 I (1163) demo: demo mode: 2026-08-28, prices 96+96 slots, 24 energy hours; network off
 I (1163) main: up
 I (1163) main_task: Returned from app_main()
-I (5762) sidplay: playing "Commando" by Rob Hubbard (subtune 1/19)
+I (5765) sidplay: playing "Commando" by Rob Hubbard (subtune 1/19)

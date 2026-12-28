@@ -1,0 +1,56 @@
+c3 main user=4.09 insns=4800000000 30.000s console=3b9d8d3eb053 load=6.12
+c3 branch user=4.15 insns=4800000000 30.000s console=3b9d8d3eb053 load=5.79
+c3 main user=4.23 insns=4800000000 30.000s console=3b9d8d3eb053 load=5.88
+c3 branch user=4.19 insns=4800000000 30.000s console=3b9d8d3eb053 load=5.81
+c3 main user=4.19 insns=4800000000 30.000s console=3b9d8d3eb053 load=5.59
+c3 branch user=4.13 insns=4800000000 30.000s console=3b9d8d3eb053 load=5.46
+c3 main user=4.08 insns=4800000000 30.000s console=3b9d8d3eb053 load=5.18
+c3 branch user=4.11 insns=4800000000 30.000s console=3b9d8d3eb053 load=5.65
+c3 main user=4.09 insns=4800000000 30.000s console=3b9d8d3eb053 load=5.65
+c3 branch user=4.10 insns=4800000000 30.000s console=3b9d8d3eb053 load=5.60
+c3 main user=4.11 insns=4800000000 30.000s console=3b9d8d3eb053 load=5.63
+c3 branch user=4.09 insns=4800000000 30.000s console=3b9d8d3eb053 load=5.42
+c3 main user=4.25 insns=4800000000 30.000s console=3b9d8d3eb053 load=5.62
+c3 branch user=4.10 insns=4800000000 30.000s console=3b9d8d3eb053 load=5.41
+c6 main user=2.43 insns=4800000000 30.000s console=bd69fbb9ac5c load=5.41
+c6 branch user=3.00 insns=4800000000 30.000s console=bd69fbb9ac5c load=7.22
+c6 main user=2.82 insns=4800000000 30.000s console=bd69fbb9ac5c load=9.69
+c6 branch user=2.71 insns=4800000000 30.000s console=bd69fbb9ac5c load=10.59
+c6 main user=2.69 insns=4800000000 30.000s console=bd69fbb9ac5c load=17.35
+c6 branch user=2.79 insns=4800000000 30.000s console=bd69fbb9ac5c load=17.64
+c6 main user=2.55 insns=4800000000 30.000s console=bd69fbb9ac5c load=18.71
+c6 branch user=2.36 insns=4800000000 30.000s console=bd69fbb9ac5c load=18.71
+c6 main user=2.38 insns=4800000000 30.000s console=bd69fbb9ac5c load=17.93
+c6 branch user=2.35 insns=4800000000 30.000s console=bd69fbb9ac5c load=17.93
+c6 main user=2.40 insns=4800000000 30.000s console=bd69fbb9ac5c load=17.54
+c6 branch user=2.34 insns=4800000000 30.000s console=bd69fbb9ac5c load=17.54
+c6 main user=2.35 insns=4800000000 30.000s console=bd69fbb9ac5c load=16.77
+c6 branch user=2.34 insns=4800000000 30.000s console=bd69fbb9ac5c load=16.77
+classic main user=0.20 insns=[emu] stop: Halted — core0 16634667 + core1 4500635 insns in 0.2s wall = 103.7 Minsn/s; emulated 30.000s (7200000000 cycles); 27408 exceptions, 6016 interrupts console=79376f4b3332 load=16.77
+classic branch user=0.22 insns=[emu] stop: Halted — core0 16634667 + core1 4500635 insns in 0.2s wall = 94.9 Minsn/s; emulated 30.000s (7200000000 cycles); 27408 exceptions, 6016 interrupts console=79376f4b3332 load=16.77
+classic main user=0.20 insns=[emu] stop: Halted — core0 16634667 + core1 4500635 insns in 0.2s wall = 102.3 Minsn/s; emulated 30.000s (7200000000 cycles); 27408 exceptions, 6016 interrupts console=79376f4b3332 load=15.59
+classic branch user=0.20 insns=[emu] stop: Halted — core0 16634667 + core1 4500635 insns in 0.2s wall = 101.4 Minsn/s; emulated 30.000s (7200000000 cycles); 27408 exceptions, 6016 interrupts console=79376f4b3332 load=15.59
+classic main user=0.20 insns=[emu] stop: Halted — core0 16634667 + core1 4500635 insns in 0.2s wall = 104.9 Minsn/s; emulated 30.000s (7200000000 cycles); 27408 exceptions, 6016 interrupts console=79376f4b3332 load=15.59
+classic branch user=0.21 insns=[emu] stop: Halted — core0 16634667 + core1 4500635 insns in 0.2s wall = 99.5 Minsn/s; emulated 30.000s (7200000000 cycles); 27408 exceptions, 6016 interrupts console=79376f4b3332 load=15.59
+classic main user=0.20 insns=[emu] stop: Halted — core0 16634667 + core1 4500635 insns in 0.2s wall = 102.5 Minsn/s; emulated 30.000s (7200000000 cycles); 27408 exceptions, 6016 interrupts console=79376f4b3332 load=15.59
+classic branch user=0.19 insns=[emu] stop: Halted — core0 16634667 + core1 4500635 insns in 0.2s wall = 105.7 Minsn/s; emulated 30.000s (7200000000 cycles); 27408 exceptions, 6016 interrupts console=79376f4b3332 load=15.59
+classic main user=0.20 insns=[emu] stop: Halted — core0 16634667 + core1 4500635 insns in 0.2s wall = 103.6 Minsn/s; emulated 30.000s (7200000000 cycles); 27408 exceptions, 6016 interrupts console=79376f4b3332 load=15.59
+classic branch user=0.20 insns=[emu] stop: Halted — core0 16634667 + core1 4500635 insns in 0.2s wall = 105.1 Minsn/s; emulated 30.000s (7200000000 cycles); 27408 exceptions, 6016 interrupts console=79376f4b3332 load=15.59
+classic main user=0.20 insns=[emu] stop: Halted — core0 16634667 + core1 4500635 insns in 0.2s wall = 101.6 Minsn/s; emulated 30.000s (7200000000 cycles); 27408 exceptions, 6016 interrupts console=79376f4b3332 load=15.59
+classic branch user=0.20 insns=[emu] stop: Halted — core0 16634667 + core1 4500635 insns in 0.2s wall = 105.2 Minsn/s; emulated 30.000s (7200000000 cycles); 27408 exceptions, 6016 interrupts console=79376f4b3332 load=15.59
+classic main user=0.20 insns=[emu] stop: Halted — core0 16634667 + core1 4500635 insns in 0.2s wall = 99.5 Minsn/s; emulated 30.000s (7200000000 cycles); 27408 exceptions, 6016 interrupts console=79376f4b3332 load=15.59
+classic branch user=0.20 insns=[emu] stop: Halted — core0 16634667 + core1 4500635 insns in 0.2s wall = 98.7 Minsn/s; emulated 30.000s (7200000000 cycles); 27408 exceptions, 6016 interrupts console=79376f4b3332 load=15.59
+s3 main user=0.37 insns=[emu] stop: Halted — core0 11925252 + core1 6774203 insns in 0.4s wall = 49.9 Minsn/s; emulated 30.000s (7200000000 cycles); 27223 exceptions, 6030 interrupts console=8d0fefd490f9 load=15.59
+s3 branch user=0.37 insns=[emu] stop: Halted — core0 11925252 + core1 6774203 insns in 0.4s wall = 49.7 Minsn/s; emulated 30.000s (7200000000 cycles); 27223 exceptions, 6030 interrupts console=8d0fefd490f9 load=15.59
+s3 main user=0.37 insns=[emu] stop: Halted — core0 11925252 + core1 6774203 insns in 0.4s wall = 49.3 Minsn/s; emulated 30.000s (7200000000 cycles); 27223 exceptions, 6030 interrupts console=8d0fefd490f9 load=15.59
+s3 branch user=0.37 insns=[emu] stop: Halted — core0 11925252 + core1 6774203 insns in 0.4s wall = 49.0 Minsn/s; emulated 30.000s (7200000000 cycles); 27223 exceptions, 6030 interrupts console=8d0fefd490f9 load=15.59
+s3 main user=0.40 insns=[emu] stop: Halted — core0 11925252 + core1 6774203 insns in 0.5s wall = 41.3 Minsn/s; emulated 30.000s (7200000000 cycles); 27223 exceptions, 6030 interrupts console=8d0fefd490f9 load=14.82
+s3 branch user=0.39 insns=[emu] stop: Halted — core0 11925252 + core1 6774203 insns in 0.4s wall = 44.2 Minsn/s; emulated 30.000s (7200000000 cycles); 27223 exceptions, 6030 interrupts console=8d0fefd490f9 load=14.82
+s3 main user=0.38 insns=[emu] stop: Halted — core0 11925252 + core1 6774203 insns in 0.4s wall = 46.4 Minsn/s; emulated 30.000s (7200000000 cycles); 27223 exceptions, 6030 interrupts console=8d0fefd490f9 load=14.82
+s3 branch user=0.37 insns=[emu] stop: Halted — core0 11925252 + core1 6774203 insns in 0.4s wall = 49.6 Minsn/s; emulated 30.000s (7200000000 cycles); 27223 exceptions, 6030 interrupts console=8d0fefd490f9 load=14.82
+s3 main user=0.35 insns=[emu] stop: Halted — core0 11925252 + core1 6774203 insns in 0.4s wall = 51.7 Minsn/s; emulated 30.000s (7200000000 cycles); 27223 exceptions, 6030 interrupts console=8d0fefd490f9 load=14.82
+s3 branch user=0.36 insns=[emu] stop: Halted — core0 11925252 + core1 6774203 insns in 0.4s wall = 51.8 Minsn/s; emulated 30.000s (7200000000 cycles); 27223 exceptions, 6030 interrupts console=8d0fefd490f9 load=14.82
+s3 main user=0.35 insns=[emu] stop: Halted — core0 11925252 + core1 6774203 insns in 0.4s wall = 52.0 Minsn/s; emulated 30.000s (7200000000 cycles); 27223 exceptions, 6030 interrupts console=8d0fefd490f9 load=14.82
+s3 branch user=0.36 insns=[emu] stop: Halted — core0 11925252 + core1 6774203 insns in 0.4s wall = 51.3 Minsn/s; emulated 30.000s (7200000000 cycles); 27223 exceptions, 6030 interrupts console=8d0fefd490f9 load=14.82
+s3 main user=0.36 insns=[emu] stop: Halted — core0 11925252 + core1 6774203 insns in 0.4s wall = 51.7 Minsn/s; emulated 30.000s (7200000000 cycles); 27223 exceptions, 6030 interrupts console=8d0fefd490f9 load=14.82
+s3 branch user=0.36 insns=[emu] stop: Halted — core0 11925252 + core1 6774203 insns in 0.4s wall = 51.6 Minsn/s; emulated 30.000s (7200000000 cycles); 27223 exceptions, 6030 interrupts console=8d0fefd490f9 load=14.82

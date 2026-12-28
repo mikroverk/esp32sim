@@ -1,0 +1,46 @@
+hello base user=1.77 host=7267682465 | emu] stop: Halted — core0 11925252 + core1 6774203 i
+c3-hello base user=5.81 host=26230716337 | emu] stop: Halted — 1600000000 i
+c6-hello base user=3.55 host=16365627447 | emu] stop: Halted — 1600000000 i
+pocket-tank base user=15.38 host=68675916078 | emu] stop: Halted — core0 254514902 + core1 359965308 i
+orrery base user=9.22 host=39515217189 | emu] stop: Halted — core0 182787066 + core1 297140559 i
+hello new user=1.74 host=7278879913 | emu] stop: Halted — core0 11925252 + core1 6774203 i
+c3-hello new user=6.67 host=26229364551 | emu] stop: Halted — 1600000000 i
+c6-hello new user=3.62 host=16364926263 | emu] stop: Halted — 1600000000 i
+pocket-tank new user=15.90 host=68689403058 | emu] stop: Halted — core0 254514902 + core1 359965308 i
+orrery new user=8.23 host=35803607361 | emu] stop: Halted — core0 182787648 + core1 297146090 i
+hello base user=1.61 host=7258122820 | emu] stop: Halted — core0 11925252 + core1 6774203 i
+c3-hello base user=5.76 host=26224662036 | emu] stop: Halted — 1600000000 i
+c6-hello base user=3.58 host=16362081676 | emu] stop: Halted — 1600000000 i
+pocket-tank base user=14.57 host=68678434272 | emu] stop: Halted — core0 254514902 + core1 359965308 i
+orrery base user=9.86 host=39513860409 | emu] stop: Halted — core0 182787066 + core1 297140559 i
+hello new user=1.68 host=7273520163 | emu] stop: Halted — core0 11925252 + core1 6774203 i
+c3-hello new user=5.69 host=26225402606 | emu] stop: Halted — 1600000000 i
+c6-hello new user=3.70 host=16361427044 | emu] stop: Halted — 1600000000 i
+pocket-tank new user=14.92 host=68695398059 | emu] stop: Halted — core0 254514902 + core1 359965308 i
+orrery new user=8.69 host=35809923929 | emu] stop: Halted — core0 182787648 + core1 297146090 i
+hello base user=1.79 host=7260957303 | emu] stop: Halted — core0 11925252 + core1 6774203 i
+c3-hello base user=5.80 host=26227749121 | emu] stop: Halted — 1600000000 i
+c6-hello base user=3.42 host=16358557295 | emu] stop: Halted — 1600000000 i
+pocket-tank base user=14.77 host=68679575520 | emu] stop: Halted — core0 254514902 + core1 359965308 i
+orrery base user=9.50 host=39522368593 | emu] stop: Halted — core0 182787066 + core1 297140559 i
+hello new user=1.79 host=7269246213 | emu] stop: Halted — core0 11925252 + core1 6774203 i
+c3-hello new user=6.02 host=26224783608 | emu] stop: Halted — 1600000000 i
+c6-hello new user=3.74 host=16360012094 | emu] stop: Halted — 1600000000 i
+pocket-tank new user=16.67 host=68692126907 | emu] stop: Halted — core0 254514902 + core1 359965308 i
+orrery new user=8.27 host=35801270812 | emu] stop: Halted — core0 182787648 + core1 297146090 i
+hello base user=1.63 host=7261043295 | emu] stop: Halted — core0 11925252 + core1 6774203 i
+c3-hello base user=6.19 host=26223462790 | emu] stop: Halted — 1600000000 i
+c6-hello base user=3.68 host=16358908034 | emu] stop: Halted — 1600000000 i
+pocket-tank base user=14.87 host=68676059016 | emu] stop: Halted — core0 254514902 + core1 359965308 i
+hello new user=1.71 host=7269987789 | emu] stop: Halted — core0 11925252 + core1 6774203 i
+c3-hello new user=5.71 host=26227874338 | emu] stop: Halted — 1600000000 i
+c6-hello new user=3.63 host=16360398111 | emu] stop: Halted — 1600000000 i
+pocket-tank new user=15.54 host=68691497739 | emu] stop: Halted — core0 254514902 + core1 359965308 i
+hello base user=1.63 host=7261551379 | emu] stop: Halted — core0 11925252 + core1 6774203 i
+c3-hello base user=5.74 host=26225637205 | emu] stop: Halted — 1600000000 i
+c6-hello base user=3.62 host=16359708662 | emu] stop: Halted — 1600000000 i
+pocket-tank base user=15.74 host=68680833786 | emu] stop: Halted — core0 254514902 + core1 359965308 i
+hello new user=1.83 host=7270874624 | emu] stop: Halted — core0 11925252 + core1 6774203 i
+c3-hello new user=6.49 host=26224192865 | emu] stop: Halted — 1600000000 i
+c6-hello new user=3.63 host=16359396835 | emu] stop: Halted — 1600000000 i
+pocket-tank new user=15.21 host=68693979716 | emu] stop: Halted — core0 254514902 + core1 359965308 i
