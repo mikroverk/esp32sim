@@ -460,8 +460,10 @@ const _: () = {
 };
 // Baseline WASM has no fused multiply-add opcode. Preserve Rust's single rounding
 // without spilling integer register locals or invoking the instruction dispatcher.
-extern "C" fn h_fused(s: u32, t: u32, r: u32, subtract: u32) -> u32 {
-    let s = f32::from_bits(s ^ if subtract != 0 { 0x8000_0000 } else { 0 });
+/// `mode`: 0 MADD, 1 MSUB, 2 RECIP0, 3 RSQRT0 (the seeds use only `s`).
+extern "C" fn h_fused(s: u32, t: u32, r: u32, mode: u32) -> u32 {
+    if mode >= 2 { return crate::exec::fp_seed(s, mode == 3); }
+    let s = f32::from_bits(s ^ if mode != 0 { 0x8000_0000 } else { 0 });
     s.mul_add(f32::from_bits(t), f32::from_bits(r)).to_bits()
 }
 extern "C" fn h_exec<B: Bus>(

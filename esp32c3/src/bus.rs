@@ -100,7 +100,7 @@ pub struct SocBus {
     pub periph: Peripherals,
     /// a bare module: nothing on the pins
     pub board: esp_soc::Board,
-    uart_pins: bool,
+    pub(crate) uart_pins: bool,
     pub(crate) board_edges: bool,
     pub(crate) pins_active: bool,
     pub cycles: u64,
@@ -464,6 +464,8 @@ impl SocBus {
     }
 
     fn now_us(&self) -> u64 { self.cycles / (crate::periph::CPU_HZ / 1_000_000) }
+    /// CPU cycles until `now_us` reads `at_us`.
+    pub(crate) fn cycles_until_us(&self, at_us: u64) -> u64 { at_us.saturating_mul(crate::periph::CPU_HZ / 1_000_000).saturating_sub(self.cycles) }
 
     /// WiFi MAC transmit: fetch the queued frames from their DMA descriptors and complete them.
     fn wifi_tx_step(&mut self) {

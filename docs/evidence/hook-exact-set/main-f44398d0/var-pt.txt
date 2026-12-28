@@ -1,0 +1,6 @@
+1 pocket-tank main user=58.41 insns=1179286838258 cycles=197004764677
+1 pocket-tank branch user=57.95 insns=1178429036936 cycles=197329347729
+1 pocket-tank inlinehit user=59.29 insns=1179368561052 cycles=202118583997
+2 pocket-tank branch user=58.64 insns=1178308140612 cycles=197843853461
+2 pocket-tank inlinehit user=58.22 insns=1179298553458 cycles=197212816789
+2 pocket-tank main user=57.98 insns=1179322025060 cycles=196984566652

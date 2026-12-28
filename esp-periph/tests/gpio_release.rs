@@ -77,3 +77,24 @@ fn input_change_result_does_not_depend_on_irq_configuration() {
     assert!(!gpio.release_input(4));
     assert_eq!(gpio.status, 0);
 }
+
+/// M5GFX 0.2.19 `pinMode(input_pulldown)` leaves the output enabled, HIGH and open-drain
+/// (PAD_DRIVER, bit 2 of GPIO_PINn_REG: IDF v5.4.2 components/soc/esp32s3/register/soc/gpio_reg.h).
+/// A HIGH open-drain output releases the pad, so the pulls decide the level.
+#[test]
+fn open_drain_high_output_follows_the_pulls() {
+    let mut gpio = esp_periph::Gpio::new();
+    gpio.set_pad(5, 1 << 7);
+    gpio.write(0x74 + 4 * 5, 1 << 2);
+    gpio.write(0x8, 1 << 5);
+    gpio.write(0x24, 1 << 5);
+    assert!(!gpio.level(5), "released, pulled down");
+    gpio.set_pad(5, 1 << 8);
+    assert!(gpio.level(5), "released, pulled up");
+    gpio.write(0xc, 1 << 5);
+    assert!(!gpio.level(5), "driven low against the pull-up");
+    gpio.write(0x8, 1 << 5);
+    gpio.set_pad(5, 1 << 7);
+    gpio.write(0x74 + 4 * 5, 0);
+    assert!(gpio.level(5), "push-pull drives high");
+}
