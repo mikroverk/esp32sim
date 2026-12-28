@@ -626,7 +626,7 @@ logs a notice and starts with 0 MiB).
 Not a board of its own: `--board custom --device SPEC` (repeatable) starts from the SoC with no
 preset peripherals and attaches exactly the devices named. Every spec is `BUS:ADDR:MODEL` for I2C
 (bus 0 or 1, address 0x08 to 0x77, decimal or `0x` hex), `PIN:LEDS:ws2812`,
-`SCLK:MOSI:CS:DC:st7735`, `ili9341`, `ili9486`, `ili9488`, `ssd1351` or `ssd1351-128x96`, `SCLK:MOSI:CS:RS:nt7534`, or
+`SCLK:MOSI:CS:DC:st7735`, `st7789`, `ili9341`, `ili9486`, `ili9488`, `ssd1351` or `ssd1351-128x96`, `SCLK:MOSI:CS:RS:nt7534`, or
 `HOST:WIDTH:HEIGHT:XOFF:co5300` for a QSPI panel, or `SCLK:CS:SO:max6675` for a read-only part on three
 GPIOs.
 
@@ -674,6 +674,7 @@ Models, and where they answer:
 | `st7920` | `SCLK:MOSI:CS:st7920`, three output pins | 128×64 graphic LCD in serial mode (below); GDRAM only, no text |
 | `ws2812` | any output pin | addressable strip on an RMT channel |
 | `st7735` / `ili9341` | three output pins + D/C | 160×80 / 240×320 panel; the `ili9341` glass shows the RAM's columns reversed, as the 2.4"/2.8" modules are wired, so Adafruit_ILI9341's and TFT_eSPI's rotation 0 (MADCTL 0x48, MX \| BGR) is upright |
+| `st7789`, `st7789-240x240`, `st7789-170x320`, `st7789-135x240` | three output pins + D/C | the glass of that size in front of the 240×320 RAM: it starts at column 35 on the 170×320, at column 52 and row 40 on the 135×240, and at 0, 0 on the others, with MADCTL 0 (Adafruit_ST7789 1.11.0's `init()` and `setRotation(2)`). The glass shows the RAM as written: INVON/INVOFF and the backlight and reset pins are not modelled |
 | `ili9486` / `ili9488` | three output pins + D/C | 320×480 panel; SPI uses three-byte RGB666 even if COLMOD 0x55 is requested (ILI9486_SPEC_V001 §7.7.2; ILI9488_IDT_V100_20121128 §4.7.2.2); SPI-to-16-bit front ends are not modelled |
 | `gc9b72` | three output pins + D/C | 360×360 round panel on the same DCS commands (GC9B71 DataSheet V1.1 §5.2; no GC9B72 datasheet is public); the page shows the square RAM, corners included |
 | `ili9225` | three output pins + RS | 176×220 panel (the 2.2" module TFT_22_ILI9225 drives): RS low bytes pick the register, RS high bytes are 16-bit words, R22h's are RGB565 pixels placed by the entry mode and window (ILI9225B_DS_V05 §7.3.3, §8.2); the page shows the GRAM as addressed, R01h's SS/GS and R03h's BGR are not applied, and nothing is read back |
@@ -684,7 +685,7 @@ Models, and where they answer:
 | `max6675` | SCLK and CS outputs, SO input | K-thermocouple converter, 25 °C until set through `ConfigurableBoard::max6675(cs)` (`set_temperature`, `set_open` for D2); software SPI only (below) |
 
 Two rules the CLI enforces, because the board has one slot for each: no two devices may share a
-(bus, address), and no second panel of a kind (a second `st7735`, `ili9341`, `ili9486`, `ili9488`, `ili9225`, `gc9b72`, `ssd1351`, `nt7534`, `sh1106` or
+(bus, address), and no second panel of a kind (a second `st7735`, `st7789`, `ili9341`, `ili9486`, `ili9488`, `ili9225`, `gc9b72`, `ssd1351`, `nt7534`, `sh1106` or
 `co5300`) — a duplicate used to replace the first silently.
 
 **Off or asleep is black.** A panel in the TFT slot (the DCS ones and `ili9225`) shows black until
@@ -692,7 +693,7 @@ the firmware takes it out of sleep and turns the display on (SLPOUT and DISPON; 
 R10h STB = DSTB = 0 and R07h with D = 11 and GON = 1), and again after DISPOFF, SLPIN or R10h
 standby. The RAM is kept, so the picture comes back when both are undone.
 
-**Software or hardware SPI, on the same wires.** `st7735`, `ili9341`, `ili9486`, `ili9488`, `ili9225`, `gc9b72`, `ssd1351` and `nt7534` take their
+**Software or hardware SPI, on the same wires.** `st7735`, `st7789`, `ili9341`, `ili9486`, `ili9488`, `ili9225`, `gc9b72`, `ssd1351` and `nt7534` take their
 SCLK/MOSI/CS wires toggled by software, or a GP-SPI host routed onto them through the GPIO matrix or
 IO_MUX (Adafruit's two-pin hardware-SPI constructors, for one): a transaction
 reaches the panel when the host's clock and data land on its SCLK and MOSI and its CS is asserted,
