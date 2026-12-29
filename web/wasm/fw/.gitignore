@@ -17,7 +17,6 @@
 # S31 by tools/fetch-s31-firmware.sh, which pins it) is public too: public/s31-mosaico-demo* and its NOTICE.
 # The mask ROM ELF (Apache-2.0, espressif/esp-rom-elfs) and the Linux-on-esp32-S3 image (GPL-3.0,
 # svermigo/Linux-on-esp32-S3, pinned by commit and SHA-256) are fetched by the Pages workflow.
-# ORRERY for the Cardputer ADV (GPL-3.0, joakimeriksson/esp32): public/orrery*, with its NOTICE.
 *
 !.gitignore
 !README.md
@@ -85,3 +84,8 @@ public/p4-hosted-rev3-bootloader.bin
 public/p4-hosted-rev3-station.bin
 public/p4-hosted-rawtp-rx.bin
 public/p4-hosted-rawtp-tx.bin
+# ORRERY for the Cardputer ADV (orrery.json) and its NOTICE: fetched by tools/fetch-s3-firmware.sh.
+public/orrery-bootloader.bin
+public/orrery-ptable.bin
+public/orrery.bin
+public/orrery-NOTICE.txt
