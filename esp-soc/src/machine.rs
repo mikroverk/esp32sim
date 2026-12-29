@@ -111,6 +111,8 @@ pub struct Machine<S: Soc> {
     /// one bit per pc bucket for `stubs` / `fn_probes`, so the common case costs a shift and a test
     /// instead of hashing every pc (a hash lookup per instruction cost ~16% of run time)
     stub_bloom: u64, probe_bloom: u64,
+    /// the pcs behind both blooms, sorted: native blocks are cut only there, not at every bloom hit (EX284)
+    boundary_pcs: Vec<u32>,
     pub stub_hits: u64,
     /// function-entry tracing: pc -> name (`--trace-fn PREFIX`)
     pub fn_probes: HashMap<u32, String>,
@@ -201,7 +203,7 @@ const BB_DEFAULT: u64 = match option_env!("ESP32SIM_BB_BUILD") {
 impl<S: Soc> Machine<S> {
     pub fn new(mac: [u8; 6], bus: S::Bus) -> Self {
         Machine {
-            web_restart: false, web_ble_att: false, button_reset: false, mac, reboots: 0, stubs: HashMap::new(), stub_bloom: 0, probe_bloom: 0, stub_hits: 0, fn_probes: HashMap::new(),
+            web_restart: false, web_ble_att: false, button_reset: false, mac, reboots: 0, stubs: HashMap::new(), stub_bloom: 0, probe_bloom: 0, boundary_pcs: Vec::new(), stub_hits: 0, fn_probes: HashMap::new(),
             cores: (0..S::CORES).map(|i| S::new_core_with_bus(i, &bus)).collect(), core_held: (0..S::CORES).map(|i| i > 0).collect(), quantum: QUANTUM, run_steps: 0, vq_stats: [0; 4], vq_skip: 0, vq_penalty: 0, vq_max: std::env::var("ESP32SIM_VQ").ok().and_then(|v| v.parse().ok()).unwrap_or(VQ_DEFAULT),
             bb_max: std::env::var("ESP32SIM_BB").ok().and_then(|v| v.parse().ok()).unwrap_or(BB_DEFAULT).min(4096), bb_stats: [0; 8],
             bus, symbols: BTreeMap::new(),
@@ -546,6 +548,16 @@ impl<S: Soc> Machine<S> {
         }
     }
 
+    /// Gather the pcs the machine intercepts (stubs, chip hooks, probes) for the run about to start.
+    fn collect_boundaries(&mut self) {
+        self.stub_bloom = self.stubs.keys().chain(S::function_hooks(&self.bus)).fold(0, |m, &pc| m | pc_bit(pc));
+        self.probe_bloom = self.fn_probes.keys().fold(0, |m, &pc| m | pc_bit(pc));
+        self.boundary_pcs.clear();
+        self.boundary_pcs.extend(self.stubs.keys().chain(S::function_hooks(&self.bus)).chain(self.fn_probes.keys()));
+        self.boundary_pcs.sort_unstable();
+        self.boundary_pcs.dedup();
+    }
+
     // ------------------------------------------------------------------ execution
     /// Execute up to `budget` instructions on `core` the fast way (blocks, JIT). Returns the
     /// iterations consumed (as `step_core` would have counted them) and a stop, if any.
@@ -723,10 +735,9 @@ impl<S: Soc> Machine<S> {
     fn run_unmodeled<const APPROXIMATE: bool>(&mut self, max_insns: u64) -> Stop {
         assert!(self.quantum != 0, "scheduling quantum must be nonzero");
         let (cpi, max_quantum) = if APPROXIMATE { self.approximate_jit_timing.unwrap() } else { (1, self.quantum as u32) };
-        self.stub_bloom = self.stubs.keys().chain(S::function_hooks(&self.bus)).fold(0, |m, &pc| m | pc_bit(pc));
-        self.probe_bloom = self.fn_probes.keys().fold(0, |m, &pc| m | pc_bit(pc));
+        self.collect_boundaries();
         for c in &mut self.cores {
-            c.set_boundaries(self.stub_bloom | self.probe_bloom);
+            c.set_boundaries(self.stub_bloom | self.probe_bloom, &self.boundary_pcs);
             c.set_block_observation(self.probes.contains(Wants::BLOCK | Wants::TRAP_PC));
         }
         // Per-instruction observers need the slow hooks; only exact-PC trap observers use bounded fragments.
@@ -1123,10 +1134,9 @@ impl<S: Soc> Machine<S> {
         } else { self.quantum };
         self.web_poll_input();
         self.refresh_irq();
-        self.stub_bloom = self.stubs.keys().chain(S::function_hooks(&self.bus)).fold(0, |m, &pc| m | pc_bit(pc));
-        self.probe_bloom = self.fn_probes.keys().fold(0, |m, &pc| m | pc_bit(pc));
+        self.collect_boundaries();
         for c in &mut self.cores {
-            c.set_boundaries(self.stub_bloom | self.probe_bloom);
+            c.set_boundaries(self.stub_bloom | self.probe_bloom, &self.boundary_pcs);
             c.set_block_observation(self.probes.contains(Wants::BLOCK | Wants::TRAP_PC));
         }
         let blocks = !self.probes.contains(Wants::INSN);
