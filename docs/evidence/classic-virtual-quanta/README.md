@@ -86,7 +86,7 @@ if other processes used less than 0.35 cores in each of its runs; two were refus
 | busy, 1 s | 4.14 | 4.08 | −1.4 % | −1.2 % | +0.9 % | 3/7 | −2.0 % |
 | gatt, 10 s | 2.39 | 2.37 | −0.9 % | −0.8 % | +1.3 % | 1/7 | +0.5 % |
 
-- busy and gatt take more host instructions here but not more time. Without the single closing step gatt takes 4.0 % more and was slower in 6 of 7,
+- busy and gatt took more host instructions here but not more time; for the merged branch see below. Without the single closing step gatt takes 4.0 % more and was slower in 6 of 7,
   which is why native builds have it.
 - The limit was first 0.10 cores, which refused every round, and was raised before any was accepted. `pairs-x64-partial.txt` has the stopped
   attempts: /proc/stat, read at once after a 0.45 s run, showed 0.00 or about 1.2 foreign cores for hello, so the script now pauses first.
@@ -113,6 +113,24 @@ slower in 6 or 7 of 15. The run was added because pocket-tank had read +1.4 %, s
 The browser module (`pairs-wasm.txt`, seven rounds of `811703ac`, user CPU of Node; the code section of `0295b2cf`'s module is the same): S3 panel −1.0 %, S3 orrery +0.4 %, classic T-Display
 −0.2 % in pairs, host instructions within 0.1 %.
 
+## After the review and the merge with #537
+
+The review of #542 found two cases in which a run differed from single rounds (a board's byte, a PWM duty), and #537 changed the
+x86-64 JIT on main. `1ff3f577` (the fixes on the merge of `4c1fbc68`) against `4c1fbc68`, rustc 1.100.1, nine rounds on the i5-7200U with the same
+gate (`pairs-merged-x64.txt`):
+
+| classic ESP32 | main, user s | branch | in pairs | host instructions | slower |
+|---|---:|---:|---:|---:|---:|
+| crypto, 2 s | 4.10 | 3.24 | −21.0 % | −14.6 % | 0/9 |
+| http, 20 s | 1.21 | 1.10 | −9.3 % | −7.1 % | 0/9 |
+| hello, 30 s | 0.40 | 0.39 | −3.7 % | −2.8 % | 0/9 |
+| busy, 1 s | 3.78 | 3.86 | +2.1 % | +1.2 % | 7/9 |
+| gatt, 10 s | 1.72 | 1.60 | −7.2 % | −4.0 % | 0/9 |
+
+busy is about 2 % slower here now; its extra host instructions are there with `ESP32SIM_VQ=1` as well, so they come from the code of the
+loops, not from the attempts. The M2 Pro was too busy for times (load 26 to 52). Its host instructions, three rounds (`pairs-merged-m2.txt`):
+crypto −14.6 %, http −6.8 %, hello −3.0 %, busy +1.0 %, gatt −3.0 %; S3 hello −1.1 %, S3 gatt −0.5 %, C3, C6, P4 and S31 hello within 0.1 %.
+
 ## Rejected on the way
 
 - **Lazy device time alone** (`rejected-lazy.txt`): a probe that kept single rounds and collected device time in the bus. x86-64, six
@@ -129,7 +147,7 @@ The browser module (`pairs-wasm.txt`, seven rounds of `811703ac`, user CPU of No
 Guest instructions, exceptions, interrupts, the console and the `[irq]` table are those of main in every run of every
 file here. `same.sh` compares stdout and stderr of one run each, but for wall-clock figures and the size of the compiled
 code (0.5 % to 0.7 % larger: a refusal passes the bus to the fault helper), so also the times of the `[ble]`,
-`[script]` and Wi-Fi lines: the five workloads with `--no-jit`; crypto, gatt, gatt with `--debug ble`, http with
+`[script]` and Wi-Fi lines (`same.txt`, and `same-merged.txt` for `1ff3f577` against `4c1fbc68`, both identical): the five workloads with `--no-jit`; crypto, gatt, gatt with `--debug ble`, http with
 `--debug wifi-frames` and the T-Display sketch with the JIT; and hello on the S3, C3, C6, P4 and S31, the S3's crypto, gatt,
 busy and http, and pocket-tank. No golden changed.
 
