@@ -61,7 +61,7 @@ for the WebAssembly steps. A lint that a recent Clippy adds fails CI even when
 an older toolchain passes.
 
 The tests that boot firmware need the mask ROM ELFs of all five chips and the ESP32-P4 example
-images; the wasm test also boots the MicroPython image. `tools/fetch-demo-assets.sh --no-linux`
+images; the wasm test also boots the MicroPython image and ORRERY. `tools/fetch-demo-assets.sh --no-linux`
 fetches all of them into `web/wasm/fw/`. The ROMs ESP-IDF 5.x installs
 (`~/.espressif/tools/esp-rom-elfs/`, release 20241011) lack the P4 rev ≥ 3 one.
 

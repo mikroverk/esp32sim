@@ -49,6 +49,9 @@ jobs:
       # mikroverk/esp32sim-firmware and checked against the SHA-256 the script pins.
       - name: Fetch the ESP32-P4 example images
         run: tools/fetch-p4-firmware.sh
+      # The wasm test boots ORRERY, a page demo from the same repository.
+      - name: Fetch the ESP32-S3 demo images
+        run: tools/fetch-s3-firmware.sh
       - name: Build
         run: cargo build --release --workspace
       - name: Clippy
