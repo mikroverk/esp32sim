@@ -417,7 +417,7 @@ fn a_script_touches_the_pixel_the_turned_picture_shows() {
         let panel = TouchPanel::new(3, 2);
         let mut m = panel_machine(&panel, rotate);
         let (w, h) = if matches!(rotate, Some("90" | "270")) { (2, 3) } else { (3, 2) };
-        let saved = capture("view", |path| m.write_tft_png(path, 3));
+        let saved = capture("view", |path| m.write_tft_png(path, 3).map(drop));
         assert_eq!(saved, capture("want", |path| esp_soc::png::write_png_rgb565(path, &view, w, h, 3)), "{rotate:?}");
         assert_eq!(capture("gram", |path| m.write_gram_png(path)), capture("raw", |path| esp_soc::png::write_png_rgb565(path, &panel.frame().2, 3, 2, 2)), "{rotate:?}: GRAM as it is");
         let points: Vec<(usize, usize)> = (0..h).flat_map(|y| (0..w).map(move |x| (x, y))).collect();
@@ -452,10 +452,37 @@ fn a_script_touch_is_turned_within_the_frame_shown_at_that_time() {
 #[test]
 fn a_turned_picture_keeps_the_panels_scale() {
     for (panel, rotate, size) in [((2, 201), None, (6, 603)), ((2, 201), Some("90"), (603, 6)), ((201, 2), None, (201, 2)), ((201, 2), Some("270"), (2, 201))] {
-        let png = capture("scale", |path| panel_machine(&TouchPanel::new(panel.0, panel.1), rotate).write_tft_png(path, 3));
+        let png = capture("scale", |path| panel_machine(&TouchPanel::new(panel.0, panel.1), rotate).write_tft_png(path, 3).map(drop));
         let field = |at: usize| u32::from_be_bytes(png[at..at + 4].try_into().unwrap());   // IHDR's width and height
         assert_eq!((field(16), field(20)), size, "{panel:?} {rotate:?}");
     }
+}
+
+/// A board with two panels: `--tft-png NAME.png` writes the second one's picture to NAME-2.png, at its own scale.
+#[test]
+fn the_second_panel_is_saved_next_to_the_first() {
+    use esp_soc::board::{BoardModel, ConfigurableBoard, DeviceSpec, SpiPins};
+    let specs = ["1:2:47:14:gc9d01", "1:2:13:14:gc9a01"].map(|s| DeviceSpec::parse(s).unwrap()).into();
+    let mut board = ConfigurableBoard::new(specs, esp32s3::periph::CPU_HZ);
+    for (cs, pixel) in [(1 << 47, [0xf8, 0x00]), (1 << 13, [0x00, 0x1f])] {
+        let pins = SpiPins { sclk: 1 << 1, mosi: 1 << 2, miso: None, cs };
+        board.gpio_changes(&[(14, false)]);
+        board.spi_transfer_pins(2, pins, &[0x11, 0x29, 0x2c], 0);           // SLPOUT, DISPON, RAMWR
+        board.gpio_changes(&[(14, true)]);
+        board.spi_transfer_pins(2, pins, &pixel, 0);
+    }
+    let picture = |colour: u16, side: usize, at: usize| { let mut px = vec![0u16; side * side]; px[at] = colour; px };
+    let mut m = machine();
+    m.bus.board = Box::new(board);
+    let dir = std::env::temp_dir().join(format!("esp32sim-{}-two-panels", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (first, second) = (dir.join("eyes.png"), dir.join("eyes-2.png"));
+    let written = m.write_tft_png(first.to_str().unwrap(), 3).unwrap();
+    assert_eq!(written, [first.to_str().unwrap(), second.to_str().unwrap()]);
+    let saved = [&first, &second].map(|path| std::fs::read(path).unwrap());
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert!(saved[0] == capture("left", |path| esp_soc::png::write_png_rgb565(path, &picture(0xf800, 160, 0), 160, 160, 3)), "the GC9D01, three times its size");
+    assert!(saved[1] == capture("right", |path| esp_soc::png::write_png_rgb565(path, &picture(0x001f, 240, 239), 240, 240, 1)), "the GC9A01, at its own size, its columns from the right until B6h or MX");
 }
 
 /// The page turns the frames it gets and maps its touches back, so with `--display-rotate` the socket
