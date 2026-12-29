@@ -154,6 +154,11 @@ impl esp_soc::SocBus for SocBus {
         self.irq_dirty |= before != u.irq();
     }
     fn uart_input_room(&self, n: usize) -> usize { self.periph.uart.get(n).map_or(0, |u| u.input_room()) }
+    fn uart_link_input(&mut self, n: usize, data: &[u8]) -> Option<usize> {
+        let taken = self.periph.uart.get_mut(n)?.link_input(data);
+        self.uart_busy = true;
+        Some(taken)
+    }
     fn gpio_release_input(&mut self, pin: u8) {
         self.irq_dirty |= esp_soc::gpio::release_and_report(&mut self.periph.gpio.g, &mut self.gpio_events, self.cycles, pin);
     }

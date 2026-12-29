@@ -642,6 +642,12 @@ impl ClassicUart {
         self.count_edges(data.len());
         self.0.wire_input(data);
     }
+    /// Bytes another chip sent on the wire, released at the baud rate by `advance` (`Uart::link_input`).
+    pub fn link_input(&mut self, data: &[u8]) -> usize {
+        let taken = self.0.link_input(data);
+        self.count_edges(taken);
+        taken
+    }
     /// Release queued host bytes and count the receive timeout at the configured baud. Returns whether the receive
     /// interrupt level may have changed.
     pub fn advance(&mut self, cycles: u64, cpu_hz: u64) -> bool {

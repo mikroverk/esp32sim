@@ -46,7 +46,7 @@ besides ESP-IDF, with its licences in `public/p4-usbmsc-NOTICE.txt`. The single-
 hello_world, which `p4-hello.json` runs, is committed; the rest are pinned by SHA-256 in
 `tools/fetch-p4-firmware.sh`, which fetches them from
 [mikroverk/esp32sim-firmware](https://github.com/mikroverk/esp32sim-firmware) at a pinned commit.
-Images over 1 MB, and images only the tests boot, go there rather than into this repository.
+New and updated firmware images go there rather than into this repository.
 The co-processor goldens' inputs are `public/p4-hosted*` and `c6-hosted*`: IDF v5.5.3's WiFi station
 example with esp_hosted 2.12.13 on the P4 and ESP-Hosted 2.12.13's slave on the C6, and the same
 pair with ESP-Hosted's raw throughput test, built as
@@ -61,10 +61,10 @@ components (LVGL, Waveshare's BSP, ESP-IDF and others) are in `public/p4-scintil
 `3f95af3053c5a110384b8a77af4ba52123634ab0663cc356445b58ad1dcbf2f8`).
 
 `orrery.json` boots `public/orrery*`, ORRERY for the Cardputer ADV, built from
-[joakimeriksson/esp32](https://github.com/joakimeriksson/esp32) at commit `356c76c`, directory
+[joakimeriksson/esp32](https://github.com/joakimeriksson/esp32) at commit `1014fac`, directory
 `orrery-cardputer-adv`, with ESP-IDF v5.5.4. Its application is GPL-3.0-only; that text, where the
-source is and the licences of the linked components are in `public/orrery-NOTICE.txt`. Committed here
-(500 KB app).
+source is and the licences of the linked components are in `public/orrery-NOTICE.txt`. All four files
+are fetched by `tools/fetch-s3-firmware.sh`, which pins them, from mikroverk/esp32sim-firmware.
 
 `s31-mosaico.json` boots `public/s31-mosaico-demo*`, the ESP-Mosaico (ESP32-S31) demo of
 [`examples/mosaico-demo`](../../../examples/mosaico-demo/README.md): our code, built with ESP-IDF
