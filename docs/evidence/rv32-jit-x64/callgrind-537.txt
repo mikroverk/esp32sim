@@ -1,0 +1,9 @@
+# callgrind, host instructions of p4-hello on an x86-64 runner, by simulated length (--scale of bench.py)
+main 0.01 4720874070
+merged 0.01 4530914818
+cold 0.01 4529461578
+merged-jit0 0.01 4699255161
+main 0.03 12962915053
+merged 0.03 12775462142
+cold 0.03 12770700346
+merged-jit0 0.03 12944203908
