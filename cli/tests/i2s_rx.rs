@@ -131,6 +131,29 @@ fn absent_controllers_and_s3_second_receiver() {
     assert_eq!(bus.read32(0x3fc90100).unwrap(), 0xffa8004d);
 }
 
+/// The duplex set-up ESP-IDF makes for an ES7210 beside a stereo DAC: a four-slot TDM receiver
+/// that is a slave of the port's own looped-back TX clock.
+#[test]
+fn s3_duplex_tdm_slave_reaches_guest_dma() {
+    let (i2s, dma, ram) = (0x6000f000, 0x6003f000, 0x3fc90000);
+    let mut bus = esp32s3::machine([0; 6]).bus;
+    bus.i2s_input(0).unwrap().push(&[[1234, -2345]]);
+    let slots = (24 << 7) | (15 << 13) | (15 << 24);
+    for (offset, value) in [
+        (0x34, (1 << 26) | (2 << 27) | 25), (0x2c, slots | (31 << 18)), (0x28, slots | (31 << 18)),
+        (0x50, (3 << 16) | 0xf), (0x64, 8), (0x24, 1 << 27),
+    ] {
+        bus.write32(i2s + offset, value).unwrap();
+    }
+    for (address, value) in [(ram, 8 | (1 << 31)), (ram + 4, ram + 64), (ram + 8, 0), (dma + 0x48, 3), (dma + 0x20, 0x90000 | (1 << 22))] {
+        bus.write32(address, value).unwrap();
+    }
+    bus.write32(i2s + 0x20, 4 | (1 << 3) | (1 << 19)).unwrap();
+    bus.tick(60_000); // one frame: 160 MHz / 25 / 25 / (4 * 16) = 4 kHz at a 240 MHz CPU
+    assert_eq!([bus.read32(ram + 64).unwrap(), bus.read32(ram + 68).unwrap()], [0xf6d7_04d2; 2]);
+    assert_eq!(bus.read32(ram).unwrap(), 8 | (8 << 12) | (1 << 30));
+}
+
 #[test]
 fn active_receiver_bounds_scheduler_sleep_with_and_without_pin_work() {
     let mut c3 = esp32c3::machine([0; 6], 4 << 20).bus;

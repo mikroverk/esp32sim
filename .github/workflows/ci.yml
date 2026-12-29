@@ -17,7 +17,7 @@ jobs:
           node-version: 24
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: wasm32-unknown-unknown
+          targets: wasm32-unknown-unknown,x86_64-pc-windows-msvc
       - uses: Swatinem/rust-cache@v2
       - name: Evidence privacy patterns
         run: node tools/check-evidence-privacy.mjs
@@ -55,6 +55,9 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Clippy (WASM JIT and differential tests)
         run: cargo clippy --release --target wasm32-unknown-unknown -p esp32sim-wasm --features jit-tests -- -D warnings
+      # Nothing here runs on Windows; this catches what does not compile there (the JIT, EcoQoS).
+      - name: Check (Windows)
+        run: cargo check --workspace --all-targets --target x86_64-pc-windows-msvc
       - name: Test (hermetic + golden outputs)
         run: ESP32SIM_ROM_DIR=$PWD/roms cargo test --release --workspace -- --include-ignored --skip external_
       - name: Virtual-quantum scheduler (native opt-in)

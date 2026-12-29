@@ -137,8 +137,9 @@ pub trait Core {
     /// exit left), when nothing it does not check itself can intervene there; `None` otherwise.
     fn run_prepared<B: Bus>(&mut self, _bus: &mut B, _budget: u32) -> Option<(u32, Option<Trap>)> { None }
     /// pcs the machine intercepts (stubs, probes) as a bloom over `pc_bit`: a fast path must
-    /// stop at every one of them so the machine can look.
-    fn set_boundaries(&mut self, _bloom: u64) {}
+    /// stop at every one of them so the machine can look. `pcs` is the same set, sorted: a core may
+    /// use it to stop only there, not at every pc that shares a bloom bit.
+    fn set_boundaries(&mut self, _bloom: u64, _pcs: &[u32]) {}
     /// Preserve individual fast-path block callbacks instead of combining repeated blocks.
     fn set_block_observation(&mut self, _enabled: bool) {}
     /// Throw away decoded/compiled code (after loading an image or changing boundaries).

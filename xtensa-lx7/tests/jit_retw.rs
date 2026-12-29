@@ -1,5 +1,5 @@
 //! Native guarded windowed returns match interpreter state and exception paths.
-#![cfg(all(any(target_arch = "aarch64", target_arch = "x86_64"), any(target_os = "macos", target_os = "linux")))]
+#![cfg(any(all(target_arch = "aarch64", any(target_os = "macos", target_os = "linux")), all(target_arch = "x86_64", any(target_os = "macos", target_os = "linux", windows))))]
 use xtensa_lx7::block::run_block;
 use xtensa_lx7::state::ps;
 use xtensa_lx7::{decode, Bus, Cpu, Fault, FlatRam, Op, Trap};

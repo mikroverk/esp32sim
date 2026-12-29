@@ -197,6 +197,40 @@ fn a_long_usb_serial_line_arrives_whole() {
     }
 }
 
+/// `uart_link_input` (`--uart1-link`) puts bytes on a wire: on every chip that takes them, a bus that runs to its
+/// deadlines as an idle core does sees each arrive one byte time after the one before, from the first. The S31 has no
+/// input for its UART1 and says so.
+#[test]
+fn link_bytes_arrive_at_the_line_rate_on_every_chip() {
+    // the bus, UART1's base, the CPU clock (the classic chip counts it from the crystal at reset); no baud is set, so the
+    // line runs at 115200
+    let buses: [(&str, Box<dyn SocBus>, u32, u64); 6] = [
+        ("esp32", Box::new(esp32::bus::SocBus::new(FLASH_SIZE, [0; 6])), 0x3ff5_0000, 40_000_000),
+        ("c3", Box::new(esp32c3::bus::SocBus::new(FLASH_SIZE, [0; 6])), 0x6001_0000, 160_000_000),
+        ("c5", Box::new(esp32c5::bus::SocBus::new(FLASH_SIZE, [0; 6])), 0x6000_1000, 240_000_000),
+        ("c6", Box::new(esp32c6::bus::SocBus::new(FLASH_SIZE, [0; 6])), 0x6000_1000, 160_000_000),
+        ("p4", Box::new(esp32p4::bus::SocBus::new(FLASH_SIZE, [0; 6], (1, 0))), 0x500c_b000, 360_000_000),
+        ("s3", Box::new(esp32s3::bus::SocBus::new(FLASH_SIZE, 0, [0; 6])), 0x6001_0000, 240_000_000),
+    ];
+    for (chip, mut bus, uart, hz) in buses {
+        assert_eq!(bus.uart_link_input(1, b"abc"), Some(3), "{chip}");
+        assert_eq!(bus.uart_link_input(7, b"abc"), None, "{chip}: no UART 7");
+        let count = |bus: &mut dyn SocBus| bus.read32(uart + 0x1c).unwrap() & 0xff;
+        assert_eq!(count(&mut *bus), 0, "{chip}: nothing at once");
+        let (mut arrived, mut ran) = (Vec::new(), 0);
+        while arrived.len() < 3 && ran < 1_000_000 {
+            let step = bus.next_deadline().unwrap_or(1000).clamp(1, 1000);
+            bus.tick(step as u32);
+            ran += step;
+            while (arrived.len() as u32) < count(&mut *bus) { arrived.push(ran); }
+        }
+        assert_eq!(arrived.len(), 3, "{chip}");
+        let byte = hz * 10 / 115_200;
+        for (i, at) in arrived.iter().enumerate() { assert!(at.abs_diff(byte * (i as u64 + 1)) <= 4, "{chip}: {arrived:?}"); }
+    }
+    assert_eq!(esp32s31::SocBus::new(FLASH_SIZE, [0; 6]).uart_link_input(1, &[]), None);
+}
+
 /// `uart_input_room` answers for the UART that `uart_input` feeds, on every chip that queues host input: what
 /// `--uart-tcp` and `--uart1-tcp` read from their socket depends on it.
 #[test]
