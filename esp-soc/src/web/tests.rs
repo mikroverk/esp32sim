@@ -167,6 +167,40 @@ fn slow_snapshot_client_does_not_hold_emulator_mutex() {
     assert_eq!(result.unwrap(), vec!["input"]);
 }
 
+/// Binary input is untrusted and bounded: at most `MIC_WAITING` microphone pieces wait, the newest ones, none over
+/// `MIC_PIECE` bytes, and pictures are counted apart from them.
+#[test]
+fn waiting_microphone_pieces_are_bounded_and_the_newest_stay() {
+    let web = WebServer::queued();
+    let picture = |n: u8| vec![4, n];                       // not type 3, which replaces the one waiting
+    web.push_incoming_bin(picture(0));
+    for n in 0..2 * MIC_WAITING as u8 { web.push_incoming_bin(vec![7, n]); }
+    for n in 1..2 * PICTURES_WAITING as u8 { web.push_incoming_bin(picture(n)); }
+    let mut want = vec![picture(0)];
+    want.extend((MIC_WAITING as u8..2 * MIC_WAITING as u8).map(|n| vec![7, n]));
+    want.extend((1..PICTURES_WAITING as u8).map(picture));
+    assert_eq!(web.poll_incoming_bin(), want);
+
+    let sized = |len: usize| { let mut piece = vec![0; len]; piece[0] = 7; piece };
+    web.push_incoming_bin(sized(MIC_PIECE + 1));
+    assert!(web.poll_incoming_bin().is_empty(), "a piece over 64 KiB is refused");
+    web.push_incoming_bin(sized(MIC_PIECE));
+    assert_eq!(web.poll_incoming_bin().len(), 1);
+}
+
+/// The same limits hold for what a client sends over its socket.
+#[test]
+fn a_socket_client_leaves_the_newest_microphone_pieces_waiting() {
+    let web = socket_web();
+    let mut connection = Connection::new(&web);
+    connection.handshake(None);
+    assert!(connection.head().starts_with("HTTP/1.1 101 Switching Protocols\r\n"));
+    for n in 0..40 { connection.socket.write_all(&masked_frame(2, &[7, n])).unwrap(); }
+    connection.socket.write_all(&masked_frame(9, b"all read")).unwrap();
+    connection.expect_frame(10, b"all read");
+    assert_eq!(web.poll_incoming_bin(), (40 - MIC_WAITING as u8..40).map(|n| vec![7, n]).collect::<Vec<_>>());
+}
+
 struct StaticRoot(std::path::PathBuf);
 
 impl StaticRoot {
