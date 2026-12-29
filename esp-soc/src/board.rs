@@ -415,7 +415,7 @@ pub fn validate_specs(specs: &[DeviceSpec]) -> Result<(), String> {
                 if round_cs.contains(cs) { return Err(format!("--device: two gc9d01/gc9a01 panels on CS pin {cs}")); }
                 round_cs.push(*cs);
                 match round_cs.len() {
-                    1 => Some("a TFT panel (st7735/st7789/ili9341/ili9486/ili9488/ili9225/gc9b72/gc9d01/gc9a01)"),
+                    1 => Some("a TFT panel (st7735/ili9341/ili9486/ili9488/ili9225/gc9b72/gc9d01/gc9a01)"),
                     2 => None,
                     _ => return Err("--device: this board already carries two gc9d01/gc9a01 panels".into()),
                 }
