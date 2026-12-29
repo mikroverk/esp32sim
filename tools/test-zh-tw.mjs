@@ -7,7 +7,40 @@ try {
   const page = await browser.newPage();
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
+  const catalogRequests = [];
+  page.on('request', request => { if (new URL(request.url()).pathname.endsWith('/zh-tw.mjs')) catalogRequests.push(request.url()); });
+  await page.setViewportSize({ width:390, height:844 });
+  await page.goto(new URL('index.html?lang=en', root).href);
+  await page.waitForSelector('#alldemos li');
+  assert.equal(await page.innerText('#wbLanguage'), '中文');
+  const [headerHeight, heightWithoutSwitch] = await page.locator('header').evaluate(header => {
+    const button = header.querySelector('#wbLanguage');
+    const height = () => Math.round(header.getBoundingClientRect().height);
+    const withSwitch = height();
+    button.hidden = true;
+    const withoutSwitch = height();
+    button.hidden = false;
+    return [withSwitch, withoutSwitch];
+  });
+  assert.equal(headerHeight, heightWithoutSwitch, '390px header must stay on one row');
+  console.log('390px landing header:', headerHeight, 'px, no catalog requested in English');
+  assert.equal(catalogRequests.length, 0, 'English must not download the catalog');
+  await page.click('#wbLanguage');
+  await page.waitForFunction(() => document.documentElement.lang === 'zh-TW');
+  assert.equal(catalogRequests.length, 1);
+  await page.click('#wbLanguage');
+  await page.waitForFunction(() => document.documentElement.lang === 'en');
+  assert.equal(catalogRequests.length, 1);
+  await page.setViewportSize({ width:1280, height:800 });
+  await page.evaluate(() => localStorage.setItem('esp32sim-lang', 'zh-TW'));
+  const previousRequests = catalogRequests.length;
+  await page.goto(new URL('index.html?lang=en', root).href);
+  await page.waitForSelector('#alldemos li');
+  assert.equal(await page.evaluate(() => localStorage.getItem('esp32sim-lang')), 'en');
+  assert.equal(catalogRequests.length, previousRequests);
+
   await page.goto(new URL('index.html?lang=zh-TW', root).href);
+  await page.waitForFunction(() => document.documentElement.lang === 'zh-TW');
   await page.waitForSelector('#alldemos li');
   assert.equal(await page.getAttribute('html', 'lang'), 'zh-TW');
   assert.match(await page.innerText('h1'), /瀏覽器/);
@@ -23,6 +56,7 @@ try {
   for (const [url] of demos) {
     await page.goto(url);
     await page.waitForSelector('.wb-hint', {state:'attached'});
+    await page.waitForFunction(() => document.documentElement.lang === 'zh-TW');
     assert.equal(await page.getAttribute('html', 'lang'), 'zh-TW', url);
     for (const label of await page.locator('.wb-hint, #wbRail section:first-child .wb-copy').allTextContents())
       assert.match(label, /[\u4e00-\u9fff]/, url + ' ' + label);
@@ -34,7 +68,7 @@ try {
     await page.locator('#wbLanguage').evaluate(el => el.click());
   }
   await page.goto(new URL('run.html?wasm&fw=c3-hello&lang=zh-TW', root).href);
-  await page.waitForSelector('#wbLanguage');
+  await page.waitForFunction(() => document.documentElement.lang === 'zh-TW');
   await page.evaluate(() => {
     document.querySelector('#status').textContent = 'boot failed: invalid WiFi configuration (see console)';
     document.querySelector('#netstat').textContent = 't = 1.0 s · ⚠ 0.25 s behind';
@@ -47,6 +81,7 @@ try {
   assert.equal(await page.getAttribute('#mosaicomotor', 'title'), 'vibration motor (GPIO 8)');
   await page.unrouteAll();
   await page.goto(new URL('webble/?lang=zh-TW', root).href);
+  await page.waitForFunction(() => document.documentElement.lang === 'zh-TW');
   assert.match(await page.innerText('header b'), /藍牙/);
   assert.match(await page.getAttribute('iframe', 'title'), /藍牙/);
   const connect = page.frameLocator("#demo").locator("#connect");

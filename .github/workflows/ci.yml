@@ -19,6 +19,8 @@ jobs:
         with:
           targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
+      - name: Traditional Chinese demo catalog coverage
+        run: node tools/test-zh-tw-catalog.mjs
       - name: Evidence privacy patterns
         run: node tools/check-evidence-privacy.mjs
       - name: Retained x5 receipt contracts
