@@ -309,14 +309,14 @@ fn a_byte_from_a_board_starts_its_own_idle_count() {
     }
 }
 
-/// A PWM channel on GPIO18, ten bits at 1 MHz (REF_TICK): `duty`, or a fade from it by `CONF1`.
-fn pwm(m: &mut Machine, low_speed: bool, duty: u32, conf1: u32) {
+/// A PWM channel on `pin`, ten bits at 1 MHz (REF_TICK): `duty`, or a fade from it by `CONF1`.
+fn pwm(m: &mut Machine, pin: u32, low_speed: bool, duty: u32, conf1: u32) {
     let (channel, timer, signal, latch) = if low_speed { (0xa0, 0x160, 79, 1 << 4) } else { (0, 0x140, 71, 0) };
     let on = m.bus.read32(DPORT + 0xc0).unwrap();
     m.bus.write32(DPORT + 0xc0, on | 1 << 11).unwrap(); // DPORT_LEDC_CLK_EN
     m.bus.write32(LEDC + timer, 10 | 256 << 5 | if low_speed { 1 << 26 } else { 0 }).unwrap();
-    m.bus.write32(0x3ff4_4530 + 4 * 18, signal).unwrap();
-    m.bus.write32(0x3ff4_4024, 1 << 18).unwrap();
+    m.bus.write32(0x3ff4_4530 + 4 * pin, signal).unwrap();
+    m.bus.write32(0x3ff4_4024, 1 << pin).unwrap();
     m.bus.write32(LEDC + channel, 1 << 2 | latch).unwrap(); // SIG_OUT_EN
     m.bus.write32(LEDC + channel + 0x8, duty << 4).unwrap();
     m.bus.write32(LEDC + channel + 0xc, 1 << 31 | conf1).unwrap();
@@ -336,7 +336,7 @@ fn a_pwm_duty_reaches_the_pin_at_its_wrap() {
     for mode in modes() {
         for low_speed in [false, true] {
             for (duty, conf1, periods) in CHANGES {
-                same("duty", mode, &SPIN, &|m| pwm(m, low_speed, duty, conf1), PERIOD * periods / bus_cycles(mode, 2) * 2,
+                same("duty", mode, &SPIN, &|m| pwm(m, 18, low_speed, duty, conf1), PERIOD * periods / bus_cycles(mode, 2) * 2,
                     &|s| assert!(s.gpio.iter().any(|&(_, pin, level)| pin == 18 && level), "{mode:?} {duty} {conf1:#x}: the pin rises {:?}", s.gpio));
             }
         }
@@ -366,7 +366,7 @@ fn a_board_sees_a_new_duty_in_its_round() {
     for mode in modes() {
         for (duty, conf1, periods) in CHANGES {
             same("wheel", mode, &SPIN, &|m| {
-                pwm(m, false, duty, conf1);
+                pwm(m, 18, false, duty, conf1);
                 m.bus.board = Box::<Wheel>::default();
                 m.bus.attach_board_devices();
             }, PERIOD * periods / bus_cycles(mode, 2) * 2, &|s| {
@@ -377,7 +377,23 @@ fn a_board_sees_a_new_duty_in_its_round() {
     }
 }
 
-type Start = fn(&mut esp32::bus::SocBus);
+type Start = fn(&mut esp32::bus::SocBus);/// The rover's wheel model steps every millisecond; the duty of its left motor rises at every wrap.
+#[test]
+fn the_rover_board_turns_its_wheel_the_same() {
+    for mode in modes().filter(|m| m.clock == 2 && m.busy == 0) {
+        same("rover", mode, &SPIN, &|m| {
+            m.bus.board = esp32::board::make_board("waveshare-ros-driver").unwrap();
+            m.bus.attach_board_devices();
+            m.bus.write32(GPIO_OUT, 1 << 21).unwrap(); // AIN1 high, AIN2 low: forward
+            m.bus.write32(0x3ff4_4024, 1 << 21 | 1 << 17).unwrap();
+            pwm(m, 25, false, 300, 1 << 30 | 40 << 20 | 1 << 10 | 15);
+        }, 60 * PERIOD, &|s| {
+            let edges = s.gpio.iter().filter(|e| matches!(e.1, 34 | 35)).count();
+            assert!(edges > 20, "{mode:?}: {edges} encoder edges");
+        });
+    }
+}
+
 struct Silent;
 impl BoardModel for Silent { fn name(&self) -> &'static str { "silent" } fn uses_uart_pins(&self) -> bool { true } }
 /// A device that names no time keeps single rounds; the Wi-Fi link names its own.

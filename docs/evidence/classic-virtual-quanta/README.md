@@ -33,9 +33,12 @@ cut restarts, and to guest code; the round loop, the interrupt lines and the dev
 
 - `SocBus::can_run_ahead` and `run_ahead_limit` let a bus take part in virtual quanta alone. `can_defer` would also
   admit round batches (EX177) and the modeled path's solo batches (EX139).
-- The classic limit is `next_deadline` and the Wi-Fi link's next time (`StationLink::quiet_until`, EX283). It is 0
-  while I2S DMA, MCPWM, the RTC watchdog, deep sleep or a queued Wi-Fi frame is live, and with a board on the UART pins that names no
-  deadline.
+- The classic limit is `next_deadline`, the Wi-Fi link's next time (`StationLink::quiet_until`, EX283) and, while an LEDC
+  channel has a duty update pending or fades, its timer's next wrap (`Ledc::next_duty`). It is 0
+  while I2S DMA, MCPWM, the RTC watchdog, deep sleep or a queued Wi-Fi frame is live, with a board on the UART pins that names no
+  deadline, and with a board on the pins for the round after an LEDC duty changed, in which the board sees it.
+- A board's bytes go into the UART after the devices have the time of the tick, not before: the receive timeout of a
+  new byte began with the time of the whole run. This moves the timeout by one round when rounds are single, too.
 - The bounds of `vq_quanta` are in CPU cycles, also at 80 and 160 MHz. The console drain is one more bound, because
   `--exit-on` ends a run there.
 - A register access stops the run in front of its instruction. The bus refuses it (`Bus::refuses_deferred`), in the branch that
@@ -131,8 +134,9 @@ busy and http, and pocket-tank. No golden changed.
 `esp32/tests/virtual_quanta.rs`, `esp32/src/ble.rs`, `xtensa-lx7/tests/jit_deferral.rs` and `cli/tests/socket_board.rs`
 compare runs over several quanta with single rounds: a timer alarm and a CCOMPARE of either core inside a run, an
 interrupt for the sleeping core, register accesses of every width on both buses, DMA into memory the core polls, a
+byte from a board with its receive timeout, a PWM update and fades as the pin and as a board see them, a
 VHCI hook, a script event, the limits, observers, real-time and web pacing, the devices without a deadline and the turns of the
-socket board. `mutants.txt`: `mutate.py` removes each guard in turn, and a test fails for 20 of 20.
+socket board. `mutants.txt`: `mutate.py` removes each guard in turn, and a test fails for 24 of 24.
 
 ## Limits
 

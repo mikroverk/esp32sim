@@ -247,9 +247,12 @@ for the claim to hold.
 The classic ESP32's bus refuses a register access itself while it is armed (`Bus::refuses_deferred`),
 so native code stays in use in such a run and its memory helpers need no test of their own; an
 instruction that native code hands to the interpreter is asked before it runs. The bound on device
-time is `next_deadline` and the Wi-Fi link's next time (`StationLink::quiet_until`). Single rounds stay
-while I2S DMA, MCPWM, the RTC watchdog or a NAT with an open flow is active, and with a board on the
-UART pins that names no deadline. A run also stops in front of a VHCI hook, whose controller reads the
+time is `next_deadline`, the Wi-Fi link's next time (`StationLink::quiet_until`) and, while an LEDC
+channel has a duty update pending or fades, its timer's next wrap, which `next_deadline` names only if it
+raises an interrupt. Single rounds stay while I2S DMA, MCPWM, the RTC watchdog or a NAT with an open
+flow is active, and with a board on the UART pins that names no deadline. With a board on the pins one
+more single round follows every new LEDC duty: the board reads the PWM before the devices' time of a
+tick, and may name its next deadline from it. A run also stops in front of a VHCI hook, whose controller reads the
 clock. Observers, real-time pacing and function probes keep single rounds on every chip.
 
 The S3 bus also lengthens its device-tick backstop from 256 to 32,768 cycles while no cadence-driven
