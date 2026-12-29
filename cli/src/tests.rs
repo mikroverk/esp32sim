@@ -15,6 +15,20 @@ fn stopwatch_memory_defaults_preserve_other_boards_and_explicit_overrides() {
 }
 
 #[test]
+fn efuse_options_reach_the_s3_efuse() {
+    let (key_0, key_5) = (format!("0:{}", "11".repeat(32)), format!("5:{}{}", "00".repeat(31), "a5"));
+    let args = ["esp32sim", "--efuse-user-data", "SN1234", "--efuse-hmac-key", &key_0, "--efuse-hmac-key", &key_5].map(String::from);
+    let mut machine = setup_s3(&parse(&args, "esp32s3"));
+    let mut last = [0; 32];
+    last[31] = 0xa5;
+    assert_eq!(machine.bus.read32(0x6000_707c).unwrap().to_le_bytes(), *b"SN12");
+    assert_eq!(machine.bus.read32(0x6000_7080).unwrap().to_le_bytes(), *b"34\0\0");
+    assert_eq!(machine.bus.periph.efuse.key(0), (8, [0x11; 32]));
+    assert_eq!(machine.bus.periph.efuse.key(5), (8, last));
+    assert_eq!(machine.bus.periph.efuse.key(1), (0, [0; 32]), "a block not named stays blank");
+}
+
+#[test]
 fn custom_board_wires_devices_from_flags() {
     let args = [
         "esp32sim", "--board", "custom",
