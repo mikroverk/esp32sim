@@ -386,14 +386,14 @@ fn build<B: Bus>(cpu: &mut Cpu, bus: &mut B, pc0: u32) -> Result<(u32, u32, u16)
 /// (review T1: speculative head recovery must not enter an exception for a PC it is not at).
 fn decode_block<B: Bus>(cpu: &mut Cpu, bus: &mut B, pc0: u32) -> Option<(u32, u32, u16)> {
     let mut bytes = bus.fetch(pc0).ok()?;
-    #[cfg(all(
-        any(target_arch = "aarch64", target_arch = "x86_64"),
-        any(target_os = "macos", target_os = "linux")
+    #[cfg(any(
+        all(target_arch = "aarch64", any(target_os = "macos", target_os = "linux")),
+        all(target_arch = "x86_64", any(target_os = "macos", target_os = "linux", windows))
     ))]
     let code_short = cpu.blocks.jit_active() && cpu.blocks.code.as_ref().unwrap().remaining() < crate::jit::MAX_BLOCK_CODE;
-    #[cfg(not(all(
-        any(target_arch = "aarch64", target_arch = "x86_64"),
-        any(target_os = "macos", target_os = "linux")
+    #[cfg(not(any(
+        all(target_arch = "aarch64", any(target_os = "macos", target_os = "linux")),
+        all(target_arch = "x86_64", any(target_os = "macos", target_os = "linux", windows))
     )))]
     let code_short = false;
     if cpu.blocks.arena.len() + MAX_LEN > ARENA_MAX || code_short { cpu.blocks.flush(); }
@@ -401,7 +401,7 @@ fn decode_block<B: Bus>(cpu: &mut Cpu, bus: &mut B, pc0: u32) -> Option<(u32, u3
     let (mut pc, mut n, mut last) = (pc0, 0u16, pc0);
     loop {
         let i = decode(pc, bytes);
-        if n > 0 && (must_start_block(&i) || cpu.boundary_bloom & pc_bit(pc) != 0) { break; }
+        if n > 0 && (must_start_block(&i) || cuts_block(cpu, pc)) { break; }
         cpu.blocks.arena.push(BlockInsn { insn: i, max_ar: max_ar(&i), straddle: cpu.price_control && crate::exec::static_target(&i).is_some_and(|t| crate::exec::straddles(bus, t)), off: 0 });
         n += 1; last = pc;
         pc = pc.wrapping_add(i.len as u32);
@@ -597,6 +597,14 @@ fn head_lookup<B: Bus>(cpu: &mut Cpu, bus: &mut B, pc: u32) -> Option<(u32, u32,
         p = p.wrapping_add(b.arena[k as usize].insn.len as u32);
     }
     None
+}
+
+/// Whether the machine intercepts `pc`, so a block may not run past it. The browser's regions test the bloom
+/// alone, so its blocks are cut wherever that hits.
+#[inline]
+fn cuts_block(cpu: &Cpu, pc: u32) -> bool {
+    cpu.boundary_bloom & pc_bit(pc) != 0
+        && (cfg!(target_arch = "wasm32") || cpu.boundary_pcs.is_empty() || cpu.boundary_pcs.binary_search(&pc).is_ok())
 }
 
 /// A block displaced from its slot by another one (`decode_block`), still valid. Out of line, so

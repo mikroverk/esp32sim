@@ -35,7 +35,8 @@ fn help(chip: &str, code: i32) -> ! {
     eprintln!("                        mpu9250 includes an AK8963 at 0x0c, enabled by INT_PIN_CFG.BYPASS_EN");
     eprintln!("                                                 (e.g. 0:0x76:bmp280, 0:0x38:aht20, 0:0x3c:sh1106)");
     eprintln!("                        WS2812  PIN:LEDS:ws2812  an addressable strip on an RMT data pin");
-    eprintln!("                        SPI     SCLK:MOSI:CS:DC:st7735|ili9341|ili9486|ili9488|gc9b72  a bit-banged DCS panel");
+    eprintln!("                        SPI     SCLK:MOSI:CS:DC:st7735|ili9341|ili9486|ili9488|gc9b72|gc9d01|gc9a01  a bit-banged DCS panel");
+    eprintln!("                                                 (two gc9d01/gc9a01 may share the bus, each on its own CS)");
     eprintln!("                        SPI     SCLK:MOSI:CS:RS:ili9225  a 176x220 panel with its own index/data registers");
     eprintln!("                        SPI     SCLK:MOSI:CS:DC:ssd1351|ssd1351-128x96  a colour OLED");
     eprintln!("                        SPI     SCLK:MOSI:CS:RS:nt7534|st7565  a 128x64 monochrome panel");
@@ -150,6 +151,24 @@ mod interrupt {
     pub fn pending() -> bool { false }
 }
 
+/// Windows runs a process without a visible window at EcoQoS: efficiency cores, reduced clock. The S3 ran
+/// 2.6 times slower that way on an i9-12900 (EX284), so ask for full speed. A refusal changes nothing.
+#[cfg(windows)]
+fn full_speed() {
+    #[repr(C)] struct PowerThrottling { version: u32, control: u32, state: u32 }
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetCurrentProcess() -> *mut std::ffi::c_void;
+        fn SetProcessInformation(process: *mut std::ffi::c_void, class: i32, info: *const PowerThrottling, size: u32) -> i32;
+    }
+    // PROCESS_POWER_THROTTLING_EXECUTION_SPEED (1) controlled and off; class 4 is ProcessPowerThrottling.
+    let info = PowerThrottling { version: 1, control: 1, state: 0 };
+    // SAFETY: the pseudo-handle needs no closing, and `info` outlives the call with its exact size.
+    unsafe { SetProcessInformation(GetCurrentProcess(), 4, &info, std::mem::size_of::<PowerThrottling>() as u32); }
+}
+#[cfg(not(windows))]
+fn full_speed() {}
+
 fn apply_adc_raw<S: Soc>(m: &mut Machine<S>, specs: &[(u8, u16)]) {
     for &(pin, raw) in specs {
         if !m.bus.adc_set_raw(pin, raw) { usage_error(&format!("--adc-raw: GPIO{pin} is not an ADC pad on this chip")); }
@@ -216,6 +235,8 @@ pub struct Opts {
     pub flash_octal: bool,
     pub boot: Option<String>, pub flash_mb: Option<usize>, pub psram_mb: Option<usize>,
     pub mac: Option<[u8; 6]>, pub strap: Option<u32>, pub reset_cause: Option<u32>, pub efuse_regs: Option<String>, pub regs_init: Option<String>,
+    /// `--efuse-user-data TEXT`: BLOCK3; `--efuse-hmac-key N:HEX`: BLOCK_KEYn with purpose HMAC_UP (S3)
+    pub efuse_user_data: Option<[u8; 32]>, pub efuse_hmac_keys: Vec<(u32, [u8; 32])>,
     /// `--sd IMAGE` (copy-on-write) or `--sd-rw IMAGE` (write-through): a card in the SD socket,
     /// with `--sd-prg-us` and `--sd-serial`
     pub sd: Option<(String, bool)>, pub sd_prg_us: Option<u64>, pub sd_serial: Option<u32>, pub sd_timing: bool,
@@ -254,6 +275,22 @@ pub struct Opts {
     pub coproc: Option<String>,
 }
 
+fn efuse_text(text: &str) -> Option<[u8; 32]> {
+    let mut block = [0; 32];
+    block.get_mut(..text.len()).filter(|b| !b.is_empty())?.copy_from_slice(text.as_bytes());
+    Some(block)
+}
+
+/// `N:HEX`: an eFuse key block, 0 to 5, and its 32 bytes in the order of `espefuse`'s key file.
+fn efuse_key(spec: &str) -> Option<(u32, [u8; 32])> {
+    let (n, digits) = spec.split_once(':')?;
+    let n = n.parse().ok().filter(|n| *n < 6)?;
+    if digits.len() != 64 || !digits.bytes().all(|b| b.is_ascii_hexdigit()) { return None; }
+    let mut key = [0; 32];
+    for (i, b) in key.iter_mut().enumerate() { *b = u8::from_str_radix(&digits[2 * i..2 * i + 2], 16).ok()?; }
+    Some((n, key))
+}
+
 pub fn parse(args: &[String], default_chip: &str) -> Opts {
     let mut o = Opts { chip: default_chip.to_string(), board: "atech14".into(), net: "nat".into(), cam_fps: 10.0, max_insns: u64::MAX, dump: true, regtrace_max: u64::MAX, stop_exc: u64::MAX, cooja_slice_us: 100, ..Default::default() };
     let mut i = 1;
@@ -289,6 +326,8 @@ pub fn parse(args: &[String], default_chip: &str) -> Opts {
             "--strap" => o.strap = Some(hex(&next(), "strap")),
             "--reset-cause" => o.reset_cause = Some(hex(&next(), "reset-cause")),
             "--efuse-regs" => o.efuse_regs = Some(next()),
+            "--efuse-user-data" => o.efuse_user_data = Some(efuse_text(&next()).unwrap_or_else(|| usage_error("--efuse-user-data: expected 1 to 32 bytes of text"))),
+            "--efuse-hmac-key" => o.efuse_hmac_keys.push(efuse_key(&next()).unwrap_or_else(|| usage_error("--efuse-hmac-key: expected N:HEX, a key block 0 to 5 and 64 hexadecimal digits"))),
             "--regs-init" => o.regs_init = Some(next()),
             "--board" => o.board = next(),
             "--device" => o.devices.push(next()),
@@ -406,6 +445,7 @@ pub fn parse(args: &[String], default_chip: &str) -> Opts {
     if o.inject_ons.len() > o.injects.len() { usage_error("each --inject-on needs an --inject: they pair up in the order given"); }
     if !o.inject_ons.is_empty() && o.script.is_some() { usage_error("--inject-on with --script: the waits would hold the script back; put them in the script (waituart0, uart0)"); }
     if o.uart_tcp.is_some() && o.uart_tcp == o.uart1_tcp && !o.uart_tcp.as_deref().is_some_and(|a| a.ends_with(":0")) { usage_error("--uart-tcp and --uart1-tcp need different addresses"); }
+    if (o.efuse_user_data.is_some() || !o.efuse_hmac_keys.is_empty()) && !matches!(o.chip.as_str(), "s3" | "esp32s3") { usage_error("--efuse-user-data and --efuse-hmac-key: only on the S3 so far"); }
     if let Some(spec) = socket_board::Endpoint::parse(&o.board) {
         if let Err(e) = spec { usage_error(&e); }
         if !matches!(o.chip.as_str(), "esp32" | "s3" | "esp32s3" | "c6" | "esp32c6") { usage_error("--board socket:/tcp: the classic ESP32, the S3 and the C6 so far (--chip esp32, s3 or c6)"); }
@@ -441,6 +481,7 @@ pub fn parse(args: &[String], default_chip: &str) -> Opts {
 fn find_rom(name: &str) -> Option<PathBuf> { esp_soc::rom::find(name) }
 
 pub fn run_cli(default_chip: &str) {
+    full_speed();
     let args: Vec<String> = std::env::args().collect();
     let mut o = parse(&args, default_chip);
     if o.cam_stream.is_some() != o.cam_size.is_some() { usage_error("--cam-stream and --cam-size must be supplied together"); }
@@ -689,6 +730,8 @@ fn setup_s3(o: &Opts) -> esp32s3::Machine {
         eprintln!("[emu] loaded {} efuse words from {}", n, p);
         m.bus.periph.route_usb_phy();   // eFuse USB_PHY_SEL may give the internal PHY to USB-OTG
     }
+    if let Some(data) = &o.efuse_user_data { m.bus.periph.efuse.burn_user_data(data); }
+    for (n, key) in &o.efuse_hmac_keys { m.bus.periph.efuse.burn_hmac_key(*n, key); }
     if let Some(p) = &o.regs_init {
         let txt = std::fs::read_to_string(p).expect("regs-init file");
         let mut n = 0;
@@ -1442,7 +1485,7 @@ fn report<S: Soc>(m: &mut Machine<S>, o: &Opts, stop: Option<Stop>, dt: f64) {
       if m.vq_stats[0] > 0 && std::env::var_os("ESP32SIM_VQ").is_some() { eprintln!("[emu] virtual quanta: runs, quanta, stopped at a device register, at waiti = {:?}", m.vq_stats); }
       if st.iter().any(|s| s.0 > 0) { let b0 = st[0]; let b1 = st.get(1).copied().unwrap_or((0, 0, 0, 0)); eprintln!("[emu] blocks: {} built ({} cache flushes) core0, {} ({}) core1; jit: {} compiled, {} KB code", b0.0, b0.1, b1.0, b1.1, b0.2 + b1.2, (b0.3 + b1.3) / 1024); } }
     if m.stub_hits > 0 { eprintln!("[emu] stubs hit {} times", m.stub_hits); }
-    if let Some(p) = &o.tft_png { match m.write_tft_png(p, 3) { Ok(()) => eprintln!("[emu] wrote {}", p), Err(e) => eprintln!("[emu] png: {}", e) } }
+    if let Some(p) = &o.tft_png { match m.write_tft_png(p, 3) { Ok(files) => eprintln!("[emu] wrote {}", files.join(", ")), Err(e) => eprintln!("[emu] png: {}", e) } }
     if let Some(p) = &o.gram_png { match m.write_gram_png(p) { Ok(()) => eprintln!("[emu] wrote {}", p), Err(e) => eprintln!("[emu] png: {}", e) } }
     if o.dump { eprintln!("{}", m.dump_regs()); }
 }
