@@ -13,6 +13,9 @@ pub struct DcsPanel {
     /// `LV_COLOR_16_SWAP`); Waveshare's driver for the 1.47" module does (`0xB0: 0x00, 0xE8`).
     pub little_endian: bool,
     ramctrl: bool,
+    /// GC9A01 only: B6h's second parameter, bit 5 (SS). At its power-on 0 the round modules show the columns the other way
+    /// round. Drivers either set it and leave MADCTL's MX clear (TFT_eSPI) or leave it and set MX (esp_lcd_gc9a01, Adafruit).
+    sources: Option<bool>,
     /// Three bytes per pixel. ILI9486 and ILI9488 SPI always, including after an unsupported 0x55 COLMOD;
     /// an 8080 bus while COLMOD's DBI[2:0] is 110.
     spi_rgb666: bool,
@@ -42,13 +45,15 @@ impl DcsPanel {
     /// 18-bit colour, the window the whole RAM).
     pub fn new(cols: usize, rows: usize) -> Self {
         DcsPanel { cols, rows, gram: vec![0; cols * rows], madctl: 0, colmod: 0x66, inverted: false, sleeping: true, on: false, dc: false,
-                   little_endian: false, ramctrl: false, spi_rgb666: false, parallel: false, pixel_green: None, cmd: 0, args: [0; 4], argn: 0, x0: 0, x1: cols as u16 - 1, y0: 0, y1: rows as u16 - 1, xc: 0, yc: 0,
+                   little_endian: false, ramctrl: false, sources: None, spi_rgb666: false, parallel: false, pixel_green: None, cmd: 0, args: [0; 4], argn: 0, x0: 0, x1: cols as u16 - 1, y0: 0, y1: rows as u16 - 1, xc: 0, yc: 0,
                    pixel_hi: None, read_phase: 0, frames: 0, pixels_written: 0, resets: 0, state_changes: 0 }
     }
     /// ST7735: 132 × 162 of RAM behind the 0.96" and 1.8" modules.
     pub fn st7735() -> Self { Self::new(132, 162) }
     /// ST7789: 240 × 320 of RAM behind the 1.47", 1.69" and 2.0" modules.
     pub fn st7789() -> Self { let mut p = Self::new(240, 320); p.ramctrl = true; p }
+    /// GC9A01: 240 × 240 of RAM, the columns under B6h.
+    pub fn gc9a01() -> Self { let mut p = Self::new(240, 240); p.sources = Some(false); p }
     /// ILI9486_SPEC_V001 §7.7.2: SPI RGB666, one component per byte.
     pub fn ili9486() -> Self { let mut p = Self::new(320, 480); p.spi_rgb666 = true; p }
     /// ILI9488_IDT_V100_20121128 §4.7.2.2: SPI RGB666, one component per byte.
@@ -61,8 +66,9 @@ impl DcsPanel {
         let (gram, resets, dc, ramctrl, parallel) = (std::mem::take(&mut self.gram), self.resets + 1, self.dc, self.ramctrl, self.parallel);
         // a parallel bus is back at COLMOD 66h
         let spi_rgb666 = self.spi_rgb666 || parallel;
-        let (shown, state_changes) = (self.shown(), self.state_changes);
+        let (shown, state_changes, sources) = (self.shown(), self.state_changes, self.sources.map(|_| false));
         *self = Self::new(self.cols, self.rows);
+        self.sources = sources;
         self.gram = gram; self.resets = resets; self.dc = dc; self.ramctrl = ramctrl; self.spi_rgb666 = spi_rgb666; self.parallel = parallel;
         self.state_changes = state_changes + u64::from(self.shown() != shown);
     }
@@ -100,6 +106,7 @@ impl DcsPanel {
             0x36 => { if self.madctl != b { self.madctl = b; self.state_changes += 1; } }
             0x3a => { self.colmod = b; if self.parallel { self.spi_rgb666 = b & 7 == 6; } }
             0xb0 if self.ramctrl => { if self.argn == 1 { self.little_endian = b & 0x08 != 0; } self.argn = self.argn.saturating_add(1); }
+            0xb6 if self.sources.is_some() => { if self.argn == 1 { self.sources = Some(b & 0x20 != 0); } self.argn = self.argn.saturating_add(1); }
             // V100 §4.7.2 lists 0x55 but only illustrates RGB666 for SPI; real drivers also
             // use RGB666. Keep 0x55 visible, but do not pretend two-byte SPI pixels work.
             0x2c if self.spi_rgb666 => {
@@ -122,7 +129,7 @@ impl DcsPanel {
         // MX / MY mirror
         let (mut col, mut row) = (self.xc as usize, self.yc as usize);
         if self.madctl & 0x20 != 0 { std::mem::swap(&mut col, &mut row); }
-        if self.madctl & 0x40 != 0 { col = self.cols - 1 - col.min(self.cols - 1); }
+        if (self.madctl & 0x40 != 0) != (self.sources == Some(false)) { col = self.cols - 1 - col.min(self.cols - 1); }
         if self.madctl & 0x80 != 0 { row = self.rows - 1 - row.min(self.rows - 1); }
         (col < self.cols && row < self.rows).then_some(row * self.cols + col)
     }
@@ -202,6 +209,18 @@ mod tests {
         cmd(&mut p, 0x36, &[0x20]);                       // MV: the column counter walks rows
         cmd(&mut p, 0x2a, &[0, 1, 0, 1]); cmd(&mut p, 0x2b, &[0, 2, 0, 2]); cmd(&mut p, 0x2c, &[0, 9]);
         assert_eq!(p.gram[3 + 2], 9, "row 1, col 2");
+    }
+
+    /// The same first pixel upright by both ways the drivers have, and mirrored by neither or both.
+    #[test]
+    fn gc9a01_columns_follow_b6h_and_mx() {
+        for (ss, madctl, col) in [(0x20, 0x08, 0), (0x00, 0x48, 0), (0x00, 0x08, 239), (0x20, 0x48, 239)] {
+            let mut p = DcsPanel::gc9a01();
+            cmd(&mut p, 0xb6, &[0x00, ss]); cmd(&mut p, 0x36, &[madctl]); cmd(&mut p, 0x2c, &[0, 7]);
+            assert_eq!(p.gram.iter().position(|&px| px == 7), Some(col), "B6h {ss:#x}, MADCTL {madctl:#x}");
+            cmd(&mut p, 0x01, &[]); cmd(&mut p, 0x2c, &[0, 9]);
+            assert_eq!(p.gram[239], 9, "a reset puts B6h back");
+        }
     }
 
     #[test]
