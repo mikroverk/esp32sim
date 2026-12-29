@@ -877,6 +877,8 @@ pub struct Peripherals {
     pub spi_exec: bool,
     /// Either MCPWM group has its clock (DPORT PERIP_CLK_EN), so `tick` looks at them.
     mcpwm_on: bool,
+    /// An LEDC output may have changed since the board last looked (`SocBus::deliver_board_inputs`).
+    pub(crate) pwm_changed: bool,
     /// Either legacy FRC timer is enabled (`FRC_ENABLE`), so `tick` and `cycles_until_timer` look at `frc`.
     frc_on: bool,
     clock: ClockTree<1>,
@@ -982,7 +984,7 @@ impl Peripherals {
             timg: [ClassicTimer::new(0), ClassicTimer::new(1)],
             i2c: [esp_periph::i2c::I2c::new_classic(), esp_periph::i2c::I2c::new_classic()],
             misc: Misc::new(),
-            spi_exec: false, mcpwm_on: false, frc_on: false,
+            spi_exec: false, mcpwm_on: false, pwm_changed: false, frc_on: false,
             clock: Self::new_clock(),
             apb_phase: 0,
             aes: ClassicAes::new(),
@@ -1285,9 +1287,14 @@ impl Peripherals {
         }
         best.min(u64::from(u32::MAX)) as u32
     }
+    /// Bus cycles to just before the next wrap that can change a PWM duty.
+    pub(crate) fn cycles_until_duty(&self) -> Option<u64> {
+        self.ledc.next_duty().map(|t| (t - 1).saturating_mul(self.apb_divider()))
+    }
     #[inline]
     fn sync_ledc_outputs(&mut self) {
         let mut dirty = self.ledc.take_signal_updates();
+        self.pwm_changed |= dirty != 0;
         while dirty != 0 {
             let channel = dirty.trailing_zeros() as usize;
             dirty &= dirty - 1;

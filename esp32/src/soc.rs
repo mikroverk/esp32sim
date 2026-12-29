@@ -157,17 +157,19 @@ impl esp_soc::SocBus for SocBus {
     }
     // Native only: not measured in the browser build, whose memory path on this bus is another one (EX282).
     fn can_run_ahead(&self) -> bool { cfg!(not(target_arch = "wasm32")) }
-    /// `next_deadline`, and the Wi-Fi link's next time. A device that names no time keeps single
-    /// rounds, and so does a board on the UART pins that names none: it is asked for input every round.
+    /// `next_deadline`, the Wi-Fi link's next time and the next PWM duty, which reaches its pin at a wrap
+    /// that need not raise an interrupt. A device that names no time keeps single rounds, and so does a
+    /// board on the UART pins that names none: it is asked for input every round. A board sees a new
+    /// duty in the round after, and names its next time from it.
     fn run_ahead_limit(&self) -> u64 {
         let p = &self.periph;
         if self.deep_sleep || p.untimed_device() || !p.wifi.tx_pending.is_empty() { return 0; }
-        if self.pins_active && self.board.uses_uart_pins() && self.board.next_deadline().is_none() { return 0; }
-        let mut limit = u64::MAX;
+        if self.pins_active && (p.pwm_changed || self.board.uses_uart_pins() && self.board.next_deadline().is_none()) { return 0; }
+        let mut limit = p.cycles_until_duty().map_or(u64::MAX, |n| self.cpu_cycles_for_bus(n));
         if p.wifi_air() {
             let due = p.wifi.link.quiet_until().saturating_mul(periph::CPU_HZ / 1_000_000);
             if due <= self.cycles { return 0; }
-            limit = self.cpu_cycles_for_bus(due - self.cycles);
+            limit = limit.min(self.cpu_cycles_for_bus(due - self.cycles));
         }
         esp_soc::SocBus::next_deadline(self).map_or(limit, |d| limit.min(d))
     }

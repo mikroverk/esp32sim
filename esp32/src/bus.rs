@@ -435,6 +435,7 @@ impl SocBus {
         }
     }
     fn deliver_board_inputs(&mut self) {
+        self.periph.pwm_changed = false;
         let periph = &self.periph;
         self.board.advance_inputs_with_clock(self.cycles, &|pin| periph.pwm_output(u32::from(pin)));
         for edge in self.board.take_edges() {
@@ -732,12 +733,13 @@ impl Bus for SocBus {
         self.clock_half = half & 1;
         let elapsed = half >> 1;
         self.cycles += elapsed;
-        if self.pins_active {
-            self.deliver_board_inputs();
-            for input in self.board.uart_rx(self.cycles) { self.periph.uart_pin_input(&input); self.irq_dirty = true; }
-        }
+        if self.pins_active { self.deliver_board_inputs(); }
         let irq_changed = self.periph.tick(elapsed);
         self.irq_dirty |= irq_changed;
+        // After the devices' time: a byte arrives at the end of the tick, and its receive timeout counts from there.
+        if self.pins_active {
+            for input in self.board.uart_rx(self.cycles) { self.periph.uart_pin_input(&input); self.irq_dirty = true; }
+        }
         if self.deep_sleep { self.timer_wake(); }
         self.i2s_step(elapsed);
         self.flush_rmt();

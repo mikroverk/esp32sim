@@ -28,6 +28,15 @@ impl ClassicLedc {
         let ls = self.groups[1].read(off);
         (hs & 15) | ((ls & 15) << 4) | ((hs & 0xff0) << 4) | ((ls & 0xff0) << 12)
     }
+    /// APB ticks until the next wrap that can change a duty. `next_deadline` names only a wrap that raises an
+    /// enabled interrupt.
+    pub fn next_duty(&self) -> Option<u64> {
+        if !self.clock_enabled { return None; }
+        self.groups.iter().enumerate().filter_map(|(g, group)| {
+            let apb = g == 0 || self.regs.read(0x190) & 1 != 0;
+            group.next_duty(|_, conf| Self::source(apb, conf))
+        }).min()
+    }
     pub fn take_signal_updates(&mut self) -> u16 { std::mem::take(&mut self.dirty) }
     pub fn signal_level(&self, channel: usize) -> (bool, bool) { self.groups[channel / 8].signal_level(channel % 8) }
     pub fn pwm(&self, signal: usize) -> Option<(f64, u32)> {
