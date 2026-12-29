@@ -164,7 +164,7 @@ impl esp_soc::SocBus for SocBus {
     fn run_ahead_limit(&self) -> u64 {
         let p = &self.periph;
         if self.deep_sleep || p.untimed_device() || !p.wifi.tx_pending.is_empty() { return 0; }
-        if self.pins_active && (p.pwm_changed || self.board.uses_uart_pins() && self.board.next_deadline().is_none()) { return 0; }
+        if self.pins_active && (p.ledc.new_duty || self.board.uses_uart_pins() && self.board.next_deadline().is_none()) { return 0; }
         let mut limit = p.cycles_until_duty().map_or(u64::MAX, |n| self.cpu_cycles_for_bus(n));
         if p.wifi_air() {
             let due = p.wifi.link.quiet_until().saturating_mul(periph::CPU_HZ / 1_000_000);

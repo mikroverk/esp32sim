@@ -46,7 +46,9 @@ cut restarts, and to guest code; the round loop, the interrupt lines and the dev
   that compiled code hands to the interpreter is asked first, if it can access memory (`h_exec_mem`).
 - A run stops in front of a VHCI hook: the controller reads the clock.
 - The run is out of line for the classic chip only. Its busy loop took 1.4 % more host instructions with a second copy of the
-  dispatch in the scheduling loop, the S3's idle loop 1.1 % more host instructions with the call in it.
+  dispatch in the scheduling loop, the S3's idle loop 1.1 % more host instructions with the call in it. The search for the
+  limit stays in the loop and has to be small there: with the wrap of a duty update computed in it busy took 2.1 % more host
+  instructions than main on x86-64, with that out of line and only while an update is due 1.2 % (`limit-placement.txt`).
 - Native builds close the completed rounds in one step. The device time of the run is delivered there, so no device ever holds
   time the host could see as missing. The browser build closes them one by one, as before (EX177's fold s2 measured
   1.27 % slower there).
@@ -144,6 +146,5 @@ socket board. `mutants.txt`: `mutate.py` removes each guard in turn, and a test 
   78 % of its rounds, and gatt adds VHCI hooks. The attempts cost host instructions there; `vq_penalty` (EX144) keeps them rare.
 - An app that leaves the RTC watchdog on, streams I2S, runs MCPWM or holds a NAT flow open keeps single rounds meanwhile.
 - The S3's native runs still go to the interpreter, so its native default stays 1.
-- Pull request #537 rewrites how the JITs choose a helper. Whichever lands second must send every instruction that
-  can access memory to `exec_helper`'s choice, also from #537's `exec_stub`; with plain `H_EXEC` the bus's refusal
-  becomes a guest exception, which `jit_deferral.rs` catches.
+- The idle skip (EX274) uses `next_deadline` alone, on main and here: with both cores asleep and no interrupt for it, a new
+  LEDC duty reaches its pin at the next thing that is named, not at its wrap.

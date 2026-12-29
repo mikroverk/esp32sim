@@ -20,7 +20,7 @@ M = [
  ('pending Wi-Fi TX ignored', 'esp32/src/soc.rs', ' || !p.wifi.tx_pending.is_empty()', '', V),
  ('UART board without a deadline ignored', 'esp32/src/soc.rs', ' || self.board.uses_uart_pins() && self.board.next_deadline().is_none()', '', V),
  ('next PWM duty ignored', 'esp32/src/soc.rs', 'p.cycles_until_duty().map_or(u64::MAX, |n| self.cpu_cycles_for_bus(n))', 'u64::MAX', V),
- ('board not shown a new duty', 'esp32/src/soc.rs', 'p.pwm_changed || ', '', V),
+ ('board not shown a new duty', 'esp32/src/soc.rs', 'p.ledc.new_duty || ', '', V),
  ('board bytes before the devices\' time', 'esp32/src/bus.rs', 'if self.pins_active { self.deliver_board_inputs(); }\n        let irq_changed', 'if self.pins_active { self.deliver_board_inputs(); for input in self.board.uart_rx(self.cycles) { self.periph.uart_pin_input(&input); self.irq_dirty = true; } }\n        let irq_changed', V),
  ('hook runs inside a run', 'esp32/src/soc.rs', 'if bus.deferring() && bus.ble', 'if false && bus.ble', L),
  ('stopped hook costs an instruction', 'esp-soc/src/machine.rs', '(u32::from(!self.bus.deferred()), None)', '(1, None)', L),

@@ -435,7 +435,7 @@ impl SocBus {
         }
     }
     fn deliver_board_inputs(&mut self) {
-        self.periph.pwm_changed = false;
+        self.periph.ledc.new_duty = false;
         let periph = &self.periph;
         self.board.advance_inputs_with_clock(self.cycles, &|pin| periph.pwm_output(u32::from(pin)));
         for edge in self.board.take_edges() {
@@ -445,6 +445,10 @@ impl SocBus {
             if let Some(events) = &mut self.gpio_events { events.push((edge.cycle, edge.pin, edge.level)); }
         }
         for pin in self.board.released_inputs() { esp_soc::SocBus::gpio_release_input(self, pin); }
+    }
+    #[inline(never)]
+    fn deliver_board_uart(&mut self) {
+        for input in self.board.uart_rx(self.cycles) { self.periph.uart_pin_input(&input); self.irq_dirty = true; }
     }
     #[inline]
     fn flush_rmt(&mut self) {
@@ -737,9 +741,7 @@ impl Bus for SocBus {
         let irq_changed = self.periph.tick(elapsed);
         self.irq_dirty |= irq_changed;
         // After the devices' time: a byte arrives at the end of the tick, and its receive timeout counts from there.
-        if self.pins_active {
-            for input in self.board.uart_rx(self.cycles) { self.periph.uart_pin_input(&input); self.irq_dirty = true; }
-        }
+        if self.pins_active { self.deliver_board_uart(); }
         if self.deep_sleep { self.timer_wake(); }
         self.i2s_step(elapsed);
         self.flush_rmt();

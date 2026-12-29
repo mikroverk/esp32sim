@@ -94,6 +94,8 @@ impl Ledc<true> {
         (if enabled { self.duty[channel] != 0 } else { conf & 8 != 0 }, enabled)
     }
     pub fn next_wrap(&self, source: impl Fn(usize, u32) -> u64) -> Option<u64> { self.wrap_deadline(true, source) }
+    /// Whether a duty update is pending or a fade runs.
+    pub fn duty_due(&self) -> bool { self.fading != 0 || self.pending != [false; 8] }
     /// Ticks until the next wrap that can change a duty: of a timer with a pending update or a fading channel.
     pub fn next_duty(&self, source: impl Fn(usize, u32) -> u64) -> Option<u64> {
         (0..self.channels()).filter(|&ch| self.pending[ch] || self.fading & (1 << ch) != 0)
