@@ -2,7 +2,8 @@
 
 **In short:** on x86-64 Linux the C3, C5, C6, P4 and S31 now compile their hot blocks to native code. CoreMark
 runs 1.6 to 2.4 times faster than on main, Wi-Fi and BLE images use 11 to 30 % less CPU, and the guest does exactly
-the same work. One workload of twenty, a C3 station with a `--hostfwd` listener, is about 2 % slower on three of five CPUs.
+the same work. That is against main `60e94fc3`. On the main this was merged with later (`4c1fbc68`) the gains hold, but `p4-hello`,
+which mostly idles, is 7 to 19 % slower: code layout, with the same host instructions per idle second (see "After #537").
 
 Before this change `riscv-rv32/src/jit.rs` had AArch64 and WebAssembly backends, and x86-64 hosts ran the decoded
 blocks through the interpreter. `jit/x64.rs` mirrors the AArch64 emitter; `jit/host.rs` holds the executable memory,
@@ -117,7 +118,40 @@ loss on `c3-station-hostfwd` (-0.5 to -5.7 % against main on four CPUs) but give
 against main, `783aaace` -9.0 %) and `p4-scintilla`, and on the Neoverse-N2 it puts `p4-coremark` at +2.9 % against main (`783aaace` +1.5 % in the
 same jobs), `s31-mosaico` at +1.7 % (-0.7 %) and `p4-scintilla` at +1.5 % (0.0 %). AArch64 was to stay as it is, so the x86-64 attribute stays.
 
-The layout is a property of these builds, not a guarantee: the next change to the machine loop can move it again.
+The layout is a property of these builds, not a guarantee: the next change to the machine loop can move it again. It did:
+
+## After #537
+
+Main gained #537 (Windows for the Xtensa JIT, and a new way to hand the cores their boundaries) before this was merged. `after-537.txt`
+compares main `4c1fbc68` with the merge `6071d270` (`merged`): 20 jobs, 3,170 runs, all with the same report and console within their
+workload. Eight workloads, `p4-hello` at a quarter of its length. Change of the median user time against main:
+
+| workload | AMD EPYC 7763 (5 jobs) | AMD EPYC 9V45 (4 jobs) | AMD EPYC 9V74 (6 jobs) | Intel Xeon Platinum 8573C (1 job) | Intel Xeon 6975P-C (4 jobs) |
+|---|---|---|---|---|---|
+| c3-coremark | -54.9 % | -56.2 % | -56.5 % | -48.1 % | |
+| p4-coremark | -44.0 % | -42.5 % | -46.6 % | | -33.7 % |
+| c3-http | -25.8 % | -29.8 % | -27.5 % | -17.8 % | -17.0 % |
+| c6-gatt | -24.6 % | -21.3 % | -19.3 % | -15.1 % | |
+| s31-mosaico | -21.2 % | -18.2 % | -20.3 % | -11.8 % | |
+| c3-station-hostfwd | -9.7 % | -14.3 % | -11.3 % | -13.6 % | -4.1 % |
+| c6-station-hostfwd | -7.8 % | -7.6 % | -7.6 % | -3.1 % | -6.3 % |
+| **p4-hello** | **+11.1 %** | **+18.8 %** | **+8.4 %** | **+15.2 %** | **+6.9 %** |
+
+The loss on `c3-station-hostfwd` is gone and `p4-hello` has one, in all 130 pairs. It is not work the JIT adds:
+
+- **Same instructions.** `callgrind-537.txt`: between two lengths of `p4-hello` main executes 8.242 G host instructions and the merge
+  8.245 G (+0.03 %); over the longer run the merge executes 1.4 % fewer.
+- **Same loss without compiled code:** `RV32_JIT=0` (`merged-jit0`) is +6.8 to +25.9 %.
+- **It follows the layout.** With blocks aligned to 32 bytes the merge is +0.9 to +8.2 % (`merged-al`), and main itself moves by -3.9 to +13.6 %
+  (`main-al`).
+
+Three other builds of the merge, none adopted:
+
+- **No attribute on `flush`** (`noattr`, four CPUs): `p4-hello` +11 to +16 %, and nearly all of the gain on `c3-station-hostfwd` is lost.
+- **`State::forget` out of line** (`cold`, four CPUs): `p4-hello` +5 to +17 %, `c6-station-hostfwd` +17.9 % on the EPYC 9V74.
+- **`cold` with aligned blocks** (`cold-al`, four CPUs): the best build measured, `p4-hello` -0.2 to -3.7 % and the other four workloads
+  5 to 49 % faster than main. But the flag applies to the whole binary and every chip, and it was not measured on the Xtensa chips, on AArch64
+  or for size. As the best of several builds it may also owe something to chance. It needs an experiment of its own.
 
 ## AArch64
 
