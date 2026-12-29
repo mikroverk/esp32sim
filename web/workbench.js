@@ -6,6 +6,106 @@
   if (query.has('plain')) return;
   // wasm mode, as emu.js decides it: asked for, or a static host that cannot be the native emulator
   const wasmMode = query.has('wasm') || /\.github\.io$/.test(location.hostname);
+  // Only translate workbench labels. Never traverse guest output, firmware files or CLI examples.
+  function installLanguage(header) {
+    const labels = new Map([
+      ['ESP32‑S3 emulator — Atech 14‑port board', 'ESP32‑S3 模擬器 — Atech 14 埠開發板'],
+      ['starting…', '啟動中…'], ['loading…', '載入中…'], ['connecting…', '連線中…'],
+      ['for agents ↗', '給 AI 助理的說明 ↗'], ['CLI reference ↗', '命令列參考 ↗'],
+      ['GPIO trace', 'GPIO 訊號追蹤'], ['off', '未啟用'], ['edges', '訊號邊緣數'], ['start', '開始'],
+      ['pins: all, or 0,11', '腳位：全部，或輸入 0,11'], ['save VCD', '儲存 VCD'],
+      ['The same emulator engine used by the local CLI, running in this browser tab.', '瀏覽器與本機命令列使用相同的模擬引擎。'],
+      ['Select a console and inspect the boot', '選擇主控台，查看開機訊息'], ['Interact with the modeled board', '試著操作模擬開發板'],
+      ['Open Configure to change the machine', '點選「設定」即可更換開發板'],
+      ['The same emulator on the command line: deterministic, scriptable, with console text, PNG, WAV and VCD outputs a coding agent can read.', '命令列版可用腳本重現操作，並匯出主控台文字、PNG、WAV 和 VCD 檔案。'],
+      ['WebAssembly · block/region JIT', 'WebAssembly · 區塊／區域即時編譯'],
+      ['ESP32 emulator', 'ESP32 模擬器'], ['ESP32‑S3 emulator', 'ESP32‑S3 模擬器'],
+      ['Demos…', '範例…'], ['Switch demo', '切換範例'], ['Demos:', '範例'],
+      ['⚙ Configure', '⚙ 設定'], ['↻ Restart', '↻ 重新啟動'], ['🔇 enable audio', '🔇 開啟音效'],
+      ['🔊 audio on', '🔊 音效已開啟'], ['Light or dark', '淺色或深色'], ['Switch between light and dark', '切換淺色與深色模式'],
+      ['esp32sim: the landing page and every demo', 'esp32sim 首頁與所有範例'],
+      ['Local machine setup', '本機設定'], ['Configure firmware', '設定韌體'], ['Close configuration', '關閉設定'],
+      ['Choose the emulated board and provide firmware from this computer. Nothing is uploaded.', '選好開發板，再從這台電腦選取韌體。檔案只會在本機讀取。'],
+      ['WebAssembly build', 'WebAssembly 版'], ['everything runs in this tab — nothing is uploaded; firmware is read from your disk', '模擬器在這個分頁執行，韌體不會上傳。'],
+      ['board', '開發板'], ['flash MB', '快閃記憶體（MB）'], ['PSRAM MB', 'PSRAM（MB）'], ['stubs', '替代函式'],
+      ['boot app directly (no ROM)', '直接啟動應用程式（略過 ROM）'],
+      ["optional: this site's copy of the chip's mask ROM is used when empty", '選填。留空時會使用本站提供的晶片 ROM。'],
+      ['app.elf (symbols)', 'app.elf（符號表）'], ['script', '操作腳本'], ['▶ Boot', '▶ 啟動'],
+      ["Your build's three images are in its build directory:", '編譯後，請到建置目錄找出這三個檔案：'],
+      ['and the app. Booting again replaces the running machine; the files stay chosen.', '和應用程式的 .bin 檔。重新啟動會取代目前的模擬，並保留已選的檔案。'],
+      ['Quick start ↗', '快速入門 ↗'], ['ssid=…,psk=…; another AP (optional)', 'ssid=…,psk=…；其他基地台（選填）'],
+      ['Console', '主控台'], ['USB‑CDC (Serial)', 'USB‑CDC（序列埠）'], ['UART0 (ROM/bootloader)', 'UART0（ROM／開機載入程式）'],
+      ['Terminal (UART0, xterm.js)', '終端機（UART0，xterm.js）'], ['both', '全部'], ['clear', '清除'],
+      ['node 1', '節點 1'], ['node 2', '節點 2'], ['both consoles', '兩個主控台'], ['both chips', '兩顆晶片'],
+      ['send to USB‑CDC', '傳送到 USB‑CDC'], ['send to UART0', '傳送到 UART0'], ['actions:', '操作'],
+      ['a line for the console; Enter sends it', '輸入指令，按 Enter 送出'],
+      ['click, then type: keys go to the console shown', '點一下主控台，就能直接輸入'],
+      ['click the console and type — keys go straight to the UART (Enter, Backspace, arrows, Ctrl‑C…); paste works too', '點一下主控台即可輸入或貼上文字。Enter、退格鍵、方向鍵和 Ctrl‑C 等按鍵會直接送到 UART。'],
+      ['wheel / drag on the knob to turn · click the cap or press Space to push it · ←/→ keys turn', '用滑鼠滾輪、拖曳或左右方向鍵轉動旋鈕。點一下旋鈕或按空白鍵就能按下。'],
+      ['Display (readable)', '螢幕放大檢視'], ['ST7735 160×80, decoded from the bit‑banged SPI', 'ST7735 160×80，從軟體 SPI 訊號解碼'],
+      ['Panel', '面板'], ['rotate', '旋轉'], ['Network', '網路'], ['Camera', '相機'], ['📷 use webcam', '📷 使用攝影機'], ['stop webcam', '關閉攝影機'],
+      ['speaker', '喇叭'], ['speaker output', '喇叭輸出'], ['battery', '電池'], ['USB power', 'USB 供電'],
+      ['Now running', '執行中'], ['Local machine', '本機'], ['Custom firmware', '自訂韌體'], ['Native run', '本機執行'],
+      ['Atech 14-port Pocket Synth', 'Atech 14 埠口袋合成器'],
+      ['Arduino firmware on the 14-port board: ST7735 display, WS2812 ring, encoder and buttons, SID-chip synth — the script plays it (enable audio)', '這塊 14 埠開發板用 Arduino 韌體控制 ST7735 螢幕、WS2812 燈環、旋鈕和按鈕。開啟音效就能聽到腳本示範的 SID 合成器。'],
+      ['Wheel or drag the encoder', '用滾輪或拖曳來轉動旋鈕'], ['Click the cap or press Space', '點一下旋鈕或按空白鍵'], ['Press the two board buttons', '試試開發板上的兩個按鈕'],
+      ['Live telemetry', '即時資訊'], ['Emulated time', '模擬時間'], ['Speed', '速度'], ['Machine configuration', '硬體設定'],
+      ['Board', '開發板'], ['Memory', '記憶體'], ['Boot', '啟動方式'], ['Peripherals', '周邊裝置'], ['Engine', '執行引擎'], ['Manifest', '設定檔'], ['Stubs', '替代函式'],
+      ['mask ROM → 2nd stage → application', '晶片 ROM → 第二階段開機載入程式 → 應用程式'], ['application directly', '直接啟動應用程式'],
+      ['local browser files', '本機檔案'], ['Atech 14-port', 'Atech 14 埠'], ['ST7735 · WS2812 · encoder · buttons · I²S audio', 'ST7735 · WS2812 · 旋鈕 · 按鈕 · I²S 音訊'],
+      ['manifest ↗', '設定檔 ↗'], ['architecture ↗', '架構 ↗'], ['board ↗', '開發板 ↗'], ['peripherals ↗', '周邊裝置 ↗'], ['source ↗', '原始碼 ↗'],
+      ['About esp32sim', '關於 esp32sim'], ['Use it locally', '在本機執行'],
+      ['An instruction-level Rust emulator for the ESP32, S3, C3 and C6 across Xtensa and RISC-V. It boots unmodified binaries in the browser or as a deterministic local CLI tool.', 'esp32sim 用 Rust 逐條模擬 Xtensa 和 RISC-V 指令，支援 ESP32、S3、C3 和 C6。韌體無須修改，就能在瀏覽器或本機命令列執行。'],
+      ['The same run on the command line, from a checkout: deterministic, scriptable, with the display as a PNG. This is what a coding agent gets.', '下載原始碼後，在專案目錄執行以下指令即可重現這次模擬。你也可以用腳本操作，並將畫面存成 PNG。'],
+      ['running in WebAssembly', '正在執行 WebAssembly'], ['loading firmware…', '正在載入韌體…'], ['an app.bin is required', '請選取 app.bin'], ['wasm loaded — choose firmware', '已載入 WebAssembly，請選取韌體'],
+    ]);
+    const english = new Map([...labels].map(([en, zh]) => [zh, en]));
+    let lang = query.get('lang');
+    if (!lang) try { lang = localStorage.getItem('esp32sim-lang'); } catch (_) {}
+    const button = make('button', 'wb-button');
+    button.id = 'wbLanguage';
+    button.type = 'button';
+    header.append(button);
+    const roots = [header, ...document.querySelectorAll('#wbConfigDialog, #wbStage, #wbRail, .wb-console-card, #gpiotracepanel')];
+    function translate(node) {
+      const dict = lang === 'zh-TW' ? labels : english;
+      const text = s => dict.has(s.trim()) ? s.replace(s.trim(), dict.get(s.trim())) : s;
+      if (node.nodeType === 3) {
+        const value = text(node.data);
+        if (value !== node.data) node.data = value;
+        return;
+      }
+      if (node.nodeType !== 1 || node.matches('pre,code,script,style,canvas,#console,#term,#wbLanguage,#fw_board')) return;
+      for (const key of ['title', 'placeholder', 'aria-label']) {
+        if (node.hasAttribute(key)) node.setAttribute(key, text(node.getAttribute(key)));
+      }
+      node.childNodes.forEach(translate);
+    }
+    function apply() {
+      const zh = lang === 'zh-TW';
+      document.documentElement.lang = zh ? 'zh-TW' : 'en';
+      button.textContent = zh ? 'English' : '繁體中文';
+      button.lang = zh ? 'en' : 'zh-TW';
+      roots.forEach(translate);
+    }
+    button.onclick = () => {
+      lang = lang === 'zh-TW' ? 'en' : 'zh-TW';
+      try { localStorage.setItem('esp32sim-lang', lang); } catch (_) {}
+      const url = new URL(location.href);
+      url.searchParams.set('lang', lang);
+      history.replaceState(history.state, '', url);
+      apply();
+    };
+    apply();
+    const observer = new MutationObserver(records => {
+      if (lang !== 'zh-TW') return;
+      for (const record of records) {
+        if (!record.target.closest('#console,#term,pre,code,#fw_board')) record.addedNodes.forEach(translate);
+      }
+    });
+    roots.forEach(root => observer.observe(root, {childList: true, subtree: true}));
+  }
+
 
   const make = (tag, className, text) => {
     const node = document.createElement(tag);
@@ -303,7 +403,7 @@
 
       const status = document.getElementById('status');
       if (status) new MutationObserver(() => {
-        if (dialog.open && /running/i.test(status.textContent)) dialog.close();
+        if (dialog.open && /running|正在執行 WebAssembly/i.test(status.textContent)) dialog.close();
       }).observe(status, { childList: true, characterData: true, subtree: true });
     } else {
       const configured = make('span', 'st', 'machine configured by local CLI');
@@ -327,6 +427,7 @@
       try { localStorage.setItem('esp32sim-theme', root.dataset.theme); } catch (_) {}
     };
     header.append(theme);
+    if (wasmMode) queueMicrotask(() => installLanguage(header));
 
     const updateTelemetry = () => {
       const runtime = document.getElementById('wbRuntime');
