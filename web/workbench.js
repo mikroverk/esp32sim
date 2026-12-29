@@ -12,7 +12,7 @@
       ['ESP32‑S3 emulator — Atech 14‑port board', 'ESP32‑S3 模擬器 — Atech 14 埠開發板'],
       ['starting…', '啟動中…'], ['loading…', '載入中…'], ['connecting…', '連線中…'],
       ['for agents ↗', '給 AI 助理的說明 ↗'], ['CLI reference ↗', '命令列參考 ↗'],
-      ['GPIO trace', 'GPIO 訊號追蹤'], ['off', '未啟用'], ['edges', '訊號邊緣數'], ['start', '開始'],
+      ['stop', '停止'], ['GPIO trace', 'GPIO 訊號追蹤'], ['off', '未啟用'], ['edges', '訊號邊緣數'], ['start', '開始'],
       ['pins: all, or 0,11', '腳位：全部，或輸入 0,11'], ['save VCD', '儲存 VCD'],
       ['The same emulator engine used by the local CLI, running in this browser tab.', '瀏覽器與本機命令列使用相同的模擬引擎。'],
       ['Select a console and inspect the boot', '選擇主控台，查看開機訊息'], ['Interact with the modeled board', '試著操作模擬開發板'],
@@ -69,7 +69,15 @@
     const roots = [header, ...document.querySelectorAll('#wbConfigDialog, #wbStage, #wbRail, .wb-console-card, #gpiotracepanel')];
     function translate(node) {
       const dict = lang === 'zh-TW' ? labels : english;
-      const text = s => dict.has(s.trim()) ? s.replace(s.trim(), dict.get(s.trim())) : s;
+      const text = s => {
+        if (dict.has(s.trim())) return s.replace(s.trim(), dict.get(s.trim()));
+        if (lang === 'zh-TW') return s.replace(/^Binary source: /, '韌體來源：')
+          .replace(' MB flash · ', ' MB 快閃記憶體 · ').replace(' M insns · ', ' 百萬條指令 · ')
+          .replace(/ frames\b/, ' 畫格').replace('% of real time', '% 即時速度').replace(' · real time', ' · 即時');
+        return s.replace(/^韌體來源：/, 'Binary source: ')
+          .replace(' MB 快閃記憶體 · ', ' MB flash · ').replace(' 百萬條指令 · ', ' M insns · ')
+          .replace(' 畫格', ' frames').replace('% 即時速度', '% of real time').replace(' · 即時', ' · real time');
+      };
       if (node.nodeType === 3) {
         const value = text(node.data);
         if (value !== node.data) node.data = value;
@@ -103,7 +111,10 @@
         if (!record.target.closest('#console,#term,pre,code,#fw_board')) record.addedNodes.forEach(translate);
       }
     });
-    roots.forEach(root => observer.observe(root, {childList: true, subtree: true}));
+    for (const root of roots) {
+      const targets = root.matches('.wb-console-card') ? [...root.children].filter(el => !el.matches('#console,#term')) : [root];
+      targets.forEach(el => observer.observe(el, {childList: true, subtree: true}));
+    }
   }
 
 
@@ -427,7 +438,7 @@
       try { localStorage.setItem('esp32sim-theme', root.dataset.theme); } catch (_) {}
     };
     header.append(theme);
-    if (wasmMode) queueMicrotask(() => installLanguage(header));
+    if (wasmMode) setTimeout(() => installLanguage(header), 0);
 
     const updateTelemetry = () => {
       const runtime = document.getElementById('wbRuntime');

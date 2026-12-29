@@ -5,7 +5,7 @@ const browser = await chromium.launch({ executablePath: process.env.CHROME });
 try {
   const page = await browser.newPage();
   await page.goto(new URL('run.html?wasm&fw=atech&lang=zh-TW', process.argv[2]).href);
-  await page.waitForSelector('#wbConfigure');
+  await page.waitForSelector('#wbLanguage');
   assert.equal(await page.getAttribute('html', 'lang'), 'zh-TW');
   assert.match(await page.innerText('#wbConfigure'), /設定/);
   await page.click('#wbConfigure');
@@ -21,7 +21,7 @@ try {
   await page.click('[data-src="uart0"]');
   assert.equal(await page.innerText('#send'), '傳送到 UART0');
   await page.reload();
-  await page.waitForSelector('#wbConfigure');
+  await page.waitForSelector('#wbLanguage');
   assert.equal(await page.innerText('#clear'), '清除');
   await page.waitForFunction(() => document.querySelector('#console').textContent.includes('[Atech]'), null, {timeout: 60000});
 } finally { await browser.close(); }
