@@ -280,7 +280,7 @@ Things that cost real time to find out, recorded so they do not have to be found
   helpers never fill anything. While the interrupt lines are dirty the JIT gets an empty table: a helper
   ends the block there (`block_break`), an inline access would not. The entries point into the bus's
   buffers, so replace the flash only through `set_flash_size`.
-- **The RV32 JIT's x86-64 backend mirrors the AArch64 one, and nothing else differs** (EX285).
+- **The RV32 JIT's x86-64 backend mirrors the AArch64 one, and nothing else differs** (EX286).
   `riscv-rv32/src/jit/x64.rs` has the same exits, helper calls and per-block counters, so one
   oracle (the block interpreter) and one set of tests cover both. Where the hosts force a
   difference: System V keeps six registers across calls, so the initial budget lives in the frame

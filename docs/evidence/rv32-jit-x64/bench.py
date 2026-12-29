@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""EX285: CPU time of RV32 workloads for several builds or settings, in alternating rounds.
+"""EX286: CPU time of RV32 workloads for several builds or settings, in alternating rounds.
 
   bench.py --roms DIR --fw DIR [--images DIR] --arm NAME=BIN[,VAR=VALUE][,--flag]... \
            [--workloads a,b] [--rounds N] [--scale F]

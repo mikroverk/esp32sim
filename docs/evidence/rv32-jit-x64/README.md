@@ -1,4 +1,4 @@
-# EX285: the RV32 JIT on x86-64
+# EX286: the RV32 JIT on x86-64
 
 **In short:** on x86-64 Linux the C3, C5, C6, P4 and S31 now compile their hot blocks to native code. CoreMark
 runs 1.6 to 2.4 times faster than on main, Wi-Fi and BLE images use 11 to 30 % less CPU, and the guest does exactly
@@ -32,7 +32,8 @@ on AArch64).
 - **Mutants:** 24 faults in the x86-64 emitter (`mutate.py`, `mutants.txt`). The tests of `f07b2394` killed 22. The two
   survivors, linking before reading the base of `jalr` and no version check after `h_exec`, were real gaps; the last
   two tests above were added for them (`61bd54f3`), and with them all 24 are killed.
-- **Encoder:** 19 encodings were added to `emu-core/src/jit_x64.rs`; all 263 match clang's assembler.
+- **Encoder:** 19 encodings were added to `emu-core/src/jit_x64.rs`; all 263 matched clang's assembler, and all 316 do with
+  the encodings main has gained since.
 - **The block interpreter keeps its test.** Until now the x86-64 CI job ran these tests without a JIT. With one on every native
   host, a fault in `block::run` (the `plain_end` test dropped, so a self-loop can skip the interrupt test) passed 13 of 13; with
   `RV32_JIT=0` the random programs catch it. CI now runs the file that way too.
@@ -131,7 +132,7 @@ within -2.6 and +1.4 %, `p4-hello` -0.9 %. Forcing `flush` inline on AArch64 as 
 - Shared cloud runners; one or a few jobs per CPU, and which CPU a job gets is GitHub's choice.
 - No speed was measured on the C5, which runs the same blocks and code generator.
 - No speed was measured on x86-64 macOS. The tests ran there under Rosetta 2, which is no measurement host (EX277).
-- Windows keeps the interpreter: another calling convention.
+- Windows keeps the interpreter for the RISC-V chips: another calling convention.
 - Raw runner logs are not kept here. The sample files hold every user time; the per-run hashes are in `identity.txt` only
   for the census runs.
 

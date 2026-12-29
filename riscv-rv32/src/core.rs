@@ -25,7 +25,7 @@ impl emu_core::Core for Cpu {
     fn advance_cycles(&mut self, cycles: u32) { self.cycle_count += cycles as u64; }
     fn idle_advance(&mut self, cycles: u32) { self.insn_count += cycles as u64; self.cycle_count += cycles as u64; }
     fn step<B: Bus>(&mut self, bus: &mut B) -> StepOutcome { crate::exec::step_outcome(self, bus) }
-    fn set_boundaries(&mut self, bloom: u64) { if bloom != self.boundary_bloom { self.blocks.flush(); } self.boundary_bloom = bloom; }
+    fn set_boundaries(&mut self, bloom: u64, _pcs: &[u32]) { if bloom != self.boundary_bloom { self.blocks.flush(); } self.boundary_bloom = bloom; }
     fn flush_caches(&mut self) { self.blocks.flush(); }
     /// `--no-jit`: the interpreter alone, the oracle for the blocks.
     fn set_jit(&mut self, on: bool) { self.blocks.on = on; self.blocks.flush(); }
