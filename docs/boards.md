@@ -626,7 +626,7 @@ logs a notice and starts with 0 MiB).
 Not a board of its own: `--board custom --device SPEC` (repeatable) starts from the SoC with no
 preset peripherals and attaches exactly the devices named. Every spec is `BUS:ADDR:MODEL` for I2C
 (bus 0 or 1, address 0x08 to 0x77, decimal or `0x` hex), `PIN:LEDS:ws2812`,
-`SCLK:MOSI:CS:DC:st7735`, `ili9341`, `ili9486`, `ili9488`, `gc9d01`, `gc9a01`, `ssd1351` or `ssd1351-128x96`, `SCLK:MOSI:CS:RS:nt7534`, or
+`SCLK:MOSI:CS:DC:st7735`, `st7789`, `ili9341`, `ili9486`, `ili9488`, `gc9d01`, `gc9a01`, `ssd1351` or `ssd1351-128x96`, `SCLK:MOSI:CS:RS:nt7534`, or
 `HOST:WIDTH:HEIGHT:XOFF:co5300` for a QSPI panel, or `SCLK:CS:SO:max6675` for a read-only part on three
 GPIOs.
 
@@ -675,6 +675,7 @@ Models, and where they answer:
 | `ssd1677` | `SCLK:MOSI:CS:DC:RST:BUSY:ssd1677`, five output pins and the BUSY input | 800×480 black/white e-paper, the 4.26" GDEQ0426T82 glass (below) |
 | `ws2812` | any output pin | addressable strip on an RMT channel |
 | `st7735` / `ili9341` | three output pins + D/C | 160×80 / 240×320 panel; the `ili9341` glass shows the RAM's columns reversed, as the 2.4"/2.8" modules are wired, so Adafruit_ILI9341's and TFT_eSPI's rotation 0 (MADCTL 0x48, MX \| BGR) is upright |
+| `st7789`, `st7789-240x240`, `st7789-170x320`, `st7789-135x240` | three output pins + D/C | the glass of that size in front of the 240×320 RAM: it starts at column 35 on the 170×320, at column 52 and row 40 on the 135×240, and at 0, 0 on the others, with MADCTL 0 (Adafruit_ST7789 1.11.0's `init()` and `setRotation(2)`). The glass shows the RAM as written: INVON/INVOFF and the backlight and reset pins are not modelled |
 | `ili9486` / `ili9488` | three output pins + D/C | 320×480 panel; SPI uses three-byte RGB666 even if COLMOD 0x55 is requested (ILI9486_SPEC_V001 §7.7.2; ILI9488_IDT_V100_20121128 §4.7.2.2); SPI-to-16-bit front ends are not modelled |
 | `gc9d01` / `gc9a01` | three output pins + D/C | round 160×160 / 240×240 panel (GC9D01N DataSheet V1.1; GC9A01 Datasheet V1.0); 16-bit colour only, not COLMOD 66h; on the GC9A01 B6h picks the direction of the columns, with MADCTL; the frame is the whole square RAM, reset and backlight pins are not modelled |
 | `gc9b72` | three output pins + D/C | 360×360 round panel on the same DCS commands (GC9B71 DataSheet V1.1 §5.2; no GC9B72 datasheet is public); the page shows the square RAM, corners included |
@@ -686,7 +687,7 @@ Models, and where they answer:
 | `max6675` | SCLK and CS outputs, SO input | K-thermocouple converter, 25 °C until set through `ConfigurableBoard::max6675(cs)` (`set_temperature`, `set_open` for D2); software SPI only (below) |
 
 Two rules the CLI enforces, because the board has one slot for each: no two devices may share a
-(bus, address), and no second panel of a kind (a second `st7735`, `ili9341`, `ili9486`, `ili9488`, `ili9225`, `gc9b72`, `ssd1351`, `nt7534`, `sh1106` or
+(bus, address), and no second panel of a kind (a second `st7735`, `st7789`, `ili9341`, `ili9486`, `ili9488`, `ili9225`, `gc9b72`, `ssd1351`, `nt7534`, `sh1106` or
 `co5300`) — a duplicate used to replace the first silently. The exception is a pair of eyes: two
 `gc9d01`/`gc9a01` may share SCLK, MOSI and D/C, each on its own CS.
 
@@ -695,7 +696,7 @@ the firmware takes it out of sleep and turns the display on (SLPOUT and DISPON; 
 R10h STB = DSTB = 0 and R07h with D = 11 and GON = 1), and again after DISPOFF, SLPIN or R10h
 standby. The RAM is kept, so the picture comes back when both are undone.
 
-**Software or hardware SPI, on the same wires.** `st7735`, `ili9341`, `ili9486`, `ili9488`, `ili9225`, `gc9b72`, `gc9d01`, `gc9a01`, `ssd1351` and `nt7534` take their
+**Software or hardware SPI, on the same wires.** `st7735`, `st7789`, `ili9341`, `ili9486`, `ili9488`, `ili9225`, `gc9b72`, `gc9d01`, `gc9a01`, `ssd1351` and `nt7534` take their
 SCLK/MOSI/CS wires toggled by software, or a GP-SPI host routed onto them through the GPIO matrix or
 IO_MUX (Adafruit's two-pin hardware-SPI constructors, for one): a transaction
 reaches the panel when the host's clock and data land on its SCLK and MOSI and its CS is asserted,

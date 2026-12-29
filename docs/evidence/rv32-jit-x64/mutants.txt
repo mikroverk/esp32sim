@@ -1,0 +1,24 @@
+div by 0 gives 0: killed
+div by -1 through idiv: killed signal
+rem returns the quotient: killed
+rem by -1 keeps the dividend: killed
+ctz of 0: killed
+clz of 0: killed
+sltiu signed: killed
+maxu signed: killed
+sext.b zero-extends: killed
+bltu signed: killed
+jalr links first: killed
+mulhu sign-extends: killed
+a trap's pc overwritten: killed
+load that stops loses its value: killed
+one page's version checked: killed
+no version test in a transition: killed
+no stale test after h_exec: killed
+an exit counts one less: killed
+no budget test in a transition: killed
+no stale test after a store: killed
+an exit's counters dropped: killed
+an exit's last pc missing: killed
+budget not reduced: killed
+retired not counted: killed
