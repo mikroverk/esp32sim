@@ -129,10 +129,10 @@ impl Extmem {
 /// wafer v0.4, package 0, block revision v1.3. The bootloader prints both.
 pub fn efuse_c3(mac: [u8; 6], rev_major: u32, rev_minor: u32, blk_minor: u32) -> Efuse {
     let mut e = Efuse::new(mac);
-    e.write(0x48, (mac[0] as u32) << 8 | mac[1] as u32);       // BLK1 word 1: MAC high, nothing else
+    e.ram.write(0x48, (mac[0] as u32) << 8 | mac[1] as u32);       // BLK1 word 1: MAC high, nothing else
     // BLK1 word 3 holds WAFER_VERSION_MINOR_LO (bit 114), PKG_VERSION (117) and BLK_VERSION_MINOR (120)
-    e.write(0x50, (rev_minor & 7) << 18 | (blk_minor & 7) << 24);
-    e.write(0x58, ((rev_minor >> 3) & 1) << 23 | (rev_major & 3) << 24);
+    e.ram.write(0x50, (rev_minor & 7) << 18 | (blk_minor & 7) << 24);
+    e.ram.write(0x58, ((rev_minor >> 3) & 1) << 23 | (rev_major & 3) << 24);
     e                                                          // BLK_VERSION_MAJOR = 1 comes from Efuse::new (0x6c)
 }
 impl Device for Intc {
@@ -386,6 +386,17 @@ impl Peripherals {
         }
         self.refresh_work();
         pin_block
+    }
+
+    /// Whether a device advances with time and neither `cycles_until_timer` nor the bounds of
+    /// `idle_skip_limit` say when it next acts (EX283): deep sleep's wake timer; the RTC watchdog
+    /// (RTC_CNTL_WDTCONFIG0_REG 0x90, WDT_EN bit 31: IDF v5.5.5
+    /// components/soc/esp32c3/register/soc/rtc_cntl_reg.h, v4.4.8
+    /// components/soc/esp32c3/include/soc/rtc_cntl_reg.h); I2S RX, whose DMA is fed by the round; an
+    /// LEDC interrupt other than a fade's end; and a BLE event waiting for the one before it.
+    pub(crate) fn untimed_activity(&self) -> bool {
+        self.rtc.deep_sleep || self.rtc.ram.read(0x90) & (1 << 31) != 0 || self.i2s_rx || self.ledc.untimed_interrupt()
+            || self.ble_lc.event_queued()
     }
 
     /// Recompute after MMIO or host AP configuration, not on idle scheduler rounds.

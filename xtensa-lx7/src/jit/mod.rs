@@ -16,13 +16,13 @@
 
 #[cfg(all(target_arch = "aarch64", any(target_os = "macos", target_os = "linux")))]
 pub use emu_core::jit_a64 as a64;
-#[cfg(all(target_arch = "x86_64", any(target_os = "macos", target_os = "linux")))]
+#[cfg(all(target_arch = "x86_64", any(target_os = "macos", target_os = "linux", windows)))]
 pub use emu_core::jit_x64 as x64;
 
-#[cfg(all(any(target_arch = "aarch64", target_arch = "x86_64"), any(target_os = "macos", target_os = "linux")))]
+#[cfg(any(all(target_arch = "aarch64", any(target_os = "macos", target_os = "linux")), all(target_arch = "x86_64", any(target_os = "macos", target_os = "linux", windows))))]
 mod host;
 
-#[cfg(all(target_arch = "x86_64", any(target_os = "macos", target_os = "linux")))]
+#[cfg(all(target_arch = "x86_64", any(target_os = "macos", target_os = "linux", windows)))]
 #[path = "x64.rs"]
 mod native;
 
@@ -445,7 +445,7 @@ mod native {
 
 }
 
-#[cfg(not(any(target_arch = "wasm32", all(any(target_arch = "aarch64", target_arch = "x86_64"), any(target_os = "macos", target_os = "linux")))))]
+#[cfg(not(any(target_arch = "wasm32", any(all(target_arch = "aarch64", any(target_os = "macos", target_os = "linux")), all(target_arch = "x86_64", any(target_os = "macos", target_os = "linux", windows))))))]
 mod native {
     use crate::block::BlockInsn;
     use crate::bus::Bus;

@@ -77,10 +77,9 @@ impl<B: Bus> Bus for RecordingBus<'_, B> {
 impl<S: Soc> Machine<S> {
     pub(super) fn run_approximate_jit_frontiers(&mut self, max_insns: u64) -> Stop {
         let (cpi, quantum) = self.approximate_jit_timing.unwrap();
-        self.stub_bloom = self.stubs.keys().chain(S::function_hooks(&self.bus)).fold(0, |m, &pc| m | pc_bit(pc));
-        self.probe_bloom = self.fn_probes.keys().fold(0, |m, &pc| m | pc_bit(pc));
+        self.collect_boundaries();
         for core in &mut self.cores {
-            core.set_boundaries(self.stub_bloom | self.probe_bloom);
+            core.set_boundaries(self.stub_bloom | self.probe_bloom, &self.boundary_pcs);
             core.set_block_observation(self.probes.contains(Wants::BLOCK | Wants::TRAP_PC));
         }
         let trace = self.has_observer("trace");
@@ -155,9 +154,8 @@ impl<S: Soc> Machine<S> {
 
     pub(super) fn run_modeled(&mut self, max_insns: u64) -> Stop {
         if let Some(stop) = &self.model_stop { return stop.clone(); }
-        self.stub_bloom = self.stubs.keys().chain(S::function_hooks(&self.bus)).fold(0, |mask, &pc| mask | pc_bit(pc));
-        self.probe_bloom = self.fn_probes.keys().fold(0, |mask, &pc| mask | pc_bit(pc));
-        for core in &mut self.cores { core.set_boundaries(self.stub_bloom | self.probe_bloom); core.flush_caches(); }
+        self.collect_boundaries();
+        for core in &mut self.cores { core.set_boundaries(self.stub_bloom | self.probe_bloom, &self.boundary_pcs); core.flush_caches(); }
         for observer in &mut self.observers { observer.on_modeled_run(); }
 
         let trace = self.has_observer("trace");
@@ -241,6 +239,8 @@ impl<S: Soc> Machine<S> {
             if self.bus.sw_reset() { return Err(Stop::SwReset); }
             let now = self.bus.cycles();
             if now >= self.max_cycles { return Err(Stop::Halted); }
+            // settled after every priced event (and every approximate-frontier batch)
+            if self.stop.is_requested() { if let Some(stop) = self.requested_stop() { return Err(stop); } }
 
             if let Some(stop) = self.observe_idle_pcs(&on[..S::CORES]) { return Err(stop); }
             let next_core = (0..S::CORES)

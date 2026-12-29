@@ -386,6 +386,12 @@ impl Nat {
         }
     }
 
+    /// Whether the host side may have something for the guest: a flow, a DNS query or a forwarded
+    /// connection under way, or a `--hostfwd` listener.
+    pub fn engaged(&self) -> bool {
+        self.hostfwd != 0 || !self.tcp.is_empty() || !self.udp.is_empty() || !self.dns.is_empty() || !self.pending.is_empty()
+    }
+
     /// Snapshot TCP transport state without polling sockets, retransmitting or expiring flows.
     /// Closed entries are excluded even before the next poll removes them. Expiration and
     /// transitions (including pending connector results) take effect only through normal polling.

@@ -224,7 +224,7 @@ fn one(seed: u64, kind: u32, loops: bool) -> (u64, u64, u64) {
         bus.brk = brk; bus_b.brk = brk;
         let irq = match r.below(8) { 0 => Some(r.below(32) | (1 + r.below(7)) << 8), 1 => Some(r.below(32) | 7 << 8 | 1 << 16), _ => None };
         a.set_irq(irq); b.set_irq(irq);
-        if r.below(40) == 0 { let bloom = if r.below(2) == 0 { 0 } else { emu_core::core::pc_bit(CODE + 2 * r.below(0x800)) }; a.set_boundaries(bloom); b.set_boundaries(bloom); }
+        if r.below(40) == 0 { let bloom = if r.below(2) == 0 { 0 } else { emu_core::core::pc_bit(CODE + 2 * r.below(0x800)) }; a.set_boundaries(bloom, &[]); b.set_boundaries(bloom, &[]); }
         if r.below(60) == 0 && a.pc.wrapping_sub(RAM) as usize >= RAM_SIZE { a.pc = CODE; b.pc = CODE; }
         if a.mtvec != HANDLER && r.below(4) == 0 { a.mtvec = HANDLER; b.mtvec = HANDLER; }
         let budget = if loops { [5, 31, 64, 300, 1000, 5000, 20000][r.below(7) as usize] + r.below(3) } else { [1, 2, 3, 7, 64, 256, 1000][r.below(7) as usize] };

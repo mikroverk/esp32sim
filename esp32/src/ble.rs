@@ -342,6 +342,47 @@ mod tests {
         assert_eq!(m.cores[0].pc, RETURN);
         assert_eq!(m.cores[0].get_ar(10), 2);
     }
+    /// A second enable's hooks, a stub added or removed between runs and the hooks kept by
+    /// `restore_flash_patch` are what the machine dispatches; `intercept` tests the sorted `hooks`
+    /// exactly, so a pc beside a hook at a halfword is no hook (EX280).
+    #[test]
+    fn machine_follows_a_second_enable_restore_flash_patch_and_stubs_between_runs() {
+        use esp_soc::{Soc as _, SocBus as _};
+        let (bus, symbols) = fixture();
+        let mut m = esp_soc::Machine::<crate::Esp32>::new([0; 6], bus);
+        m.quantum = 1;
+        // One instruction from a function entry: true when it returned to the caller with `a10`.
+        let call = |m: &mut esp_soc::Machine<crate::Esp32>, pc: u32| -> Option<u32> {
+            m.cores[0] = caller(pc, 0);
+            assert!(matches!(m.run(1), esp_soc::Stop::MaxInsns));
+            (m.cores[0].pc == RETURN).then(|| m.cores[0].get_ar(10))
+        };
+        let status = symbols["esp_bt_controller_get_status"];
+        m.bus.ble.status = 2;
+        assert_eq!(call(&mut m, status), Some(2));
+
+        const MOVED: u32 = 0x1002;
+        let moved: HashMap<String, u32> = symbols.iter().map(|(name, &pc)| (name.clone(), if pc >= BASE { pc + MOVED } else { pc })).collect();
+        for &pc in moved.values().filter(|&&pc| pc >= BASE) { m.bus.load_bytes(pc, &[0x36, 0x41, 0, 0x90, 0, 0]).unwrap(); }
+        m.bus.ble.enable(&moved, 0x400, &SocBus::abi()).unwrap();
+        let hooks = crate::Esp32::function_hooks(&m.bus);
+        assert!(hooks.contains(&(status + MOVED)) && !hooks.contains(&status));
+        m.bus.ble.status = 2;
+        assert_eq!(call(&mut m, status), None, "the first enable's entry runs the guest's code");
+        assert_eq!(call(&mut m, status + MOVED), Some(2));
+        for pc in [(status + MOVED) & !3, status + MOVED + 1] {
+            let mut cpu = caller(pc, 0);
+            assert!(!intercept(&mut cpu, &mut m.bus), "{pc:#x} is no hook");
+        }
+        m.bus.restore_flash_patch();
+        assert_eq!(call(&mut m, status + MOVED), Some(2), "restore_flash_patch keeps the hooks");
+
+        let stub = SEND_CB;
+        m.stubs.insert(stub, 5);
+        assert_eq!(call(&mut m, stub), Some(5));
+        m.stubs.clear();
+        assert_eq!(call(&mut m, stub), None, "a removed stub runs the guest's code");
+    }
     #[test]
     fn host_writes_under_the_trampoline_survive_a_reboot_and_enable_puts_the_code_back() {
         use esp_soc::SocBus as _;
@@ -470,4 +511,67 @@ mod tests {
         assert_eq!(bus.ble_pending_commands(), 0);
     }
 
+    const DATA: u32 = 0x3ffc_0000;
+    /// `j .`
+    const LOOP: u32 = BASE + 0x800;
+    const SPIN: [u8; 3] = [0x06, 0xff, 0xff];
+
+    /// Notes the cycle of each packet the guest's host sends and, given a handle, asks the run to
+    /// stop there, as a host that forwards the packets does (`Machine::stop_request`).
+    struct StopOnSend { now: u64, sent: std::rc::Rc<std::cell::RefCell<Vec<u64>>>, stop: Option<esp_soc::StopRequest> }
+    impl esp_soc::ble::HciController for StopOnSend {
+        fn send_h4(&mut self, _packet: &[u8]) { self.sent.borrow_mut().push(self.now); if let Some(stop) = &self.stop { stop.request(); } }
+        fn poll_h4(&mut self) -> Option<Vec<u8>> { None }
+        fn reset(&mut self) {}
+        fn advance_to(&mut self, cycles: u64) { self.now = cycles; }
+        fn next_deadline(&self) -> Option<u64> { None }
+    }
+
+    /// `send_h4` asks for a stop: `run` returns at the end of the round in which the guest's host
+    /// sent the packet, the packet keeps its cycle, and the run goes on as one never stopped.
+    #[test]
+    fn a_controller_that_asks_ends_the_run_in_the_round_the_guest_sent() {
+        let run = |ask: bool| {
+            let (mut bus, symbols) = fixture();
+            bus.ble.status = 2;
+            bus.load_bytes(DATA, &[1, 3, 12, 0]).unwrap();
+            bus.load_bytes(LOOP, &SPIN).unwrap();
+            let mut m = crate::soc::Machine::new([0; 6], bus);
+            m.console.capture = true;
+            let sent = std::rc::Rc::default();
+            let stop = ask.then(|| m.stop_request());
+            m.bus.ble.session.controller = Box::new(StopOnSend { now: 0, sent: std::rc::Rc::clone(&sent), stop });
+            // a few rounds first, so that the call is not the run's first dispatch (on the S3 a
+            // multi-quantum run starts once the bus has a deadline)
+            m.cores[0].set_pc(LOOP);
+            m.max_cycles = 4 * m.quantum;
+            assert!(matches!(m.run(u64::MAX), esp_soc::Stop::Halted));
+            let mut cpu = caller(symbols["esp_vhci_host_send_packet"], DATA);
+            cpu.set_ar(11, 4);
+            cpu.set_ar(8, (2 << 30) | (LOOP & 0x3fff_ffff));
+            m.cores[0] = cpu;
+            m.max_cycles = esp_soc::SocBus::cycles(&m.bus) + 64 * m.quantum;
+            let mut stops = Vec::new();
+            loop {
+                match m.run(u64::MAX) {
+                    esp_soc::Stop::Requested => {
+                        let (now, at) = (esp_soc::SocBus::cycles(&m.bus), *sent.borrow().last().expect("a stop with no packet"));
+                        assert!(now >= at, "sent at {at}, stopped at {now}");
+                        stops.push(esp_soc::SocBus::cpu_cycles_for_bus(&m.bus, now - at));
+                    }
+                    esp_soc::Stop::Halted => break,
+                    s => panic!("{s:?}"),
+                }
+            }
+            (stops, sent.take(), m.quantum, esp_soc::SocBus::cycles(&m.bus), m.cores[0].insn_count(), m.cores[0].pc())
+        };
+        let (none, free, _, cycles, insns, pc) = run(false);
+        let (stops, sent, round, cycles2, insns2, pc2) = run(true);
+        assert!(none.is_empty());
+        assert_eq!(sent.len(), 1, "the guest sent one packet");
+        assert_eq!(sent, free, "at the same cycle");
+        assert_eq!(stops.len(), 1);
+        assert!(stops[0] <= round, "stopped {} CPU cycles after the packet, more than one round", stops[0]);
+        assert_eq!((cycles2, insns2, pc2), (cycles, insns, pc), "the stopped run is the same run");
+    }
 }

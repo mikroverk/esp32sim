@@ -296,6 +296,12 @@ impl<S: Soc> Machine<S> {
         let Some(w) = self.web.clone() else { return };
         use crate::json::{parse_json, Json};
         for b in w.poll_incoming_bin() {
+            // type 7: live microphone audio — [7][I2S controller][channels 1|2][rate u32 le][int16le samples], mono to both lanes
+            if let [7, port, channels @ (1 | 2), r0, r1, r2, r3, pcm @ ..] = b.as_slice() {
+                let word = |at: &[u8]| i16::from_le_bytes([at[0], at[1]]);
+                let frames: Vec<[i16; 2]> = pcm.chunks_exact(2 * *channels as usize).map(|f| [word(f), word(&f[f.len() - 2..])]).collect();
+                if let Some(input) = self.bus.i2s_input(*port as usize) { let _ = input.stream(&frames, u32::from_le_bytes([*r0, *r1, *r2, *r3])); }
+            }
             // type 3: camera picture from the browser — [3][w u16 le][h u16 le][RGBA...]
             if b.len() >= 5 && b[0] == 3 {
                 let wd = u16::from_le_bytes([b[1], b[2]]) as u32;

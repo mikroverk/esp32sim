@@ -860,8 +860,10 @@ fn deferred_extension_bases_include_preoffset_boundary_crossings() {
 fn quiet_backstop_keeps_the_original_cadence_for_active_devices() {
     type Activation = (&'static str, fn(&mut Peripherals));
     let cases: &[Activation] = &[
-        ("i2s0", |p| p.i2s0.write(0x24, 1 << 2)),
-        ("i2s1", |p| p.i2s1.write(0x24, 1 << 2)),
+        ("i2s0-rx", |p| p.i2s0.write(0x20, 1 << 2)),
+        ("i2s1-rx", |p| p.i2s1.write(0x20, 1 << 2)),
+        ("i2s0-duplex", |p| { p.i2s0.write(0x24, 1 << 2); p.i2s0.write(0x20, 1 << 2); }),
+        ("gdma-out-other", |p| { p.i2s0.write(0x24, 1 << 2); p.gdma.out[0].peri_sel = 0; p.gdma.out[0].running = true; }),
         ("camera", |p| { p.lcd_cam.set_clock_enabled(true); p.lcd_cam.write(0x04, 1 << 29); p.lcd_cam.write(0x08, 1 << 29); }),
         ("camera-vsync", |p| { p.lcd_cam.set_clock_enabled(true); p.lcd_cam.write(0x04, 1 << 29); p.lcd_cam.write(0x64, 1 << 2); }),
         ("lcd", |p| { p.lcd_cam.lcd_user |= 1 << 27; p.lcd_cam.lcd_ctrl |= 1 << 31; }),
@@ -901,6 +903,28 @@ fn quiet_backstop_keeps_the_original_cadence_for_active_devices() {
     assert_eq!(bus.tick_budget, MAX_TICK_DEFER);
     bus.write32(0x6003_8010, 0).unwrap();
     assert_eq!(bus.tick_budget, QUIET_TICK_DEFER);
+}
+
+/// A controller that only transmits is flushed at its next frame, not polled: no frame is due a
+/// cycle before the budget ends and exactly one is at its end, from any phase.
+#[test]
+fn i2s_tx_sleeps_until_its_next_frame() {
+    for port in 0..2usize {
+        let mut bus = SocBus::new(1024, 1024, [0; 6]);
+        { let i2s = if port == 0 { &mut bus.periph.i2s0 } else { &mut bus.periph.i2s1 }; i2s.write(0x24, 1 << 2); }
+        bus.periph.gdma.out[2].peri_sel = 3 + port as u32;
+        bus.periph.gdma.out[2].running = true;
+        for phase in [0u64, 1, 777, 5000] {
+            let i2s = if port == 0 { &mut bus.periph.i2s0 } else { &mut bus.periph.i2s1 };
+            i2s.frames_due(phase);
+            let frame = i2s.tx_deadline().unwrap();
+            assert!(frame > u64::from(MAX_TICK_DEFER) || phase == 5000, "a frame at {} Hz is longer than the backstop", i2s.sample_rate);
+            bus.refresh_tick_budget();
+            assert_eq!(u64::from(bus.tick_budget), frame.min(u64::from(QUIET_TICK_DEFER)), "port {port}, phase {phase}");
+            let i2s = if port == 0 { &mut bus.periph.i2s0 } else { &mut bus.periph.i2s1 };
+            assert_eq!((i2s.frames_due(frame - 1), i2s.frames_due(1)), (0, 1), "port {port}, phase {phase}");
+        }
+    }
 }
 
 #[test]
@@ -2114,4 +2138,34 @@ fn uart_busy_clears_once_the_fifo_is_drained() {
     let _ = (bus.read32(0x6001_0000).unwrap(), bus.read32(0x6001_0000).unwrap());
     bus.tick(1);
     assert!(!bus.uart_busy, "drained and expired: nothing needs time");
+}
+
+/// `esp_hmac_calculate`'s register sequence for a one-block message (IDF v5.5.4 hwcrypto_reg.h:92-109), at the
+/// HMAC block's address: the key goes from the eFuse to the HMAC block, and the firmware never reads it.
+#[test]
+fn hmac_takes_its_key_from_the_efuse_at_the_bus() {
+    const HMAC: u32 = 0x6003_e000;
+    fn digest(bus: &mut SocBus, key_id: u32, message: &[u8]) -> (u32, String) {
+        let mut block = [0u8; 64];
+        block[..message.len()].copy_from_slice(message);
+        block[message.len()] = 0x80;
+        block[56..].copy_from_slice(&(message.len() as u64 * 8 + 512).to_be_bytes());
+        for (off, value) in [(0x40, 1), (0x44, 8), (0x48, key_id), (0x4c, 1)] { bus.write32(HMAC + off, value).unwrap(); }
+        let error = bus.read32(HMAC + 0x68).unwrap();
+        for (i, word) in block.chunks(4).enumerate() { bus.write32(HMAC + 0x80 + 4 * i as u32, u32::from_le_bytes(word.try_into().unwrap())).unwrap(); }
+        bus.write32(HMAC + 0x50, 1).unwrap();
+        bus.write32(HMAC + 0xf4, 1).unwrap();
+        (error, (0..8).flat_map(|i| bus.read32(HMAC + 0xc0 + 4 * i).unwrap().to_le_bytes()).map(|b| format!("{b:02x}")).collect())
+    }
+    let mut bus = SocBus::new(1024, 1024, [0; 6]);
+    let mut key = [0; 32];
+    key[..4].copy_from_slice(b"Jefe");
+    bus.periph.efuse.burn_hmac_key(3, &key);
+    // RFC 4231 test case 2
+    let expected = (0, "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843".to_string());
+    assert_eq!(digest(&mut bus, 3, b"what do ya want for nothing?"), expected);
+    assert_eq!(digest(&mut bus, 2, b"what do ya want for nothing?"), (1, "0".repeat(64)), "a blank key block is a configuration error");
+    bus.write32(0x6000_7030, 0).unwrap();                               // RD_REPEAT_DATA0: RD_DIS is read-only
+    assert_eq!(bus.read32(0x6000_70fc).unwrap(), 0, "KEY3 stays read-protected");
+    assert_eq!(digest(&mut bus, 3, b"what do ya want for nothing?"), expected);
 }

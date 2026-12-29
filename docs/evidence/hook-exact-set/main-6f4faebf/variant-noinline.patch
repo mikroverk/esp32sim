@@ -1,0 +1,33 @@
+diff --git a/esp-soc/src/machine.rs b/esp-soc/src/machine.rs
+index 5ff90add..88681fcc 100644
+--- a/esp-soc/src/machine.rs
++++ b/esp-soc/src/machine.rs
+@@ -102,6 +102,10 @@ struct WebState { last_push_cycles: u64, /// EX170: `CPU_HZ / display_push_hz()`
+ /// the trace it drew is gone, even after the machine was replaced.
+ static TRACE_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+ 
++/// EX280: the exact test out of line.
++#[inline(never)]
++fn is_hook(pcs: &[u32], pc: u32) -> bool { pcs.binary_search(&pc).is_ok() }
++
+ pub struct Machine<S: Soc> {
+     pub mac: [u8; 6],
+     pub reboots: u64,
+@@ -554,7 +558,7 @@ impl<S: Soc> Machine<S> {
+         let cpu = &mut self.cores[core];
+         let pc = cpu.pc();
+         // stubs and probes are block boundaries, so testing them at block start is exact
+-        if (self.stub_bloom | self.probe_bloom) & pc_bit(pc) != 0 && !cpu.waiting() && self.hook_pcs.binary_search(&pc).is_ok() {
++        if (self.stub_bloom | self.probe_bloom) & pc_bit(pc) != 0 && !cpu.waiting() && is_hook(&self.hook_pcs, pc) {
+             if let Some(name) = self.fn_probes.get(&pc) {
+                 let (args, ret) = (cpu.probe_args(&mut self.bus), cpu.return_address(&mut self.bus));
+                 eprintln!("[fn] i={} t={:.4}s c{} {}({}) ret={:#x}", cpu.insn_count(), self.bus.cycles() as f64 / S::CPU_HZ as f64, core, name, args, ret);
+@@ -632,7 +636,7 @@ impl<S: Soc> Machine<S> {
+         let cpu = &mut self.cores[core];
+         let pc = cpu.pc();
+         // the same test as `step_blocks`: `function_hook` answers false at a probe's pc that is not a hook
+-        if (self.stub_bloom | self.probe_bloom) & pc_bit(pc) != 0 && !cpu.waiting() && self.hook_pcs.binary_search(&pc).is_ok() {
++        if (self.stub_bloom | self.probe_bloom) & pc_bit(pc) != 0 && !cpu.waiting() && is_hook(&self.hook_pcs, pc) {
+             if let Some(name) = self.fn_probes.get(&pc) {
+                 let (args, ret) = (cpu.probe_args(&mut self.bus), cpu.return_address(&mut self.bus));
+                 eprintln!("[fn] i={} t={:.4}s c{} {}({}) ret={:#x}", cpu.insn_count(), self.bus.cycles() as f64 / S::CPU_HZ as f64, core, name, args, ret);

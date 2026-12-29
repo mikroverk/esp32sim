@@ -1,0 +1,16 @@
+load { 2.00 3.82 4.61 }
+1 s3-tank 10s main user=14.905 console=16c09e304c10 interrupts=33033
+1 s3-tank 10s branch user=17.855 console=16c09e304c10 interrupts=33033
+2 s3-tank 10s branch user=18.705 console=16c09e304c10 interrupts=33033
+2 s3-tank 10s main user=18.918 console=16c09e304c10 interrupts=33033
+3 s3-tank 10s main user=18.817 console=16c09e304c10 interrupts=33033
+3 s3-tank 10s branch user=18.605 console=16c09e304c10 interrupts=33033
+4 s3-tank 10s branch user=19.037 console=16c09e304c10 interrupts=33033
+4 s3-tank 10s main user=19.276 console=16c09e304c10 interrupts=33033
+5 s3-tank 10s main user=19.244 console=16c09e304c10 interrupts=33033
+5 s3-tank 10s branch user=19.932 console=16c09e304c10 interrupts=33033
+6 s3-tank 10s branch user=19.148 console=16c09e304c10 interrupts=33033
+6 s3-tank 10s main user=19.259 console=16c09e304c10 interrupts=33033
+7 s3-tank 10s main user=19.365 console=16c09e304c10 interrupts=33033
+7 s3-tank 10s branch user=19.300 console=16c09e304c10 interrupts=33033
+load { 12.93 10.83 7.70 }
