@@ -1,6 +1,6 @@
 # Native Xtensa cores run consecutive blocks in one call
 
-Base: upstream `60e94fc3`. [EX285](../../experiments.md#ex285).
+Base: upstream `60e94fc3`. [EX287](../../experiments.md#ex287).
 
 A decoded block is short, and after each one a native Xtensa core returned to `Machine::step_blocks`, which
 tests the hook bloom, finishes the step and calls the core again. The RV32 core has long looped over blocks
@@ -63,7 +63,7 @@ these are estimates. Host cycles against the same tree without a probe, five alt
 - a device access was deferred (`Bus::deferred`, virtual quanta). That dispatch may have run no instruction. A
   loop without this exit hangs with `ESP32SIM_VQ_NATIVE=1 ESP32SIM_VQ=1024`;
 - the core sleeps in WAITI;
-- the next pc hits the stub/probe bloom, where the machine looks first.
+- the next pc hits the stub/probe bloom, where the machine looks first (since #537: it is a stub, probe or hook).
 
 Every block still starts with the interrupt test and gets its own CCOMPARE limit. A core with a BLOCK or
 TRAP_PC observer, approximate timing or priced control flow runs one block per call, because the machine acts

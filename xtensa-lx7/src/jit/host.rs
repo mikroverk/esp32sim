@@ -10,7 +10,19 @@ pub const AVAILABLE: bool = true;
 pub const NONE: u32 = u32::MAX;
 pub(super) const EXIT_END: u32 = 0; pub(super) const EXIT_LEFT: u32 = 1; pub(super) const EXIT_TRAP: u32 = 2; pub(super) const EXIT_CUT: u32 = 3; pub(super) const EXIT_TRAP_PRE: u32 = 4;
 
+// Generated code and the helpers it calls use one ABI on every host of an architecture: x86-64 blocks
+// are System V code, on Windows too, where rustc converts at `run` and at each helper.
+#[cfg(target_arch = "x86_64")] macro_rules! guest_abi { ($(#[$doc:meta])* fn $($rest:tt)*) => { $(#[$doc])* extern "sysv64" fn $($rest)* } }
+#[cfg(target_arch = "aarch64")] macro_rules! guest_abi { ($(#[$doc:meta])* fn $($rest:tt)*) => { $(#[$doc])* extern "C" fn $($rest)* } }
+
 // ------------------------------------------------------------------ executable memory
+#[cfg(windows)]
+#[link(name = "kernel32")]
+extern "system" {
+    fn VirtualAlloc(addr: *mut c_void, len: usize, kind: u32, protect: u32) -> *mut c_void;
+    fn VirtualFree(addr: *mut c_void, len: usize, kind: u32) -> c_int;
+}
+#[cfg(not(windows))]
 extern "C" {
     fn mmap(addr: *mut c_void, len: usize, prot: c_int, flags: c_int, fd: c_int, off: i64) -> *mut c_void;
     #[cfg(not(all(target_os = "macos", target_arch = "x86_64")))] fn munmap(addr: *mut c_void, len: usize) -> c_int;
@@ -19,7 +31,8 @@ extern "C" {
     #[cfg(all(target_os = "linux", target_arch = "aarch64"))] fn __clear_cache(start: *mut c_void, end: *mut c_void);
 }
 
-pub struct CodeCache { base: *mut u8, size: usize, used: usize }
+/// On Windows only the first `committed` bytes of the range may be written (`commit`).
+pub struct CodeCache { base: *mut u8, size: usize, used: usize, #[cfg(windows)] committed: usize }
 // SAFETY: Moving the cache transfers ownership of its process-local mapping. Access to the
 // mapping remains synchronized through the cache.
 unsafe impl Send for CodeCache {}
@@ -38,9 +51,17 @@ impl Drop for CodeCache {
     fn drop(&mut self) {
         // SAFETY: `base` and `size` are the mapping `new` made, owned only by this cache; no
         // generated code runs while it is dropped (`run` borrows the cache's owner).
-        unsafe { munmap(self.base as *mut c_void, self.size); }
+        unsafe {
+            #[cfg(not(windows))] munmap(self.base as *mut c_void, self.size);
+            #[cfg(windows)] VirtualFree(self.base as *mut c_void, 0, 0x8000);   // MEM_RELEASE: the whole mapping
+        }
     }
 }
+
+/// Windows charges committed memory against RAM and the page file at once, written or not, so the cache commits this
+/// much at a time. Well over a block (`MAX_BLOCK_CODE`).
+#[cfg(windows)]
+const COMMIT_STEP: usize = 1 << 20;
 
 impl CodeCache {
     pub fn new(size: usize) -> Option<CodeCache> {
@@ -49,9 +70,29 @@ impl CodeCache {
         #[cfg(target_os = "linux")] let flags = 0x0002 | 0x0020;            // PRIVATE | ANONYMOUS
         // SAFETY: A null address lets the operating system select the mapping. The length and
         // integer flags borrow no memory, and failure is checked before the pointer is stored.
-        let p = unsafe { mmap(std::ptr::null_mut(), size, 7, flags, -1, 0) };
+        #[cfg(not(windows))] let p = unsafe { mmap(std::ptr::null_mut(), size, 7, flags, -1, 0) };
+        // SAFETY: as above. MEM_RESERVE, PAGE_EXECUTE_READWRITE; null on failure.
+        #[cfg(windows)] let p = unsafe { VirtualAlloc(std::ptr::null_mut(), size, 0x2000, 0x40) };
         if p as isize == -1 || p.is_null() { return None; }
-        Some(CodeCache { base: p as *mut u8, size, used: 0 })
+        #[cfg(not(windows))] return Some(CodeCache { base: p as *mut u8, size, used: 0 });
+        #[cfg(windows)] {
+            // Without the first step there is no room for any block: no JIT, as when the reservation fails.
+            let mut cache = CodeCache { base: p as *mut u8, size, used: 0, committed: 0 };
+            cache.commit(size.min(1)).then_some(cache)
+        }
+    }
+    /// Make the first `end` bytes writable. If the system has no memory for more, what is committed becomes the whole
+    /// cache: it is then flushed and filled again like any full one.
+    #[cfg(windows)]
+    fn commit(&mut self, end: usize) -> bool {
+        if end <= self.committed { return true; }
+        let to = end.next_multiple_of(COMMIT_STEP).min(self.size);
+        // SAFETY: The range lies in the reservation `new` made, past what is committed, so no live page changes.
+        // MEM_COMMIT, PAGE_EXECUTE_READWRITE; null on failure.
+        let p = unsafe { VirtualAlloc(self.base.add(self.committed) as *mut c_void, to - self.committed, 0x1000, 0x40) };
+        if p.is_null() { self.size = self.committed; return false; }
+        self.committed = to;
+        true
     }
     pub fn remaining(&self) -> usize { self.size - self.used }
     pub fn used(&self) -> usize { self.used }
@@ -60,8 +101,9 @@ impl CodeCache {
     pub(super) fn write(&mut self, code: &[u8]) -> Option<u32> {
         let bytes = code.len();
         if self.used + bytes > self.size { return None; }
+        #[cfg(windows)] if !self.commit(self.used + bytes) { return None; }
         let off = self.used;
-        // SAFETY: The bounds check keeps the destination range inside the owned mapping. The
+        // SAFETY: The checks above keep the destination range inside the owned, committed mapping. The
         // source slice is distinct, and the exclusive cache borrow prevents concurrent writes.
         // The cache-maintenance calls receive exactly the initialized code range.
         unsafe {
@@ -93,13 +135,13 @@ pub(super) const H_EXEC: u32 = 48; pub(super) const H_RAISE_MEM: u32 = 56; pub(s
 /// Loads return the value in the low word, bit 32 = fault, bit 33 = the bus wants the block to end.
 macro_rules! read_helper {
     ($name:ident, $f:ident) => {
-        extern "C" fn $name<B: Bus>(bus: *mut B, addr: u32, pc: u32) -> u64 {
+        guest_abi! { fn $name<B: Bus>(bus: *mut B, addr: u32, pc: u32) -> u64 {
             // SAFETY: Compiled blocks pass the exclusive bus pointer supplied to `run`, and
             // the helper returns before generated code resumes.
             let bus = unsafe { &mut *bus };
             bus.note_pc(pc);
             match bus.$f(addr) { Ok(v) => v as u64 | (bus.block_break() as u64) << 33, Err(_) => 1 << 32 }
-        }
+        } }
     };
 }
 read_helper!(h_read8, read8);
@@ -108,20 +150,21 @@ read_helper!(h_read32, read32);
 /// Stores return bit 0 = fault, bit 1 = block must end.
 macro_rules! write_helper {
     ($name:ident, $f:ident, $t:ty) => {
-        extern "C" fn $name<B: Bus>(bus: *mut B, addr: u32, v: u32, pc: u32) -> u32 {
+        guest_abi! { fn $name<B: Bus>(bus: *mut B, addr: u32, v: u32, pc: u32) -> u32 {
             // SAFETY: Compiled blocks pass the exclusive bus pointer supplied to `run`, and
             // the helper returns before generated code resumes.
             let bus = unsafe { &mut *bus };
             bus.note_pc(pc);
             match bus.$f(addr, v as $t) { Ok(()) => (bus.block_break() as u32) << 1, Err(_) => 1 }
-        }
+        } }
     };
 }
 write_helper!(h_write8, write8, u8);
 write_helper!(h_write16, write16, u16);
 write_helper!(h_write32, write32, u32);
+guest_abi! {
 /// Run one instruction through the interpreter. Bit 0 = trap (stored in `cpu.jit_trap`), bit 1 = block must end.
-extern "C" fn h_exec<B: Bus>(cpu: *mut Cpu, bus: *mut B, insn: *const BlockInsn, pc: u32) -> u32 {
+fn h_exec<B: Bus>(cpu: *mut Cpu, bus: *mut B, insn: *const BlockInsn, pc: u32) -> u32 {
     // SAFETY: The CPU and bus pointers are the exclusive pointers supplied to `run`, and the
     // instruction points into the stable block arena for the duration of that call.
     // Copy before borrowing Cpu: its owned arena must not remain shared through i.
@@ -130,11 +173,12 @@ extern "C" fn h_exec<B: Bus>(cpu: *mut Cpu, bus: *mut B, insn: *const BlockInsn,
     cpu.pc = pc;
     bus.note_pc(pc);
     match exec_insn(cpu, bus, &i.insn) { Ok(()) => (bus.block_break() as u32) << 1, Err(t) => { cpu.jit_trap = Some(t); 1 } }
-}
+} }
+guest_abi! {
 /// A PIE instruction straight into `pie::exec`, skipping `exec_insn`'s dispatch. PIE never
 /// transfers control, so its tail is `exec_insn`'s fall-through tail: the zero-overhead loop
 /// back-edge, then the PC. Same calling convention and result bits as `h_exec`.
-extern "C" fn h_pie<B: Bus>(cpu: *mut Cpu, bus: *mut B, insn: *const BlockInsn, pc: u32) -> u32 {
+fn h_pie<B: Bus>(cpu: *mut Cpu, bus: *mut B, insn: *const BlockInsn, pc: u32) -> u32 {
     // SAFETY: as for h_exec: exclusive CPU and bus pointers from `run`, and an instruction in
     // the stable block arena, copied before the CPU is borrowed.
     let i = unsafe { *insn };
@@ -153,22 +197,22 @@ extern "C" fn h_pie<B: Bus>(cpu: *mut Cpu, bus: *mut B, insn: *const BlockInsn, 
         }
         Err(t) => { cpu.jit_trap = Some(t); 1 }
     }
-}
-extern "C" fn h_raise_mem(cpu: *mut Cpu, cause: u32, addr: u32, pc: u32) {
+} }
+guest_abi! { fn h_raise_mem(cpu: *mut Cpu, cause: u32, addr: u32, pc: u32) {
     // SAFETY: Compiled blocks pass the exclusive CPU pointer supplied to `run`, and the helper
     // returns before generated code resumes.
     let cpu = unsafe { &mut *cpu };
     cpu.pc = pc;
     let t = cpu.raise_mem(cause, addr);
     cpu.jit_trap = Some(t);
-}
-extern "C" fn h_overflow(cpu: *mut Cpu, max_ar: u32, pc: u32) -> u32 {
+} }
+guest_abi! { fn h_overflow(cpu: *mut Cpu, max_ar: u32, pc: u32) -> u32 {
     // SAFETY: Compiled blocks pass the exclusive CPU pointer supplied to `run`, and the helper
     // returns before generated code resumes.
     let cpu = unsafe { &mut *cpu };
     cpu.pc = pc;
     match cpu.check_overflow(max_ar as u8) { Some(t) => { cpu.jit_trap = Some(t); 1 } None => 0 }
-}
+} }
 
 impl Helpers {
     pub const fn new<B: Bus>() -> Helpers {
@@ -216,9 +260,41 @@ const _: () = {
 pub unsafe fn run<B: Bus>(code: *const u8, cpu: &mut Cpu, bus: &mut B, h: &Helpers, budget: u32, entry: u32, fm: Option<FastMem>) -> u32 {
     // SAFETY: The caller guarantees that `code` names a live compiled entry point in this
     // cache with the declared ABI and concrete bus type.
-    let f: extern "C" fn(*mut Cpu, *mut B, *const Helpers, u32, u32, *const crate::bus::TlbEntry, *mut u32) -> u32 = unsafe { std::mem::transmute(code) };
+    let f: guest_abi!(fn(*mut Cpu, *mut B, *const Helpers, u32, u32, *const crate::bus::TlbEntry, *mut u32) -> u32) = unsafe { std::mem::transmute(code) };
     let (tlb, pv) = match fm { Some(m) => (m.tlb, m.page_ver), None => (std::ptr::null(), std::ptr::null_mut()) };
     f(cpu, bus, h, budget, entry, tlb, pv)
 }
 pub const CODE_END: u32 = EXIT_END; pub const CODE_LEFT: u32 = EXIT_LEFT; pub const CODE_TRAP: u32 = EXIT_TRAP;
 pub const CODE_CUT: u32 = EXIT_CUT; pub const CODE_TRAP_PRE: u32 = EXIT_TRAP_PRE;
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_code_cache_commits_as_code_is_written() {
+        let mut cache = CodeCache::new(3 * COMMIT_STEP / 2).unwrap();
+        assert_eq!((cache.committed, cache.remaining()), (COMMIT_STEP, 3 * COMMIT_STEP / 2));
+        assert_eq!(cache.write(&vec![0x90; COMMIT_STEP - 1]), Some(0));
+        assert_eq!(cache.committed, COMMIT_STEP);
+        assert_eq!(cache.write(&[0x90, 0xc3]), Some(COMMIT_STEP as u32 - 1), "across the step");
+        assert_eq!(cache.committed, 3 * COMMIT_STEP / 2, "the last step ends with the range");
+        assert_eq!(cache.write(&vec![0; COMMIT_STEP]), None, "full");
+        cache.reset();
+        assert_eq!((cache.committed, cache.write(&[0xc3])), (3 * COMMIT_STEP / 2, Some(0)), "a flush keeps the memory");
+    }
+
+    #[test]
+    fn a_failed_commit_leaves_a_smaller_cache() {
+        let mut cache = CodeCache::new(2 * COMMIT_STEP).unwrap();
+        // Nothing is reserved at the top of the address space, so committing there fails as it does without memory.
+        let base = std::mem::replace(&mut cache.base, std::ptr::without_provenance_mut(usize::MAX - 2 * COMMIT_STEP + 1));
+        assert!(!cache.commit(COMMIT_STEP + 1));
+        cache.base = base;
+        assert_eq!((cache.size, cache.committed), (COMMIT_STEP, COMMIT_STEP));
+        assert_eq!(cache.write(&vec![0x90; COMMIT_STEP]), Some(0));
+        assert_eq!(cache.write(&[0x90]), None);
+        cache.reset();
+        assert_eq!(cache.write(&[0x90]), Some(0));
+    }
+}

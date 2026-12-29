@@ -69,15 +69,20 @@ fn one_call_runs_consecutive_blocks_up_to_its_budget() {
     }
 }
 
-/// A stub or probe address: the machine looks there before the block runs.
+/// A stub or probe address: the machine looks there before the block runs. Another pc with the same bloom bit
+/// does not end the run.
 #[test]
 fn a_boundary_address_ends_the_run() {
     for jit in [false, true] {
         // addi.n a3,a3,-1 ; j +0 ; addi.n a3,a3,-1 ; j BASE
         let code = [0x0b, 0x33, 0x06, 0x00, 0x00, 0x00, 0x0b, 0x33, 0x06, 0xfd, 0xff];
         let (mut c, mut bus) = (cpu(jit), ram(&code, &["addi.n a3, a3, -1", "j 40370006"]));
-        c.set_boundaries(pc_bit(BASE + 6));
+        c.set_boundaries(pc_bit(BASE + 6), &[BASE + 6]);
         assert_eq!((c.run(&mut bus, 64), c.pc), ((2, None), BASE + 6), "jit={jit}");
+        let alias = BASE + 6 + 256;
+        assert_eq!(pc_bit(alias), pc_bit(BASE + 6));
+        c.set_boundaries(pc_bit(alias), &[alias]);
+        assert_eq!(c.run(&mut bus, 64), (64, None), "jit={jit}: a false bloom hit");
     }
 }
 
