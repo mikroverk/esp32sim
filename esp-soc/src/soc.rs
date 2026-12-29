@@ -13,7 +13,8 @@ pub enum Stop {
     Unimplemented(u32, u32),
     /// a chip reset was requested (software, watchdog): `reboot()` and run again
     SwReset,
-    /// `simcall` — Xtensa semihosting
+    /// `simcall` — Xtensa semihosting. The address is where the run of blocks started, up to a scheduling
+    /// round before the `simcall`, which is at the core's `pc - 3`.
     Simcall(u32),
     /// `ebreak` with no handler installed — a panic or an assert in a RISC-V guest
     Ebreak(u32),

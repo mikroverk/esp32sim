@@ -1,0 +1,67 @@
+name: x64-bench
+on:
+  push:
+    branches: [native-block-loop-x64-bench]
+permissions:
+  contents: read
+jobs:
+  bins:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: dtolnay/rust-toolchain@stable
+      - run: rustc --version; LOOP=HEAD~1 bash bench/build-bins.sh "$PWD/bin"
+      - run: tar cf bin.tar bin
+      - uses: actions/upload-artifact@v4
+        with: { name: bin, path: bin.tar, retention-days: 3 }
+  idf:
+    runs-on: ubuntu-24.04
+    container: espressif/idf:v5.5.4
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the ESP-IDF images
+        shell: bash
+        run: |
+          git config --global --add safe.directory '*'
+          . "$IDF_PATH/export.sh" >/dev/null; mkdir wl
+          WL_DIR=$PWD/wl bash docs/evidence/classic-fast-mem/build.sh >idf.log 2>&1 || { tail -50 idf.log; exit 1; }
+          tar cf idf.tar wl/flood.txt wl/*/build/*.bin wl/*/build/*.elf wl/*/build/bootloader/bootloader.bin wl/*/build/partition_table/partition-table.bin
+      - uses: actions/upload-artifact@v4
+        with: { name: idf, path: idf.tar, retention-days: 3 }
+  arduino:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: arduino/setup-arduino-cli@v2
+      - run: |
+          U=https://espressif.github.io/arduino-esp32/package_esp32_index.json
+          arduino-cli core update-index --additional-urls $U; arduino-cli core install esp32:esp32@3.3.5 --additional-urls $U
+          mkdir wl; WL_DIR=$PWD/wl bash docs/evidence/classic-fast-mem/build-arduino.sh
+          tar cf arduino.tar wl/busy_poll-*/*.bin
+      - uses: actions/upload-artifact@v4
+        with: { name: arduino, path: arduino.tar, retention-days: 3 }
+  pairs:
+    needs: [bins, idf, arduino]
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix: { shard: [1, 2, 3, 4, 5, 6] }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { merge-multiple: true }
+      - name: Inputs
+        run: |
+          for t in bin idf arduino; do tar xf $t.tar; done; chmod +x bin/*/esp32sim
+          tools/fetch-rom-elfs.sh roms >/dev/null; tools/fetch-pocket-tank.sh >/dev/null; python3 bench/pocket-tank-flash.py . pt.bin
+          sha256sum bin/*/esp32sim wl/*/build/*.bin wl/busy_poll-*/busy_poll.ino.bin wl/flood.txt pt.bin; lscpu | grep -E 'Model name|^CPU\(s\)'
+      - name: Pairs
+        run: |
+          export ROM_DIR=$PWD/roms FW_DIR=$PWD/web/wasm/fw/public ROM2_DIR=$PWD/web/wasm/fw REPO=$PWD WL_DIR=$PWD/wl PT=$PWD/pt.bin WL=docs/evidence/classic-fast-mem/wl.sh
+          python3 bench/pairs-ci.py 11 "main loop null" classic-crypto:1 classic-gatt:8 classic-http:12 classic-busy:1 classic-hello:60 classic-lcd:1 s3-crypto:1 s3-gatt:8 s3-http:12 s3-busy:1 s3-hello:60 pocket-tank:1 | tee "pairs-${{ matrix.shard }}.txt"
+          python3 bench/pairs-ci.py 11 "m537 m537loop" classic-crypto:1 classic-gatt:8 classic-http:12 s3-gatt:8 s3-busy:1 | tee "pairs537-${{ matrix.shard }}.txt"
+          python3 bench/summary-ci.py main:loop,main:null "pairs-${{ matrix.shard }}.txt"; python3 bench/summary-ci.py m537:m537loop "pairs537-${{ matrix.shard }}.txt"
+          { echo; lscpu | grep 'Model name'; } | tee -a "pairs-${{ matrix.shard }}.txt" "pairs537-${{ matrix.shard }}.txt"
+      - uses: actions/upload-artifact@v4
+        with: { name: "pairs-${{ matrix.shard }}", path: "pairs*.txt", retention-days: 14 }
