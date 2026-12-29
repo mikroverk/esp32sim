@@ -220,6 +220,9 @@
     section { padding: 40px 0; }
   }
   @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; } html { scroll-behavior: auto; } }
+  @media (max-width: 1050px) { .links { flex-wrap: wrap; justify-content: end; gap: 8px 14px; padding-block: 6px; } }
+  @media (max-width: 480px) { nav, .links { gap: 8px; } .links .gh { padding: 4px 6px; } }
+  #wbLanguage { background: transparent; color: inherit; font: inherit; cursor: pointer; border: 1px solid currentColor; padding: 5px 10px; border-radius: 16px; white-space: nowrap; }
 </style>
 </head>
 <body>
@@ -603,5 +606,6 @@ fetch('wasm/fw/demos.json', { cache: 'no-cache' }).then(r => r.ok ? r.json() : [
   }
 }).catch(() => {});
 </script>
+<script src="zh-tw.js"></script>
 </body>
 </html>

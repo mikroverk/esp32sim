@@ -19,6 +19,7 @@
   section { display: flex; flex-direction: column; min-height: 0; flex: 1; background: var(--card); border: 1px solid var(--line); border-radius: 8px; }
   section h2 { margin: 0; padding: 6px 10px; font-size: 12px; font-weight: 600; color: var(--muted); border-bottom: 1px solid var(--line); text-transform: uppercase; letter-spacing: .04em; }
   pre { margin: 0; padding: 8px 10px; overflow: auto; flex: 1; font: 12px/1.4 var(--mono); white-space: pre-wrap; word-break: break-all; }
+  #wbLanguage { background: transparent; color: inherit; font: inherit; cursor: pointer; border: 1px solid currentColor; padding: 5px 10px; border-radius: 16px; white-space: nowrap; }
 </style>
 </head>
 <body>
@@ -73,5 +74,6 @@ loadDemo().catch((e) => {
   $('demo').srcdoc = `<p style="font: 14px system-ui; padding: 1em">The demo page did not load: ${text}</p>`;
 });
 </script>
+<script src="../zh-tw.js"></script>
 </body>
 </html>
