@@ -35,7 +35,8 @@ pub fn step<B: Bus>(cpu: &mut Cpu, bus: &mut B) -> Result<(), Trap> { step_outco
 pub const CLIC_IRQ_LEVEL_SHIFT: u32 = 8;
 pub const CLIC_IRQ_SHV: u32 = 1 << 16;
 /// The candidate is a local CLIC ID (0-15), which no CPU line carries. The trap it causes is
-/// `Trap::Interrupt(CLIC_IRQ_LOCAL | id)`, outside the lines 0-31.
+/// `Trap::Interrupt(CLIC_IRQ_LOCAL | id)`, outside the lines 0-31. A core without a CLIC takes the
+/// same encoding for its CLINT's interrupts, which bit `id` of `mie` gates (`Cpu::masked_by_mie`).
 pub const CLIC_IRQ_LOCAL: u32 = 1 << 17;
 /// IDF's CPU lines 0-31 are CLIC IDs 16-47 (ESP-IDF v5.5.3 riscv/include/esp_private/interrupt_clic.h:40-41).
 pub const CLIC_EXT_OFFSET: u32 = 16;
@@ -87,7 +88,8 @@ fn clic_take<B: Bus>(cpu: &mut Cpu, bus: &mut B, irq: u32, pc: u32) -> StepOutco
 pub fn step_outcome<B: Bus>(cpu: &mut Cpu, bus: &mut B) -> StepOutcome {
     let pc = cpu.pc;
     // The SoC's INTC decides enable/priority and hands us the line (`Core::set_irq`); the CPU
-    // only gates on mstatus.MIE, or with a CLIC on MIE and its own level too.
+    // gates on mstatus.MIE, with a CLIC on its own level too, and without one on `mie` for the
+    // CLINT's interrupts.
     if cpu.waiting || cpu.mie_enabled() {
         if let Some(line) = cpu.irq {
             if cpu.clic && !cpu.clic_mode() {
@@ -117,11 +119,11 @@ pub fn step_outcome<B: Bus>(cpu: &mut Cpu, bus: &mut B) -> StepOutcome {
                     cpu.waiting = false;
                     if cpu.mie_enabled() && (line >> CLIC_IRQ_LEVEL_SHIFT) & 0xff > cpu.mil.max(cpu.mintthresh) { return clic_take(cpu, bus, line, pc); }
                 }
-            } else {
+            } else if !cpu.masked_by_mie(line) {
                 cpu.waiting = false;
                 if cpu.mie_enabled() {
                     cpu.insn_count += 1; cpu.cycle_count += 1;
-                    cpu.trap(0x8000_0000 | line, 0, pc);
+                    cpu.trap(0x8000_0000 | (line & !CLIC_IRQ_LOCAL), 0, pc);
                     return StepOutcome { pc, next_pc: cpu.pc, bytes: None, length: 0, kind: StepKind::TrapBefore(Trap::Interrupt(line)), control: None };
                 }
             }

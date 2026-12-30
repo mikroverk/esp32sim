@@ -6,7 +6,7 @@
 //!
 //! Exactness against a loop over `step` (the oracle, `--no-jit`):
 //! - The interrupt test is made before a block, with the predicate `step_outcome` applies. Only
-//!   a CSR access, `mret` or a trap can change its inputs (mstatus.MIE, the CLIC level and
+//!   a CSR access, `mret` or a trap can change its inputs (mstatus.MIE, mie, the CLIC level and
 //!   threshold, mtvec's mode), and each of them ends a block; the SoC changes `irq` only between
 //!   `run`s. A core that is waiting, or would take an interrupt, takes the interpreter's step.
 //! - Every instruction counts, notes its pc on the bus and retires exactly as `step_outcome`
@@ -170,7 +170,7 @@ impl Cpu {
     fn irq_acts(&self) -> bool {
         match self.irq {
             None => false,
-            Some(line) => self.mie_enabled() && (!self.clic || (line >> crate::exec::CLIC_IRQ_LEVEL_SHIFT) & 0xff > self.mil.max(self.mintthresh)),
+            Some(line) => self.mie_enabled() && if self.clic { (line >> crate::exec::CLIC_IRQ_LEVEL_SHIFT) & 0xff > self.mil.max(self.mintthresh) } else { !self.masked_by_mie(line) },
         }
     }
 }
