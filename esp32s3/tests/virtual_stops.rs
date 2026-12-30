@@ -364,3 +364,48 @@ fn peripheral_alarm_inside_both_busy_rounds_matches_single_round_scheduling() {
         }
     }
 }
+
+/// A device register read in a loop of several blocks: in virtual quanta the core stops in front
+/// of it and the machine finishes the round the ordinary way, so a run that goes from block to
+/// block (`xtensa_lx7::block::run_blocks`) has to return there, with or without native code.
+#[test]
+fn a_device_register_behind_a_block_edge_ends_the_virtual_run() {
+    const START: u32 = IRAM + 0x100;
+    // addi.n a3,a3,-1 ; bnez a3,START ; movi a3,200 ; l32i.n a2,a4,0 ; rsr a5,ccount ; j START
+    let code = [0x0b, 0x33, 0x56, 0xa3, 0xff, 0x32, 0xa0, 200, 0x28, 0x04, 0x50, 0xea, 0x03, 0xc6, 0xfb, 0xff];
+    let mut at = 0;
+    for want in ["addi.n a3, a3, -1", "bnez a3, 40370100", "movi a3, 200", "l32i.n a2, a4, 0", "rsr.ccount a5", "j 40370100"] {
+        let mut b = [0; 4]; for (i, byte) in b.iter_mut().enumerate() { *byte = code.get(at + i).copied().unwrap_or(0); }
+        let i = xtensa_lx7::decode(START + at as u32, b);
+        assert_eq!(xtensa_lx7::disasm::format(&i), want); at += i.len as usize;
+    }
+    for (jit, busy) in [(false, 0), (false, 1), (true, 0), (true, 1)] {
+        let mut results = Vec::new();
+        for vq in [1, 1024] {
+            let mut m = esp32s3::machine([0; 6]);
+            m.quantum = 64;
+            m.console.capture = true;
+            m.vq_max = 1;
+            m.bus.load_bytes(IRAM, &[0x06, 0xff, 0xff]).unwrap();
+            m.bus.load_bytes(0x4000_0400, &[0x06, 0xff, 0xff]).unwrap();
+            m.cores[0].pc = IRAM;
+            m.cores[0].ps = 0;
+            m.bus.write32(0x600c_0000, 2).unwrap();
+            assert!(matches!(m.run(64), Stop::MaxInsns));
+            m.bus.load_bytes(START, &code).unwrap();
+            m.cores[1 - busy].waiting = true;
+            let cpu = &mut m.cores[busy];
+            cpu.set_jit(jit);
+            (cpu.pc, cpu.ps) = (START, 0);
+            cpu.set_ar(3, 7);
+            cpu.set_ar(4, 0x6002_3000); // SYSTIMER_CONF_REG
+            m.vq_max = vq;
+            m.max_cycles = m.bus.cycles + 256 * 64;
+            assert!(matches!(m.run(1 << 20), Stop::Halted));
+            assert_eq!(m.bus.vq_violations, 0, "no undeferred device accesses");
+            if vq > 1 && std::env::var_os("ESP32SIM_VQ_NATIVE").is_some() { assert!(m.vq_stats[2] > 5, "stopped at the register: {:?}", m.vq_stats); }
+            results.push((m.bus.cycles, m.cores.iter().map(|c| (c.ccount, c.insn_count, c.pc, c.ps, c.ar)).collect::<Vec<_>>()));
+        }
+        assert_eq!(results[0], results[1], "jit={jit} busy={busy}");
+    }
+}

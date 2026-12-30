@@ -1,0 +1,12 @@
+s3-crypto vq-main user=2.93 hinsns=46781993347 hcycles=9190371144 | stop: Halted — core0 239870901 + core1 1092752 insns; emulated 1.000s (240000000 cycles); 258416 exceptions, 200 interrupts | console=4444dab9c948 irq=df86ebae5430
+[emu] virtual quanta: runs, quanta, stopped at a device register, at waiti = [12619, 3717587, 1581, 0]
+s3-crypto vq-loop user=2.78 hinsns=44279428630 hcycles=8709108406 | stop: Halted — core0 239870901 + core1 1092752 insns; emulated 1.000s (240000000 cycles); 258416 exceptions, 200 interrupts | console=4444dab9c948 irq=df86ebae5430
+[emu] virtual quanta: runs, quanta, stopped at a device register, at waiti = [12619, 3717587, 1581, 0]
+s3-gatt vq-main user=1.45 hinsns=20493823478 hcycles=5134546456 | stop: Halted — core0 74911496 + core1 2867644 insns; emulated 8.000s (1920000000 cycles); 265526 exceptions, 4921 interrupts | console=0dbe0f4d3760 irq=8271989616f3
+[emu] virtual quanta: runs, quanta, stopped at a device register, at waiti = [26143, 414257, 16312, 274]
+s3-gatt vq-loop user=1.37 hinsns=20543960069 hcycles=4889652618 | stop: Halted — core0 74911496 + core1 2867644 insns; emulated 8.000s (1920000000 cycles); 265526 exceptions, 4921 interrupts | console=0dbe0f4d3760 irq=8271989616f3
+[emu] virtual quanta: runs, quanta, stopped at a device register, at waiti = [26143, 414257, 16312, 274]
+s3-hello vq-main user=0.18 hinsns=2876237065 hcycles=600302785 | stop: Halted — core0 3966739 + core1 2257831 insns; emulated 10.000s (2400000000 cycles); 9021 exceptions, 2010 interrupts | console=24f8c2af82ac irq=8e5582949967
+[emu] virtual quanta: runs, quanta, stopped at a device register, at waiti = [12658, 35282, 7852, 1998]
+s3-hello vq-loop user=0.15 hinsns=2806293716 hcycles=528367634 | stop: Halted — core0 3966739 + core1 2257831 insns; emulated 10.000s (2400000000 cycles); 9021 exceptions, 2010 interrupts | console=24f8c2af82ac irq=8e5582949967
+[emu] virtual quanta: runs, quanta, stopped at a device register, at waiti = [12658, 35282, 7852, 1998]

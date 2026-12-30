@@ -659,6 +659,7 @@ Models, and where they answer:
 | `serlcd` | I2C 0x72 by default; guest can change address | OpenLCD 16×2 text and RGB backlight; rows and RGB in the CLI report and accessible through `ConfigurableBoard::serlcd` |
 | `pn532` | I2C 0x24 | NFC reader with a default MIFARE Classic tag, UID DE AD BE EF; the simulator accepts any configured address, although hardware uses 0x24 (UM0701-02 Rev. 02 §6.2.4) |
 | `rda5807m` | I2C 0x10 and 0x11 | FM tuner; deterministic stations at 88.0, 94.7 and 101.1 MHz |
+| `si5351` | I2C 0x60 on the parts sold on breakouts; any configured address | clock generator, the 10-pin Si5351A on a 25 MHz crystal: PLL, Multisynth and R dividers, output enable and the PLL lock bits. The report prints the frequency on CLK0 to CLK2. No clock edges reach a GPIO; phase offsets, spread spectrum, CLK3 to CLK7 and the fanout enables (register 187) are stored and have no effect, so the report shows a frequency even where a real part has none because the firmware left its crystal or Multisynth fanout off; the registers start at 0 (AN619), not from a programmed NVM |
 | `drv2605l` | I2C 0x5A by default; any configured address in the simulator (hardware uses fixed 0x5A, TI SLOS854D §8.5.3.1) | haptic driver register interface and timed GO |
 | `pcf8523` | I2C 0x68 | RTC; starts at 2000-01-01 with oscillator-stop flag set, advances in emulated time; firmware can set the clock |
 | `vl6180x` | I2C 0x29 by default; any configured address, and the guest can move it through I2C_SLAVE__DEVICE_ADDRESS (0x212) | single-shot proximity and ambient light |
