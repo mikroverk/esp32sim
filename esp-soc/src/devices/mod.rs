@@ -43,6 +43,7 @@ pub mod max6675;
 pub mod mono_lcd;
 pub mod pcf85063;
 pub mod serlcd;
+pub mod si5351;
 pub mod pointer_thermometer;
 pub mod pn532;
 pub mod pcf8523;

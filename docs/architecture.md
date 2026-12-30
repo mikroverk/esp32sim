@@ -72,7 +72,9 @@ web/          index.html: the landing page; run.html: board drawing, console, We
 wasm/         esp32sim-wasm: C ABI over Machine plus the guarded browser-JIT handoff
 wasm-jit/     receipt-priced wasm emitter; first SRAM opcode slice, shared-memory sidecars
 riscv-rv32/   RV32IMAC decoder (sampled objdump checks), interpreter, disassembler; RV32F
-              (soft-float) and its lazy-FPU traps for the ESP32-P4, behind misa.F
+              (soft-float) and its lazy-FPU traps for the ESP32-P4, behind misa.F;
+              block.rs the decoded blocks, jit.rs their JIT (the AArch64 and WebAssembly
+              backends inside, jit/x64.rs the x86-64 one, jit/host.rs what the native two share)
 esp32c3/      the C3 SoC: memory map, interrupt matrix, cache controller, RNG; peripheral models
               shared with esp32s3 where the IP is identical
 esp32c6/      the C6 SoC: unified memory map and MMU, interrupt matrix + PLIC/INTPRI, L1 cache,
@@ -124,18 +126,19 @@ tools/        PIE table generator (TRM-derived), bench.py (interleaved A/B bench
   accesses to start a block, ending a block when the bus reports an interrupt-line change, and
   comparing the actual `pc` with the fall-through address after every instruction. Blocks are
   validated by the write-versions of the pages they were decoded from (256-byte pages, see
-  decisions.md). `step()` — one instruction per call, with a 16K-entry decode cache — remains
+  decisions.md). On native hosts one `Core::run` call goes on from block to block until the
+  machine has something to do (`run_blocks`, [EX287](experiments.md#ex287)). `step()` — one instruction per call, with a 16K-entry decode cache — remains
   for tracing, profiling, breakpoints and watchpoints.
-- **JIT** (`jit/`, AArch64 and x86-64 on macOS/Linux; `x64.rs` mirrors the AArch64 emitter and
+- **JIT** (`jit/`, AArch64 on macOS/Linux, x86-64 on macOS/Linux/Windows; `x64.rs` mirrors the AArch64 emitter and
   `host.rs` holds what both share): every block is also compiled to native code (on x86-64 at
   its 32nd entry, `XTENSA_JIT_HOT`; as it is decoded on AArch64) with the
   same exit rules, so the interpreter is the oracle (`--no-jit` must give identical output).
   ALU, shifts, moves, compares, all branches, and loads/stores through an inline probe of the
-  bus's TLB (`Bus::fast_mem`) are native; misses and peripheral addresses call bus helpers; everything else (calls, returns, `entry`, special registers, FPU, PIE, MAC16) calls
+  bus's TLB (`Bus::fast_mem`) are native; misses and peripheral addresses call bus helpers; x86-64 also compiles calls, `entry`, `loop`, single-precision FP and most PIE; everything else (special registers, MAC16 and, on AArch64, calls, returns, `entry`, FPU, PIE) calls
   back into `exec_insn` for that one instruction and continues natively. Guest registers are
   addressed as `ar[(windowbase*4 + n) & 63]` from the window base cached at block entry;
   the window-overflow pre-check is emitted once per frame count per block. The encoders,
-  `emu-core/src/jit_a64.rs` (about 100 instructions) and `emu-core/src/jit_x64.rs` (244 encodings
+  `emu-core/src/jit_a64.rs` (about 100 instructions) and `emu-core/src/jit_x64.rs` (316 encodings
   in its fixture), are checked against fixtures clang assembled; code lives in a `MAP_JIT`
   region on macOS and an RWX mapping on Linux (x86-64 needs no instruction-cache maintenance). The browser build has a second backend
   (`jit/wasm*.rs`): hot blocks become WebAssembly functions in the module's function table, with

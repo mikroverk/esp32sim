@@ -396,6 +396,8 @@ export const labels = new Map([
     ["(right Alt/Option) and press", "（右側 Alt／Option），再按"],
     [": a filter sweep over everything.", "，讓所有聲部一起掃頻。"],
     ["plays the page's part alone; again brings the others back.", "可單獨播放目前頁面的聲部，再按一次恢復全部聲部。"],
+    ["After a minute without a key the screen shows the planets; pressing", "一分鐘未按鍵後，螢幕會顯示行星；按"],
+    ["twice shows them at once. Any key brings the page back.", "兩次即可立即顯示行星。按任意鍵返回原畫面。"],
     ["If the sound breaks up, look at the speed above the screen: below 100% this computer cannot keep up. The first half minute is the slowest.", "如果聲音斷斷續續，請查看螢幕上方的速度。低於 100% 表示這台電腦跟不上播放速度，前 30 秒通常最慢。"],
     ["Reloading the page starts ORRERY from the beginning, without your changes.", "重新整理網頁會讓 ORRERY 從頭開始，先前的變更不會保留。"],
     ["The whole manual", "完整手冊"],

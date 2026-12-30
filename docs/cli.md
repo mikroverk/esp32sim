@@ -36,8 +36,10 @@ default too, with 16 MB of flash ([esp32p4.md](esp32p4.md)).
 | `--usb-host F` | (P4, S3, S31) a USB host on the USB-OTG port (high speed on the P4 and S31, full speed on the S3), running the commands in F (below) from power-up; the run then goes on to `--max-seconds`. On the S3 the host sees the device only once the firmware gives the internal PHY to USB-OTG (TinyUSB does). See [esp32p4.md](esp32p4.md), "USB", and [peripherals.md](peripherals.md) |
 | `--coproc c6:KEY=VALUE,...` | (P4) an ESP32-C6 co-processor on SDIO slot 1, run in lock-step with the P4 (below); `--wifi` and `--net` then go to the C6's radio |
 | `--board atech14\|waveshare-cam\|waveshare-lcd4b\|waveshare-amoled18-v2\|waveshare-amoled175\|stopwatch\|cardputer-adv\|none` | board model (default atech14); on the C5: `waveshare-c5-mini` (aliases `c5-mini`, `esp32-c5-mini-kit`) or `none`; on the C6: `waveshare-c6-lcd147`, `xiao-esp32c6` or `none`; on the P4: `waveshare-p4-lcd35` (rev ≥ 3) or `none`; on the S31: `mosaico` (alias `esp-mosaico`) or `none`; on the classic ESP32: `ttgo-tdisplay` (alias `tdisplay`), `cyd` (alias `esp32-2432s028`), `ulanzi-tc001` (alias `tc001`), `ai-thinker-cam` (alias `esp32cam`), `wroom32` (alias `esp32-wroom-32`), `waveshare-ros-driver` (aliases `ros-driver`, `ugv-rover`; `waveshare-ros-driver,sim=HOST:PORT` links it to a physics simulation and implies `--realtime`, [esp32.md](esp32.md#linking-a-physics-simulation)), `esp32dev-loopback` or `none`/`esp32dev`; on the S3: `custom` with `--device`; and on the classic ESP32, the S3 and the C6: `socket:PATH` or `tcp:HOST:PORT`, a board in another process ([socket-board.md](socket-board.md)) |
-| `--board custom`, `--device SPEC` (repeatable) | (S3) a bare board with nothing but the parts you wire on it, each on its real bus. SPEC is `BUS:ADDR:MODEL` for I2C (bus 0 or 1, address 0x08 to 0x77 in decimal or `0x` hex), `PIN:LEDS:ws2812`, `SCLK:MOSI:CS:DC:st7735`, `ili9341`, `ili9486`, `ili9488`, `gc9b72`, `ssd1351` or `ssd1351-128x96`, `SCLK:MOSI:CS:RS:ili9225`, `SCLK:MOSI:CS:RS:nt7534`, `SCLK:MOSI:CS:st7920`, `HOST:WIDTH:HEIGHT:XOFF:co5300`, `WR:RS:CS:D0:D1:D2:D3:D4:D5:D6:D7:ili9341` (or `ili9486`, `ili9488`) on an 8-bit 8080 bus. Models: `tmp102`, `max30205`, `adxl345`, `max30100`, `ms5611`, `ms5837`, `amg8833`, `ina226`, `bmp180`, `bmp280`, `bmp388`, `bmp390`, `bmi160`, `bma400`, `bmi270`, `bmm150`, `qmc5883l`, `qmc5883p`, `lis2mdl`, `lsm303dlhc-accel`, `lsm303dlhc-mag`, `ft5x06`, `aht10`, `aht20`, `aht21`, `lsm6ds3`, `mpu6500`, `mpu6886`, `mpu9250`, `lis3dh`, `lis2dw12`, `sh1106`, `cardkb2`, `tcs34725`, `htu21d`, `sht21`, `si7021`, `max30102`, `vl6180x`, `pn532`, `serlcd`, `pcf8523`, `pcf8574`, `pcf8574a`, `mcp23008`, `mcp23017`, `drv2605l`, `rda5807m`. RDA5807M reserves both 0x10 and 0x11. MPU-9250 includes a bypass-gated AK8963 at I2C 0x0c (INT_PIN_CFG bit 1); the auxiliary master is not modelled. One device per (bus, address) and one panel per kind, both refused otherwise. The ST7735, ILI9341, ILI9486, ILI9488, ILI9225, GC9B72, SSD1351, NT7534 and ST7920 take software SPI or a GP-SPI host routed onto the same SCLK, MOSI and CS pins (the ST7920's CS is a GPIO held high). See [boards.md](boards.md), "`custom`" |
+| `--board custom`, `--device SPEC` (repeatable) | (S3) a bare board with nothing but the parts you wire on it, each on its real bus. SPEC is `BUS:ADDR:MODEL` for I2C (bus 0 or 1, address 0x08 to 0x77 in decimal or `0x` hex), `PIN:LEDS:ws2812`, `SCLK:MOSI:CS:DC:st7735`, `st7789` (also `st7789-240x240`, `st7789-170x320`, `st7789-135x240`), `ili9341`, `ili9486`, `ili9488`, `gc9b72`, `gc9d01`, `gc9a01`, `ssd1351` or `ssd1351-128x96`, `SCLK:MOSI:CS:RS:ili9225`, `SCLK:MOSI:CS:RS:nt7534`, `SCLK:MOSI:CS:st7920`, `HOST:WIDTH:HEIGHT:XOFF:co5300`, `WR:RS:CS:D0:D1:D2:D3:D4:D5:D6:D7:ili9341` (or `ili9486`, `ili9488`) on an 8-bit 8080 bus. Models: `tmp102`, `max30205`, `adxl345`, `max30100`, `ms5611`, `ms5837`, `amg8833`, `ina226`, `bmp180`, `bmp280`, `bmp388`, `bmp390`, `bmi160`, `bma400`, `bmi270`, `bmm150`, `qmc5883l`, `qmc5883p`, `lis2mdl`, `lsm303dlhc-accel`, `lsm303dlhc-mag`, `ft5x06`, `aht10`, `aht20`, `aht21`, `lsm6ds3`, `mpu6500`, `mpu6886`, `mpu9250`, `lis3dh`, `lis2dw12`, `sh1106`, `cardkb2`, `tcs34725`, `htu21d`, `sht21`, `si7021`, `max30102`, `vl6180x`, `pn532`, `serlcd`, `pcf8523`, `pcf8574`, `pcf8574a`, `mcp23008`, `mcp23017`, `drv2605l`, `rda5807m`, `si5351`. RDA5807M reserves both 0x10 and 0x11. MPU-9250 includes a bypass-gated AK8963 at I2C 0x0c (INT_PIN_CFG bit 1); the auxiliary master is not modelled. One device per (bus, address) and one panel per kind, both refused otherwise, except that two GC9D01/GC9A01 may share the bus, each on its own CS. The ST7735, ST7789, ILI9341, ILI9486, ILI9488, ILI9225, GC9B72, GC9D01, GC9A01, SSD1351, NT7534 and ST7920 take software SPI or a GP-SPI host routed onto the same SCLK, MOSI and CS pins (the ST7920's CS is a GPIO held high). See [boards.md](boards.md), "`custom`" |
 | `--strap HEX`, `--reset-cause HEX`, `--efuse-regs F`, `--regs-init F` | reproduce a real chip's boot state (used by the differential tests) |
+| `--efuse-user-data TEXT` | (S3) 1 to 32 bytes of text in eFuse BLOCK3 (BLOCK_USR_DATA), padded with zeros, as `espefuse burn_block_data BLOCK3` leaves it: a serial number, for example. Applied after `--efuse-regs` |
+| `--efuse-hmac-key N:HEX` (repeatable) | (S3) a 32-byte key (64 hexadecimal digits, in the order of the key file) in eFuse BLOCK_KEY`N` (0 to 5) with purpose HMAC_UP, as `espefuse burn_key` leaves it: read-protected, so firmware reads zeros and only `esp_hmac_calculate` can use it. Use test keys: a command line is visible to other processes. Applied after `--efuse-regs` |
 | `--no-reboot` | stop at the first chip reset instead of rebooting from ROM |
 | `--flash-at OFFSET=FILE` (repeatable) | write a file into flash at a hex offset — a data partition's contents (the panel's `demo` partition takes `energydata.json`) |
 | `--stub SYMBOL[=value]` (repeatable) | return `value` (default 0) immediately when execution reaches the function's entry; numeric function addresses require a `0x` prefix; accepts decimal, `0x` hex, `true` (1) or `false` (0); rejects invalid values |
@@ -119,6 +121,7 @@ the final image of a one-shot run uses it, a harness that wants "configure once,
 | `--inject DATA`, `--inject-on TEXT` (both repeatable) | DATA into UART0's receive FIFO, with `\n`, `\r`, `\t`, `\\` and `\xNN` (00 to 7f) for control characters. The first `--inject-on` pairs with the first `--inject`, and so on, and holds it back until UART0 has printed TEXT; an `--inject` left without a trigger goes in at the start. They are action-script steps (`waituart0` without a timeout, then `uart0`), so the triggered pairs form one chain: each trigger is looked for after the previous payload went in, as the prompts of a dialogue come in turn. `--inject-on` is not available with `--script`, whose actions its waits would hold back: put `waituart0` and `uart0` lines in the script instead; a plain `--inject` goes in at the start alongside the script. TEXT is taken as written |
 | `--uart-tcp HOST:PORT` | UART0's bytes both ways over a TCP socket, raw, to one client at a time: esptool and espefuse connect with `--port socket://HOST:PORT` (below). Port 0 picks a free port; the address is printed as `[emu] UART0 on tcp ...`. A second client waits until the first closes; without a client UART0's output is dropped. UART0 no longer goes to stdout, the USB-Serial/JTAG console still does. Implies `--realtime`, whose pacing step polls the socket |
 | `--uart1-tcp HOST:PORT` | the same for UART1: a host script plays a serial device (a GPS, a modem) wired to the firmware's UART1, while UART0 stays on stdout (checked with IDF's `peripherals/uart/uart_echo` on the C3) |
+| `--uart1-link listen:HOST:PORT\|connect:HOST:PORT` | UART1 wired to the UART1 of another `esp32sim` process, for a product with two chips: one side listens, the other connects, each waiting up to 60 s for the other. Port 0 picks a free port; the address is printed as `[emu] UART1 link listening on ...`. The socket has no authentication: use a loopback address. Both run in lock-step, swapping bytes every 1 ms of emulated time, so a chip that emulates slowly cannot fall behind its neighbour's timeouts and a run is reproducible. A byte crosses at the next exchange and then arrives at the receiver's line rate, the first one included; one that finds the 128-byte receive FIFO full is lost with RXFIFO_OVF, as on a wire. At most 1 MiB waits to arrive: firmware that goes on sending faster than its baud ends the peer's run with an error. Baud mismatches and other wires (GPIO) are not modelled. When one run ends, the other goes on alone. If the link breaks (the peer stops answering for 60 s, or is not an emulator) the run ends with exit code 1, its reports and files written; `--timeout` and signals also work while waiting for the peer. Not on the S31, whose UART1 takes no input, nor with `--uart1-tcp`, `--usb-host`, `--cooja` or `--coproc` |
 | `--console usb\|uart0\|both\|all\|none`, `--console-prefix` | which consoles to print |
 | `--realtime` | pace to wall time without the UI |
 | `--web PORT [--web-dir DIR]` | browser UI (implies real time). With `--wifi` the page gets a Network panel: the station's Ethernet frames live (time, ↑ sent / ↓ received, a dissection summary from [dpkt-js](https://www.npmjs.com/package/dpkt-js) 0.1.0, vendored under web/vendor/dpkt-js and loaded when the panel is first opened or a row clicked; until then, length and hex), a filter, pause, clear, the dissection tree of a clicked frame and a pcap download of the frames the page received. They arrive as binary WebSocket messages `[5][dir: 0 sent, 1 received][emulated µs, u64 LE][frame]`, only while a page is connected; at most 512 frames or 1 MiB wait between pushes, the rest are dropped |
@@ -184,7 +187,7 @@ Where esp32sim differs from Espressif's esp-emu, whose flag names these follow:
 | Flag | Meaning |
 | --- | --- |
 | `--wav F` | audio captured from I2S (whichever controller played) |
-| `--tft-png F`, `--gram-png F` | display frame (visible, scaled) / raw GRAM |
+| `--tft-png F`, `--gram-png F` | display frame (visible, scaled) / raw GRAM. A board with several panels writes the others next to F as `NAME-2.png`, `NAME-3.png`, and names them all at the end of the run |
 | `--display-rotate 0\|90\|180\|270` | for a panel mounted turned: `--tft-png` saves the view turned that many degrees clockwise, a script's `touch` is a point of that view, and the `--web` page starts with it, as with its `?rotate=` (which still wins). `--gram-png` and the frames and touches on the web socket stay the panel's own. It is about the panel `--tft-png` saves, the first of several on `--board custom`. The page draws the Atech kit's TFT in a layout of its own, which does not turn. A board without a display refuses the option |
 | `--no-dump` | skip the register dump at exit |
 | `--adc PIN` | (repeatable) last completed ADC conversion on that GPIO: 12-bit raw count and generation |
@@ -227,7 +230,7 @@ Pads, units and the voltage curve are in [peripherals.md](peripherals.md#host-ad
 | `--vcd F` | GPIO edges and interrupt lines as a VCD waveform (1 ps units); retains block execution |
 | `--debug AREAS` | what the model prints: device names or prefixes (`spi`, `usb`, `i2c`, `wifi`, `gdma`, `sha`, `rsa`, `lcd_cam`, `sdmmc`, `usb_otg` for the USB-OTG core and the host's link; `usb` also takes USB-Serial/JTAG), `net`, `wifi-frames`, `aes`, `rom`, `mmio`, `rt`; also `ESP_EMU_DEBUG=a,b` |
 | `--log-periph` | log the first access to every unknown peripheral register |
-| `--no-jit` | run blocks through the interpreter instead of native code (AArch64 and x86-64 hosts on macOS and Linux compile blocks to machine code by default; the RISC-V chips only on AArch64); the two must produce identical results, so this is the oracle when something looks wrong |
+| `--no-jit` | run blocks through the interpreter instead of native code (AArch64 and x86-64 hosts on macOS and Linux compile blocks to machine code by default, and on Windows x86-64 the classic ESP32 and the S3 do); the two must produce identical results, so this is the oracle when something looks wrong |
 | `--stop-after-exceptions N` | stop after N exceptions |
 | `--regtrace F`, `--regtrace-from-pc PC`, `--regtrace-max N` | register trace file for `hw/compare.py` |
 
@@ -235,8 +238,8 @@ Environment: `ESP_EMU_DEBUG=wifi,spi,net` is `--debug` for every run (the older
 `ESP_EMU_DEBUG_SPI`, `ESP_EMU_DEBUG_NET`, `ESP_EMU_LOG_ALL`, `ESP_EMU_RT_LOG`... still work as aliases).
 `RV32_JIT=0` keeps the RISC-V chips' decoded blocks (C3, C5, C6, P4 and S31) but runs them through the interpreter
 (`--no-jit` runs no blocks either), and `RV32_JIT_HOT=N` compiles a block after N whole runs instead of 32.
-Both are read once per process. The RV32 JIT has AArch64 and WebAssembly backends; on other hosts the blocks run
-without it. The Xtensa JIT (classic ESP32, S3) also has an x86-64 backend. There, `XTENSA_JIT_HOT=N`
+Both are read once per process. The RV32 JIT has AArch64, x86-64 (both on macOS and Linux) and WebAssembly backends;
+on other hosts the blocks run without it. The Xtensa JIT (classic ESP32, S3) has the same three, and the x86-64 one on Windows too. On x86-64, `XTENSA_JIT_HOT=N`
 compiles an Xtensa block at its Nth entry (default 32; 0 compiles it as it is decoded); a resumed
 continuation after a budget cut counts as an entry. A value that is not a number from 0 to 65535 is
 ignored and the default used. On AArch64 every block is compiled as it is decoded and the variable
@@ -604,13 +607,20 @@ applies a touch at time zero. `adc` and `adcwave` also support classic ADC pads.
 
 ## I2S microphone input
 
-Standard I2S RX supports 16/24/32-bit mono or stereo on S3 controllers 0/1,
-C3/C6 controller 0 and S31 controllers 0/1 (through the AHB-GDMA, also as the
-full-duplex slave RX that runs on the TX clock, as ESP-IDF sets it up when TX and
-RX share a port). S3 controller 0 also accepts PDM-to-PCM RX at 16 bits.
+Standard I2S RX supports 16/24/32-bit mono or stereo, and TDM RX up to 16 slots (the S3, C3 and C6
+allow 128 bits in a frame, `I2S_LL_SLOT_FRAME_BIT_MAX` in IDF v5.5.4's `i2s_ll.h`: 8 slots of 16 bits), on
+S3 controllers 0/1, C3/C6 controller 0 and S31 controllers 0/1 (through the AHB-GDMA).
+S3, C3 and S31 also run the full-duplex slave RX on the TX clock, as ESP-IDF sets it
+up when TX and RX share a port. S3 controller 0 also accepts PDM-to-PCM RX at 16 bits.
 `--i2s-tone 0:1000:0.5` supplies a continuous 1 kHz sine at half full scale;
 `--mic-wav 0:speech.wav` plays a recording once; omit both for silence. The
 source survives software resets.
+
+In TDM the stereo pair repeats over the slots: left on slots 0, 2, 4..., right on 1, 3, 5....
+An ES7210 sends MIC1, MIC3, MIC2, MIC4 in slots 0 to 3, so on a board that wires the
+speaker reference to MIC3 the left channel is the voice and the right one the echo
+reference. Give such a board a stereo file with a silent right channel: a mono file
+puts the voice on the reference too, and the echo canceller removes it.
 
 Rust hosts use `SocBus::i2s_input(port)` to access `PcmInput`. `push(&[[left, right]])`
 queues signed 16-bit stereo frames at the firmware's programmed sample rate.
@@ -625,7 +635,7 @@ pads each sample to 4 bytes. An unprogrammed RX_EOF_NUM uses the hardware reset 
 
 Input attaches to a controller at the PCM/DMA boundary. It does not simulate GPIO
 wiring, serial bit timing, or PDM filter response. Raw PDM, external slave clocks,
-more than two slots, companding, and reversed bit/byte order are unsupported.
+companding, and reversed bit/byte order are unsupported.
 C3/C6 and S3 controller 1 have no hardware PDM-to-PCM converter, so their raw PDM
 mode does not consume this PCM source. Existing I2S TX capture is unchanged.
 

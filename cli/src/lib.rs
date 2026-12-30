@@ -31,11 +31,13 @@ fn help(chip: &str, code: i32) -> ! {
     eprintln!("                        classic, S3, C6: socket:PATH or tcp:HOST:PORT, a board in another process: docs/socket-board.md)");
     eprintln!("  --device SPEC         (S3) with --board custom, wire one device onto the bare module; repeatable.");
     eprintln!("                        Each bus takes only its real wiring, the trailing field being the model:");
-    eprintln!("                        I2C     BUS:ADDR:MODEL   tmp102, max30205, adxl345, ina226, amg8833, ms5611, ms5837, max30100, bmp180, bmp280, bmp388, bmp390, bma400, bmi160, bmi270, bmm150, qmc5883l, qmc5883p, lis2mdl, lsm303dlhc-accel, lsm303dlhc-mag, ft5x06, aht10, aht20, aht21, lsm6ds3, mpu6500, mpu6886, mpu9250, lis3dh, lis2dw12, sh1106, cardkb2, tcs34725, htu21d, sht21, si7021, max30102, vl6180x, pn532, serlcd, pcf8523, pcf8574, pcf8574a, mcp23008, mcp23017, drv2605l, rda5807m");
+    eprintln!("                        I2C     BUS:ADDR:MODEL   tmp102, max30205, adxl345, ina226, amg8833, ms5611, ms5837, max30100, bmp180, bmp280, bmp388, bmp390, bma400, bmi160, bmi270, bmm150, qmc5883l, qmc5883p, lis2mdl, lsm303dlhc-accel, lsm303dlhc-mag, ft5x06, aht10, aht20, aht21, lsm6ds3, mpu6500, mpu6886, mpu9250, lis3dh, lis2dw12, sh1106, cardkb2, tcs34725, htu21d, sht21, si7021, max30102, vl6180x, pn532, serlcd, pcf8523, pcf8574, pcf8574a, mcp23008, mcp23017, drv2605l, rda5807m, si5351");
     eprintln!("                        mpu9250 includes an AK8963 at 0x0c, enabled by INT_PIN_CFG.BYPASS_EN");
     eprintln!("                                                 (e.g. 0:0x76:bmp280, 0:0x38:aht20, 0:0x3c:sh1106)");
     eprintln!("                        WS2812  PIN:LEDS:ws2812  an addressable strip on an RMT data pin");
-    eprintln!("                        SPI     SCLK:MOSI:CS:DC:st7735|ili9341|ili9486|ili9488|gc9b72  a bit-banged DCS panel");
+    eprintln!("                        SPI     SCLK:MOSI:CS:DC:st7735|st7789|ili9341|ili9486|ili9488|gc9b72|gc9d01|gc9a01  a bit-banged DCS panel");
+    eprintln!("                                                 (two gc9d01/gc9a01 may share the bus, each on its own CS)");
+    eprintln!("                                                 (st7789-240x240, st7789-170x320, st7789-135x240: the smaller glasses)");
     eprintln!("                        SPI     SCLK:MOSI:CS:RS:ili9225  a 176x220 panel with its own index/data registers");
     eprintln!("                        SPI     SCLK:MOSI:CS:DC:ssd1351|ssd1351-128x96  a colour OLED");
     eprintln!("                        SPI     SCLK:MOSI:CS:RS:nt7534|st7565  a 128x64 monochrome panel");
@@ -62,6 +64,7 @@ fn help(chip: &str, code: i32) -> ! {
     eprintln!("  --inject DATA, --inject-on TEXT   DATA (\\n, \\r escapes) into UART0, at the start or once UART0 printed TEXT");
     eprintln!("  --uart-tcp H:P        UART0 bytes over TCP: esptool --port socket://H:P (with --strap for download mode);");
     eprintln!("                        --uart1-tcp H:P the same for UART1");
+    eprintln!("  --uart1-link listen:H:P|connect:H:P   wire UART1 to another emulator's, both on one emulated clock");
     eprintln!("  --tft-png F, --wav F  save the display / the audio at the end of the run");
     eprintln!("  --display-rotate N    the panel is mounted turned: --tft-png and script touches are of the view turned N degrees");
     eprintln!("                        clockwise (0, 90, 180, 270), and the --web page starts with it, as with its ?rotate=N");
@@ -150,6 +153,24 @@ mod interrupt {
     pub fn pending() -> bool { false }
 }
 
+/// Windows runs a process without a visible window at EcoQoS: efficiency cores, reduced clock. The S3 ran
+/// 2.6 times slower that way on an i9-12900 (EX284), so ask for full speed. A refusal changes nothing.
+#[cfg(windows)]
+fn full_speed() {
+    #[repr(C)] struct PowerThrottling { version: u32, control: u32, state: u32 }
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetCurrentProcess() -> *mut std::ffi::c_void;
+        fn SetProcessInformation(process: *mut std::ffi::c_void, class: i32, info: *const PowerThrottling, size: u32) -> i32;
+    }
+    // PROCESS_POWER_THROTTLING_EXECUTION_SPEED (1) controlled and off; class 4 is ProcessPowerThrottling.
+    let info = PowerThrottling { version: 1, control: 1, state: 0 };
+    // SAFETY: the pseudo-handle needs no closing, and `info` outlives the call with its exact size.
+    unsafe { SetProcessInformation(GetCurrentProcess(), 4, &info, std::mem::size_of::<PowerThrottling>() as u32); }
+}
+#[cfg(not(windows))]
+fn full_speed() {}
+
 fn apply_adc_raw<S: Soc>(m: &mut Machine<S>, specs: &[(u8, u16)]) {
     for &(pin, raw) in specs {
         if !m.bus.adc_set_raw(pin, raw) { usage_error(&format!("--adc-raw: GPIO{pin} is not an ADC pad on this chip")); }
@@ -216,6 +237,8 @@ pub struct Opts {
     pub flash_octal: bool,
     pub boot: Option<String>, pub flash_mb: Option<usize>, pub psram_mb: Option<usize>,
     pub mac: Option<[u8; 6]>, pub strap: Option<u32>, pub reset_cause: Option<u32>, pub efuse_regs: Option<String>, pub regs_init: Option<String>,
+    /// `--efuse-user-data TEXT`: BLOCK3; `--efuse-hmac-key N:HEX`: BLOCK_KEYn with purpose HMAC_UP (S3)
+    pub efuse_user_data: Option<[u8; 32]>, pub efuse_hmac_keys: Vec<(u32, [u8; 32])>,
     /// `--sd IMAGE` (copy-on-write) or `--sd-rw IMAGE` (write-through): a card in the SD socket,
     /// with `--sd-prg-us` and `--sd-serial`
     pub sd: Option<(String, bool)>, pub sd_prg_us: Option<u64>, pub sd_serial: Option<u32>, pub sd_timing: bool,
@@ -238,6 +261,8 @@ pub struct Opts {
     pub exit_on: Option<String>, pub timeout: Option<std::time::Duration>, pub injects: Vec<String>, pub inject_ons: Vec<String>,
     /// `--uart-tcp HOST:PORT`, `--uart1-tcp HOST:PORT`: UART0 / UART1 bytes over a TCP socket (esptool's `socket://`)
     pub uart_tcp: Option<String>, pub uart1_tcp: Option<String>,
+    /// `--uart1-link listen:HOST:PORT|connect:HOST:PORT`: UART1 wired to another emulator's, in lock-step
+    pub uart1_link: Option<esp_soc::uart_link::LinkSpec>,
     pub console: Option<String>, pub console_prefix: bool, pub realtime: bool, pub web_port: Option<u16>, pub web_dir: Option<String>, pub no_reboot: bool,
     pub i2s_tone: Vec<String>,
     pub mic_wav: Vec<String>,
@@ -252,6 +277,22 @@ pub struct Opts {
     pub cooja: bool, pub cooja_slice_us: u64, pub cooja_verbose: bool, pub cooja_rx_at_end: bool,
     /// `--coproc c6:KEY=VALUE,...`: an ESP32-C6 co-processor on the P4's SDIO bus (`cosim`)
     pub coproc: Option<String>,
+}
+
+fn efuse_text(text: &str) -> Option<[u8; 32]> {
+    let mut block = [0; 32];
+    block.get_mut(..text.len()).filter(|b| !b.is_empty())?.copy_from_slice(text.as_bytes());
+    Some(block)
+}
+
+/// `N:HEX`: an eFuse key block, 0 to 5, and its 32 bytes in the order of `espefuse`'s key file.
+fn efuse_key(spec: &str) -> Option<(u32, [u8; 32])> {
+    let (n, digits) = spec.split_once(':')?;
+    let n = n.parse().ok().filter(|n| *n < 6)?;
+    if digits.len() != 64 || !digits.bytes().all(|b| b.is_ascii_hexdigit()) { return None; }
+    let mut key = [0; 32];
+    for (i, b) in key.iter_mut().enumerate() { *b = u8::from_str_radix(&digits[2 * i..2 * i + 2], 16).ok()?; }
+    Some((n, key))
 }
 
 pub fn parse(args: &[String], default_chip: &str) -> Opts {
@@ -289,6 +330,8 @@ pub fn parse(args: &[String], default_chip: &str) -> Opts {
             "--strap" => o.strap = Some(hex(&next(), "strap")),
             "--reset-cause" => o.reset_cause = Some(hex(&next(), "reset-cause")),
             "--efuse-regs" => o.efuse_regs = Some(next()),
+            "--efuse-user-data" => o.efuse_user_data = Some(efuse_text(&next()).unwrap_or_else(|| usage_error("--efuse-user-data: expected 1 to 32 bytes of text"))),
+            "--efuse-hmac-key" => o.efuse_hmac_keys.push(efuse_key(&next()).unwrap_or_else(|| usage_error("--efuse-hmac-key: expected N:HEX, a key block 0 to 5 and 64 hexadecimal digits"))),
             "--regs-init" => o.regs_init = Some(next()),
             "--board" => o.board = next(),
             "--device" => o.devices.push(next()),
@@ -324,6 +367,7 @@ pub fn parse(args: &[String], default_chip: &str) -> Opts {
             "--inject-on" => o.inject_ons.push(next()),
             "--uart-tcp" => o.uart_tcp = Some(next()),
             "--uart1-tcp" => o.uart1_tcp = Some(next()),
+            "--uart1-link" => o.uart1_link = Some(next().parse().unwrap_or_else(|e| usage_error(&format!("--uart1-link: {e}")))),
             "--console" => o.console = Some(next()),
             "--console-prefix" => o.console_prefix = true,
             "--realtime" => o.realtime = true,
@@ -406,6 +450,12 @@ pub fn parse(args: &[String], default_chip: &str) -> Opts {
     if o.inject_ons.len() > o.injects.len() { usage_error("each --inject-on needs an --inject: they pair up in the order given"); }
     if !o.inject_ons.is_empty() && o.script.is_some() { usage_error("--inject-on with --script: the waits would hold the script back; put them in the script (waituart0, uart0)"); }
     if o.uart_tcp.is_some() && o.uart_tcp == o.uart1_tcp && !o.uart_tcp.as_deref().is_some_and(|a| a.ends_with(":0")) { usage_error("--uart-tcp and --uart1-tcp need different addresses"); }
+    if (o.efuse_user_data.is_some() || !o.efuse_hmac_keys.is_empty()) && !matches!(o.chip.as_str(), "s3" | "esp32s3") { usage_error("--efuse-user-data and --efuse-hmac-key: only on the S3 so far"); }
+    if o.uart1_link.is_some() {
+        for (flag, on) in [("--uart1-tcp", o.uart1_tcp.is_some()), ("--usb-host", o.usb_host.is_some()), ("--cooja", o.cooja), ("--coproc", o.coproc.is_some())] {
+            if on { usage_error(&format!("--uart1-link is not available with {flag}")); }
+        }
+    }
     if let Some(spec) = socket_board::Endpoint::parse(&o.board) {
         if let Err(e) = spec { usage_error(&e); }
         if !matches!(o.chip.as_str(), "esp32" | "s3" | "esp32s3" | "c6" | "esp32c6") { usage_error("--board socket:/tcp: the classic ESP32, the S3 and the C6 so far (--chip esp32, s3 or c6)"); }
@@ -441,6 +491,7 @@ pub fn parse(args: &[String], default_chip: &str) -> Opts {
 fn find_rom(name: &str) -> Option<PathBuf> { esp_soc::rom::find(name) }
 
 pub fn run_cli(default_chip: &str) {
+    full_speed();
     let args: Vec<String> = std::env::args().collect();
     let mut o = parse(&args, default_chip);
     if o.cam_stream.is_some() != o.cam_size.is_some() { usage_error("--cam-stream and --cam-size must be supplied together"); }
@@ -689,6 +740,8 @@ fn setup_s3(o: &Opts) -> esp32s3::Machine {
         eprintln!("[emu] loaded {} efuse words from {}", n, p);
         m.bus.periph.route_usb_phy();   // eFuse USB_PHY_SEL may give the internal PHY to USB-OTG
     }
+    if let Some(data) = &o.efuse_user_data { m.bus.periph.efuse.burn_user_data(data); }
+    for (n, key) in &o.efuse_hmac_keys { m.bus.periph.efuse.burn_hmac_key(*n, key); }
     if let Some(p) = &o.regs_init {
         let txt = std::fs::read_to_string(p).expect("regs-init file");
         let mut n = 0;
@@ -1040,6 +1093,7 @@ fn set_display_rotate<S: Soc>(m: &mut Machine<S>, o: &Opts) {
 
 /// Everything after the chip is set up: images, boot, observers, the run, the reports.
 fn run<S: Soc>(mut m: Machine<S>, o: &Opts) {
+    if o.uart1_link.is_some() && m.bus.uart_link_input(1, &[]).is_none() { usage_error(&format!("--uart1-link: --chip {} has no UART1 that takes input", o.chip)); }
     let approximate = o.approximate_timing.then(|| {
         let mut config = esp32s3::ApproximateTimingConfig::default();
         if o.approximate_cache && o.approximate_memory.is_none() {
@@ -1076,7 +1130,16 @@ fn run<S: Soc>(mut m: Machine<S>, o: &Opts) {
     let signal_poll = o.flash_file.is_some();
     if signal_poll { interrupt::install(); }
     let (reboot, app) = (!o.no_reboot && boot == "rom", boot == "app");
-    let (insns, ended) = match cmds { Some(cmds) => run_usb_host(&mut m, &cmds, o.max_insns, reboot, app), None => (o.max_insns, None) };
+    let mut link_failed = false;
+    let (insns, ended) = match (cmds, &o.uart1_link) {
+        (Some(cmds), _) => run_usb_host(&mut m, &cmds, o.max_insns, reboot, app),
+        (None, Some(spec)) => {
+            let (insns, ended, failed) = run_linked(&mut m, spec, o.max_insns, reboot, app);
+            link_failed = failed;
+            (insns, ended)
+        }
+        (None, None) => (o.max_insns, None),
+    };
     let stop = match ended {
         Some(stop) => stop,
         None => run_with_reboots(&mut m, insns, reboot, app, signal_poll),
@@ -1093,12 +1156,14 @@ fn run<S: Soc>(mut m: Machine<S>, o: &Opts) {
         eprintln!("[emu] approximate memory totals [internal, ROM, flash, PSRAM, MMIO]: {:?}", model.memory.borrow().stats);
         if let Some(cache) = &model.cache { eprintln!("[emu] approximate physical data cache: {:?}", cache.borrow().stats()); }
     }
-    // --exit-on matched: 0, as for any run that ends; --timeout: 124, as coreutils `timeout`; --exit-on never matched: 1.
+    // --exit-on matched: 0, as for any run that ends; --timeout: 124, as coreutils `timeout`; --exit-on never matched, or
+    // the link of --uart1-link broke: 1.
     // The machine goes first: what it writes on drop (--regtrace's buffer) is not lost to `exit`.
     let ended = m.host.ended;
     drop(m);
     if !saved { std::process::exit(1); }
     if interrupted { std::process::exit(130); }
+    if link_failed { std::process::exit(1); }
     match ended {
         Some(esp_soc::HostEnd::Timeout) => std::process::exit(124),
         None if o.exit_on.is_some() => std::process::exit(1),
@@ -1147,6 +1212,47 @@ fn run_usb_host<S: Soc>(m: &mut Machine<S>, cmds: &[(usize, esp_soc::usb_host::s
     if port.ended.is_none() && port.m.max_cycles == 0 { port.m.drain_console(); port.ended = Some(Stop::Halted); }
     let ended = port.ended.or((port.insns == 0).then_some(Stop::MaxInsns));
     (port.insns, ended)
+}
+
+/// `--uart1-link`: meet the peer, then run a slice, swap UART1 bytes with it, repeat. Returns as `run_usb_host` does, and
+/// whether the link broke, which ends the run (its reports and files are still written); when the peer's run ends first
+/// this one goes on alone, as a chip whose neighbour lost power.
+fn run_linked<S: Soc>(m: &mut Machine<S>, spec: &esp_soc::uart_link::LinkSpec, insns: u64, reboot: bool, app: bool) -> (u64, Option<Stop>, bool) {
+    use esp_soc::{uart_link::{Exchange, UartLink, SLICE_NS}, usb_host::UsbPort};
+    let deadline = m.host.deadline;
+    // `interrupt` only notes signals in a run with a --flash-file; without one a signal ends the process.
+    let mut stop = || interrupt::pending() || deadline.is_some_and(|at| std::time::Instant::now() >= at);
+    let mut port = CliPort { m, insns, reboot, app, ended: None };
+    let linked = (|| -> std::io::Result<()> {
+        let Some(mut link) = UartLink::open(spec, &mut stop)? else { return Ok(()) };
+        eprintln!("[emu] UART1 linked to another emulator ({spec:?})");
+        port.m.host.uart1_link = Some(Vec::new());
+        let mut t_ns = 0;
+        loop {
+            t_ns += SLICE_NS;
+            let ran = port.run_until(t_ns);
+            port.m.drain_console();
+            let sent = port.m.host.uart1_link.replace(Vec::new()).unwrap_or_default();
+            // The last slice crosses too: the peer gets what this chip sent before its run ended.
+            let got = match link.exchange(&sent, &mut stop)? {
+                Exchange::Got(got) => got,
+                Exchange::Ended => { eprintln!("[emu] --uart1-link: the peer's run ended at t={:.3}s", port.m.seconds()); return Ok(()); }
+                Exchange::Stopped => return Ok(()),
+            };
+            if ran.is_err() || port.m.max_cycles == 0 || interrupt::pending() { return Ok(()); }
+            if port.m.bus.uart_link_input(1, &got) != Some(got.len()) {
+                return Err(std::io::Error::other(format!("the peer sends faster than UART1's baud: {} bytes wait", esp_periph::uart::LINK_QUEUE_MAX)));
+            }
+        }
+    })();
+    port.m.host.uart1_link = None;
+    // A wait that `--timeout` ended: this notes and reports it as anywhere else in the run.
+    port.m.drain_console();
+    if let Err(e) = &linked { eprintln!("[emu] --uart1-link: {e}"); }
+    if port.ended.is_none() && (port.m.max_cycles == 0 || linked.is_err()) { port.ended = Some(Stop::Halted); }
+    if port.ended.is_none() && interrupt::pending() { port.ended = Some(Stop::MaxInsns); }
+    let ended = port.ended.or((port.insns == 0).then_some(Stop::MaxInsns));
+    (port.insns, ended, linked.is_err())
 }
 
 /// The machine as the USB host's port sees it in a CLI run: `--max-insns` counts, and a chip reset
@@ -1442,7 +1548,7 @@ fn report<S: Soc>(m: &mut Machine<S>, o: &Opts, stop: Option<Stop>, dt: f64) {
       if m.vq_stats[0] > 0 { eprintln!("[emu] virtual quanta: runs, quanta, stopped at a device register, at waiti = {:?}", m.vq_stats); }
       if st.iter().any(|s| s.0 > 0) { let b0 = st[0]; let b1 = st.get(1).copied().unwrap_or((0, 0, 0, 0)); eprintln!("[emu] blocks: {} built ({} cache flushes) core0, {} ({}) core1; jit: {} compiled, {} KB code", b0.0, b0.1, b1.0, b1.1, b0.2 + b1.2, (b0.3 + b1.3) / 1024); } }
     if m.stub_hits > 0 { eprintln!("[emu] stubs hit {} times", m.stub_hits); }
-    if let Some(p) = &o.tft_png { match m.write_tft_png(p, 3) { Ok(()) => eprintln!("[emu] wrote {}", p), Err(e) => eprintln!("[emu] png: {}", e) } }
+    if let Some(p) = &o.tft_png { match m.write_tft_png(p, 3) { Ok(files) => eprintln!("[emu] wrote {}", files.join(", ")), Err(e) => eprintln!("[emu] png: {}", e) } }
     if let Some(p) = &o.gram_png { match m.write_gram_png(p) { Ok(()) => eprintln!("[emu] wrote {}", p), Err(e) => eprintln!("[emu] png: {}", e) } }
     if o.dump { eprintln!("{}", m.dump_regs()); }
 }

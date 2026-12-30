@@ -17,7 +17,7 @@ jobs:
           node-version: 24
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: wasm32-unknown-unknown
+          targets: wasm32-unknown-unknown,x86_64-pc-windows-msvc
       - uses: Swatinem/rust-cache@v2
       - name: Traditional Chinese demo catalog coverage
         run: node tools/test-zh-tw-catalog.mjs
@@ -51,14 +51,24 @@ jobs:
       # mikroverk/esp32sim-firmware and checked against the SHA-256 the script pins.
       - name: Fetch the ESP32-P4 example images
         run: tools/fetch-p4-firmware.sh
+      # The wasm test boots ORRERY, a page demo from the same repository.
+      - name: Fetch the ESP32-S3 demo images
+        run: tools/fetch-s3-firmware.sh
       - name: Build
         run: cargo build --release --workspace
       - name: Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Clippy (WASM JIT and differential tests)
         run: cargo clippy --release --target wasm32-unknown-unknown -p esp32sim-wasm --features jit-tests -- -D warnings
+      # Nothing here runs on Windows; this catches what does not compile there (the JIT, EcoQoS).
+      - name: Check (Windows)
+        run: cargo check --workspace --all-targets --target x86_64-pc-windows-msvc
       - name: Test (hermetic + golden outputs)
         run: ESP32SIM_ROM_DIR=$PWD/roms cargo test --release --workspace -- --include-ignored --skip external_
+      # Every native job has an RV32 JIT, and these tests compile a block on its first run: without this
+      # step nothing would compare the block interpreter (Windows, RV32_JIT=0) with `step`.
+      - name: RV32 decoded blocks without the JIT
+        run: RV32_JIT=0 cargo test --release -p riscv-rv32 --test blocks_differential
       - name: Virtual-quantum scheduler (native opt-in)
         run: ESP32SIM_VQ_NATIVE=1 cargo test --release -p esp32s3 --test machine --test virtual_stops
       - name: Build the wasm module
@@ -106,8 +116,8 @@ jobs:
         run: |
           . ./tools/wasm-rustflags.sh
           cargo build --release --target wasm32-unknown-unknown -p esp32sim-wasm --features jit-profile,cpu-profile
-  # The test job above (x86-64) runs the goldens with the Xtensa JIT's x86-64 backend; the RV32
-  # JIT and the AArch64 backends are compiled only here, so they run with the JIT in here.
+  # The test job above (x86-64) runs the goldens with the x86-64 backends of the Xtensa and RV32
+  # JITs; the AArch64 backends are compiled only here, so they run with the JIT in here.
   native-aarch64:
     runs-on: ubuntu-24.04-arm
     steps:

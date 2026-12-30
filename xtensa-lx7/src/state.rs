@@ -100,6 +100,9 @@ pub struct Cpu {
     pub ccount: u32,
     /// Provisional uniform fast-path cost, not a calibrated silicon price.
     pub approximate_cpi: u32,
+    /// The machine charges memory and control prices after every dispatch (`set_approximate_cpi`),
+    /// so a dispatch must stay one block. Not derivable from the CPI, which may be 1.
+    pub approximate_timing: bool,
     /// Provisional PIE issue experiments: 1=staging memory +1, 2=SRC.Q.LD +2.
     pub approximate_pie_mode: u32,
     pub approximate_pie_events: u64,
@@ -153,6 +156,8 @@ pub struct Cpu {
     pub blocks: crate::block::BlockCache,
     /// pcs that must start a block (the machine's stubs and probes), as a bloom over `block::pc_bit`
     pub boundary_bloom: u64,
+    /// the same pcs, sorted: native blocks are cut only there (EX284); empty: at every bloom hit
+    pub boundary_pcs: Vec<u32>,
     /// trap raised inside native code, handed back to `block::run_block`
     pub jit_trap: Option<crate::exec::Trap>,
     /// A helper ran in this CPU's current WASM wrapper call, requiring redispatch.
@@ -213,7 +218,7 @@ impl Cpu {
             ar: [0; NUM_AREGS], windowbase: 0, windowstart: 1,
             ps: 0x1f, sar: 0, lbeg: 0, lend: 0, lcount: 0, br: 0, scompare1: 0, acclo: 0, acchi: 0, m: [0; 4],
             epc: [0; 8], eps: [0; 8], excsave: [0; 8], depc: 0, vecbase: 0x4000_0000, exccause: 0, excvaddr: 0, debugcause: 0,
-            interrupt: 0, intenable: 0, ccount: 0, approximate_cpi: 1, approximate_pie_mode: 0, approximate_pie_events: 0, approximate_pie_cycles: 0, ccompare: [0; 3],
+            interrupt: 0, intenable: 0, ccount: 0, approximate_cpi: 1, approximate_timing: false, approximate_pie_mode: 0, approximate_pie_events: 0, approximate_pie_cycles: 0, ccompare: [0; 3],
             #[cfg(target_arch = "wasm32")]
             event_at: u32::MAX,
             cpenable: 0xff, prid, threadptr: 0, f64: [0; 3], lx6: false, misc: [0; 4],
@@ -225,7 +230,7 @@ impl Cpu {
             icache: vec![crate::decode::CacheEntry::EMPTY; crate::decode::ICACHE_SIZE],
             #[cfg(target_arch = "wasm32")]
             jit_helped: false,
-            blocks: crate::block::BlockCache::new(), boundary_bloom: 0, jit_trap: None, timing_extra: 0, price_control: false, icache_fill: 0, icache_misses: 0, fetch_cache: SharedFetchCache::default(),
+            blocks: crate::block::BlockCache::new(), boundary_bloom: 0, boundary_pcs: Vec::new(), jit_trap: None, timing_extra: 0, price_control: false, icache_fill: 0, icache_misses: 0, fetch_cache: SharedFetchCache::default(),
             #[cfg(target_arch = "wasm32")]
             fetch_ring: [[0; 2]; 64],
             #[cfg(target_arch = "wasm32")]

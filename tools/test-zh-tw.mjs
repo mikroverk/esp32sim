@@ -67,6 +67,19 @@ try {
     assert.equal(await page.textContent('#console'), 'clear');
     await page.locator('#wbLanguage').evaluate(el => el.click());
   }
+  // The ORRERY guide mixes text with a literal key label; keep the key unchanged in both languages.
+  await page.unrouteAll();
+  await page.goto(new URL('run.html?wasm&fw=orrery&lang=zh-TW', root).href);
+  await page.waitForFunction(() => document.documentElement.lang === 'zh-TW');
+  const planets = page.locator('.oh li').filter({ has: page.locator('kbd', { hasText: /^G0$/ }) });
+  await planets.waitFor({state:'attached'});
+  await page.waitForFunction(() => [...document.querySelectorAll('.oh li')].some(li => li.textContent.includes('螢幕會顯示行星')));
+  assert.match(await planets.textContent(), /一分鐘未按鍵後.*G0.*兩次即可立即顯示行星/);
+  assert.equal(await planets.locator('kbd').textContent(), 'G0');
+  await page.locator('#wbLanguage').evaluate(el => el.click());
+  assert.equal(await planets.textContent(), 'After a minute without a key the screen shows the planets; pressing G0 twice shows them at once. Any key brings the page back.');
+  await page.locator('#wbLanguage').evaluate(el => el.click());
+  await page.route('**/esp32sim.wasm*', route => route.abort());
   await page.goto(new URL('run.html?wasm&fw=c3-hello&lang=zh-TW', root).href);
   await page.waitForFunction(() => document.documentElement.lang === 'zh-TW');
   await page.evaluate(() => {

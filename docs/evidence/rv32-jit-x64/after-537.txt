@@ -1,0 +1,580 @@
+# AMD EPYC 9V74
+p4-hello main 7.876 7.815 8.041 7.831 7.787 7.882 7.907
+p4-hello merged 8.599 8.618 8.602 8.604 8.579 8.570 8.567
+p4-hello noattr 9.135 8.843 8.988 8.890 8.967 9.005 8.749
+c6-station-hostfwd main 1.961 1.964 1.964 1.969 1.978 1.965 1.962
+c6-station-hostfwd merged 2.415 1.791 1.815 1.802 1.782 1.791 1.794
+c6-station-hostfwd noattr 1.960 1.968 1.972 1.956 1.974 1.977 1.964
+c3-station-hostfwd main 2.893 2.883 2.881 2.868 2.861 2.882 2.890
+c3-station-hostfwd merged 2.556 2.567 2.588 2.534 2.579 2.570 2.572
+c3-station-hostfwd noattr 2.779 2.809 2.792 2.778 2.788 2.797 2.780
+c3-http main 0.541 0.512 0.514 0.510 0.516 0.514 0.518
+c3-http merged 0.366 0.378 0.364 0.369 0.369 0.363 0.364
+c3-http noattr 0.386 0.384 0.384 0.389 0.392 0.391 0.386
+c6-gatt main 0.321 0.330 0.319 0.313 0.313 0.315 0.328
+c6-gatt merged 0.246 0.252 0.249 0.248 0.249 0.249 0.247
+c6-gatt noattr 0.245 0.253 0.246 0.249 0.246 0.245 0.340
+s31-mosaico main 9.457 9.439 9.432 9.378 9.388 9.453 9.393
+s31-mosaico merged 7.568 7.574 7.557 7.597 7.589 7.555 7.563
+s31-mosaico noattr 7.504 7.518 7.537 7.542 7.508 7.527 7.528
+c3-coremark main 21.258 21.245 21.244
+c3-coremark merged 9.161 9.318 9.166
+c3-coremark noattr 9.663 9.723 9.691
+# AMD EPYC 9V74
+p4-hello main 6.102 6.223 6.077 6.058 6.044 5.889 6.086
+p4-hello merged 6.713 6.686 6.688 6.680 6.668 6.653 6.675
+p4-hello noattr 6.726 7.205 6.853 7.272 6.730 6.745 6.683
+c6-station-hostfwd main 1.534 1.526 1.534 1.536 1.513 1.517 1.513
+c6-station-hostfwd merged 1.390 1.391 1.397 1.392 1.390 1.382 1.386
+c6-station-hostfwd noattr 1.530 1.519 1.519 1.504 1.492 1.501 1.506
+c3-station-hostfwd main 2.244 2.213 2.219 2.228 2.231 2.231 2.238
+c3-station-hostfwd merged 1.980 1.981 1.967 1.983 1.980 1.993 1.972
+c3-station-hostfwd noattr 2.197 2.192 2.181 2.163 2.153 2.161 2.159
+c3-http main 0.402 0.401 0.398 0.401 0.406 0.407 0.401
+c3-http merged 0.282 0.282 0.284 0.296 0.291 0.294 0.292
+c3-http noattr 0.294 0.297 0.291 0.302 0.295 0.305 0.304
+c6-gatt main 0.245 0.253 0.249 0.252 0.249 0.259 0.247
+c6-gatt merged 0.194 0.199 0.194 0.195 0.196 0.199 0.194
+c6-gatt noattr 0.198 0.196 0.198 0.196 0.195 0.198 0.196
+s31-mosaico main 7.789 7.391 7.371 7.498 7.420 7.509 7.423
+s31-mosaico merged 5.926 5.920 5.950 5.928 5.916 5.921 5.903
+s31-mosaico noattr 5.858 5.882 5.879 5.892 5.863 5.882 5.884
+c3-coremark main 16.782 16.579 16.517
+c3-coremark merged 7.263 7.096 7.367
+c3-coremark noattr 7.576 7.494 7.569
+# AMD EPYC 9V74
+p4-hello main 7.824 7.841 7.779 7.885 7.832 7.859 7.786
+p4-hello merged 8.620 8.605 8.578 8.621 8.602 8.577 8.619
+p4-hello noattr 9.022 8.934 9.319 9.138 8.575 9.373 9.288
+c6-station-hostfwd main 1.991 1.977 1.985 1.967 1.987 1.961 1.983
+c6-station-hostfwd merged 1.785 1.793 1.786 1.799 1.803 1.789 1.870
+c6-station-hostfwd noattr 1.949 1.952 1.970 1.958 1.940 1.947 1.970
+c3-station-hostfwd main 2.878 2.870 2.872 2.909 2.868 2.875 2.894
+c3-station-hostfwd merged 2.541 2.555 2.553 2.560 2.556 2.548 2.536
+c3-station-hostfwd noattr 2.791 2.787 2.797 2.807 2.789 2.786 2.793
+c3-http main 0.516 0.512 0.515 0.521 0.518 0.514 0.512
+c3-http merged 0.366 0.365 0.365 0.367 0.369 0.365 0.370
+c3-http noattr 0.385 0.382 0.379 0.384 0.379 0.381 0.377
+c6-gatt main 0.315 0.315 0.316 0.315 0.314 0.317 0.316
+c6-gatt merged 0.244 0.245 0.250 0.243 0.252 0.252 0.246
+c6-gatt noattr 0.248 0.256 0.246 0.243 0.248 0.246 0.251
+s31-mosaico main 9.504 9.513 9.475 9.584 9.398 9.389 9.458
+s31-mosaico merged 7.581 7.592 7.610 7.586 7.591 7.579 7.599
+s31-mosaico noattr 7.543 7.493 7.504 7.525 7.517 7.532 7.522
+c3-coremark main 21.053 21.102 21.493
+c3-coremark merged 9.126 9.332 9.162
+c3-coremark noattr 9.670 9.663 9.714
+# AMD EPYC 9V45
+p4-hello main 3.919 4.265 4.016 4.003 3.888 4.009 4.082
+p4-hello merged 4.811 4.353 4.560 4.682 4.647 4.848 4.741
+p4-hello noattr 4.585 4.285 4.600 4.983 4.679 4.138 4.009
+c6-station-hostfwd main 1.022 1.064 1.025 1.029 1.037 1.046 1.050
+c6-station-hostfwd merged 0.977 1.049 0.957 0.973 1.002 0.967 0.974
+c6-station-hostfwd noattr 1.317 1.309 1.316 1.330 1.324 1.315 1.343
+c3-station-hostfwd main 1.376 1.333 1.348 1.441 1.537 1.593 1.611
+c3-station-hostfwd merged 1.335 1.312 1.276 1.302 1.323 1.313 1.357
+c3-station-hostfwd noattr 1.550 1.274 1.321 1.541 1.582 1.557 1.518
+c3-http main 0.299 0.289 0.299 0.294 0.296 0.291 0.327
+c3-http merged 0.210 0.202 0.208 0.211 0.211 0.208 0.204
+c3-http noattr 0.220 0.204 0.214 0.213 0.210 0.209 0.215
+c6-gatt main 0.177 0.168 0.180 0.174 0.173 0.178 0.182
+c6-gatt merged 0.151 0.138 0.138 0.137 0.138 0.138 0.140
+c6-gatt noattr 0.136 0.137 0.136 0.133 0.132 0.135 0.135
+s31-mosaico main 5.253 5.233 5.178 5.173 5.148 5.268 5.140
+s31-mosaico merged 4.248 4.333 4.228 4.217 4.222 4.248 4.115
+s31-mosaico noattr 4.178 4.164 4.207 4.273 4.153 4.172 4.265
+c3-coremark main 11.008 11.560 11.212
+c3-coremark merged 5.124 4.912 5.089
+c3-coremark noattr 5.136 5.156 5.245
+# AMD EPYC 9V45
+p4-hello main 4.213 4.095 4.063 4.265 4.095 4.127 4.132
+p4-hello merged 4.869 4.919 4.844 4.686 4.768 5.138 4.917
+p4-hello noattr 4.919 4.146 4.136 4.788 4.341 4.915 4.186
+c6-station-hostfwd main 1.108 1.121 1.126 1.146 1.120 1.094 1.076
+c6-station-hostfwd merged 1.036 1.051 1.064 1.043 1.051 0.993 1.034
+c6-station-hostfwd noattr 1.129 1.051 1.064 1.036 1.087 1.020 1.047
+c3-station-hostfwd main 1.711 1.462 1.448 1.717 1.413 1.723 1.429
+c3-station-hostfwd merged 1.392 1.398 1.404 1.396 1.362 1.363 1.399
+c3-station-hostfwd noattr 1.579 1.387 1.450 1.408 1.687 1.638 1.675
+c3-http main 0.297 0.302 0.316 0.299 0.306 0.332 0.305
+c3-http merged 0.222 0.218 0.222 0.212 0.234 0.224 0.218
+c3-http noattr 0.234 0.220 0.217 0.218 0.241 0.215 0.225
+c6-gatt main 0.179 0.178 0.174 0.184 0.178 0.183 0.182
+c6-gatt merged 0.140 0.147 0.140 0.144 0.142 0.137 0.140
+c6-gatt noattr 0.141 0.141 0.145 0.140 0.139 0.139 0.134
+s31-mosaico main 5.371 5.403 5.421 5.404 5.420 5.532 5.529
+s31-mosaico merged 4.444 4.508 4.580 4.450 4.510 4.544 4.463
+s31-mosaico noattr 4.435 4.386 4.567 4.412 4.413 4.414 4.450
+c3-coremark main 11.998 11.863 11.998
+c3-coremark merged 5.240 5.299 5.294
+c3-coremark noattr 5.187 5.504 5.360
+# AMD EPYC 9V74
+p4-hello main 6.115 6.090 6.092 6.085 6.200 6.391 6.190
+p4-hello merged 6.667 6.659 6.664 6.648 6.638 6.655 6.659
+p4-hello noattr 6.795 6.662 7.080 7.184 7.290 6.698 7.046
+c6-station-hostfwd main 1.534 1.526 1.518 1.531 1.548 1.536 1.531
+c6-station-hostfwd merged 1.395 1.912 1.387 1.693 1.392 1.391 1.402
+c6-station-hostfwd noattr 1.530 1.516 1.506 1.516 1.514 1.513 1.494
+c3-station-hostfwd main 2.239 2.238 2.232 2.248 2.229 2.241 2.252
+c3-station-hostfwd merged 1.994 1.989 1.991 1.988 1.989 1.970 1.990
+c3-station-hostfwd noattr 2.168 2.171 2.165 2.171 2.157 2.152 2.161
+c3-http main 0.399 0.394 0.401 0.399 0.399 0.403 0.402
+c3-http merged 0.300 0.283 0.286 0.286 0.288 0.279 0.283
+c3-http noattr 0.299 0.295 0.293 0.296 0.295 0.293 0.296
+c6-gatt main 0.245 0.241 0.245 0.246 0.241 0.248 0.247
+c6-gatt merged 0.195 0.193 0.205 0.193 0.192 0.193 0.206
+c6-gatt noattr 0.193 0.193 0.189 0.193 0.194 0.192 0.194
+s31-mosaico main 7.336 7.438 7.408 7.403 7.438 7.439 7.468
+s31-mosaico merged 6.724 5.912 5.942 5.971 5.924 5.919 5.930
+s31-mosaico noattr 5.888 5.897 5.915 5.938 5.895 5.908 5.937
+c3-coremark main 16.579 16.569 16.527
+c3-coremark merged 7.105 7.219 7.090
+c3-coremark noattr 7.481 7.582 7.533
+# AMD EPYC 7763
+p4-hello main 7.176 7.153 7.117 7.449 7.133 7.134 7.164
+p4-hello merged 7.985 7.959 7.954 7.963 7.946 8.052 7.943
+p4-hello noattr 7.979 7.950 7.942 7.926 7.943 7.951 7.937
+c6-station-hostfwd main 2.467 2.468 2.456 2.478 2.460 2.487 2.447
+c6-station-hostfwd merged 2.263 2.281 2.282 2.266 2.270 2.266 2.265
+c6-station-hostfwd noattr 2.313 2.326 2.300 2.296 2.295 2.303 2.305
+c3-station-hostfwd main 2.821 2.815 2.814 2.806 2.820 2.842 2.846
+c3-station-hostfwd merged 2.551 2.543 2.535 2.558 2.543 2.559 2.536
+c3-station-hostfwd noattr 2.810 2.810 2.833 2.786 2.830 2.785 2.807
+c3-http main 0.516 0.508 0.536 0.515 0.515 0.516 0.514
+c3-http merged 0.372 0.380 0.375 0.375 0.379 0.380 0.380
+c3-http noattr 0.401 0.399 0.397 0.398 0.396 0.392 0.394
+c6-gatt main 0.331 0.332 0.335 0.333 0.333 0.335 0.333
+c6-gatt merged 0.257 0.254 0.250 0.254 0.237 0.250 0.251
+c6-gatt noattr 0.242 0.248 0.247 0.245 0.245 0.245 0.244
+s31-mosaico main 9.674 9.679 9.625 9.668 9.659 9.651 9.701
+s31-mosaico merged 7.645 7.646 7.623 7.641 7.587 7.590 7.601
+s31-mosaico noattr 7.621 7.590 7.637 7.630 7.611 7.588 7.629
+c3-coremark main 20.796 20.568 20.427
+c3-coremark merged 9.277 9.158 9.311
+c3-coremark noattr 9.666 9.688 9.721
+# INTEL XEON PLATINUM 8573C
+p4-hello main 7.652 7.645 7.638 7.654 7.637 7.657 7.673
+p4-hello merged 8.807 8.803 8.921 8.811 8.812 8.882 8.815
+p4-hello noattr 8.537 8.474 8.481 8.479 8.479 8.440 8.407
+c6-station-hostfwd main 1.876 1.889 1.882 1.887 1.895 1.883 1.875
+c6-station-hostfwd merged 1.830 1.822 1.806 1.818 1.837 1.824 1.829
+c6-station-hostfwd noattr 1.764 1.771 1.783 1.782 1.775 1.771 1.782
+c3-station-hostfwd main 2.824 2.839 2.812 2.821 2.801 2.806 2.821
+c3-station-hostfwd merged 2.433 2.442 2.427 2.430 2.440 2.440 2.436
+c3-station-hostfwd noattr 2.786 2.786 2.783 2.810 2.773 2.777 2.777
+c3-http main 0.428 0.422 0.424 0.420 0.421 0.422 0.421
+c3-http merged 0.348 0.340 0.347 0.345 0.351 0.347 0.344
+c3-http noattr 0.360 0.359 0.357 0.363 0.361 0.360 0.357
+c6-gatt main 0.251 0.252 0.250 0.251 0.253 0.258 0.257
+c6-gatt merged 0.212 0.232 0.212 0.214 0.214 0.214 0.214
+c6-gatt noattr 0.211 0.209 0.216 0.215 0.215 0.216 0.233
+s31-mosaico main 8.092 8.024 8.061 8.094 8.048 8.019 8.027
+s31-mosaico merged 7.086 7.087 7.111 7.098 7.098 7.103 7.108
+s31-mosaico noattr 7.074 7.041 7.068 7.085 7.071 7.076 7.148
+c3-coremark main 16.235 16.219 16.200
+c3-coremark merged 8.423 8.442 8.418
+c3-coremark noattr 8.761 8.717 8.839
+# AMD EPYC 9V74
+p4-hello main 6.060 6.009 6.164 6.094 6.095 6.075 6.061
+p4-hello merged 6.679 6.683 6.669 6.656 6.655 6.647 6.668
+p4-hello noattr 6.737 6.904 6.703 6.954 6.710 7.107 6.749
+c6-station-hostfwd main 1.520 1.520 1.530 1.529 1.518 1.524 1.515
+c6-station-hostfwd merged 1.390 1.386 1.378 1.377 1.411 1.395 1.395
+c6-station-hostfwd noattr 1.503 1.500 1.519 1.521 1.497 1.499 1.522
+c3-station-hostfwd main 2.249 2.229 2.231 2.216 2.216 2.238 2.241
+c3-station-hostfwd merged 1.986 1.982 2.001 1.992 1.976 1.982 1.987
+c3-station-hostfwd noattr 2.165 2.143 2.152 2.148 2.180 2.175 2.155
+c3-http main 0.395 0.400 0.395 0.400 0.396 0.396 0.397
+c3-http merged 0.287 0.289 0.285 0.356 0.286 0.284 0.286
+c3-http noattr 0.296 0.294 0.304 0.294 0.296 0.301 0.292
+c6-gatt main 0.243 0.245 0.243 0.248 0.246 0.244 0.244
+c6-gatt merged 0.190 0.209 0.201 0.191 0.192 0.190 0.193
+c6-gatt noattr 0.187 0.205 0.192 0.192 0.191 0.200 0.191
+s31-mosaico main 7.387 7.392 7.406 7.353 7.410 7.447 7.353
+s31-mosaico merged 5.911 5.899 5.908 5.911 5.930 5.985 5.895
+s31-mosaico noattr 5.873 5.872 5.896 5.901 5.859 5.873 5.868
+c3-coremark main 16.325 16.692 16.602
+c3-coremark merged 7.068 7.195 7.246
+c3-coremark noattr 7.496 7.538 7.563
+# AMD EPYC 9V45
+p4-hello main 4.162 4.137 4.025 4.175 4.023 4.149 4.177
+p4-hello merged 5.073 5.149 4.883 5.054 5.033 4.864 4.901
+p4-hello noattr 4.365 4.881 4.196 4.844 4.236 4.688 4.949
+c6-station-hostfwd main 1.065 1.082 1.076 1.052 1.088 1.078 1.073
+c6-station-hostfwd merged 0.973 1.015 0.981 0.983 0.970 1.003 0.988
+c6-station-hostfwd noattr 1.018 0.986 0.991 0.994 1.027 1.051 0.991
+c3-station-hostfwd main 1.698 1.660 1.389 1.403 1.443 1.633 1.648
+c3-station-hostfwd merged 1.342 1.338 1.403 1.357 1.389 1.329 1.365
+c3-station-hostfwd noattr 1.339 1.518 1.642 1.641 1.494 1.378 1.606
+c3-http main 0.302 0.281 0.281 0.295 0.300 0.300 0.300
+c3-http merged 0.206 0.206 0.211 0.204 0.212 0.232 0.205
+c3-http noattr 0.224 0.224 0.226 0.226 0.224 0.223 0.223
+c6-gatt main 0.183 0.180 0.174 0.183 0.173 0.175 0.185
+c6-gatt merged 0.138 0.142 0.144 0.136 0.133 0.136 0.140
+c6-gatt noattr 0.137 0.135 0.133 0.136 0.134 0.129 0.141
+s31-mosaico main 5.592 5.582 5.512 5.499 5.638 5.616 5.665
+s31-mosaico merged 4.520 4.634 4.313 4.380 4.434 4.312 4.510
+s31-mosaico noattr 4.415 4.357 4.307 4.222 4.318 4.333 4.433
+c3-coremark main 12.202 11.807 11.994
+c3-coremark merged 5.344 5.119 5.195
+c3-coremark noattr 5.560 5.328 5.374
+# AMD EPYC 7763
+p4-hello main 7.176 7.215 7.148 7.500 7.559 7.258
+p4-hello merged 8.221 7.959 7.955 8.015 7.971 8.146
+c6-station-hostfwd main 2.466 2.460 2.459 2.483 2.495 2.499
+c6-station-hostfwd merged 2.267 2.274 2.290 2.295 2.322 2.296
+c3-station-hostfwd main 2.830 2.843 2.856 2.847 2.825 2.837
+c3-station-hostfwd merged 2.582 2.584 2.569 2.591 2.610 2.608
+c3-http main 0.513 0.518 0.521 0.516 0.512 0.517
+c3-http merged 0.385 0.394 0.385 0.390 0.384 0.385
+p4-hello main-al 7.850 7.794 7.825 7.642 7.785 7.670
+p4-hello merged-al 7.752 7.780 7.709 7.708 7.669 7.671
+p4-hello cold 8.147 8.059 7.948 7.906 7.891 7.895
+p4-hello cold-al 7.286 6.825 6.829 6.784 6.787 6.805
+p4-hello merged-jit0 7.995 7.970 7.977 8.166 7.971 8.146
+c6-station-hostfwd main-al 1.925 1.918 1.934 1.929 1.937 1.946
+c6-station-hostfwd merged-al 1.817 1.795 1.818 1.799 1.826 1.815
+c6-station-hostfwd cold 2.118 2.114 2.123 2.113 2.107 2.110
+c6-station-hostfwd cold-al 1.770 1.768 1.761 1.750 1.746 1.780
+c6-station-hostfwd merged-jit0 2.367 2.401 2.396 2.385 2.390 2.410
+c3-station-hostfwd main-al 2.657 2.662 2.673 2.661 2.651 2.668
+c3-station-hostfwd merged-al 2.674 2.676 2.695 2.700 2.702 2.703
+c3-station-hostfwd cold 2.837 2.885 2.867 2.852 2.858 2.858
+c3-station-hostfwd cold-al 2.572 2.569 2.562 2.551 2.567 2.565
+c3-station-hostfwd merged-jit0 2.636 2.647 2.658 2.631 2.649 2.624
+c3-http main-al 0.496 0.502 0.493 0.496 0.493 0.498
+c3-http merged-al 0.382 0.386 0.392 0.382 0.389 0.389
+c3-http cold 0.390 0.393 0.403 0.395 0.395 0.389
+c3-http cold-al 0.379 0.370 0.374 0.377 0.368 0.380
+c3-http merged-jit0 0.489 0.485 0.506 0.491 0.482 0.487
+p4-coremark main 25.446 24.560
+p4-coremark main-al 25.470 24.806
+p4-coremark merged 13.957 13.987
+p4-coremark merged-al 13.625 13.588
+p4-coremark cold 14.481 14.358
+p4-coremark cold-al 13.113 13.040
+p4-coremark merged-jit0 23.796 23.564
+# Intel Xeon 6975P-C
+p4-hello main 7.938 7.954 7.891 7.914 7.907 7.905
+p4-hello main-al 7.956 8.026 8.129 7.955 8.114 8.141
+p4-hello merged 8.492 8.458 8.460 8.472 8.480 8.488
+p4-hello merged-al 8.050 7.999 8.042 8.020 8.003 8.009
+p4-hello cold 8.258 8.286 8.328 8.267 8.325 8.264
+p4-hello cold-al 7.913 7.919 7.937 7.906 7.865 7.924
+p4-hello merged-jit0 8.459 8.463 8.497 8.466 8.465 8.460
+c6-station-hostfwd main 1.336 1.326 1.351 1.340 1.343 1.346
+c6-station-hostfwd main-al 1.348 1.329 1.363 1.346 1.341 1.343
+c6-station-hostfwd merged 1.252 1.253 1.255 1.256 1.260 1.263
+c6-station-hostfwd merged-al 1.287 1.277 1.286 1.284 1.289 1.286
+c6-station-hostfwd cold 1.240 1.232 1.234 1.243 1.239 1.237
+c6-station-hostfwd cold-al 1.158 1.149 1.166 1.179 1.171 1.176
+c6-station-hostfwd merged-jit0 1.298 1.305 1.302 1.315 1.299 1.311
+c3-station-hostfwd main 2.094 2.088 2.091 2.078 2.083 2.083
+c3-station-hostfwd main-al 2.022 2.006 2.014 2.010 2.005 2.008
+c3-station-hostfwd merged 1.995 1.983 2.000 1.990 1.996 1.991
+c3-station-hostfwd merged-al 2.024 2.011 2.024 2.029 2.019 2.028
+c3-station-hostfwd cold 2.028 2.022 2.023 2.037 2.024 2.027
+c3-station-hostfwd cold-al 1.963 1.976 1.968 1.972 1.973 1.971
+c3-station-hostfwd merged-jit0 2.016 2.034 2.024 2.032 2.028 2.025
+c3-http main 0.338 0.333 0.337 0.335 0.334 0.332
+c3-http main-al 0.333 0.337 0.333 0.334 0.330 0.331
+c3-http merged 0.275 0.274 0.276 0.275 0.279 0.277
+c3-http merged-al 0.285 0.280 0.279 0.283 0.278 0.278
+c3-http cold 0.281 0.284 0.281 0.285 0.283 0.284
+c3-http cold-al 0.272 0.275 0.274 0.275 0.273 0.271
+c3-http merged-jit0 0.330 0.327 0.326 0.326 0.328 0.325
+p4-coremark main 16.482 16.445
+p4-coremark main-al 16.814 16.934
+p4-coremark merged 10.935 11.001
+p4-coremark merged-al 10.263 10.232
+p4-coremark cold 11.111 11.070
+p4-coremark cold-al 10.349 10.370
+p4-coremark merged-jit0 16.812 16.805
+# AMD EPYC 7763
+p4-hello main 7.334 7.192 7.141 7.586 7.489 7.172
+p4-hello merged 8.020 7.959 8.153 7.972 7.977 8.003
+c6-station-hostfwd main 2.477 2.471 2.476 2.461 2.556 2.565
+c6-station-hostfwd merged 2.299 2.282 2.290 2.279 2.347 2.350
+c3-station-hostfwd main 2.915 2.855 2.842 2.834 2.831 2.832
+c3-station-hostfwd merged 2.622 2.543 2.572 2.551 2.565 2.572
+c3-http main 0.514 0.507 0.516 0.516 0.514 0.511
+c3-http merged 0.380 0.381 0.385 0.383 0.376 0.379
+p4-hello main-al 7.875 7.793 7.810 7.686 7.849 8.107
+p4-hello merged-al 7.780 7.716 7.675 7.699 7.791 7.803
+p4-hello cold 7.937 7.977 7.908 7.907 7.955 7.889
+p4-hello cold-al 6.955 7.186 7.042 6.851 7.173 6.885
+p4-hello merged-jit0 7.981 7.984 8.236 7.976 7.987 8.150
+c6-station-hostfwd main-al 1.934 1.919 1.899 1.901 1.959 1.975
+c6-station-hostfwd merged-al 1.804 1.801 1.798 1.794 1.836 1.865
+c6-station-hostfwd cold 2.094 2.118 2.086 2.095 2.121 2.171
+c6-station-hostfwd cold-al 1.760 1.737 1.769 1.766 1.776 1.793
+c6-station-hostfwd merged-jit0 2.385 2.386 2.407 2.380 2.378 2.446
+c3-station-hostfwd main-al 2.729 2.650 2.643 2.675 2.663 2.659
+c3-station-hostfwd merged-al 2.784 2.675 2.705 2.674 2.686 2.694
+c3-station-hostfwd cold 2.934 2.837 2.860 2.848 2.839 2.839
+c3-station-hostfwd cold-al 2.623 2.543 2.564 2.570 2.540 2.554
+c3-station-hostfwd merged-jit0 2.633 2.624 2.640 2.661 2.651 2.642
+c3-http main-al 0.505 0.498 0.493 0.494 0.496 0.492
+c3-http merged-al 0.381 0.378 0.382 0.384 0.380 0.381
+c3-http cold 0.384 0.392 0.384 0.385 0.392 0.388
+c3-http cold-al 0.372 0.368 0.378 0.369 0.368 0.369
+c3-http merged-jit0 0.483 0.482 0.481 0.492 0.485 0.486
+p4-coremark main 24.812 25.187
+p4-coremark main-al 25.415 25.466
+p4-coremark merged 14.065 14.013
+p4-coremark merged-al 13.648 13.532
+p4-coremark cold 14.465 14.432
+p4-coremark cold-al 13.236 13.056
+p4-coremark merged-jit0 23.420 23.556
+# Intel Xeon 6975P-C
+p4-hello main 7.896 7.893 7.899 7.894 7.914 7.908
+p4-hello main-al 8.033 8.007 8.045 8.103 8.126 7.976
+p4-hello merged 8.464 8.432 8.429 8.449 8.494 8.474
+p4-hello merged-al 8.014 7.985 7.997 8.027 8.055 8.030
+p4-hello cold 8.326 8.335 8.339 8.340 8.357 8.319
+p4-hello cold-al 7.883 7.926 7.921 7.894 7.898 7.915
+p4-hello merged-jit0 8.451 8.466 8.451 8.473 8.442 8.451
+c6-station-hostfwd main 1.333 1.327 1.338 1.343 1.340 1.330
+c6-station-hostfwd main-al 1.340 1.358 1.341 1.334 1.333 1.339
+c6-station-hostfwd merged 1.253 1.247 1.245 1.258 1.256 1.255
+c6-station-hostfwd merged-al 1.287 1.288 1.287 1.291 1.283 1.299
+c6-station-hostfwd cold 1.239 1.231 1.231 1.234 1.232 1.220
+c6-station-hostfwd cold-al 1.168 1.160 1.169 1.170 1.168 1.174
+c6-station-hostfwd merged-jit0 1.295 1.288 1.284 1.302 1.303 1.301
+c3-station-hostfwd main 2.071 2.067 2.073 2.073 2.079 2.071
+c3-station-hostfwd main-al 1.998 1.997 1.998 2.000 2.004 2.005
+c3-station-hostfwd merged 1.988 1.988 1.982 1.982 1.994 1.978
+c3-station-hostfwd merged-al 2.017 2.013 2.015 2.004 2.024 2.004
+c3-station-hostfwd cold 2.020 2.024 2.026 2.022 2.008 2.013
+c3-station-hostfwd cold-al 1.960 1.965 1.953 1.965 1.966 1.962
+c3-station-hostfwd merged-jit0 2.009 2.019 2.012 2.019 2.020 2.008
+c3-http main 0.328 0.330 0.332 0.332 0.331 0.328
+c3-http main-al 0.330 0.331 0.334 0.331 0.333 0.329
+c3-http merged 0.274 0.279 0.274 0.274 0.276 0.275
+c3-http merged-al 0.281 0.278 0.276 0.282 0.279 0.280
+c3-http cold 0.283 0.279 0.279 0.285 0.277 0.281
+c3-http cold-al 0.272 0.274 0.277 0.273 0.275 0.271
+c3-http merged-jit0 0.324 0.325 0.326 0.326 0.324 0.323
+p4-coremark main 16.341 16.347
+p4-coremark main-al 16.686 16.821
+p4-coremark merged 10.850 10.855
+p4-coremark merged-al 10.184 10.205
+p4-coremark cold 11.026 11.041
+p4-coremark cold-al 10.440 10.317
+p4-coremark merged-jit0 16.740 16.753
+# AMD EPYC 9V74
+p4-hello main 6.109 6.067 6.099 6.162 6.021 6.370
+p4-hello merged 6.704 6.677 6.669 6.670 6.650 6.675
+c6-station-hostfwd main 1.539 1.529 1.553 1.533 1.524 1.520
+c6-station-hostfwd merged 1.422 1.430 1.451 1.417 1.440 1.413
+c3-station-hostfwd main 2.249 2.247 2.264 2.255 2.258 2.238
+c3-station-hostfwd merged 1.985 2.010 2.026 1.993 2.014 2.020
+c3-http main 0.408 0.404 0.404 0.406 0.399 0.400
+c3-http merged 0.298 0.293 0.287 0.289 0.289 0.287
+p4-hello main-al 5.875 5.847 5.854 5.871 5.863 5.884
+p4-hello merged-al 6.176 6.154 6.172 6.151 6.151 6.159
+p4-hello cold 6.966 7.365 6.988 7.279 7.036 7.286
+p4-hello cold-al 6.003 6.335 5.931 6.061 6.079 6.065
+p4-hello merged-jit0 6.709 6.671 6.696 6.699 6.716 6.701
+c6-station-hostfwd main-al 1.505 1.506 1.500 1.496 1.503 1.530
+c6-station-hostfwd merged-al 1.401 1.401 1.460 1.384 1.404 1.423
+c6-station-hostfwd cold 1.785 1.801 1.822 1.790 1.809 1.818
+c6-station-hostfwd cold-al 1.411 1.402 1.408 1.406 1.378 1.397
+c6-station-hostfwd merged-jit0 1.517 1.546 1.517 1.512 1.507 1.505
+c3-station-hostfwd main-al 2.080 2.084 2.092 2.094 2.086 2.083
+c3-station-hostfwd merged-al 2.165 2.143 2.135 2.142 2.162 2.165
+c3-station-hostfwd cold 2.175 2.186 2.194 2.185 2.180 2.207
+c3-station-hostfwd cold-al 1.989 2.017 2.020 2.009 1.995 2.003
+c3-station-hostfwd merged-jit0 2.076 2.076 2.068 2.075 2.086 2.073
+c3-http main-al 0.402 0.394 0.388 0.392 0.387 0.389
+c3-http merged-al 0.308 0.296 0.300 0.303 0.303 0.305
+c3-http cold 0.307 0.302 0.299 0.299 0.297 0.299
+c3-http cold-al 0.288 0.285 0.287 0.289 0.281 0.295
+c3-http merged-jit0 0.389 0.399 0.390 0.380 0.387 0.388
+p4-coremark main 19.609 20.143
+p4-coremark main-al 18.870 19.153
+p4-coremark merged 10.450 10.759
+p4-coremark merged-al 10.473 10.500
+p4-coremark cold 11.207 11.066
+p4-coremark cold-al 9.893 10.260
+p4-coremark merged-jit0 18.702 18.712
+# AMD EPYC 7763
+p4-hello main 7.183 7.136 7.628 7.145 7.126 7.411
+p4-hello merged 8.186 7.978 7.964 7.969 7.971 8.146
+c6-station-hostfwd main 2.519 2.509 2.490 2.501 2.491 2.490
+c6-station-hostfwd merged 2.306 2.309 2.335 2.289 2.339 2.310
+c3-station-hostfwd main 2.865 2.894 2.882 2.875 2.871 2.867
+c3-station-hostfwd merged 2.585 2.580 2.592 2.580 2.604 2.575
+c3-http main 0.531 0.520 0.517 0.520 0.540 0.522
+c3-http merged 0.379 0.387 0.391 0.385 0.385 0.394
+p4-hello main-al 7.711 7.713 7.846 7.696 7.764 7.682
+p4-hello merged-al 7.773 7.800 7.717 7.779 7.810 7.826
+p4-hello cold 8.006 8.056 8.072 8.012 8.129 8.058
+p4-hello cold-al 6.790 7.112 6.851 6.939 6.891 6.958
+p4-hello merged-jit0 8.029 7.986 7.999 8.286 8.159 7.999
+c6-station-hostfwd main-al 1.938 1.934 1.955 1.953 1.945 1.952
+c6-station-hostfwd merged-al 1.833 1.837 1.835 1.849 1.848 1.815
+c6-station-hostfwd cold 2.156 2.134 2.158 2.143 2.147 2.134
+c6-station-hostfwd cold-al 1.808 1.804 1.784 1.795 1.783 1.797
+c6-station-hostfwd merged-jit0 2.419 2.405 2.396 2.400 2.408 2.417
+c3-station-hostfwd main-al 2.691 2.692 2.707 2.683 2.669 2.693
+c3-station-hostfwd merged-al 2.704 2.713 2.702 2.718 2.703 2.730
+c3-station-hostfwd cold 2.920 2.896 2.858 2.886 2.877 2.869
+c3-station-hostfwd cold-al 2.604 2.610 2.588 2.606 2.590 2.585
+c3-station-hostfwd merged-jit0 2.654 2.689 2.681 2.666 2.633 2.668
+c3-http main-al 0.501 0.502 0.507 0.504 0.498 0.502
+c3-http merged-al 0.389 0.395 0.396 0.403 0.390 0.392
+c3-http cold 0.391 0.404 0.397 0.395 0.393 0.398
+c3-http cold-al 0.382 0.375 0.379 0.380 0.372 0.372
+c3-http merged-jit0 0.496 0.492 0.494 0.490 0.509 0.492
+p4-coremark main 24.399 25.026
+p4-coremark main-al 25.596 25.256
+p4-coremark merged 13.947 13.909
+p4-coremark merged-al 13.528 13.657
+p4-coremark cold 14.519 14.411
+p4-coremark cold-al 13.021 13.170
+p4-coremark merged-jit0 23.562 23.696
+# Intel Xeon 6975P-C
+p4-hello main 7.944 7.950 7.939 7.962 7.946 7.929
+p4-hello main-al 8.034 8.148 8.098 8.161 8.112 8.104
+p4-hello merged 8.532 8.486 8.485 8.501 8.499 8.492
+p4-hello merged-al 8.050 8.041 8.031 8.076 8.038 8.025
+p4-hello cold 8.355 8.282 8.339 8.276 8.301 8.269
+p4-hello cold-al 7.908 7.927 7.897 7.949 7.900 7.954
+p4-hello merged-jit0 8.535 8.473 8.480 8.505 8.476 8.582
+c6-station-hostfwd main 1.335 1.344 1.347 1.332 1.325 1.337
+c6-station-hostfwd main-al 1.343 1.345 1.339 1.330 1.352 1.331
+c6-station-hostfwd merged 1.244 1.256 1.247 1.259 1.252 1.251
+c6-station-hostfwd merged-al 1.284 1.292 1.283 1.288 1.289 1.277
+c6-station-hostfwd cold 1.229 1.233 1.231 1.220 1.232 1.220
+c6-station-hostfwd cold-al 1.169 1.165 1.167 1.152 1.163 1.168
+c6-station-hostfwd merged-jit0 1.301 1.299 1.306 1.306 1.298 1.296
+c3-station-hostfwd main 2.068 2.076 2.073 2.075 2.076 2.070
+c3-station-hostfwd main-al 1.998 2.007 2.006 1.991 2.010 2.004
+c3-station-hostfwd merged 1.979 2.063 1.993 1.987 1.988 1.995
+c3-station-hostfwd merged-al 2.001 2.016 2.009 2.018 2.026 2.015
+c3-station-hostfwd cold 2.020 2.013 2.020 2.021 2.008 2.019
+c3-station-hostfwd cold-al 1.957 1.960 1.960 1.949 1.960 1.957
+c3-station-hostfwd merged-jit0 2.024 2.017 2.018 2.008 2.016 2.016
+c3-http main 0.329 0.333 0.330 0.334 0.334 0.332
+c3-http main-al 0.329 0.331 0.335 0.332 0.331 0.333
+c3-http merged 0.279 0.275 0.274 0.276 0.278 0.271
+c3-http merged-al 0.281 0.280 0.279 0.280 0.281 0.279
+c3-http cold 0.279 0.284 0.282 0.280 0.280 0.281
+c3-http cold-al 0.273 0.273 0.275 0.269 0.279 0.275
+c3-http merged-jit0 0.326 0.324 0.324 0.326 0.327 0.325
+p4-coremark main 16.497 16.325
+p4-coremark main-al 16.716 16.772
+p4-coremark merged 10.843 10.831
+p4-coremark merged-al 10.222 10.160
+p4-coremark cold 11.017 11.003
+p4-coremark cold-al 10.279 10.275
+p4-coremark merged-jit0 16.774 16.698
+# AMD EPYC 9V45
+p4-hello main 3.956 3.983 4.056 3.958 4.039 4.340
+p4-hello merged 4.545 4.637 4.609 4.247 4.902 4.880
+c6-station-hostfwd main 1.049 1.054 1.039 1.038 1.063 1.014
+c6-station-hostfwd merged 0.986 0.956 0.979 0.952 0.934 0.940
+c3-station-hostfwd main 1.597 1.631 1.691 1.583 1.570 1.561
+c3-station-hostfwd merged 1.345 1.332 1.347 1.273 1.256 1.241
+c3-http main 0.283 0.299 0.295 0.297 0.283 0.281
+c3-http merged 0.208 0.216 0.200 0.203 0.191 0.203
+p4-hello main-al 4.698 3.995 4.562 4.769 4.552 4.049
+p4-hello merged-al 3.841 4.042 4.453 4.264 3.787 4.517
+p4-hello cold 4.704 4.453 4.603 4.176 3.980 4.200
+p4-hello cold-al 3.862 3.755 3.895 3.866 3.782 3.921
+p4-hello merged-jit0 4.591 5.100 5.315 4.999 5.255 4.722
+c6-station-hostfwd main-al 1.079 1.034 1.000 1.020 1.067 1.006
+c6-station-hostfwd merged-al 0.974 0.971 0.950 0.981 0.961 0.922
+c6-station-hostfwd cold 0.975 0.960 0.960 0.949 0.940 0.943
+c6-station-hostfwd cold-al 0.998 0.983 0.935 0.969 0.976 0.931
+c6-station-hostfwd merged-jit0 1.021 1.050 1.001 1.024 1.007 0.995
+c3-station-hostfwd main-al 1.370 1.382 1.362 1.363 1.365 1.315
+c3-station-hostfwd merged-al 1.547 1.298 1.569 1.496 1.551 1.507
+c3-station-hostfwd cold 1.694 1.495 1.586 1.586 1.531 1.313
+c3-station-hostfwd cold-al 1.360 1.327 1.285 1.277 1.258 1.250
+c3-station-hostfwd merged-jit0 1.398 1.380 1.346 1.313 1.345 1.319
+c3-http main-al 0.273 0.306 0.261 0.281 0.264 0.270
+c3-http merged-al 0.198 0.211 0.221 0.204 0.203 0.211
+c3-http cold 0.198 0.219 0.227 0.215 0.214 0.213
+c3-http cold-al 0.201 0.191 0.195 0.197 0.196 0.190
+c3-http merged-jit0 0.272 0.261 0.275 0.266 0.256 0.254
+p4-coremark main 12.717 12.658
+p4-coremark main-al 13.257 12.779
+p4-coremark merged 7.250 7.353
+p4-coremark merged-al 7.319 7.482
+p4-coremark cold 7.531 7.572
+p4-coremark cold-al 6.859 6.823
+p4-coremark merged-jit0 12.547 12.469
+# Intel Xeon 6975P-C
+p4-hello main 7.942 7.980 7.947 7.947 7.962 7.945
+p4-hello main-al 7.978 8.155 8.105 8.197 8.157 8.043
+p4-hello merged 8.473 8.463 8.485 8.526 8.519 8.538
+p4-hello merged-al 8.071 8.079 8.044 8.041 8.071 8.120
+p4-hello cold 8.299 8.398 8.331 8.397 8.298 8.407
+p4-hello cold-al 7.924 7.961 7.928 7.966 7.915 7.947
+p4-hello merged-jit0 8.513 8.554 8.518 8.515 8.536 8.493
+c6-station-hostfwd main 1.342 1.342 1.349 1.347 1.342 1.335
+c6-station-hostfwd main-al 1.351 1.345 1.342 1.351 1.354 1.340
+c6-station-hostfwd merged 1.259 1.258 1.257 1.262 1.256 1.268
+c6-station-hostfwd merged-al 1.303 1.296 1.296 1.308 1.300 1.290
+c6-station-hostfwd cold 1.236 1.241 1.252 1.248 1.245 1.232
+c6-station-hostfwd cold-al 1.181 1.169 1.178 1.181 1.171 1.174
+c6-station-hostfwd merged-jit0 1.307 1.310 1.310 1.318 1.306 1.308
+c3-station-hostfwd main 2.072 2.086 2.073 2.074 2.077 2.081
+c3-station-hostfwd main-al 1.990 2.015 2.008 2.013 1.992 2.023
+c3-station-hostfwd merged 1.988 2.000 1.991 2.000 1.989 1.989
+c3-station-hostfwd merged-al 2.020 2.036 2.011 2.015 2.028 2.023
+c3-station-hostfwd cold 2.020 2.026 2.020 2.030 2.035 2.029
+c3-station-hostfwd cold-al 1.973 1.962 1.973 1.962 1.981 1.962
+c3-station-hostfwd merged-jit0 2.040 2.013 2.002 2.004 2.019 2.026
+c3-http main 0.330 0.335 0.330 0.329 0.330 0.332
+c3-http main-al 0.336 0.333 0.330 0.334 0.331 0.331
+c3-http merged 0.278 0.279 0.278 0.276 0.274 0.274
+c3-http merged-al 0.283 0.280 0.277 0.279 0.281 0.279
+c3-http cold 0.280 0.287 0.283 0.280 0.282 0.284
+c3-http cold-al 0.270 0.274 0.274 0.275 0.274 0.278
+c3-http merged-jit0 0.328 0.328 0.328 0.324 0.328 0.328
+p4-coremark main 16.374 16.333
+p4-coremark main-al 16.744 16.755
+p4-coremark merged 10.930 10.825
+p4-coremark merged-al 10.198 10.181
+p4-coremark cold 11.040 11.045
+p4-coremark cold-al 10.391 10.294
+p4-coremark merged-jit0 16.729 16.692
+# AMD EPYC 7763
+p4-hello main 7.184 7.168 7.135 7.158 7.704 7.173
+p4-hello merged 8.069 7.963 7.971 7.972 7.963 7.970
+c6-station-hostfwd main 2.483 2.485 2.468 2.469 2.484 2.487
+c6-station-hostfwd merged 2.308 2.300 2.300 2.292 2.268 2.286
+c3-station-hostfwd main 2.850 2.869 2.888 2.861 2.859 2.853
+c3-station-hostfwd merged 2.557 2.569 2.582 2.606 2.562 2.555
+c3-http main 0.519 0.518 0.521 0.515 0.525 0.518
+c3-http merged 0.389 0.381 0.383 0.373 0.380 0.387
+p4-hello main-al 7.697 7.730 7.838 7.948 7.693 7.786
+p4-hello merged-al 7.748 7.823 7.817 7.716 7.835 7.853
+p4-hello cold 8.111 8.163 7.914 8.127 7.912 8.026
+p4-hello cold-al 6.846 6.926 6.916 7.107 7.429 7.247
+p4-hello merged-jit0 8.013 7.979 7.972 8.271 8.032 7.968
+c6-station-hostfwd main-al 1.934 1.937 1.939 1.922 1.932 1.936
+c6-station-hostfwd merged-al 1.820 1.821 1.811 1.816 1.802 1.821
+c6-station-hostfwd cold 2.178 2.151 2.143 2.154 2.138 2.138
+c6-station-hostfwd cold-al 1.778 1.805 1.777 1.757 1.803 1.777
+c6-station-hostfwd merged-jit0 2.407 2.438 2.390 2.388 2.388 2.396
+c3-station-hostfwd main-al 2.667 2.671 2.649 2.675 2.678 2.671
+c3-station-hostfwd merged-al 2.694 2.710 2.680 2.691 2.696 2.674
+c3-station-hostfwd cold 2.862 2.867 2.887 2.870 2.874 2.867
+c3-station-hostfwd cold-al 2.572 2.582 2.566 2.559 2.564 2.568
+c3-station-hostfwd merged-jit0 2.669 2.653 2.658 2.650 2.664 2.629
+c3-http main-al 0.505 0.497 0.497 0.500 0.493 0.501
+c3-http merged-al 0.383 0.381 0.389 0.385 0.392 0.393
+c3-http cold 0.392 0.392 0.389 0.392 0.397 0.394
+c3-http cold-al 0.381 0.373 0.375 0.375 0.378 0.374
+c3-http merged-jit0 0.483 0.488 0.480 0.482 0.495 0.486
+p4-coremark main 25.016 24.577
+p4-coremark main-al 24.149 24.961
+p4-coremark merged 13.877 13.776
+p4-coremark merged-al 13.842 13.704
+p4-coremark cold 14.565 14.588
+p4-coremark cold-al 13.600 13.075
+p4-coremark merged-jit0 23.839 23.768
