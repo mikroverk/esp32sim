@@ -291,6 +291,14 @@ impl Cpu {
     #[inline(always)]
     pub fn mie_enabled(&self) -> bool { self.mstatus & mstatus::MIE != 0 }
 
+    /// On a core without a CLIC, whether `mie` masks what the SoC presents: a masked interrupt
+    /// neither traps nor ends a WFI (privileged ISA, "Wait for Interrupt"). Only the CLINT's
+    /// interrupts are masked: the interrupt controller's lines pass whatever `mie` holds.
+    #[inline(always)]
+    pub(crate) fn masked_by_mie(&self, line: u32) -> bool {
+        !self.clic && line & crate::exec::CLIC_IRQ_LOCAL != 0 && self.mie & (1 << (line & 0xf)) == 0
+    }
+
     pub fn read_csr(&mut self, n: u32) -> u32 {
         use csr::*;
         match n {

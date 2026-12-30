@@ -33,7 +33,7 @@ impl Soc for C6 {
         c.x[2] = 0x4087_E000;                 // a stack the bootloader would have left us
     }
     /// In deep sleep the HP domain is off: no line reaches the core.
-    fn irqs(bus: &SocBus, out: &mut [Option<u32>]) { out[0] = if bus.periph.lpsys.deep_sleep { None } else { bus.periph.intc.lines.pending() }; }
+    fn irqs(bus: &SocBus, out: &mut [Option<u32>]) { out[0] = if bus.periph.lpsys.deep_sleep { None } else { bus.periph.cpu_interrupt() }; }
     /// The core stays parked in deep sleep until the LP timer's wake resets it.
     fn peripheral_event(bus: &SocBus, cores: &mut [Cpu]) {
         if bus.periph.lpsys.deep_sleep { for core in cores { core.waiting = true; core.irq = None; } }

@@ -12,6 +12,7 @@ use emu_core::{ClockDomain, ClockTree};
 use esp_periph::{device_set, mmio, Device, DeviceSet, Dispatch, Misc, RegRam, WriteEffect, NO_SOURCE};
 use esp_periph::{Aes, Efuse, Gpio, GpSpi, Ledc, LedcLayout, Mcpwm, Rsa, Sha, SpiMem, Systimer, ClockRatio, TimerGroup, Uart, UartLayout, UsbSerialJtag};
 use esp_periph::{RST_DEEPSLEEP, RST_POWERON, RST_SW_CPU, RST_SW_SYS};
+use riscv_rv32::exec::CLIC_IRQ_LOCAL;
 
 pub const CPU_HZ: u64 = 160_000_000;
 pub const PERIPH_BASE: u32 = 0x6000_0000;
@@ -19,6 +20,11 @@ pub const PERIPH_END: u32 = 0x6010_0000;
 /// The CPU-subsystem window: PLIC (machine 0x000, user 0x400) and CLINT (0x800, 0xc00).
 pub const CPU_SUB_BASE: u32 = 0x2000_1000;
 pub const CPU_SUB_END: u32 = 0x2000_2000;
+/// `CLINT_MINT_SIP_REG`, whose bit 0 raises the machine software interrupt (IDF v5.5.4
+/// components/soc/esp32c6/register/soc/clint_reg.h, reg_base.h DR_REG_CLINT_M_BASE).
+const CLINT_MSIP: u32 = 0x800;
+/// The machine software interrupt's cause, and its bit in `mie` (RISC-V privileged ISA).
+const MACHINE_SOFTWARE_INTERRUPT: u32 = 3;
 
 /// Interrupt sources, numbered by the order of the `INTMTX_CORE0_*_MAP_REG` registers (which is
 /// also `soc/interrupts.h`'s order on this chip). Only the sources we can assert are listed.
@@ -386,7 +392,8 @@ pub struct Peripherals {
     pub ana_mst: AnaMst,
     pub assist_debug: AssistDebug,
     pub rng: Rng,
-    /// the CPU-subsystem window behind the PLIC: user-level PLIC and the CLINT, unmodelled
+    /// the CPU-subsystem window behind the PLIC: the user-level PLIC, unmodelled, and the CLINT,
+    /// of which only MSIP acts (`cpu_interrupt`)
     pub cpu_sub: RegRam,
     /// register RAM behind unmodelled blocks, first-touch logging, pc attribution
     pub misc: Misc,
@@ -593,12 +600,19 @@ impl Peripherals {
     }
 
     /// The CPU-subsystem window (0x20001000): the machine-level PLIC is the interrupt controller;
-    /// the user-level PLIC and the CLINT read back what was written.
+    /// the user-level PLIC and the CLINT read back what was written, and the CLINT's MSIP interrupts.
     pub fn cpu_sub_read(&mut self, off: u32) -> u32 {
         if off < 0x400 { self.intc.plic_read(off) } else { self.cpu_sub.read(off) }
     }
     pub fn cpu_sub_write(&mut self, off: u32, v: u32) {
         if off < 0x400 { self.intc.plic_write(off, v) } else { self.cpu_sub.write(off, v) }
+    }
+
+    /// What the CPU is presented: the PLIC's line, or else the CLINT's machine software interrupt.
+    /// The PLIC neither enables that interrupt nor holds it back by its threshold: `mie` gates it
+    /// in the CPU. The order between the two is the privileged ISA's (external before software).
+    pub fn cpu_interrupt(&self) -> Option<u32> {
+        self.intc.lines.pending().or_else(|| (self.cpu_sub.read(CLINT_MSIP) & 1 != 0).then_some(CLIC_IRQ_LOCAL | MACHINE_SOFTWARE_INTERRUPT))
     }
 
     /// Advance every clocked device by `cycles` CPU cycles (16 MHz systimer, 80 MHz APB-domain
