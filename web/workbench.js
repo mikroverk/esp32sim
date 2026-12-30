@@ -303,8 +303,8 @@
 
       const status = document.getElementById('status');
       if (status) new MutationObserver(() => {
-        if (dialog.open && /running/i.test(status.textContent)) dialog.close();
-      }).observe(status, { childList: true, characterData: true, subtree: true });
+        if (dialog.open && status.dataset.state === 'running') dialog.close();
+      }).observe(status, { attributes: true, attributeFilter: ['data-state'] });
     } else {
       const configured = make('span', 'st', 'machine configured by local CLI');
       header.insertBefore(configured, document.getElementById('audioBtn'));
