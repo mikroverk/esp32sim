@@ -24,6 +24,14 @@ pub const RTC_SLOW_LOW: u32 = 0x5000_0000;
 pub const RTC_SLOW_HIGH: u32 = 0x5000_2000;
 pub const DBUS_LOW: u32 = 0x3C00_0000;
 pub const DBUS_HIGH: u32 = 0x3E00_0000;
+// ESP-IDF v5.5.5 components/heap/port/esp32s3/memory_layout.c (CONFIG_ESP32S3_DATA_CACHE_16KB).
+const CACHE_HEAP_BYTES: u32 = 16 * 1024;
+// ESP-IDF v5.5.5 components/soc/esp32s3/register/soc/{reg_base,extmem_reg}.h:
+// EXTMEM_DCACHE_CTRL_REG.BLOCKSIZE_MODE[4:3], OCCUPY_CTRL.ENA[0], OCCUPY_ADDR and OCCUPY_SIZE[15:0].
+const DCACHE_CTRL: u32 = 0x600C_4000;
+const DCACHE_OCCUPY_CTRL: u32 = 0x600C_4034;
+const DCACHE_OCCUPY_ADDR: u32 = 0x600C_4038;
+const DCACHE_OCCUPY_SIZE: u32 = 0x600C_403C;
 pub const IBUS_LOW: u32 = 0x4200_0000;
 pub const IBUS_HIGH: u32 = 0x4400_0000;
 /// GPIO matrix output signal of RMT TX channel 0 (soc/gpio_sig_map.h); channel n is this + n.
@@ -38,7 +46,7 @@ const _: () = {
     // this bus can build must start at least 16-byte aligned (the widest access is a PIE vector).
     assert!(PAGE.is_multiple_of(16) && DRAM_LOW.is_multiple_of(16) && IRAM_LOW.is_multiple_of(16) && IROM_MASK_LOW.is_multiple_of(16));
     assert!(DROM_MASK_LOW.is_multiple_of(16) && RTC_FAST_LOW.is_multiple_of(16) && RTC_SLOW_LOW.is_multiple_of(16));
-    assert!(DBUS_LOW.is_multiple_of(16) && IBUS_LOW.is_multiple_of(16));
+    assert!(DBUS_LOW.is_multiple_of(16) && IBUS_LOW.is_multiple_of(16) && CACHE_HEAP_BYTES.is_multiple_of(16));
 };
 
 pub struct SocBus {
@@ -50,6 +58,7 @@ pub struct SocBus {
     pub rtc_slow: Vec<u8>,
     pub flash: Vec<u8>,
     pub psram: Vec<u8>,
+    cache_heap: Vec<u8>, // empty until IDF occupies the lines
     pub mmu: [u32; MMU_ENTRIES],
     pub periph: Peripherals,
     pub board: Board,
@@ -86,7 +95,7 @@ pub struct SocBus {
     /// write was invalidating `_xt_context_save`.
     page_ver: Vec<u32>,
     /// first `page_ver` index of each buffer, by `SRC_*`
-    ver_base: [u32; 7],
+    ver_base: [u32; 8],
     /// shell-s2: moves with every change to a version `stable_pages` covers (flash pages). Starts at a
     /// per-bus base `BUS_EPOCHS` hands out, so equal epochs also mean the same bus (review B1).
     flash_epoch: u64,
@@ -170,6 +179,7 @@ const QUIET_TICK_DEFER: u32 = match option_env!("ESP32SIM_DEFER_BUILD") {
 /// Buffer identifiers for resolved addresses.
 pub const SRC_SRAM: u8 = 0; pub const SRC_IROM: u8 = 1; pub const SRC_FLASH: u8 = 2; pub const SRC_PSRAM: u8 = 3;
 pub const SRC_DROM: u8 = 4; pub const SRC_RTC_FAST: u8 = 5; pub const SRC_RTC_SLOW: u8 = 6;
+const SRC_CACHE_HEAP: u8 = 7;
 const TLB_SIZE: usize = xtensa_lx7::bus::TLB_ENTRIES;
 /// Granularity of the write-version counters. Must exceed the longest block (`block::MAX_LEN` × 3 bytes).
 const VPAGE_SHIFT: usize = xtensa_lx7::bus::VPAGE_SHIFT as usize;
@@ -200,7 +210,8 @@ impl SocBus {
             rtc_fast: vec![0; 8192], rtc_slow: vec![0; 8192], flash: vec![0xff; flash_size], psram: vec![0; psram_size],
             mmu: [MMU_INVALID; MMU_ENTRIES], periph: Peripherals::new(mac), board: Box::new(crate::board::Atech14::new()), uart_pins: false, cycles: 0, last_fault: None, spi2_dma_fault: None, irq_dirty: false, ena_latency: Default::default(), uart_busy: false, gpio_events: None, debug: Default::default(), board_edges: true,
             spi2_timing: false, spi2_scheduled: None, spi_tx_fifo: Default::default(), spi2_pins: None, spi3_dma_fault: None, spi3_pins: None,
-            tlb: vec![TlbEntry::EMPTY; TLB_SIZE], page_ver: Vec::new(), ver_base: [0; 7], flash_epoch: BUS_EPOCHS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) << 32, code_blk: Vec::new(), tick_pending: 0, tick_budget: 0, defer_mmio: false, mmio_deferred: false, vq_violations: 0,
+            tlb: vec![TlbEntry::EMPTY; TLB_SIZE], page_ver: Vec::new(), ver_base: [0; 8], flash_epoch: BUS_EPOCHS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) << 32, code_blk: Vec::new(), tick_pending: 0, tick_budget: 0, defer_mmio: false, mmio_deferred: false, vq_violations: 0,
+            cache_heap: Vec::new(),
             approximate_cache: None, approximate_cache_pending: 0, approximate_cache_fast_internal: false, approximate_cache_inline: false,
             approximate_cache_yield_miss: false, usb_host: false,
             cache_resource: CacheResource::default(),
@@ -369,7 +380,7 @@ impl SocBus {
 
     /// Size the per-page version table to the buffers. Call after replacing `flash` or `psram`.
     pub fn rebuild_page_table(&mut self) {
-        let sizes = [self.sram.len(), self.irom.len(), self.flash.len(), self.psram.len(), self.drom.len(), self.rtc_fast.len(), self.rtc_slow.len()];
+        let sizes = [self.sram.len(), self.irom.len(), self.flash.len(), self.psram.len(), self.drom.len(), self.rtc_fast.len(), self.rtc_slow.len(), CACHE_HEAP_BYTES as usize];
         let mut base = 0u32;
         for (i, n) in sizes.iter().enumerate() { self.ver_base[i] = base; base += ((n + VPAGE_MASK) >> VPAGE_SHIFT) as u32; }
         self.page_ver = vec![0; base as usize + 1];
@@ -407,12 +418,12 @@ impl SocBus {
     #[inline(always)]
     fn buf(&self, src: u8) -> &Vec<u8> {
         match src { SRC_SRAM => &self.sram, SRC_IROM => &self.irom, SRC_FLASH => &self.flash, SRC_PSRAM => &self.psram,
-                    SRC_DROM => &self.drom, SRC_RTC_FAST => &self.rtc_fast, _ => &self.rtc_slow }
+                    SRC_DROM => &self.drom, SRC_RTC_FAST => &self.rtc_fast, SRC_CACHE_HEAP => &self.cache_heap, _ => &self.rtc_slow }
     }
     #[inline(always)]
     fn buf_mut(&mut self, src: u8) -> &mut Vec<u8> {
         match src { SRC_SRAM => &mut self.sram, SRC_IROM => &mut self.irom, SRC_FLASH => &mut self.flash, SRC_PSRAM => &mut self.psram,
-                    SRC_DROM => &mut self.drom, SRC_RTC_FAST => &mut self.rtc_fast, _ => &mut self.rtc_slow }
+                    SRC_DROM => &mut self.drom, SRC_RTC_FAST => &mut self.rtc_fast, SRC_CACHE_HEAP => &mut self.cache_heap, _ => &mut self.rtc_slow }
     }
 
     /// The mapping covering `addr`, from the TLB or by walking the address map.
@@ -436,6 +447,8 @@ impl SocBus {
             DROM_MASK_LOW..=0x3FF1_FFFF => region(DROM_MASK_LOW, 0x3FF2_0000, SRC_DROM, false),
             RTC_FAST_LOW..=0x600F_FFFF => region(RTC_FAST_LOW, 0x6010_0000, SRC_RTC_FAST, true),
             RTC_SLOW_LOW..=0x5000_1FFF => region(RTC_SLOW_LOW, 0x5000_2000, SRC_RTC_SLOW, true),
+            DBUS_LOW..=0x3DFF_FFFF if !self.cache_heap.is_empty() && addr < DBUS_LOW + CACHE_HEAP_BYTES =>
+                region(DBUS_LOW, DBUS_LOW + CACHE_HEAP_BYTES, SRC_CACHE_HEAP, true),
             DBUS_LOW..=0x3DFF_FFFF | IBUS_LOW..=0x43FF_FFFF => {
                 let linear = addr & 0x1FF_FFFF;
                 let entry = self.mmu[(linear >> 16) as usize];
@@ -443,7 +456,9 @@ impl SocBus {
                 let off = (entry & 0x3fff) as usize * PAGE as usize;
                 let (src, w) = if entry & MMU_SPIRAM != 0 { (SRC_PSRAM, true) } else { (SRC_FLASH, false) };
                 if off + PAGE as usize > self.buf(src).len() { return None; }
-                TlbEntry { lo: page, hi: page + 0x10000, base: std::ptr::null_mut(), off: off as u32, vbase: 0, src: src as u32, writable: w as u16, code: 1, #[cfg(target_arch = "wasm32")] span: 0 }
+                // The external page shares its address range with the cache-backed heap.
+                let lo = if !self.cache_heap.is_empty() && page == DBUS_LOW { page + CACHE_HEAP_BYTES } else { page };
+                TlbEntry { lo, hi: page + PAGE, base: std::ptr::null_mut(), off: off as u32 + (lo - page), vbase: 0, src: src as u32, writable: w as u16, code: 1, #[cfg(target_arch = "wasm32")] span: 0 }
             }
             _ => return None,
         };
@@ -592,6 +607,9 @@ impl SocBus {
             self.spi3_pins = self.board.uses_spi_pins().then(|| self.periph.spi3_pins());
         }
         self.periph.write32(a, v);
+        if a == DCACHE_OCCUPY_CTRL && v & 1 != 0 && self.cache_heap.is_empty() {
+            self.map_cache_heap();
+        }
         // Only an SDMMC register write starts a command, only a USB-OTG one can make the cable's work due.
         if matches!(a >> 12, 0x60028 | 0x60080) && (self.periph.sdmmc.pending() || self.periph.usb_otg.pending()) { self.run_dma_hosts(); }
         if matches!(a & !0xfff, 0x6000_4000 | 0x6000_9000) && self.board.uses_gpio_waveform() {
@@ -631,6 +649,30 @@ impl SocBus {
             self.periph.spi_exec = false;
             self.periph.spi1.execute(&mut self.flash, &mut self.psram);
             for (m, off, len) in std::mem::take(&mut self.periph.spi1.dirty) { self.note_written(match m { crate::periph::DirtyMem::Flash => SRC_FLASH, crate::periph::DirtyMem::Psram => SRC_PSRAM }, off, len); }
+        }
+    }
+
+    // ESP-IDF v5.5.5 components/esp_system/port/cpu_start.c calls Cache_Occupy_Addr(SOC_DROM_LOW,
+    // 0x4000) in the 16 KiB DCache configuration. Only this startup reservation is modelled.
+    // The other 48 KiB of the first MMU page and the whole instruction mapping stay external.
+    fn map_cache_heap(&mut self) {
+        let extmem = &self.periph.extmem;
+        let read = |register| extmem.read(register - DCACHE_CTRL);
+        let line_mode = (read(DCACHE_CTRL) >> 3) & 3;
+        let lines = read(DCACHE_OCCUPY_SIZE) & 0xffff;
+        if read(DCACHE_OCCUPY_ADDR) == DBUS_LOW && line_mode < 3
+            && lines * (16 << line_mode) == CACHE_HEAP_BYTES
+        {
+            self.cache_heap.resize(CACHE_HEAP_BYTES as usize, 0);
+            self.invalidate_tlb();
+        }
+    }
+
+    pub(crate) fn reset_cache_heap(&mut self) {
+        if !self.cache_heap.is_empty() {
+            self.cache_heap.clear();
+            let first = self.ver_base[SRC_CACHE_HEAP as usize] as usize;
+            for v in &mut self.page_ver[first..] { *v = v.wrapping_add(1); }
         }
     }
 
