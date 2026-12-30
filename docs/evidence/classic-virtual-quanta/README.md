@@ -131,6 +131,26 @@ busy is about 2 % slower here now; its extra host instructions are there with `E
 loops, not from the attempts. The M2 Pro was too busy for times (load 26 to 52). Its host instructions, three rounds (`pairs-merged-m2.txt`):
 crypto −14.6 %, http −6.8 %, hello −3.0 %, busy +1.0 %, gatt −3.0 %; S3 hello −1.1 %, S3 gatt −0.5 %, C3, C6, P4 and S31 hello within 0.1 %.
 
+## After the merge with #544
+
+#544 ([EX287](../../experiments.md#ex287)) lets the core go from block to block within one call. That is on main and in the runs here alike, so
+it was timed again: `df21f5be` against main `b198e6ee`, same host, compiler, gate and nine rounds (`pairs-544-x64.txt`):
+
+| classic ESP32 | main, user s | branch | in pairs | host instructions | slower |
+|---|---:|---:|---:|---:|---:|
+| crypto, 2 s | 3.85 | 2.87 | −25.4 % | −19.5 % | 0/9 |
+| http, 20 s | 1.16 | 1.04 | −11.0 % | −8.7 % | 0/9 |
+| hello, 30 s | 0.38 | 0.36 | −5.3 % | −4.9 % | 0/9 |
+| busy, 1 s | 3.50 | 3.59 | +2.3 % | +0.8 % | 8/9 |
+| gatt, 10 s | 1.62 | 1.45 | −10.9 % | −8.0 % | 0/9 |
+
+With `ESP32SIM_VQ=1` busy still takes 0.7 % more host instructions than main (30.174 G against 29.960 G), so nearly all of its extra
+is again in the code of the loops.
+
+`same-544-x64.txt` compares the full output of the two on this host: ten classic runs and S3 hello. The runs with `--no-jit` are identical.
+With the JIT one host figure differs, the number of compiled blocks (0.1 % to 0.4 % fewer): x86-64 compiles a block at its
+32nd entry, and AArch64 as it is decoded, so the comparisons on the M2 do not show it.
+
 ## Rejected on the way
 
 - **Lazy device time alone** (`rejected-lazy.txt`): a probe that kept single rounds and collected device time in the bus. x86-64, six
@@ -147,7 +167,7 @@ crypto −14.6 %, http −6.8 %, hello −3.0 %, busy +1.0 %, gatt −3.0 %; S3 
 Guest instructions, exceptions, interrupts, the console and the `[irq]` table are those of main in every run of every
 file here. `same.sh` compares stdout and stderr of one run each, but for wall-clock figures and the size of the compiled
 code (0.5 % to 0.7 % larger: a refusal passes the bus to the fault helper), so also the times of the `[ble]`,
-`[script]` and Wi-Fi lines (`same.txt`, and `same-merged.txt` for `1ff3f577` against `4c1fbc68`, both identical): the five workloads with `--no-jit`; crypto, gatt, gatt with `--debug ble`, http with
+`[script]` and Wi-Fi lines (`same.txt`, and `same-merged.txt` for `1ff3f577` against `4c1fbc68`, both identical; after #544 see above): the five workloads with `--no-jit`; crypto, gatt, gatt with `--debug ble`, http with
 `--debug wifi-frames` and the T-Display sketch with the JIT; and hello on the S3, C3, C6, P4 and S31, the S3's crypto, gatt,
 busy and http, and pocket-tank. No golden changed.
 
