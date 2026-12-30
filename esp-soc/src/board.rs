@@ -858,6 +858,7 @@ impl BoardModel for ConfigurableBoard {
     }
 
     fn advance_to(&mut self, cycle: VirtualCycle) {
+        self.cycle = cycle;
         // The scripted motion is sampled in guest time. Storing the clock here is what makes an
         // I2C sensor on a bare board move like the same part on a preset board; without it the
         // clock stayed at 0 and mode 1 never left its first frame.
@@ -2372,6 +2373,21 @@ mod configurable_tests {
                 assert!(!other.display().unwrap().2.contains(&0), "{why}, hardware {hardware}");
             }
         }
+    }
+
+    #[test]
+    fn ssd1677_spi_busy_rising_edge_reaches_gpio_trace_at_current_cycle() {
+        use crate::observers::gpio_trace::GpioTrace;
+        let mut board = ConfigurableBoard::new(vec![DeviceSpec::parse("12:11:10:9:8:7:ssd1677").unwrap()], 240_000_000);
+        let pins = SpiPins { sclk: 1 << 12, mosi: 1 << 11, cs: 1 << 10, ..Default::default() };
+        let mut trace = GpioTrace::new(16, &[7], 240_000_000);
+        trace.settle(200_000_000);
+        board.advance_to(240_000_000);
+        board.spi_transfer_pins(2, pins, &[0x12], 0);
+        for edge in board.take_edges() { trace.record(edge.cycle, edge.pin, edge.level); }
+        trace.finish();
+        assert_eq!(trace.late(), 0);
+        assert_eq!(trace.edges().map(|e| (e.cycle, e.pin, e.level)).collect::<Vec<_>>(), [(240_000_000, 7, true)]);
     }
 
     /// Deep sleep holds BUSY; only the RST wire ends it.

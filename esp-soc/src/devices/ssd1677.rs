@@ -12,7 +12,8 @@
 //!   glass: the picture is taken from RAM when it starts and shows when BUSY falls. 0x08 picks
 //!   display mode 2 (partial). 0x21 can show the black/white plane inverted or as 0.
 //! * BUSY is high while a sequence or SWRESET (0x12) runs, and in deep sleep (0x10), which only a
-//!   low pulse on RES# ends. RAM is kept in both deep sleep modes here; mode 2 does not promise it.
+//!   low pulse on RES# ends. Rev 1.0 specifies 0x00 normal and 0x03 deep sleep and says RAM cannot
+//!   be retained in deep sleep. This model keeps RAM and also accepts GxEPD2's 0x01 as sleep.
 //! * The glass has its gates bottom up: its top line is gate 479. TB = 1 in 0x01 is reserved, so
 //!   drivers (GxEPD2 `GxEPD2_426_GDEQ0426T82`, Waveshare `epd4in26`) write Y downwards instead.
 //!
@@ -116,8 +117,8 @@ impl Ssd1677 {
             self.command = b;
             self.nargs = 0;
             match b {
-                0x12 => { self.reset_registers(); self.start(SHORT_US); }
-                0x20 => self.activate(),
+                0x12 => { self.pending = None; self.reset_registers(); self.start(SHORT_US); }
+                0x20 if self.busy_until.is_none() => self.activate(),
                 _ => {}
             }
             return;
@@ -208,6 +209,39 @@ mod tests {
     }
     fn black(c: &Ssd1677) -> Vec<(usize, usize)> {
         c.visible().iter().enumerate().filter(|p| *p.1 == 0).map(|(i, _)| (i % 800, i / 800)).collect()
+    }
+
+    #[test]
+    fn swreset_during_refresh_discards_pending_picture() {
+        let mut c = chip();
+        cmd(&mut c, 0x24, &[0x7f]);
+        cmd(&mut c, 0x22, &[0xf7]); cmd(&mut c, 0x20, &[]);
+        c.advance_to(1_000);
+        cmd(&mut c, 0x12, &[]);
+        c.advance_to(2_000);
+        assert!(!c.busy());
+        assert!(black(&c).is_empty());
+        assert_eq!(c.refreshes, 0);
+        c.advance_to(SENSED_FULL_US);
+        assert!(black(&c).is_empty());
+    }
+
+    #[test]
+    fn activate_while_busy_preserves_original_refresh() {
+        for sequence in [0x91, 0x83, 0xf7] {
+            let mut c = chip();
+            cmd(&mut c, 0x24, &[0x7f]);
+            cmd(&mut c, 0x22, &[0xf7]); cmd(&mut c, 0x20, &[]);
+            c.advance_to(1_000);
+            cmd(&mut c, 0x24, &[0]);
+            cmd(&mut c, 0x22, &[sequence]); cmd(&mut c, 0x20, &[]);
+            assert_eq!(c.next_deadline(), Some(SENSED_FULL_US), "sequence {sequence:#x}");
+            c.advance_to(SENSED_FULL_US - 1);
+            assert!(c.busy() && black(&c).is_empty());
+            c.advance_to(SENSED_FULL_US);
+            assert_eq!(black(&c), [(0, 479)]);
+            assert_eq!(c.refreshes, 1);
+        }
     }
     fn window(c: &mut Ssd1677, mode: u8, x: [u16; 2], y: [u16; 2]) {
         let le = |v: [u16; 2]| { let [a, b] = v.map(u16::to_le_bytes); [a[0], a[1], b[0], b[1]] };

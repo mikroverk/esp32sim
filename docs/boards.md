@@ -688,16 +688,17 @@ Models, and where they answer:
 | `max6675` | SCLK and CS outputs, SO input | K-thermocouple converter, 25 °C until set through `ConfigurableBoard::max6675(cs)` (`set_temperature`, `set_open` for D2); software SPI only (below) |
 
 Two rules the CLI enforces, because the board has one slot for each: no two devices may share a
-(bus, address), and no second panel of a kind (a second `st7735`, `st7789`, `ili9341`, `ili9486`, `ili9488`, `ili9225`, `gc9b72`, `ssd1351`, `nt7534`, `sh1106` or
-`co5300`) — a duplicate used to replace the first silently. The exception is a pair of eyes: two
+(bus, address), and no second panel of a kind (a second `st7735`, `st7789`, `ili9341`, `ili9486`, `ili9488`, `ili9225`, `gc9b72`, `ssd1351`, `nt7534`, `sh1106`,
+`co5300`, `st7920` or `ssd1677`) — a duplicate used to replace the first silently. The exception is a pair of eyes: two
 `gc9d01`/`gc9a01` may share SCLK, MOSI and D/C, each on its own CS.
 
 **Off or asleep is black.** A panel in the TFT slot (the DCS ones and `ili9225`) shows black until
 the firmware takes it out of sleep and turns the display on (SLPOUT and DISPON; on the `ili9225`,
 R10h STB = DSTB = 0 and R07h with D = 11 and GON = 1), and again after DISPOFF, SLPIN or R10h
-standby. The RAM is kept, so the picture comes back when both are undone.
+standby. The RAM is kept, so the picture comes back when both are undone. The `ssd1677` e-paper is
+the exception: its glass keeps the last picture in deep sleep, after reset and without power.
 
-**Software or hardware SPI, on the same wires.** `st7735`, `st7789`, `ili9341`, `ili9486`, `ili9488`, `ili9225`, `gc9b72`, `gc9d01`, `gc9a01`, `ssd1351` and `nt7534` take their
+**Software or hardware SPI, on the same wires.** `st7735`, `st7789`, `ili9341`, `ili9486`, `ili9488`, `ili9225`, `gc9b72`, `gc9d01`, `gc9a01`, `ssd1351`, `nt7534` and `ssd1677` take their
 SCLK/MOSI/CS wires toggled by software, or a GP-SPI host routed onto them through the GPIO matrix or
 IO_MUX (Adafruit's two-pin hardware-SPI constructors, for one): a transaction
 reaches the panel when the host's clock and data land on its SCLK and MOSI and its CS is asserted,
@@ -746,7 +747,9 @@ ignored. `examples/custom-st7920-spi` draws with U8g2 either way.
 for a full refresh at the sensed temperature, 1.567 s for the fast one, 0.5 s for a partial one. Modelled
 from the SSD1677 datasheet Rev 1.0: both 960×680 RAM planes, X and Y windows, counters and data entry
 modes, 0x21 on the black/white plane, SWRESET, and deep sleep, which holds BUSY high until RST pulses
-low. The page shows the glass, so GxEPD2's rotation 0 is upright. Not modelled: 4 grey levels and loaded
+low. Rev 1.0 says RAM cannot be retained in deep sleep; the model keeps it anyway, and accepts
+GxEPD2's 0x01 as sleep alongside the datasheet's 0x03. A sketch relying on RAM after waking may work
+only in the model. The page shows the glass, so GxEPD2's rotation 0 is upright. Not modelled: 4 grey levels and loaded
 waveforms, red pigment, dithering, pattern fill, reads and the flashing of a refresh.
 `examples/custom-ssd1677-spi` draws with GxEPD2.
 
