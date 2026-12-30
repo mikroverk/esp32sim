@@ -33,6 +33,7 @@ pub mod ppa;
 pub mod i2s;
 pub mod rmt;
 pub mod rmt_compact;
+pub mod rmt_rx;
 pub mod gpspi;
 pub mod rng;
 pub mod intmtx;

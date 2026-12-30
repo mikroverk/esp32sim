@@ -96,7 +96,7 @@ impl esp_soc::SocBus for SocBus {
         if self.periph.work_pending && self.periph.optional.i2s0.rx_running() { Some(deadline.unwrap_or(u64::MAX).min(256)) } else { deadline }
     }
     /// EX283, the audit of docs/evidence/idle-skip-rv32. `next_deadline` covers SYSTIMER, the timer
-    /// groups, the 802.15.4 radio, a running RMT channel or I2C transaction, LEDC fades, UART input,
+    /// groups, the 802.15.4 radio, a running RMT channel or I2C transaction, an RMT receiver, LEDC fades, UART input,
     /// its receive timeout and a pending INT_ENA level, and the board. A device that keeps time
     /// without one keeps the chunk while it runs. What a round does when it finds it due (the Wi-Fi
     /// air and network, the USB start of frame) bounds the skip in whole chunks, so the same round
