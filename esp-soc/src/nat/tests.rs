@@ -961,17 +961,17 @@ fn udp_datagrams_over_the_mtu_are_dropped_both_ways() {
     nat.udp_out(&[2; 6], &GUEST, 1234, &[127, 0, 0, 1], &[127, 0, 0, 1], sport, b"q", 1);
     let mut buf = [0; 2048];
     let (_, from) = server.recv_from(&mut buf).unwrap();
-    for len in [MAX_UDP_PAYLOAD + 1, MAX_UDP_PAYLOAD] { server.send_to(&vec![0x66; len], from).unwrap(); }
+    for len in [MAX_UDP_PAYLOAD + 1, 9000, MAX_UDP_PAYLOAD] { server.send_to(&vec![0x66; len], from).unwrap(); }
     let frames = poll_ready(&mut nat, 2);
-    assert_eq!((frames.len(), nat.udp_oversize), (1, 3));
+    assert_eq!((frames.len(), nat.udp_oversize), (1, 4));
     assert_eq!(frames[0].len(), 14 + 1500);
     // guest to host: nothing over the limit leaves, and it starts no flow
     let flows = nat.udp_flows;
     nat.udp_out(&[2; 6], &GUEST, 1235, &[127, 0, 0, 1], &[127, 0, 0, 1], sport, &[0x77; MAX_UDP_PAYLOAD + 1], 3);
-    assert_eq!((nat.udp_oversize, nat.udp_flows), (4, flows));
+    assert_eq!((nat.udp_oversize, nat.udp_flows), (5, flows));
     nat.udp_out(&[2; 6], &GUEST, 1235, &[127, 0, 0, 1], &[127, 0, 0, 1], sport, &[0x77; MAX_UDP_PAYLOAD], 3);
     assert_eq!(server.recv_from(&mut buf).unwrap().0, MAX_UDP_PAYLOAD);
-    assert_eq!(nat.udp_oversize, 4);
+    assert_eq!(nat.udp_oversize, 5);
 }
 
 // ---- Behind the virtual station (`--wifi-sta`): `--hostfwd` to the guest's own access point ----
