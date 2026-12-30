@@ -1,0 +1,10 @@
+# busy, 1 emulated second, x86-64 (i5-7200U), rustc 1.100.1: host instructions of one run in 1e9 (`perf stat -e instructions:u`; they
+# repeat to 0.01 %). Every row is a build of the merge of 4c1fbc68 with one difference. User CPU of one build varies by up to 7 % between
+# runs, so it does not separate these.
+main, 4c1fbc68                                                                 33.027
+the merge, 8e78746f, before the review's fixes                                 33.299
+  + the board's bytes after the devices' time                                  33.307
+  + Ledc::next_duty, not called                                                33.299
+  + the search for the limit out of line together with the run                 33.700
+12c10d32: the fixes, the wrap of a duty update computed in the limit, inline   33.726
+the fixes, the wrap computed out of line and only while an update is due       33.411

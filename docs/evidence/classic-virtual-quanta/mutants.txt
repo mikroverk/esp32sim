@@ -1,0 +1,25 @@
+# mutate.py on 1ff3f577, x86-64
+caught: no run-ahead bound: a_byte_from_a_board_starts_its_own_idle_count, a_board_sees_a_new_duty_in_its_round, a_pwm_duty_reaches_the_pin_at_its_wrap, a_timer_alarm_inside_a_run_arrives_at_its_round
+caught: bus cycles taken for CPU cycles (limits): a_byte_from_a_board_starts_its_own_idle_count, a_board_sees_a_new_duty_in_its_round, a_register_access_sees_settled_time, a_pwm_duty_reaches_the_pin_at_its_wrap
+caught: no peer wake bound: ccompare_of_either_core_arrives_at_its_instruction
+caught: no script bound: host_events_and_limits_fall_in_their_rounds
+caught: no display-push bound: hosts_that_watch_rounds_keep_them
+caught: no console-drain bound: exit_on_ends_the_run_at_the_same_drain
+caught: real-time pacing allowed: hosts_that_watch_rounds_keep_them
+caught: function probes allowed: hosts_that_watch_rounds_keep_them
+caught: observers allowed: hosts_that_watch_rounds_keep_them
+caught: refusal off in the bus: a_register_access_sees_settled_time, an_interrupt_for_the_sleeping_core_wakes_it_in_the_same_round, exit_on_ends_the_run_at_the_same_drain
+caught: AHB alias not deferred: a_register_access_sees_settled_time
+caught: untimed devices ignored: a_bus_with_an_untimed_device_does_not_run_ahead
+caught: Wi-Fi time ignored: a_frame_written_to_memory_is_seen_in_its_round
+caught: pending Wi-Fi TX ignored: a_bus_with_an_untimed_device_does_not_run_ahead
+caught: UART board without a deadline ignored: a_bus_with_an_untimed_device_does_not_run_ahead
+caught: next PWM duty ignored: a_pwm_duty_reaches_the_pin_at_its_wrap, a_board_sees_a_new_duty_in_its_round, the_rover_board_turns_its_wheel_the_same
+caught: board not shown a new duty: a_board_sees_a_new_duty_in_its_round, the_rover_board_turns_its_wheel_the_same
+caught: board bytes before the devices' time: a_byte_from_a_board_starts_its_own_idle_count
+caught: hook runs inside a run: a_hook_inside_a_run_over_several_quanta_sees_settled_time
+caught: stopped hook costs an instruction: a_hook_inside_a_run_over_several_quanta_sees_settled_time
+caught: byte accesses not asked: every_lx6_data_access_is_asked_first, a_refused_access_changes_nothing_and_runs_later
+caught: refusal raises a guest exception: a_refused_access_changes_nothing_and_runs_later
+caught: no guard before a fallback instruction: a_refused_access_changes_nothing_and_runs_later
+caught: refused instruction counted: a_refused_access_changes_nothing_and_runs_later

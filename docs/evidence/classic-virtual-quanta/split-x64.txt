@@ -1,0 +1,108 @@
+# split-perf.py on main (60e94fc3), x86-64: perf, user cycles, a sample belongs to its innermost known function
+crypto.perf: 7228 samples, 10.86 G cycles, 4418 cycles per busy round
+  block dispatch                  43.1%  1903.8 cycles/round
+  guest code (JIT)                35.0%  1544.2 cycles/round
+  round loop                       5.5%   244.2 cycles/round
+  other                            4.2%   183.6 cycles/round
+  tick: rest                       2.9%   126.3 cycles/round
+  h_exec                           2.1%    92.6 cycles/round
+  tick: timer groups               1.7%    73.2 cycles/round
+  tick: i2s/rmt/gpio flush         1.3%    57.8 cycles/round
+  irq refresh                      1.1%    49.5 cycles/round
+  mem helper                       0.9%    40.2 cycles/round
+  tick: ledc/rmt                   0.8%    36.9 cycles/round
+  after_round rest                 0.4%    17.1 cycles/round
+  script/web/pacing/observers      0.3%    12.9 cycles/round
+  idle budget/advance              0.3%    12.9 cycles/round
+  tick: uart                       0.3%    11.7 cycles/round
+  libc                             0.1%     4.2 cycles/round
+  decode/compile                   0.1%     2.4 cycles/round
+  registers (mem helper)           0.1%     2.4 cycles/round
+  console drain                    0.0%     1.2 cycles/round
+  wifi: air/MAC step               0.0%     0.6 cycles/round
+gatt.perf: 4088 samples, 5.96 G cycles, 8650 cycles per busy round
+  block dispatch                  42.8%  3699.2 cycles/round
+  guest code (JIT)                26.5%  2289.7 cycles/round
+  other                            9.2%   796.1 cycles/round
+  ble hook                         4.8%   418.3 cycles/round
+  round loop                       3.2%   276.9 cycles/round
+  irq refresh                      2.9%   253.4 cycles/round
+  h_exec                           2.8%   240.8 cycles/round
+  mem helper                       2.3%   198.3 cycles/round
+  tick: rest                       1.3%   108.8 cycles/round
+  tick: i2s/rmt/gpio flush         0.8%    70.1 cycles/round
+  tick: timer groups               0.7%    59.2 cycles/round
+  registers (mem helper)           0.6%    53.8 cycles/round
+  libc                             0.5%    46.5 cycles/round
+  tick: uart                       0.4%    32.4 cycles/round
+  tick: ledc/rmt                   0.3%    29.9 cycles/round
+  script/web/pacing/observers      0.3%    25.6 cycles/round
+  after_round rest                 0.2%    14.8 cycles/round
+  idle budget/advance              0.2%    14.8 cycles/round
+  decode/compile                   0.1%    10.8 cycles/round
+  wifi: air/MAC step               0.1%     8.6 cycles/round
+  console drain                    0.0%     2.2 cycles/round
+busy.perf: 7322 samples, 10.98 G cycles, 6102 cycles per busy round
+  block dispatch                  42.6%  2598.8 cycles/round
+  guest code (JIT)                22.0%  1342.7 cycles/round
+  other                            8.8%   534.0 cycles/round
+  irq refresh                      6.0%   367.6 cycles/round
+  round loop                       4.4%   266.5 cycles/round
+  registers (mem helper)           3.4%   204.4 cycles/round
+  tick: rest                       3.0%   183.4 cycles/round
+  tick: timer groups               2.3%   141.7 cycles/round
+  h_exec                           2.3%   137.3 cycles/round
+  mem helper                       2.2%   133.0 cycles/round
+  tick: i2s/rmt/gpio flush         1.1%    67.8 cycles/round
+  tick: ledc/rmt                   0.8%    46.8 cycles/round
+  tick: uart                       0.3%    19.3 cycles/round
+  after_round rest                 0.3%    17.5 cycles/round
+  idle budget/advance              0.2%    15.1 cycles/round
+  script/web/pacing/observers      0.2%    13.3 cycles/round
+  decode/compile                   0.1%     5.7 cycles/round
+  console drain                    0.1%     3.4 cycles/round
+  wifi: air/MAC step               0.0%     2.4 cycles/round
+  libc                             0.0%     0.9 cycles/round
+http.perf: 3271 samples, 4.85 G cycles, 5529 cycles per busy round
+  block dispatch                  28.8%  1591.4 cycles/round
+  guest code (JIT)                27.1%  1499.9 cycles/round
+  other                           10.4%   576.9 cycles/round
+  round loop                       6.3%   349.3 cycles/round
+  tick: rest                       5.2%   285.1 cycles/round
+  irq refresh                      3.4%   190.4 cycles/round
+  tick: timer groups               3.0%   167.4 cycles/round
+  idle budget/advance              2.5%   140.5 cycles/round
+  tick: i2s/rmt/gpio flush         2.4%   132.5 cycles/round
+  h_exec                           2.1%   117.8 cycles/round
+  wifi: air/MAC step               1.5%    83.5 cycles/round
+  tick: ledc/rmt                   1.3%    71.9 cycles/round
+  mem helper                       1.2%    68.2 cycles/round
+  wifi: NAT/net step               1.2%    64.9 cycles/round
+  registers (mem helper)           0.9%    48.0 cycles/round
+  after_round rest                 0.6%    32.6 cycles/round
+  tick: uart                       0.6%    32.6 cycles/round
+  decode/compile                   0.5%    28.8 cycles/round
+  script/web/pacing/observers      0.4%    23.9 cycles/round
+  libc                             0.3%    15.2 cycles/round
+  console drain                    0.2%     8.5 cycles/round
+hello.perf: 1439 samples, 2.11 G cycles, 6678 cycles per busy round
+  block dispatch                  40.0%  2673.8 cycles/round
+  guest code (JIT)                25.4%  1693.5 cycles/round
+  other                           10.1%   675.5 cycles/round
+  irq refresh                      5.0%   336.6 cycles/round
+  h_exec                           4.9%   327.4 cycles/round
+  round loop                       3.3%   223.0 cycles/round
+  mem helper                       2.1%   139.8 cycles/round
+  tick: rest                       1.9%   128.0 cycles/round
+  tick: timer groups               1.4%    94.7 cycles/round
+  registers (mem helper)           1.3%    85.3 cycles/round
+  tick: i2s/rmt/gpio flush         1.0%    66.1 cycles/round
+  decode/compile                   0.6%    42.4 cycles/round
+  tick: ledc/rmt                   0.6%    37.7 cycles/round
+  after_round rest                 0.6%    37.5 cycles/round
+  tick: uart                       0.4%    28.5 cycles/round
+  libc                             0.4%    26.2 cycles/round
+  script/web/pacing/observers      0.4%    23.9 cycles/round
+  console drain                    0.2%    14.2 cycles/round
+  idle budget/advance              0.2%    14.0 cycles/round
+  wifi: air/MAC step               0.1%     9.5 cycles/round

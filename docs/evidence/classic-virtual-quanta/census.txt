@@ -1,0 +1,36 @@
+# census.patch on 60e94fc3: scheduling rounds by the set of busy cores (mask 1 = PRO, 2 = APP, 3 = both), one run each
+== classic-crypto, 2 s
+[census] dispatches=65478011 scans_step=62037 scans_round=1 dirty_top=1 idle_steps=0 idle_cycles=0
+[census] mask=1 rounds=4941993 insns=316123368 dispatches=65010812 mmio_rounds=22810 mmio=96736 gated=39246 due=1 hook_rounds=0 sleep=0 short=197 flush=40622 runs=40819 run_rounds=4941993 runs_ungated=23007 hist=[40348, 88, 94, 71, 109, 654, 787, 2226, 8066, 35126, 125881, 43089, 6977, 94986, 4583491, 0] ends(idle,mask,mmio,hook,due,sleep,gate)=[0, 0, 1376, 0, 0, 197, 39246]
+[census] mask=2 rounds=0 insns=0 dispatches=0 mmio_rounds=0 mmio=0 gated=0 due=0 hook_rounds=0 sleep=0 short=0 flush=0 runs=0 run_rounds=0 runs_ungated=0 hist=[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] ends(idle,mask,mmio,hook,due,sleep,gate)=[0, 0, 0, 0, 0, 0, 0]
+[census] mask=3 rounds=8471 insns=1071597 dispatches=467199 mmio_rounds=1080 mmio=3588 gated=4254 due=0 hook_rounds=0 sleep=197 short=0 flush=4272 runs=4469 run_rounds=8471 runs_ungated=1277 hist=[4260, 4, 25, 0, 3562, 0, 146, 474, 0, 0, 0, 0, 0, 0, 0, 0] ends(idle,mask,mmio,hook,due,sleep,gate)=[0, 0, 18, 0, 0, 197, 4254]
+[census] gate rounds (mcpwm,wifi,i2s,rtcwdt,pins,ena_hold,sleep)=[0, 0, 0, 43499, 0, 1, 0, 0]
+[census] mmio by block: 0x03=59332 0x10=10674 0x11=10240 0x40=6558 0x12=3459 0x13=3072 0x60=1794 0x75=1710 0x00=1643 0x42=498 0x48=438 0x43=338
+== classic-gatt, 10 s
+[census] dispatches=34416270 scans_step=417941 scans_round=2 dirty_top=1 idle_steps=6390 idle_cycles=1512205898
+[census] mask=1 rounds=1207763 insns=77118308 dispatches=32685762 mmio_rounds=240817 mmio=653917 gated=115560 due=1 hook_rounds=4709 sleep=990 short=39 flush=295961 runs=296991 run_rounds=1207763 runs_ungated=246556 hist=[278445, 789, 30759, 14286, 63987, 46350, 450779, 285905, 3881, 4268, 1087, 2296, 0, 0, 24931, 0] ends(idle,mask,mmio,hook,due,sleep,gate)=[0, 1, 175692, 4709, 0, 1029, 115560]
+[census] mask=2 rounds=17404 insns=1093237 dispatches=483236 mmio_rounds=749 mmio=2247 gated=0 due=0 hook_rounds=0 sleep=897 short=52 flush=749 runs=1698 run_rounds=17404 runs_ungated=1698 hist=[0, 1498, 14, 479, 15413, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] ends(idle,mask,mmio,hook,due,sleep,gate)=[0, 0, 749, 0, 0, 949, 0]
+[census] mask=3 rounds=20626 insns=2629831 dispatches=1247272 mmio_rounds=6616 mmio=37192 gated=4993 due=0 hook_rounds=6 sleep=222 short=0 flush=10422 runs=10642 run_rounds=20626 runs_ungated=6842 hist=[8891, 2479, 1208, 1445, 6019, 58, 92, 434, 0, 0, 0, 0, 0, 0, 0, 0] ends(idle,mask,mmio,hook,due,sleep,gate)=[0, 0, 5423, 6, 0, 220, 4993]
+[census] gate rounds (mcpwm,wifi,i2s,rtcwdt,pins,ena_hold,sleep)=[0, 0, 0, 120552, 0, 1, 0, 0]
+[census] mmio by block: 0x40=418725 0x03=191083 0x42=23088 0x00=15053 0x10=10692 0x11=10240 0x60=8895 0x5f=5464 0x12=3467 0x13=3072 0x75=1710 0x48=955
+== classic-busy, 1 s
+[census] dispatches=69127597 scans_step=1983763 scans_round=1 dirty_top=1 idle_steps=0 idle_cycles=0
+[census] mask=1 rounds=55864 insns=3574969 dispatches=957716 mmio_rounds=27612 mmio=113595 gated=50777 due=1 hook_rounds=0 sleep=0 short=0 flush=51342 runs=51342 run_rounds=55864 runs_ungated=27612 hist=[51232, 64, 60, 461, 209, 388, 98, 569, 1645, 0, 1138, 0, 0, 0, 0, 0] ends(idle,mask,mmio,hook,due,sleep,gate)=[0, 0, 565, 0, 0, 0, 50777]
+[census] mask=2 rounds=3539570 insns=226471033 dispatches=66714903 mmio_rounds=2781583 mmio=20751001 gated=0 due=0 hook_rounds=0 sleep=0 short=951 flush=2781583 runs=2782288 run_rounds=3539570 runs_ungated=2782288 hist=[2032547, 1497574, 11, 9001, 98, 0, 99, 240, 0, 0, 0, 0, 0, 0, 0, 0] ends(idle,mask,mmio,hook,due,sleep,gate)=[0, 0, 2781583, 0, 0, 705, 0]
+[census] mask=3 rounds=34587 insns=4380621 dispatches=1454978 mmio_rounds=22570 mmio=201628 gated=4501 due=0 hook_rounds=0 sleep=1000 short=0 flush=26753 runs=26936 run_rounds=34587 runs_ungated=22753 hist=[22469, 8328, 961, 1207, 836, 0, 189, 253, 344, 0, 0, 0, 0, 0, 0, 0] ends(idle,mask,mmio,hook,due,sleep,gate)=[0, 0, 22252, 0, 0, 183, 4501]
+[census] gate rounds (mcpwm,wifi,i2s,rtcwdt,pins,ena_hold,sleep)=[0, 0, 0, 55277, 0, 1, 0, 0]
+[census] mmio by block: 0x5f=20928990 0x03=78686 0x10=11710 0x11=11264 0x42=11062 0x60=8598 0x00=3986 0x12=3464 0x13=3072 0x40=2163 0x75=1712 0x48=674
+== classic-http, 20 s
+[census] dispatches=12848078 scans_step=315158 scans_round=496 dirty_top=1 idle_steps=1066873 idle_cycles=3128706300
+[census] mask=1 rounds=919510 insns=58797464 dispatches=11307189 mmio_rounds=131081 mmio=551560 gated=805158 due=6 hook_rounds=0 sleep=2237 short=186 flush=813420 runs=815211 run_rounds=919510 runs_ungated=133502 hist=[809433, 233, 10149, 28551, 16111, 13716, 3702, 5845, 3113, 574, 1087, 2068, 0, 0, 24928, 0] ends(idle,mask,mmio,hook,due,sleep,gate)=[0, 0, 8262, 0, 0, 1791, 805158]
+[census] mask=2 rounds=35774 insns=2233161 dispatches=703833 mmio_rounds=2007 mmio=5785 gated=4993 due=0 hook_rounds=0 sleep=1919 short=36 flush=6606 runs=8219 run_rounds=35774 runs_ungated=3952 hist=[4999, 3194, 0, 0, 27581, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] ends(idle,mask,mmio,hook,due,sleep,gate)=[0, 0, 1613, 0, 0, 1613, 4993]
+[census] mask=3 rounds=18993 insns=2417808 dispatches=837056 mmio_rounds=5916 mmio=32948 gated=11272 due=0 hook_rounds=0 sleep=314 short=0 flush=13943 runs=14026 run_rounds=18993 runs_ungated=6215 hist=[13065, 1619, 367, 742, 2583, 51, 152, 414, 0, 0, 0, 0, 0, 0, 0, 0] ends(idle,mask,mmio,hook,due,sleep,gate)=[0, 0, 2671, 0, 0, 83, 11272]
+[census] gate rounds (mcpwm,wifi,i2s,rtcwdt,pins,ena_hold,sleep)=[0, 687567, 0, 133855, 0, 1, 0, 0]
+[census] mmio by block: 0x03=217831 0x40=93245 0x4e=65878 0x5f=50711 0x5c=25086 0x42=22137 0x60=17922 0x00=15494 0x46=14679 0x73=11069 0x10=10698 0x11=10240
+== classic-hello, 30 s
+[census] dispatches=6267538 scans_step=174155 scans_round=3 dirty_top=3 idle_steps=5946 idle_cycles=4771713583
+[census] mask=1 rounds=244700 insns=15642017 dispatches=4057967 mmio_rounds=60278 mmio=273065 gated=95588 due=3 hook_rounds=0 sleep=2988 short=32 flush=104923 runs=107943 run_rounds=244700 runs_ungated=63298 hist=[101640, 304, 12310, 44602, 972, 2277, 879, 447, 3217, 0, 3264, 0, 0, 0, 74788, 0] ends(idle,mask,mmio,hook,due,sleep,gate)=[0, 0, 9335, 0, 0, 3020, 95588]
+[census] mask=2 rounds=56202 insns=3508188 dispatches=1109250 mmio_rounds=2958 mmio=8874 gated=0 due=0 hook_rounds=0 sleep=2958 short=0 flush=2958 runs=5916 run_rounds=56202 runs_ungated=5916 hist=[0, 5916, 0, 0, 50286, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] ends(idle,mask,mmio,hook,due,sleep,gate)=[0, 0, 2958, 0, 0, 2958, 0]
+[census] mask=3 rounds=15522 insns=1985032 dispatches=1100291 mmio_rounds=2840 mmio=9655 gated=12252 due=0 hook_rounds=0 sleep=35 short=0 flush=12355 runs=12390 run_rounds=15522 runs_ungated=2875 hist=[12265, 57, 209, 362, 196, 0, 439, 483, 1511, 0, 0, 0, 0, 0, 0, 0] ends(idle,mask,mmio,hook,due,sleep,gate)=[0, 0, 103, 0, 0, 35, 12252]
+[census] gate rounds (mcpwm,wifi,i2s,rtcwdt,pins,ena_hold,sleep)=[0, 0, 0, 107837, 0, 3, 0, 0]
+[census] mmio by block: 0x03=137868 0x10=32019 0x11=30720 0x60=27008 0x40=19350 0x12=10374 0x5f=9623 0x13=9216 0x75=5130 0x00=5108 0x42=1494 0x48=1406

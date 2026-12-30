@@ -168,6 +168,11 @@ pub trait Bus {
     /// multi-quantum run is active. The instruction must not execute in this dispatch.
     #[inline(always)]
     fn defer_access(&mut self, addr: u32) -> bool { let _ = addr; false }
+    /// Whether the bus itself refuses a device-register access while `defer_armed`: it returns a
+    /// fault with `deferred` set and changes nothing. Native code may then run in such a dispatch, as
+    /// its memory helpers need no test of their own; without it the interpreter runs it.
+    #[inline(always)]
+    fn refuses_deferred(&self) -> bool { false }
     /// True when this dispatch stopped in front of a deferred access (not cleared by reading).
     #[inline(always)]
     fn deferred(&self) -> bool { false }

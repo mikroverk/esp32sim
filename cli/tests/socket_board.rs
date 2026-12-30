@@ -99,12 +99,15 @@ fn byte_time(tr: &Transcript, mut index: usize) -> Option<u64> {
 }
 
 /// 150 ms of the guest, a chip reset, the end of the run: the peer's view and the board's report.
-fn session() -> (Transcript, String) {
+/// `vq` is `Machine::vq_max` (EX133): with 1, every scheduling round delivers device time.
+fn session(vq: u64) -> (Transcript, String) {
     let (endpoint, handle) = peer(script());
     let board = SocketBoard::connect(&endpoint, "esp32", HZ).unwrap();
     let mut m = machine(board);
+    m.vq_max = vq;
     m.max_cycles = HZ * 150 / 1000;
     assert!(matches!(m.run(u64::MAX), Stop::Halted));
+    assert_eq!(m.vq_stats[1] > 1, vq > 1, "{:?}", m.vq_stats);
     m.reboot();
     let report = m.bus.board.report();
     drop(m);
@@ -113,8 +116,9 @@ fn session() -> (Transcript, String) {
 
 #[test]
 fn at_session_is_paced_exact_and_reproducible() {
-    let (tr, report) = session();
-    let (again, _) = session();
+    let (tr, report) = session(1024);
+    let (again, _) = session(1024);
+    assert_eq!(tr.lines, session(1).0.lines, "the peer's turns come at the same times with single rounds");
     if std::env::var("SOCKET_TEST_DUMP").is_ok() { for l in &tr.lines { eprintln!("{l:.200}"); } }
     assert_eq!(tr.lines, again.lines, "the same peer must see the same session twice");
     assert_eq!(tr.lines[0], "{\"type\":\"hello\",\"version\":1,\"chip\":\"esp32\"}");
@@ -206,7 +210,7 @@ fn power_script() -> Script {
 
 /// 40 ms of `POWER`, a chip reset, the end of the run: the peer's view, the board's report, and
 /// the levels the board says the peer drives after the reset.
-fn power_session() -> (Transcript, String, Vec<(u8, bool)>) {
+fn power_session(vq: u64) -> (Transcript, String, Vec<(u8, bool)>) {
     let (endpoint, handle) = peer(power_script());
     let board = SocketBoard::connect(&endpoint, "esp32", HZ).unwrap();
     let mut m = esp32::machine([0x24, 0x6f, 0x28, 0, 0x11, 0x22], 4 << 20);
@@ -214,8 +218,10 @@ fn power_session() -> (Transcript, String, Vec<(u8, bool)>) {
     m.bus.attach_board_devices();
     m.bus.load_bytes(BASE, &POWER).unwrap();
     m.cores[0].pc = POWER_ENTRY;
+    m.vq_max = vq;
     m.max_cycles = HZ * 40 / 1000;
     assert!(matches!(m.run(u64::MAX), Stop::Halted));
+    assert_eq!(m.vq_stats[1] > 1, vq > 1, "{:?}", m.vq_stats);
     m.reboot();
     let driven = m.bus.board.input_levels();
     let report = m.bus.board.report();
@@ -225,8 +231,9 @@ fn power_session() -> (Transcript, String, Vec<(u8, bool)>) {
 
 #[test]
 fn gpio_session_is_timed_exact_and_reproducible() {
-    let (tr, report, driven) = power_session();
-    let (again, _, _) = power_session();
+    let (tr, report, driven) = power_session(1024);
+    let (again, _, _) = power_session(1024);
+    assert_eq!(tr.lines, power_session(1).0.lines, "the peer's turns come at the same times with single rounds");
     if std::env::var("SOCKET_TEST_DUMP").is_ok() { for l in &tr.lines { eprintln!("{l:.200}"); } eprintln!("{report}"); }
     assert_eq!(tr.lines, again.lines, "the same peer must see the same session twice");
     assert!(tr.unknown.is_empty(), "{:?}", tr.unknown);

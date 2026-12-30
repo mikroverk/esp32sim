@@ -574,4 +574,52 @@ mod tests {
         assert!(stops[0] <= round, "stopped {} CPU cycles after the packet, more than one round", stops[0]);
         assert_eq!((cycles2, insns2, pc2), (cycles, insns, pc), "the stopped run is the same run");
     }
+
+    /// Notes the cycle of each packet the guest's host sends.
+    struct SendTimes(u64, std::rc::Rc<std::cell::RefCell<Vec<u64>>>);
+    impl esp_soc::ble::HciController for SendTimes {
+        fn send_h4(&mut self, _packet: &[u8]) { self.1.borrow_mut().push(self.0); }
+        fn poll_h4(&mut self) -> Option<Vec<u8>> { None }
+        fn reset(&mut self) {}
+        fn advance_to(&mut self, cycles: u64) { self.0 = cycles; }
+        fn next_deadline(&self) -> Option<u64> { None }
+    }
+
+    /// EX133: a hook reads the clock, so a run over several quanta stops in front of it and the packet
+    /// has the cycle it has with single rounds; the call still costs its one instruction.
+    #[test]
+    fn a_hook_inside_a_run_over_several_quanta_sees_settled_time() {
+        const DATA: u32 = 0x3ffb_0000;
+        const CALL: u32 = BASE + 0x2000;
+        const LOOP: u32 = BASE + 0x1800;
+        for (jit, nops) in [false, true].into_iter().flat_map(|jit| [0u32, 63, 64, 200, 511].map(|n| (jit, n))) {
+            let [one, many] = [1, 1024].map(|vq| {
+                let (mut bus, symbols) = fixture();
+                let hook = symbols["esp_vhci_host_send_packet"];
+                bus.ble.status = 2;
+                bus.load_bytes(DATA, &[1, 3, 12, 0]).unwrap();
+                bus.load_bytes(LOOP, &[0x06, 0xff, 0xff]).unwrap();                          // j .
+                let at = CALL + 2 * (192 + nops);
+                let j = 0x06 | (hook.wrapping_sub(at + 4) & 0x3_ffff) << 6;                    // j hook
+                bus.load_bytes(CALL, &[&[0x3d, 0xf0].repeat(192 + nops as usize)[..], &j.to_le_bytes()[..3]].concat()).unwrap();
+                let mut m = crate::Machine::new([0; 6], bus);
+                m.console.capture = true;
+                m.vq_max = vq;
+                let sent = std::rc::Rc::default();
+                m.bus.ble.session.controller = Box::new(SendTimes(0, std::rc::Rc::clone(&sent)));
+                let mut cpu = caller(CALL, DATA);
+                cpu.set_ar(11, 4);
+                cpu.set_ar(8, (2 << 30) | (LOOP & 0x3fff_ffff));
+                m.cores[0] = cpu;
+                m.cores[0].set_jit(jit);
+                m.max_cycles = 6 * 4096;
+                assert!(matches!(m.run(u64::MAX), esp_soc::Stop::Halted));
+                assert_eq!(m.vq_stats[1] > 1, vq > 1, "{:?}", m.vq_stats);
+                assert_eq!(m.cores[0].pc, LOOP, "the hook returned");
+                (sent.take(), m.bus.cycles, m.run_steps(), m.cores[0].insn_count, m.cores[0].ccount, m.cores[0].ar)
+            });
+            assert_eq!(one.0.len(), 1, "one packet");
+            assert_eq!(one, many, "jit {jit}, {nops} nops");
+        }
+    }
 }

@@ -8,6 +8,8 @@ pub struct ClassicLedc {
     groups: [Ledc<true>; 2],
     regs: RegRam,
     dirty: u16,
+    /// A duty changed at a wrap since the board last looked (`SocBus::deliver_board_inputs`).
+    pub new_duty: bool,
     pub clock_enabled: bool,
     #[cfg(test)]
     pub(crate) tick_calls: u64,
@@ -15,7 +17,7 @@ pub struct ClassicLedc {
 impl Default for ClassicLedc { fn default() -> Self { Self::new() } }
 impl ClassicLedc {
     pub fn new() -> Self {
-        Self { groups: std::array::from_fn(|_| Ledc::new_classic()), regs: RegRam::new(), dirty: u16::MAX, clock_enabled: false,
+        Self { groups: std::array::from_fn(|_| Ledc::new_classic()), regs: RegRam::new(), dirty: u16::MAX, new_duty: false, clock_enabled: false,
             #[cfg(test)] tick_calls: 0 }
     }
     fn source(apb: bool, conf: u32) -> u64 {
@@ -27,6 +29,21 @@ impl ClassicLedc {
         let hs = self.groups[0].read(off);
         let ls = self.groups[1].read(off);
         (hs & 15) | ((ls & 15) << 4) | ((hs & 0xff0) << 4) | ((ls & 0xff0) << 12)
+    }
+    /// APB ticks until the next wrap that can change a duty. `next_deadline` names only a wrap that raises an
+    /// enabled interrupt.
+    pub fn next_duty(&self) -> Option<u64> {
+        if !self.clock_enabled || !self.groups.iter().any(|g| g.duty_due()) { return None; }
+        self.duty_wrap()
+    }
+    // Out of line: `run_ahead_limit` is inlined in the scheduling loop, which measured slower with this in it.
+    #[cold]
+    #[inline(never)]
+    fn duty_wrap(&self) -> Option<u64> {
+        self.groups.iter().enumerate().filter_map(|(g, group)| {
+            let apb = g == 0 || self.regs.read(0x190) & 1 != 0;
+            group.next_duty(|_, conf| Self::source(apb, conf))
+        }).min()
     }
     pub fn take_signal_updates(&mut self) -> u16 { std::mem::take(&mut self.dirty) }
     pub fn signal_level(&self, channel: usize) -> (bool, bool) { self.groups[channel / 8].signal_level(channel % 8) }
@@ -100,10 +117,11 @@ impl Device for ClassicLedc {
             group.tick_with_source(ticks, |_, conf| Self::source(apb, conf));
             for ch in 0..8 {
                 let base = g as u32 * 0xa0 + ch * 0x14;
-                if fading && group.read(ch * 0x14 + 16) != duty[ch as usize] { self.dirty |= 1 << (g * 8 + ch as usize); }
+                if fading && group.read(ch * 0x14 + 16) != duty[ch as usize] { self.dirty |= 1 << (g * 8 + ch as usize); self.new_duty = true; }
                 if before[ch as usize] & (1 << 31) != 0 && group.read(ch * 0x14 + 12) & (1 << 31) == 0 {
                     self.regs.write(base + 12, self.regs.read(base + 12) & !(1 << 31));
                     self.dirty |= 1 << (g * 8 + ch as usize);
+                    self.new_duty = true;
                 }
             }
         }

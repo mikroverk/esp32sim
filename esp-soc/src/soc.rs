@@ -36,7 +36,9 @@ pub enum Stop {
 /// the scheduling round or batch in which the request was made; `run_until_cycle` returns
 /// `RunUntil::Requested`. How far a core can run past the event that asked, by its own clock:
 /// - rounds (`run`, `run_until_cycle`, EX133 virtual quanta, EX177 round batches): one quantum,
-///   64 instructions natively and 256 on wasm32, each at one cycle;
+///   64 instructions natively and 256 on wasm32, each at one cycle. A request from another host
+///   thread during a virtual-quantum run is seen where the core comes back to the machine, which
+///   natively can be the end of the run, up to `Machine::vq_max` quanta later;
 /// - approximate timing, with or without frontiers: one quantum of instructions times the CPI,
 ///   plus memory stalls; with frontiers and virtual quanta a core running alone batches up to 4096
 ///   instructions (EX139), so a request from a function hook (VHCI's `send_h4`) can land that
@@ -101,6 +103,8 @@ pub trait Soc: 'static {
     /// How far time jumps when every core sleeps (at most, unless the bus's `idle_skip_limit` allows
     /// more; deadlines and limits cut it).
     const IDLE_CHUNK: u64;
+    /// The quanta a lone busy core may run in one go (EX133, `Machine::vq_max`) unless told otherwise.
+    const VQ_DEFAULT: u64 = crate::machine::VQ_DEFAULT;
     /// Whether a run boots from the mask ROM and shows UART0 unless told otherwise; the others
     /// default to `--boot app` and both consoles.
     const ROM_BOOT_DEFAULT: bool = Self::CORES == 1;
@@ -239,6 +243,13 @@ pub trait SocBus: Bus {
     /// Whether `set_defer` is honoured; without it a multi-quantum run is never attempted.
     fn can_defer(&self) -> bool { false }
     fn set_defer(&mut self, on: bool) { let _ = on; }
+    /// Whether the unmodeled path may run a lone busy core over several quanta (EX133) with this
+    /// bus. A bus can allow that alone: `can_defer` also admits round batches (EX177) and the
+    /// modeled path's solo batches (EX139), which take their bound from `next_deadline`.
+    fn can_run_ahead(&self) -> bool { self.can_defer() }
+    /// CPU cycles such a run may cover before anything timed on the bus may fall due; the round that
+    /// reaches it delivers. 0 keeps single rounds, as while a device runs that names no deadline.
+    fn run_ahead_limit(&self) -> u64 { self.next_deadline().unwrap_or(0) }
     /// Whether the last dispatch stopped in front of a device-register access; clears it.
     fn take_deferred(&mut self) -> bool { false }
     /// Re-derive the interrupt lines after a device change; true if a core's input may differ.

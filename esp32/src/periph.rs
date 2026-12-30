@@ -1265,8 +1265,12 @@ impl Peripherals {
     /// CONFIG_BOOTLOADER_WDT_DISABLE_IN_USER_CODE (IDF v5.5.5 esp_system/startup_funcs.c:180-189,
     /// v4.4.8 esp_system/startup.c:456-461), which Arduino-ESP32 2.0.17 and 3.3.4 leave unset. The
     /// classic I2C finishes a transaction at TRANS_START, so it has nothing pending.
-    pub(crate) fn untimed_activity(&self) -> bool {
-        self.mcpwm_on || (self.wifi.clock_enabled && !self.wifi.link.detached())
+    pub(crate) fn untimed_activity(&self) -> bool { self.wifi_air() || self.untimed_device() }
+    /// The Wi-Fi MAC runs with something on the air side.
+    pub(crate) fn wifi_air(&self) -> bool { self.wifi.clock_enabled && !self.wifi.link.detached() }
+    /// `untimed_activity` but for the Wi-Fi, whose link names its next time (`StationLink::quiet_until`).
+    pub(crate) fn untimed_device(&self) -> bool {
+        self.mcpwm_on
             || self.i2s.iter().any(|i2s| i2s.streaming())
             || self.rtc.0.ram.read(0x8c) & (1 << 31) != 0
     }
@@ -1286,6 +1290,10 @@ impl Peripherals {
             if let Some(c) = self.frc.apb_deadline_cycles(self.apb_divider()) { best = best.min(c); }
         }
         best.min(u64::from(u32::MAX)) as u32
+    }
+    /// Bus cycles to just before the next wrap that can change a PWM duty.
+    pub(crate) fn cycles_until_duty(&self) -> Option<u64> {
+        self.ledc.next_duty().map(|t| (t - 1).saturating_mul(self.apb_divider()))
     }
     #[inline]
     fn sync_ledc_outputs(&mut self) {

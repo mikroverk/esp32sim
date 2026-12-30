@@ -1,0 +1,240 @@
+diff --git a/cli/src/lib.rs b/cli/src/lib.rs
+index 25617fd4..bd33ea5f 100644
+--- a/cli/src/lib.rs
++++ b/cli/src/lib.rs
+@@ -1441,6 +1441,7 @@ fn report<S: Soc>(m: &mut Machine<S>, o: &Opts, stop: Option<Stop>, dt: f64) {
+     { let st: Vec<(u64, u64, u64, usize)> = m.cores.iter().filter_map(|c| c.code_cache_stats()).collect();
+       if m.vq_stats[0] > 0 { eprintln!("[emu] virtual quanta: runs, quanta, stopped at a device register, at waiti = {:?}", m.vq_stats); }
+       if st.iter().any(|s| s.0 > 0) { let b0 = st[0]; let b1 = st.get(1).copied().unwrap_or((0, 0, 0, 0)); eprintln!("[emu] blocks: {} built ({} cache flushes) core0, {} ({}) core1; jit: {} compiled, {} KB code", b0.0, b0.1, b1.0, b1.1, b0.2 + b1.2, (b0.3 + b1.3) / 1024); } }
++    m.census.report(m.bus.census_blocks());
+     if m.stub_hits > 0 { eprintln!("[emu] stubs hit {} times", m.stub_hits); }
+     if let Some(p) = &o.tft_png { match m.write_tft_png(p, 3) { Ok(()) => eprintln!("[emu] wrote {}", p), Err(e) => eprintln!("[emu] png: {}", e) } }
+     if let Some(p) = &o.gram_png { match m.write_gram_png(p) { Ok(()) => eprintln!("[emu] wrote {}", p), Err(e) => eprintln!("[emu] png: {}", e) } }
+diff --git a/esp-soc/src/machine.rs b/esp-soc/src/machine.rs
+index 4b446ba0..7969270a 100644
+--- a/esp-soc/src/machine.rs
++++ b/esp-soc/src/machine.rs
+@@ -163,6 +163,7 @@ pub struct Machine<S: Soc> {
+     pub vq_max: u64,
+     /// EX133 counters: multi-quantum runs, quanta they covered, runs stopped at a device register, at waiti.
+     pub vq_stats: [u64; 4],
++    pub census: Box<Census>,
+     /// Backoff after runs cut short by frequent device-register accesses.
+     vq_skip: u32, vq_penalty: u32,
+     /// EX177 both-busy round batching: most whole scheduling rounds the loop may run in one batch
+@@ -182,6 +183,48 @@ pub struct Machine<S: Soc> {
+     pub display_rotate: Option<Rotation>,
+ }
+ 
++/// census
++#[derive(Default)]
++pub struct Census {
++    pub dispatches: u64, pub scans: u64, pub scans_round: u64, pub dirty_top: u64, pub idle_steps: u64, pub idle_cycles: u64,
++    /// per busy mask (1 core 0, 2 core 1, 3 both): rounds, insns, dispatches, rounds with a register access, accesses,
++    /// rounds gated by a device without a deadline, rounds whose deadline fell due, rounds with a hook, rounds with a sleep, short rounds
++    pub m: [[u64; 10]; 4],
++    /// rounds that need device time delivered (lazy ticks): register access, hook, due or gated
++    pub flush: [u64; 4], pub gate: [u64; 8],
++    /// runs of joinable rounds per mask: runs, rounds, and rounds by log2 length
++    pub runs: [[u64; 2]; 4], pub hist: [[u64; 16]; 4], pub ends: [[u64; 7]; 4],
++    /// the same with device gates ignored
++    pub runs_ungated: [[u64; 2]; 4],
++    cur: (usize, u64), cur_u: (usize, u64),
++}
++impl Census {
++    fn end(&mut self, why: usize) { let (m, l) = self.cur; if l > 0 { self.runs[m][0] += 1; self.runs[m][1] += l; self.hist[m][(63 - l.leading_zeros()).min(15) as usize] += l; self.ends[m][why] += 1; } self.cur = (0, 0); }
++    fn end_u(&mut self) { let (m, l) = self.cur_u; if l > 0 { self.runs_ungated[m][0] += 1; self.runs_ungated[m][1] += l; } self.cur_u = (0, 0); }
++    fn idle(&mut self, c: u64) { self.idle_steps += 1; self.idle_cycles += c; self.end(0); self.end_u(); }
++    #[allow(clippy::too_many_arguments)]
++    fn round(&mut self, m: usize, q: u64, full: u64, insns: u64, mmio: u64, hooks: u64, gate: u64, deadline: Option<u64>, sleep: bool, script: bool, disp: u64) {
++        let due = deadline.is_some_and(|d| d <= q) || script;
++        let d = self.dispatches - disp;
++        for (x, v) in self.m[m].iter_mut().zip([1, insns, d, u64::from(mmio > 0), mmio, u64::from(gate != 0), u64::from(due), u64::from(hooks > 0), u64::from(sleep), u64::from(q < full)]) { *x += v; }
++        for b in 0..8 { self.gate[b] += gate >> b & 1; }
++        self.flush[m] += u64::from(mmio > 0 || hooks > 0 || due || gate != 0);
++        if self.cur.0 != m { self.end(1); }
++        if self.cur_u.0 != m { self.end_u(); }
++        self.cur = (m, self.cur.1 + 1); self.cur_u = (m, self.cur_u.1 + 1);
++        let why = if mmio > 0 { 2 } else if hooks > 0 { 3 } else if due { 4 } else if sleep || q < full { 5 } else { 0 };
++        if why != 0 { self.end_u(); }
++        if gate != 0 { self.end(6); } else if why != 0 { self.end(why); }
++    }
++    pub fn report(&self, blocks: &[u64]) {
++        eprintln!("[census] dispatches={} scans_step={} scans_round={} dirty_top={} idle_steps={} idle_cycles={}", self.dispatches, self.scans, self.scans_round, self.dirty_top, self.idle_steps, self.idle_cycles);
++        for m in 1..4 { let v = self.m[m]; eprintln!("[census] mask={m} rounds={} insns={} dispatches={} mmio_rounds={} mmio={} gated={} due={} hook_rounds={} sleep={} short={} flush={} runs={} run_rounds={} runs_ungated={} hist={:?} ends(idle,mask,mmio,hook,due,sleep,gate)={:?}", v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8], v[9], self.flush[m], self.runs[m][0], self.runs[m][1], self.runs_ungated[m][0], self.hist[m], self.ends[m]); }
++        eprintln!("[census] gate rounds (mcpwm,wifi,i2s,rtcwdt,pins,ena_hold,sleep)={:?}", self.gate);
++        let mut b: Vec<_> = blocks.iter().enumerate().filter(|x| *x.1 > 0).map(|(i, n)| (*n, i)).collect(); b.sort_unstable(); b.reverse();
++        eprintln!("[census] mmio by block: {}", b.iter().take(12).map(|(n, i)| format!("{i:#04x}={n}")).collect::<Vec<_>>().join(" "));
++    }
++}
++
+ /// Default scheduling quantum; `Machine::quantum` can change it (not bit-exact with the default). q256: 256 on wasm32,
+ /// 64 native (M3 CLI at 256: Pocket Tank 5.4% slower, cheap native quantum switches lose to +15% spin-waiting).
+ const QUANTUM: u64 = if cfg!(target_arch = "wasm32") { 256 } else { 64 };
+@@ -202,7 +245,7 @@ impl<S: Soc> Machine<S> {
+     pub fn new(mac: [u8; 6], bus: S::Bus) -> Self {
+         Machine {
+             web_restart: false, web_ble_att: false, button_reset: false, mac, reboots: 0, stubs: HashMap::new(), stub_bloom: 0, probe_bloom: 0, stub_hits: 0, fn_probes: HashMap::new(),
+-            cores: (0..S::CORES).map(|i| S::new_core_with_bus(i, &bus)).collect(), core_held: (0..S::CORES).map(|i| i > 0).collect(), quantum: QUANTUM, run_steps: 0, vq_stats: [0; 4], vq_skip: 0, vq_penalty: 0, vq_max: std::env::var("ESP32SIM_VQ").ok().and_then(|v| v.parse().ok()).unwrap_or(VQ_DEFAULT),
++            cores: (0..S::CORES).map(|i| S::new_core_with_bus(i, &bus)).collect(), core_held: (0..S::CORES).map(|i| i > 0).collect(), quantum: QUANTUM, run_steps: 0, vq_stats: [0; 4], census: Default::default(), vq_skip: 0, vq_penalty: 0, vq_max: std::env::var("ESP32SIM_VQ").ok().and_then(|v| v.parse().ok()).unwrap_or(VQ_DEFAULT),
+             bb_max: std::env::var("ESP32SIM_BB").ok().and_then(|v| v.parse().ok()).unwrap_or(BB_DEFAULT).min(4096), bb_stats: [0; 8],
+             bus, symbols: BTreeMap::new(),
+             dbg: Debug { stop_on_unimplemented: true, stop_after_exceptions: u64::MAX },
+@@ -522,11 +565,13 @@ impl<S: Soc> Machine<S> {
+         }
+     }
+ 
++    fn bus_cycles_guess(&self, q: u64) -> u64 { q * 2 }
+     // ------------------------------------------------------------------ interrupts
+     /// After a device change: re-derive the lines and present them to every core.
+     #[inline]
+     fn refresh_irq(&mut self) {
+         if !*self.bus.irq_dirty() { return; }
++        self.census.scans += 1;
+         *self.bus.irq_dirty() = false;
+         if self.bus.refresh_irq() { self.present_irqs(); }
+         S::peripheral_event(&self.bus, &mut self.cores);
+@@ -556,6 +601,7 @@ impl<S: Soc> Machine<S> {
+         // Core::run returns a trap without its faulting PC. One-instruction fragments make
+         // the entry PC exact while retaining callbacks for combined BLOCK/TRAP observers.
+         let budget = if self.probes.contains(Wants::TRAP_PC) { budget.min(1) } else { budget };
++        self.census.dispatches += 1;
+         S::select_core(&mut self.bus, core);
+         let cpu = &mut self.cores[core];
+         let pc = cpu.pc();
+@@ -744,6 +790,7 @@ impl<S: Soc> Machine<S> {
+         let mut idle = [true; 4];
+         loop {
+             if n >= max_insns { self.drain_console(); return Stop::MaxInsns; }
++            self.census.dirty_top += u64::from(*self.bus.irq_dirty());
+             self.apply_script_events();
+             self.refresh_irq();
+             if self.bus.sw_reset() { self.drain_console(); return Stop::SwReset; }
+@@ -776,6 +823,7 @@ impl<S: Soc> Machine<S> {
+                 for (i, &enabled) in on.iter().enumerate().take(S::CORES) { if enabled { self.cores[i].idle_advance(chunk as u32); } }
+                 n += chunk;
+                 self.run_steps += chunk;
++                self.census.idle(chunk);
+                 self.after_round(chunk);
+                 if self.bus.sw_reset() { self.drain_console(); return Stop::SwReset; }
+                 if self.bus.cycles() >= self.max_cycles { self.drain_console(); return Stop::Halted; }
+@@ -869,6 +917,9 @@ impl<S: Soc> Machine<S> {
+                 if self.max_cycles != u64::MAX { quantum.min(self.bus.cpu_cycles_for_bus(self.max_cycles - self.bus.cycles())) } else { quantum }
+             };
+             let elapsed = quantum * u64::from(cpi);
++            let c_mask = (0..S::CORES).filter(|&i| !idle[i]).fold(0usize, |m, i| m | 1 << i);
++            let c_in = (self.bus.census(), self.bus.next_deadline(), self.insns(), self.census.dispatches, self.bus.cycles());
++            let c_script = self.script.events.get(self.script.pos).is_some_and(|(at, _)| at.saturating_sub(self.bus.cycles()) <= self.bus_cycles_guess(quantum));
+             let mut stalls = [0u64; 4];
+             let mut round_elapsed = 0;
+             for i in 0..S::CORES {
+@@ -931,6 +982,9 @@ impl<S: Soc> Machine<S> {
+                     if on[i] { self.cores[i].advance_cycles((stall - stalls[i]) as u32); }
+                 }
+             }
++            let c_out = self.bus.census(); let c_insns = self.insns() - c_in.2;
++            let c_sleep = (0..S::CORES).any(|i| c_mask >> i & 1 != 0 && self.cores[i].waiting());
++            self.census.round(c_mask, quantum, self.quantum, c_insns, c_out[0] - c_in.0[0], c_out[2] - c_in.0[2], c_out[1], c_in.1, c_sleep, c_script, c_in.3);
+             self.after_round(elapsed + stall);
+             if self.bus.sw_reset() { self.drain_console(); return Stop::SwReset; }
+             if self.bus.cycles() >= self.max_cycles { self.drain_console(); return Stop::Halted; }
+@@ -1183,6 +1237,7 @@ impl<S: Soc> Machine<S> {
+         // flush or a register write and never on a fixed cadence
+         let ticked = self.bus.tick(cycles as u32) != 0;
+         if *self.bus.irq_dirty() || ticked {
++            self.census.scans_round += 1;
+             *self.bus.irq_dirty() = false;
+             if self.bus.refresh_irq() { self.present_irqs(); }
+             S::peripheral_event(&self.bus, &mut self.cores);
+diff --git a/esp-soc/src/soc.rs b/esp-soc/src/soc.rs
+index 3c4cc6f1..1152d76b 100644
+--- a/esp-soc/src/soc.rs
++++ b/esp-soc/src/soc.rs
+@@ -227,6 +227,9 @@ pub trait SocBus: Bus {
+     fn cpu_cycles_for_bus(&self, cycles: u64) -> u64 { cycles }
+     /// CPU cycles from the current device horizon to the next transition that may wake a core.
+     fn next_deadline(&self) -> Option<u64> { None }
++    /// census: register accesses so far, devices without a deadline (bit mask), hook hits
++    fn census(&self) -> [u64; 3] { [0; 3] }
++    fn census_blocks(&self) -> &[u64] { &[] }
+     /// How many CPU cycles a machine whose cores all sleep may skip in one step, when that is more
+     /// than `Soc::IDLE_CHUNK`: nonzero only while `next_deadline` or the limit itself bounds every
+     /// timed change of the bus, and no further than they can see. The limit bounds what a round does
+diff --git a/esp32/src/bus.rs b/esp32/src/bus.rs
+index 580f2ebb..e58ebd57 100644
+--- a/esp32/src/bus.rs
++++ b/esp32/src/bus.rs
+@@ -81,6 +81,7 @@ pub struct SocBus {
+     pub(crate) ena_hold: u8,
+     /// Unmapped `0x5000_2000..0x6000_0000` PIF reads since boot (first logged under `--log-periph` / `--debug mmio`).
+     pub(crate) pif_zero_reads: u64,
++    pub c_mmio: u64, pub c_hooks: u64, pub c_blocks: Vec<u64>,
+ }
+ 
+ /// Re-derivations of the interrupt lines (`refresh_irq`) a newly enabled UART interrupt waits for. The first is the
+@@ -125,7 +126,7 @@ impl SocBus {
+             pins_active: false,
+             ble: Default::default(),
+             ena_hold: 0,
+-            pif_zero_reads: 0,
++            pif_zero_reads: 0, c_mmio: 0, c_hooks: 0, c_blocks: vec![0; 128],
+             deep_sleep: false,
+             psram: Vec::new(),
+         };
+@@ -287,7 +288,9 @@ impl SocBus {
+         }
+         None
+     }
++    fn c_note(&mut self, addr: u32) { self.c_mmio += 1; let a = Self::ahb_to_apb(addr).unwrap_or(addr); if let Some(x) = self.c_blocks.get_mut((a.wrapping_sub(0x3ff0_0000) >> 12) as usize) { *x += 1; } }
+     fn periph_read(&mut self, addr: u32, size: u32) -> u32 {
++        self.c_note(addr);
+         if self.pins_active { self.deliver_board_inputs(); }
+         if let Some((cpu, n)) = Self::mmu_slot(addr) {
+             return self.mmu[cpu][n];
+@@ -314,6 +317,7 @@ impl SocBus {
+         }
+     }
+     fn periph_write(&mut self, addr: u32, value: u32, size: u32) {
++        self.c_note(addr);
+         if let Some((cpu, n)) = Self::mmu_slot(addr) {
+             self.mmu[cpu][n] = value & 0x1ff;
+             if cpu == 0 { if let Some(addr) = Self::mmu_address(n) { self.written(addr, PAGE); } }
+diff --git a/esp32/src/periph.rs b/esp32/src/periph.rs
+index e47da531..e15881bd 100644
+--- a/esp32/src/periph.rs
++++ b/esp32/src/periph.rs
+@@ -876,7 +876,7 @@ pub struct Peripherals {
+     pub misc: Misc,
+     pub spi_exec: bool,
+     /// Either MCPWM group has its clock (DPORT PERIP_CLK_EN), so `tick` looks at them.
+-    mcpwm_on: bool,
++    pub(crate) mcpwm_on: bool,
+     /// Either legacy FRC timer is enabled (`FRC_ENABLE`), so `tick` and `cycles_until_timer` look at `frc`.
+     frc_on: bool,
+     clock: ClockTree<1>,
+diff --git a/esp32/src/soc.rs b/esp32/src/soc.rs
+index 20cf5fa8..4fdb2212 100644
+--- a/esp32/src/soc.rs
++++ b/esp32/src/soc.rs
+@@ -24,7 +24,7 @@ impl Soc for Esp32 {
+     const IDLE_CHUNK: u64 = 512;
+     const ROM_DATA_TABLE: &'static [&'static str] = &["_data_start"];
+     fn function_hooks(bus: &SocBus) -> &[u32] { &bus.ble.hooks }
+-    fn function_hook(core: &mut Cpu, bus: &mut SocBus) -> bool { crate::ble::intercept(core, bus) }
++    fn function_hook(core: &mut Cpu, bus: &mut SocBus) -> bool { let hit = crate::ble::intercept(core, bus); bus.c_hooks += u64::from(hit); hit }
+     fn new_core(i: usize) -> Cpu {
+         let mut c = Cpu::new(if i == 0 { 0xcdcd } else { 0xabab });
+         c.lx6 = true;
+@@ -126,6 +126,12 @@ impl esp_soc::SocBus for SocBus {
+     fn cpu_cycles_for_bus(&self, cycles: u64) -> u64 {
+         cycles.saturating_mul(2).saturating_sub(self.clock_half).div_ceil(self.periph.cpu_scale_half())
+     }
++    fn census(&self) -> [u64; 3] {
++        let p = &self.periph;
++        let g = [p.mcpwm_on, p.wifi.clock_enabled && !p.wifi.link.detached(), p.i2s.iter().any(|i| i.streaming()), p.rtc.0.ram.read(0x8c) & (1 << 31) != 0, self.pins_active, self.ena_hold != 0, self.deep_sleep];
++        [self.c_mmio, g.iter().enumerate().fold(0, |m, (i, &b)| m | u64::from(b) << i), self.c_hooks]
++    }
++    fn census_blocks(&self) -> &[u64] { &self.c_blocks }
+     fn next_deadline(&self) -> Option<u64> {
+         // A held UART interrupt is released by re-derivations: an idle core advances one cycle per round meanwhile.
+         // Tested first, so the common case pays one compare and no extra `chain` (the idle loop asks every round).

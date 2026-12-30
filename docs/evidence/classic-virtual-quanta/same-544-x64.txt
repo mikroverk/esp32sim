@@ -1,0 +1,32 @@
+# x86-64 (i5-7200U), rustc 1.100.1: full stdout and stderr of main b198e6ee and branch df21f5be, compared as in same.sh
+same: classic-crypto 0.7 --no-jit (11 stderr lines)
+same: classic-gatt 5 --no-jit (3891 stderr lines)
+same: classic-busy 0.4 --no-jit (12 stderr lines)
+same: classic-http 12 --no-jit (18 stderr lines)
+same: classic-hello 30 --no-jit (13 stderr lines)
+differs: classic-gatt 10 --debug ble
+10747c10747
+< [emu] blocks: 13844 built (2 cache flushes) core0, 902 (1) core1; jit: 3986 compiled,
+---
+> [emu] blocks: 13844 built (2 cache flushes) core0, 902 (1) core1; jit: 3973 compiled,
+differs: classic-http 20 --debug wifi-frames
+305c305
+< [emu] blocks: 20678 built (0 cache flushes) core0, 2538 (0) core1; jit: 5956 compiled,
+---
+> [emu] blocks: 20678 built (0 cache flushes) core0, 2538 (0) core1; jit: 5936 compiled,
+differs: classic-crypto 1
+11c11
+< [emu] blocks: 7180 built (0 cache flushes) core0, 741 (0) core1; jit: 1955 compiled,
+---
+> [emu] blocks: 7180 built (0 cache flushes) core0, 741 (0) core1; jit: 1949 compiled,
+differs: classic-busy 1
+12c12
+< [emu] blocks: 6217 built (0 cache flushes) core0, 1737 (0) core1; jit: 1443 compiled,
+---
+> [emu] blocks: 6217 built (0 cache flushes) core0, 1737 (0) core1; jit: 1441 compiled,
+differs: classic-hello 30
+13c13
+< [emu] blocks: 14141 built (0 cache flushes) core0, 2201 (0) core1; jit: 2839 compiled,
+---
+> [emu] blocks: 14141 built (0 cache flushes) core0, 2201 (0) core1; jit: 2827 compiled,
+same: s3-hello 60  (11 stderr lines)

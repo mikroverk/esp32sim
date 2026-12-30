@@ -1,0 +1,7 @@
+--- a/esp-soc/src/machine.rs
++++ b/esp-soc/src/machine.rs
+@@ -950,3 +950,3 @@
+         // the browser build closes them one by one: a single step measured slower there (EX177, fold s2)
+-        let (steps, rounds) = if cfg!(target_arch = "wasm32") { (completed, 1) } else { (u64::from(completed > 0), completed) };
++        let (steps, rounds) = (completed, 1);
+         for _ in 0..steps { if let Some(s) = self.vq_close_rounds(rounds, on, n, busy) { return Err(s); } }

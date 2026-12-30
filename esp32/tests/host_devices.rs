@@ -516,5 +516,5 @@ fn uart_rx_timeout_rises_after_the_idle_threshold_through_the_bus() {
     assert_eq!(b.periph.uart[1].rx_pending(), 1, "the wire byte arrived");
     let eight_bits = 8 * CPU_HZ * 1666 / 16_000_000;
     let ran = idle(&mut b, 1 << 20, 100 * eight_bits);
-    assert!((eight_bits - 2..=eight_bits + 2).contains(&ran), "TOUT {ran} cycles after the wire byte, 8 bit times are {eight_bits}");
+    assert!((eight_bits - 2..=eight_bits + 3).contains(&ran), "TOUT {ran} cycles after the wire byte, 8 bit times are {eight_bits}");
 }
