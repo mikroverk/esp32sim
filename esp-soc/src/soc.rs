@@ -13,7 +13,8 @@ pub enum Stop {
     Unimplemented(u32, u32),
     /// a chip reset was requested (software, watchdog): `reboot()` and run again
     SwReset,
-    /// `simcall` — Xtensa semihosting
+    /// `simcall` — Xtensa semihosting. The address is where the run of blocks started, up to a scheduling
+    /// round before the `simcall`, which is at the core's `pc - 3`.
     Simcall(u32),
     /// `ebreak` with no handler installed — a panic or an assert in a RISC-V guest
     Ebreak(u32),
@@ -35,7 +36,9 @@ pub enum Stop {
 /// the scheduling round or batch in which the request was made; `run_until_cycle` returns
 /// `RunUntil::Requested`. How far a core can run past the event that asked, by its own clock:
 /// - rounds (`run`, `run_until_cycle`, EX133 virtual quanta, EX177 round batches): one quantum,
-///   64 instructions natively and 256 on wasm32, each at one cycle;
+///   64 instructions natively and 256 on wasm32, each at one cycle. A request from another host
+///   thread during a virtual-quantum run is seen where the core comes back to the machine, which
+///   natively can be the end of the run, up to `Machine::vq_max` quanta later;
 /// - approximate timing, with or without frontiers: one quantum of instructions times the CPI,
 ///   plus memory stalls; with frontiers and virtual quanta a core running alone batches up to 4096
 ///   instructions (EX139), so a request from a function hook (VHCI's `send_h4`) can land that
