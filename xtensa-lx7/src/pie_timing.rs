@@ -43,6 +43,9 @@ pub fn effects(p: &PieInsn, o: &Ops) -> QEffects {
             if ld != Mode::None { e.delayed = bits(&[Qu]); }
         }
         Kind::Srcmb { .. } => e.writes = bits(&[Qu]),
+        // Both read Qs for the index. The load also reads Qu to preserve its other lanes.
+        Kind::Ldxq32 => { e.reads = bits(&[Qs, Qu]); e.writes = bits(&[Qu]); }
+        Kind::Stxq32 => { e.reads = bits(&[Qv, Qs]); }
         Kind::Arith { ld, st, .. } => {
             e.reads = bits(&[Qx, Qy]) | if st { bits(&[Qv]) } else { 0 };
             e.writes = bits(&[dst]) | if ld { bits(&[Qu]) } else { 0 };

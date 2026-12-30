@@ -10,10 +10,10 @@ trm['MV.QR'] = {'width_ok': True, 'len': 3, 'syntax': 'MV.QR qu, qs', 'fields': 
     {'name': 'qu', 'hi': 0, 'lo': 0, 'wpos': 15}, {'const': '000', 'wpos': 12}, {'name': 'qs', 'hi': 2, 'lo': 1, 'wpos': 10},
     {'const': '00', 'wpos': 8}, {'const': '00', 'wpos': 6}, {'name': 'qs', 'hi': 0, 'lo': 0, 'wpos': 5}, {'const': '00100', 'wpos': 0}]}
 ROLES = set()
-def role_of(name):
+def role_of(name, distinct_selectors=False):
     n = name.lower()
     if n.startswith('imm'): r = 'Imm'
-    elif n.startswith('sel'): r = 'Sel'
+    elif n.startswith('sel'): r = n.capitalize() if distinct_selectors else 'Sel'
     elif n.startswith('upd'): r = 'Upd'
     elif n.startswith('sar'): r = 'Sar'
     else: r = n[0].upper() + n[1:]
@@ -30,6 +30,8 @@ def kind(mn):
     if x := r(r'ld\.128\.usar\.(ip|xp)'): return f'Kind::LdUsar({mode(x[1])})'
     if x := r(r'vldbc\.(8|16|32)(?:\.(ip|xp))?'): return f'Kind::Ldbc {{ w: {x[1]}, mode: {mode(x[2])} }}'
     if r(r'vldhbc\.16\.incp'): return 'Kind::Ldhbc16'
+    if r(r'ldxq\.32'): return 'Kind::Ldxq32'
+    if r(r'stxq\.32'): return 'Kind::Stxq32'
     if x := r(r'ldqa\.(s8|s16|u8|u16)\.128\.(ip|xp)'): return f'Kind::Ldqa {{ w: {x[1][1:]}, signed: {str(x[1][0]=="s").lower()}, mode: {mode(x[2])} }}'
     if r(r'ld\.accx\.ip'): return 'Kind::LdAccx'
     if r(r'st\.accx\.ip'): return 'Kind::StAccx'
@@ -104,11 +106,16 @@ for name in sorted(trm):
     for k in fields:
         if k not in used: order.append(k)
     mn = name.lower()
+    # LDXQ/STXQ are the only layouts with two independently named selectors (sel4 for the
+    # destination lane, sel8 for the index lane). Repeated names of one selector (sel8/sel16)
+    # collapse into one field above, so this marks exactly those two encodings.
+    distinct_selectors = len([k for k in fields if k.lower().startswith('sel')]) > 1
     fl = []
     for k in order:
         pieces = ', '.join(f'({hi}, {lo}, {wp})' for hi, lo, wp in fields[k])
-        signed, scale = imm_spec(k) if role_of(k) in ('Imm',) else (False, 1)
-        fl.append(f'Field {{ role: Role::{role_of(k)}, pieces: &[{pieces}], signed: {str(signed).lower()}, scale: {scale} }}')
+        role = role_of(k, distinct_selectors)
+        signed, scale = imm_spec(k) if role == 'Imm' else (False, 1)
+        fl.append(f'Field {{ role: Role::{role}, pieces: &[{pieces}], signed: {str(signed).lower()}, scale: {scale} }}')
     out.append(f'    PieInsn {{ name: "{mn}", len: {ln}, mask: 0x{mask:x}, value: 0x{value:x}, fields: &[{", ".join(fl)}], kind: {kind(mn)} }},')
     n += 1
 out.append('];')
