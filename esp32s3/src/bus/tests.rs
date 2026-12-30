@@ -2197,7 +2197,7 @@ fn occupying_the_idf_cache_heap_preserves_the_rest_of_the_mmu_page() {
 }
 
 #[test]
-fn only_the_idf_reservation_maps_a_heap_even_without_an_external_page() {
+fn only_the_idf_reservation_maps_a_heap_even_without_a_mapped_page() {
     for mode in 0..3 {
         let mut bus = SocBus::new(PAGE as usize, 0, [0; 6]);
         let lines = CACHE_HEAP_BYTES / (16 << mode);
