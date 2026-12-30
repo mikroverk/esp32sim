@@ -230,6 +230,14 @@ pub trait BoardModel {
     /// `0x51` brightness value). Boards whose panel is a CO5300 have it; others return None.
     /// Appended to preserve the existing board vtable's hot-call offsets.
     fn display_state(&self) -> Option<(bool, bool, u8)> { None }
+    /// Pins on which the board follows an RMT transmitter's level, not only its frames (bit n = GPIO n).
+    /// `attach_board_devices` caches it. Only the C6 uses it.
+    /// Appended to preserve the existing board vtable's hot-call offsets.
+    fn rmt_level_pins(&self) -> u64 { 0 }
+    /// An RMT transmitter puts `level` on one of `rmt_level_pins` at `cycle`. Calls come in order of time
+    /// for each pin, up to one round late, and before the bus takes the board's edges of that round.
+    /// Appended to preserve the existing board vtable's hot-call offsets.
+    fn rmt_level_at(&mut self, _cycle: VirtualCycle, _pin: u8, _level: bool) {}
 }
 
 pub type Board = Box<dyn BoardModel>;
@@ -249,7 +257,7 @@ impl BoardModel for NoBoard {
 /// Parsed from `--device SPEC`, where the trailing field is always the model:
 /// `BUS:ADDR:MODEL` (I2C, addr `0x76` or decimal `118`), `PIN:LEDS:ws2812`,
 /// `SCLK:MOSI:CS:DC:st7735`, `HOST:WIDTH:HEIGHT:XOFF:co5300`, `SCLK:CS:SO:max6675`,
-/// `WR:RS:CS:D0:..:D7:ili9341`.
+/// `PIN:CELSIUS:ds18b20`, `WR:RS:CS:D0:..:D7:ili9341`.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum DeviceSpec {
     I2c { bus: u8, addr: u8, model: String },
@@ -286,6 +294,8 @@ pub enum DeviceSpec {
     /// A read-only device on GPIOs: the guest toggles SCLK and CS and reads SO, which the device
     /// drives (the MAX6675).
     ShiftOut { sclk: u8, cs: u8, so: u8, model: String },
+    /// A DS18B20 on a 1-Wire pin with its pull-up, at `temperature` sixteenths of a degree Celsius.
+    Ds18b20 { pin: u8, temperature: i16 },
 }
 
 impl DeviceSpec {
@@ -397,7 +407,18 @@ impl DeviceSpec {
                 if sclk == cs || sclk == so || cs == so { return Err(format!("--device: {kind} needs three different pins, got {s:?}")); }
                 Ok(DeviceSpec::ShiftOut { sclk, cs, so, model: kind })
             }
-            _ => Err(format!("--device: unknown model {kind:?} (tmp102, max30205, adxl345, ina226, amg8833, ms5611, ms5837, max30100, bmp180, bmp280, bmp388, bmp390, bma400, bmi160, bmi270, bmm150, qmc5883l, qmc5883p, lis2mdl, lsm303dlhc-accel, lsm303dlhc-mag, ft5x06, aht10, aht20, aht21, lsm6ds3, mpu6500, mpu6886, mpu9250, lis3dh, lis2dw12, sh1106, tcs34725, htu21d, sht21, si7021, max30102, vl6180x, cardkb2, pn532, serlcd, pcf8523, pcf8574, pcf8574a, mcp23008, mcp23017, drv2605l, rda5807m, si5351, ws2812, st7735, st7789, st7789-240x240, st7789-170x320, st7789-135x240, ili9341, ili9486, ili9488, ili9225, gc9b72, gc9d01, gc9a01, nt7534, ssd1351, ssd1351-128x96, st7920, ssd1677, co5300, max6675)")),
+            "ds18b20" => {
+                let (pin, celsius) = match fields {
+                    [pin] => (pin, "25"),
+                    [pin, celsius] => (pin, *celsius),
+                    _ => return Err(format!("--device: {kind} takes PIN:{kind} or PIN:CELSIUS:{kind}, got {s:?}")),
+                };
+                let pin = pin.parse().ok().filter(|&p| p <= 48).ok_or_else(|| format!("--device: {pin:?} is not a GPIO 0..48 in {s:?}"))?;
+                let celsius = celsius.parse::<f64>().ok().filter(|c| (-55.0..=125.0).contains(c))
+                    .ok_or_else(|| format!("--device: {celsius:?} is not a temperature from -55 to 125 in {s:?}"))?;
+                Ok(DeviceSpec::Ds18b20 { pin, temperature: (celsius * 16.0).round() as i16 })
+            }
+            _ => Err(format!("--device: unknown model {kind:?} (tmp102, max30205, adxl345, ina226, amg8833, ms5611, ms5837, max30100, bmp180, bmp280, bmp388, bmp390, bma400, bmi160, bmi270, bmm150, qmc5883l, qmc5883p, lis2mdl, lsm303dlhc-accel, lsm303dlhc-mag, ft5x06, aht10, aht20, aht21, lsm6ds3, mpu6500, mpu6886, mpu9250, lis3dh, lis2dw12, sh1106, tcs34725, htu21d, sht21, si7021, max30102, vl6180x, cardkb2, pn532, serlcd, pcf8523, pcf8574, pcf8574a, mcp23008, mcp23017, drv2605l, rda5807m, si5351, ws2812, st7735, st7789, st7789-240x240, st7789-170x320, st7789-135x240, ili9341, ili9486, ili9488, ili9225, gc9b72, gc9d01, gc9a01, nt7534, ssd1351, ssd1351-128x96, st7920, ssd1677, co5300, max6675, ds18b20)")),
         }
     }
 
@@ -426,6 +447,7 @@ pub fn validate_specs(specs: &[DeviceSpec]) -> Result<(), String> {
     let mut panels: Vec<&'static str> = Vec::new();
     let mut selects: Vec<u8> = Vec::new();
     let mut round_cs: Vec<u8> = Vec::new();
+    let mut one_wire: Vec<u8> = Vec::new();
     for spec in specs {
         let panel = match spec {
             // the one kind the board has two slots for; CS is what tells the two apart
@@ -450,6 +472,11 @@ pub fn validate_specs(specs: &[DeviceSpec]) -> Result<(), String> {
             DeviceSpec::ShiftOut { cs, .. } => {
                 if selects.contains(cs) { return Err(format!("--device: another device already uses pin {cs} as its CS")); }
                 selects.push(*cs);
+                None
+            }
+            DeviceSpec::Ds18b20 { pin, .. } => {
+                if one_wire.contains(pin) { return Err(format!("--device: another ds18b20 already uses pin {pin}")); }
+                one_wire.push(*pin);
                 None
             }
             DeviceSpec::I2c { bus, addr, model } => {
@@ -539,15 +566,20 @@ pub struct ConfigurableBoard {
     /// Read-only devices on GPIOs (SCLK, CS, SO), and the MAX6675s among them by CS pin.
     shift_outs: Vec<crate::devices::shift_out::ShiftOut>,
     max6675: Vec<(u8, crate::devices::max6675::Max6675Shared)>,
-    /// What those devices drive onto SO since the bus last drained it, and the SO pins they let go.
+    /// The edges that devices drive onto input pins since the bus last drained them, and the pins they let go.
     edges: Vec<BoardEdge>,
     released: Vec<u8>,
+    ds18b20: Vec<OneWire>,
     /// The bus cycle of the GPIO write being decoded, for the edges it causes.
     cycle: VirtualCycle,
 }
 
 /// Monochrome panel RAM shared between a device (which writes it) and the board (which shows it).
 pub type MonoRam = std::sync::Arc<std::sync::Mutex<crate::devices::MonoPanel>>;
+
+/// A DS18B20 and its pin. After an RMT transmitter drives the pin (`rmt`), the board ignores the GPIO
+/// latch on it until the chip resets.
+struct OneWire { pin: u8, slave: crate::devices::ds18b20::Ds18b20, rmt: bool }
 
 struct SecondTft { tft: crate::devices::DcsPanel, label: &'static str, spi: crate::devices::SpiBitBang, dc: u8 }
 
@@ -626,7 +658,7 @@ impl ConfigurableBoard {
             st7920: None, ssd1351: None, ssd1677: None,
             strips: Vec::new(), ft5x06: None, gpio_events: 0, spi_tx_log: Vec::new(), clock_hz, buslog: false,
             i8080: None,
-            shift_outs: Vec::new(), max6675: Vec::new(), edges: Vec::new(), released: Vec::new(), cycle: 0,
+            shift_outs: Vec::new(), max6675: Vec::new(), edges: Vec::new(), released: Vec::new(), ds18b20: Vec::new(), cycle: 0,
         };
         for spec in board.specs.clone() {
             match spec {
@@ -740,6 +772,9 @@ impl ConfigurableBoard {
                     };
                     board.shift_outs.push(crate::devices::shift_out::ShiftOut::new(sclk, cs, so, device));
                 }
+                DeviceSpec::Ds18b20 { pin, temperature } => {
+                    board.ds18b20.push(OneWire { pin, slave: crate::devices::ds18b20::Ds18b20::new(pin, temperature, clock_hz), rmt: false });
+                }
             }
         }
         board
@@ -834,6 +869,17 @@ impl ConfigurableBoard {
     }
 }
 
+impl ConfigurableBoard {
+    /// What the 1-Wire slaves do to their pins by `cycle`. Letting go of a line leaves it to its pull-up.
+    fn drive_one_wire(&mut self, cycle: VirtualCycle) {
+        for wire in &mut self.ds18b20 {
+            while let Some((cycle, low)) = wire.slave.take_due(cycle) {
+                if low { self.edges.push(BoardEdge { cycle, pin: wire.pin, level: false }); } else { self.released.push(wire.pin); }
+            }
+        }
+    }
+}
+
 impl BoardModel for ConfigurableBoard {
     fn name(&self) -> &'static str { "custom" }
     /// Contact 0, from a script's `touch` or the page.
@@ -852,7 +898,7 @@ impl BoardModel for ConfigurableBoard {
     /// attach. A board whose only sensor sits on I2C therefore still needs it, or `--imu-motion`
     /// never leaves the first frame — the clock stays at 0 for the whole run.
     fn uses_gpio_edges(&self) -> bool {
-        self.bitbang.is_some() || self.nt7534_spi.is_some() || self.ssd1351.is_some() || !self.shift_outs.is_empty() || self.has_motion_sensor()
+        self.bitbang.is_some() || self.nt7534_spi.is_some() || self.ssd1351.is_some() || !self.shift_outs.is_empty() || !self.ds18b20.is_empty() || self.has_motion_sensor()
             || self.specs.iter().any(|s| matches!(s, DeviceSpec::I2c { model, .. } if model == "drv2605l"))
             || self.specs.iter().any(|s| matches!(s, DeviceSpec::I2c { model, .. } if model == "pcf8523")) || self.st7920.is_some() || self.ssd1677.is_some()
     }
@@ -864,13 +910,24 @@ impl BoardModel for ConfigurableBoard {
         // clock stayed at 0 and mode 1 never left its first frame.
         self.motion.cycle.store(cycle, std::sync::atomic::Ordering::Relaxed);
         if let Some(panel) = self.ssd1677.as_mut() { panel.advance_to(cycle, &mut self.edges); }
+        self.drive_one_wire(cycle);
     }
-    /// The next BUSY release of an e-paper panel.
-    fn next_deadline(&self) -> Option<VirtualCycle> { self.ssd1677.as_ref().and_then(|p| p.chip.next_deadline()) }
+    fn rmt_level_pins(&self) -> u64 { self.ds18b20.iter().fold(0, |pins, wire| pins | 1 << wire.pin) }
+    fn rmt_level_at(&mut self, cycle: VirtualCycle, pin: u8, level: bool) {
+        for wire in self.ds18b20.iter_mut().filter(|wire| wire.pin == pin) {
+            wire.rmt = true;
+            wire.slave.master(cycle, !level);
+        }
+        self.drive_one_wire(cycle);
+    }
+    /// The next BUSY release of an e-paper panel, or what a 1-Wire slave does next to its line.
+    fn next_deadline(&self) -> Option<VirtualCycle> {
+        self.ssd1677.as_ref().and_then(|p| p.chip.next_deadline()).into_iter().chain(self.ds18b20.iter().filter_map(|wire| wire.slave.next_event())).min()
+    }
     fn input_levels(&self) -> Vec<(u8, bool)> { self.ssd1677.iter().map(|p| (p.busy, p.level)).collect() }
 
-    /// An 8080 panel reads the output and enable words, not the changes (`I8080Bus`). The S3 calls
-    /// this after every GPIO output or enable write; without such a panel it costs one `None` test.
+    /// An 8080 panel reads the output and enable words, not the changes (`I8080Bus`). The S3
+    /// and the C6 call this after a write that changes one of them. The 1-Wire slaves read them too.
     fn gpio_output_at(&mut self, cycle: VirtualCycle, changes: &[(u8, bool)], enabled: u64, output: u64) {
         self.cycle = cycle;
         if let Some(panel) = self.ssd1677.as_mut() { panel.advance_to(cycle, &mut self.edges); }
@@ -878,12 +935,21 @@ impl BoardModel for ConfigurableBoard {
         if let (Some(bus), Some(tft)) = (self.i8080.as_mut(), self.tft.as_mut()) {
             if let Some((b, rs)) = bus.sample(enabled, output) { tft.dc = rs; tft.byte(b); }
         }
+        if !self.ds18b20.is_empty() {
+            for wire in self.ds18b20.iter_mut().filter(|wire| !wire.rmt) { wire.slave.master(cycle, (enabled & !output) >> wire.pin & 1 != 0); }
+            self.drive_one_wire(cycle);
+        }
     }
-    /// What a read-only device put on its SO pin: the next GPIO read drains it, with no time passing.
+    /// What a read-only device put on its SO pin, or a DS18B20 on its line: the next GPIO read drains it, with no time passing.
     fn take_edges(&mut self) -> Vec<BoardEdge> { std::mem::take(&mut self.edges) }
     fn released_inputs(&mut self) -> Vec<u8> { std::mem::take(&mut self.released) }
-    /// A read-only device whose CS was low lets go of SO: the chip's pins are inputs again.
-    fn guest_reset(&mut self, _cycle: VirtualCycle, _cause: u32) {
+    /// A read-only device whose CS was low lets go of SO: the chip's pins are inputs again. A 1-Wire
+    /// line goes back to its pull-up.
+    fn guest_reset(&mut self, cycle: VirtualCycle, _cause: u32) {
+        for wire in &mut self.ds18b20 {
+            wire.rmt = false;
+            wire.slave.master(cycle, false);
+        }
         for so in &mut self.shift_outs {
             if so.reset() && !self.released.contains(&so.out_pin) { self.released.push(so.out_pin); }
         }
@@ -1198,6 +1264,9 @@ impl BoardModel for ConfigurableBoard {
         for (pin, chain) in &self.strips {
             out.push_str(&format!("[emu] ws2812 on pin {pin}: {} updates, {} leds\n", chain.updates, chain.leds.len()));
         }
+        for wire in &self.ds18b20 {
+            out.push_str(&format!("[emu] ds18b20 on pin {}: {} C, {} conversions\n", wire.pin, f64::from(wire.slave.temperature()) / 16.0, wire.slave.conversions()));
+        }
         out
     }
 }
@@ -1320,6 +1389,49 @@ mod configurable_tests {
                    DeviceSpec::I2c { bus: 0, addr: 0x3c, model: "sh1106".into() });
         assert_eq!(DeviceSpec::parse("2:1:41:40:nt7534").unwrap(),
                    DeviceSpec::Nt7534 { sclk: 2, mosi: 1, cs: 41, rs: 40 });
+    }
+
+    #[test]
+    fn a_ds18b20_takes_a_pin_and_a_temperature() {
+        let parse = |spec| DeviceSpec::parse(spec);
+        assert_eq!(parse("2:ds18b20").unwrap(), DeviceSpec::Ds18b20 { pin: 2, temperature: 400 });
+        assert_eq!(parse("48:-55:DS18B20").unwrap(), DeviceSpec::Ds18b20 { pin: 48, temperature: -880 });
+        for bad in ["ds18b20", "49:ds18b20", "x:ds18b20", "2:125.1:ds18b20", "2:NaN:ds18b20", "2:3:4:ds18b20"] { assert!(parse(bad).is_err(), "{bad}"); }
+        let pair = |a, b| validate_specs(&[parse(a).unwrap(), parse(b).unwrap()]);
+        assert!(pair("2:ds18b20", "3:ds18b20").is_ok());
+        assert!(pair("2:ds18b20", "2:30:ds18b20").is_err(), "one slave on each line");
+    }
+
+    #[test]
+    fn a_ds18b20_answers_a_software_master() {
+        // OneWire drives the line with the output enable, the latch low: 480 us, then the slave's 34 us wait.
+        let mut board = ConfigurableBoard::new(vec![DeviceSpec::parse("4:ds18b20").unwrap()], 1_000_000);
+        assert!(board.uses_gpio_edges());
+        board.gpio_output_at(100, &[], 1 << 4, 0);
+        board.gpio_output_at(300, &[(5, true)], 3 << 4, 1 << 5);   // another pin
+        board.gpio_output_at(580, &[], 0, 0);
+        assert_eq!(board.next_deadline(), Some(614));
+        board.advance_to(620);
+        assert_eq!(board.take_edges(), [BoardEdge { cycle: 614, pin: 4, level: false }]);
+        board.advance_to(738);
+        assert_eq!((board.take_edges(), board.released_inputs(), board.next_deadline()), (vec![], vec![4], None));
+    }
+
+    #[test]
+    fn the_rmt_takes_a_ds18b20s_line_from_the_gpio_latch_until_a_reset() {
+        let mut board = ConfigurableBoard::new(vec![DeviceSpec::parse("4:ds18b20").unwrap()], 1_000_000);
+        board.rmt_level_at(0, 4, true);
+        // The pin is an enabled output with its latch low, but the matrix routes the RMT to it.
+        board.gpio_output_at(100, &[], 1 << 4, 0);
+        board.gpio_output_at(600, &[], 0, 0);
+        assert_eq!(board.next_deadline(), None);
+        board.rmt_level_at(1000, 4, false);
+        board.guest_reset(1500, 0);
+        assert_eq!(board.next_deadline(), Some(1534), "the reset lets go of the line");
+        board.advance_to(2000);
+        board.gpio_output_at(3000, &[], 1 << 4, 0);
+        board.gpio_output_at(3500, &[], 0, 0);
+        assert_eq!(board.next_deadline(), Some(3534), "the latch drives it again");
     }
 
     #[test]

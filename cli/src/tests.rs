@@ -44,6 +44,16 @@ fn custom_board_wires_devices_from_flags() {
 }
 
 #[test]
+fn the_c6_takes_a_custom_board_with_a_ds18b20() {
+    let args = ["esp32sim", "--board", "custom", "--device", "2:21.5:ds18b20"].map(String::from);
+    let options = parse(&args, "esp32c6");
+    assert_eq!(validate_timing(&options), Ok(()));
+    let machine = setup_c6(&options);
+    assert_eq!((machine.bus.board.name(), machine.bus.board.rmt_level_pins()), ("custom", 1 << 2));
+    assert!(validate_timing(&parse(&args, "esp32c3")).unwrap_err().contains("require --chip s3 or c6"));
+}
+
+#[test]
 fn custom_board_wires_rda5807m() {
     use esp_soc::board::{DeviceSpec, validate_specs};
     let radio = DeviceSpec::parse("0:0x10:rda5807m").unwrap();
