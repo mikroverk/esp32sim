@@ -2169,3 +2169,53 @@ fn hmac_takes_its_key_from_the_efuse_at_the_bus() {
     assert_eq!(bus.read32(0x6000_70fc).unwrap(), 0, "KEY3 stays read-protected");
     assert_eq!(digest(&mut bus, 3, b"what do ya want for nothing?"), expected);
 }
+
+#[test]
+fn occupying_the_idf_cache_heap_preserves_the_rest_of_the_mmu_page() {
+    let mut bus = SocBus::new(PAGE as usize, 0, [0; 6]);
+    bus.flash[..4].copy_from_slice(&0x11223344u32.to_le_bytes());
+    let end = CACHE_HEAP_BYTES as usize;
+    bus.flash[end..end + 4].copy_from_slice(&0x55667788u32.to_le_bytes());
+    bus.write32(MMU_TABLE, 0).unwrap();
+    assert_eq!(bus.read32(DBUS_LOW).unwrap(), 0x11223344);
+    assert_eq!(bus.write32(DBUS_LOW, 0), Err(Fault::Prohibited));
+
+    bus.write32(DCACHE_CTRL, 1 << 3).unwrap(); // 32-byte cache lines
+    bus.write32(DCACHE_OCCUPY_ADDR, DBUS_LOW).unwrap();
+    bus.write32(DCACHE_OCCUPY_SIZE, CACHE_HEAP_BYTES / 32).unwrap();
+    bus.write32(DCACHE_OCCUPY_CTRL, 1).unwrap();
+    bus.write32(DBUS_LOW + 0x24, 0x12345678).unwrap();
+    assert_eq!(bus.read32(DBUS_LOW + CACHE_HEAP_BYTES).unwrap(), 0x55667788);
+    assert_eq!(bus.read32(DBUS_LOW + 0x24).unwrap(), 0x12345678);
+    assert_eq!(bus.read32(IBUS_LOW).unwrap(), 0x11223344);
+    assert_eq!(bus.write32(DBUS_LOW + CACHE_HEAP_BYTES, 0), Err(Fault::Prohibited));
+
+    esp_soc::SocBus::reboot(&mut bus, [0; 6]);
+    bus.write32(MMU_TABLE, 0).unwrap();
+    assert_eq!(bus.read32(DBUS_LOW).unwrap(), 0x11223344);
+    assert_eq!(bus.write32(DBUS_LOW, 0), Err(Fault::Prohibited));
+}
+
+#[test]
+fn only_the_idf_reservation_maps_a_heap_even_without_a_mapped_page() {
+    for mode in 0..3 {
+        let mut bus = SocBus::new(PAGE as usize, 0, [0; 6]);
+        let lines = CACHE_HEAP_BYTES / (16 << mode);
+        for (addr, size, config, start) in [
+            (DBUS_LOW + 32, lines, mode, 1), (DBUS_LOW, lines - 1, mode, 1),
+            (DBUS_LOW, lines, 3, 1), (DBUS_LOW, lines, mode, 0),
+        ] {
+            bus.write32(DCACHE_CTRL, config << 3).unwrap();
+            bus.write32(DCACHE_OCCUPY_ADDR, addr).unwrap();
+            bus.write32(DCACHE_OCCUPY_SIZE, size).unwrap();
+            bus.write32(DCACHE_OCCUPY_CTRL, start).unwrap();
+            assert!(bus.write32(DBUS_LOW, 0x1234).is_err());
+        }
+        bus.write32(DCACHE_OCCUPY_CTRL, 1).unwrap();
+        let end = DBUS_LOW + CACHE_HEAP_BYTES;
+        bus.write32(end - 4, 0xdead_beef).unwrap();
+        assert_eq!(bus.read32(end - 4).unwrap(), 0xdead_beef);
+        assert!(bus.read32(end).is_err());
+        assert!(bus.read32(IBUS_LOW).is_err());
+    }
+}
