@@ -462,6 +462,7 @@ fn scripted(peer_says: &str, timeout: std::time::Duration) -> (SocketBoard, std:
 }
 /// The first bus cycle at or after `ns`.
 fn cyc(ns: u64) -> u64 { (ns as u128 * HZ as u128).div_ceil(1_000_000_000) as u64 }
+#[cfg(unix)]
 fn uart1() -> esp_soc::uart::UartRoute { esp_soc::uart::UartRoute::new(1, 1 << 27, Some(26), Some(115_200)) }
 
 /// The receive queue holds about one byte per received byte, and refuses to hold more than its
@@ -798,6 +799,7 @@ fn many_small_messages_are_cheap_and_bounded() {
     }
 }
 
+#[cfg(unix)]
 fn edge(cycle: u64, pin: u8, level: bool) -> esp_soc::board::BoardEdge { esp_soc::board::BoardEdge { cycle, pin, level } }
 
 /// A release takes a pad straight to its pull: a pulled-down line the peer drove low and then

@@ -8,7 +8,7 @@ use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, TcpListener, TcpStream, UdpSo
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Receiver, TryRecvError};
 use super::transport::{Connect, FlowId, NatTransport};
-use super::HostFwdSpec;
+use super::{HostFwdSpec, MAX_UDP_PAYLOAD};
 
 pub(super) const MAX_CONNECTS: usize = 8;
 const MAX_HOSTFWD: usize = 8;
@@ -18,6 +18,12 @@ const UDP_QUEUE: usize = 16;
 /// Datagrams read from a `--hostfwd udp:` port per `udp_accept`, so a flood cannot stall a poll;
 /// the rest wait in the socket.
 const UDP_READS: usize = 64;
+/// Room for any datagram at a `--hostfwd udp:` port. Windows fails `recv_from` with WSAEMSGSIZE
+/// when the buffer is too small, and the sender's address is lost with it.
+const UDP_MAX: usize = 1 << 16;
+/// Winsock's "message longer than the buffer": the buffer is full and the rest is gone, which
+/// other hosts report as a short read.
+const WSAEMSGSIZE: i32 = 10040;
 
 // A permit belongs to the blocking connect worker, not its guest flow. Removing a flow with RST
 // must not free a slot while connect_timeout is still running on the host.
@@ -63,6 +69,8 @@ pub struct StdTransport {
     tcp: HashMap<FlowId, StdTcp>,
     udp: HashMap<FlowId, StdUdp>,
     forwards: Vec<HostFwd>,
+    /// `UDP_MAX` bytes once a UDP port is forwarded, empty until then
+    udp_buf: Vec<u8>,
     next: FlowId,
     resolver: [u8; 4],
 }
@@ -72,7 +80,7 @@ impl Default for StdTransport {
 }
 
 impl StdTransport {
-    pub fn new() -> Self { Self { tcp: HashMap::new(), udp: HashMap::new(), forwards: Vec::new(), next: 0, resolver: host_resolver() } }
+    pub fn new() -> Self { Self { tcp: HashMap::new(), udp: HashMap::new(), forwards: Vec::new(), udp_buf: Vec::new(), next: 0, resolver: host_resolver() } }
 
     /// Bind one host TCP port; its connections reach the NAT through `tcp_accept`, which delivers
     /// each as a SYN to `spec.guest_ip:guest_port`. A UDP port's senders reach it through
@@ -85,6 +93,7 @@ impl StdTransport {
             let sock = UdpSocket::bind(spec.bind)?;
             sock.set_nonblocking(true)?;
             let bound = sock.local_addr()?;
+            self.udp_buf.resize(UDP_MAX, 0);
             (Listener::Udp(sock), bound)
         } else {
             let sock = TcpListener::bind(spec.bind)?;
@@ -101,13 +110,13 @@ impl StdTransport {
     /// new senders; what is behind them stays in the socket.
     fn read_udp_forwards(&mut self, max: usize) -> Vec<(FlowId, [u8; 4], u16)> {
         let mut new = Vec::new();
-        let mut buf = [0; 2048];
         for fwd in 0..self.forwards.len() {
             let Listener::Udp(sock) = &self.forwards[fwd].listener else { continue };
             for _ in 0..UDP_READS {
                 if new.len() >= max { return new; }
-                let (n, peer) = match sock.recv_from(&mut buf) {
-                    Ok(got) => got,
+                let (data, peer) = match sock.recv_from(&mut self.udp_buf) {
+                    // one byte over the limit is enough for the NAT to see it as too long
+                    Ok((n, peer)) => (self.udp_buf[..n.min(MAX_UDP_PAYLOAD + 1)].to_vec(), peer),
                     Err(e) if e.kind() == ErrorKind::Interrupted => continue,
                     // WouldBlock, or an ICMP error from an earlier reply: nothing more now
                     Err(_) => break,
@@ -117,12 +126,12 @@ impl StdTransport {
                     _ => None,
                 });
                 if let Some(queue) = known {
-                    if queue.len() < UDP_QUEUE { queue.push_back(buf[..n].to_vec()); }
+                    if queue.len() < UDP_QUEUE { queue.push_back(data); }
                     continue;
                 }
                 self.next = self.next.wrapping_add(1);
                 let id = self.next;
-                self.udp.insert(id, StdUdp::In { fwd, peer, queue: VecDeque::from([buf[..n].to_vec()]) });
+                self.udp.insert(id, StdUdp::In { fwd, peer, queue: VecDeque::from([data]) });
                 let f = &self.forwards[fwd];
                 new.push((id, f.guest_ip, f.guest_port));
             }
@@ -209,7 +218,7 @@ impl NatTransport for StdTransport {
         }
         self.socket(id)?.send(data)
     }
-    /// A datagram longer than `buf` is cut short, as `recv` on a socket cuts it.
+    /// A datagram longer than `buf` is cut short, on Windows too, where `recv` reports an error.
     fn udp_recv(&mut self, id: FlowId, buf: &mut [u8]) -> io::Result<usize> {
         if let Some(StdUdp::In { queue, .. }) = self.udp.get_mut(&id) {
             let d = queue.pop_front().ok_or(ErrorKind::WouldBlock)?;
@@ -217,7 +226,10 @@ impl NatTransport for StdTransport {
             buf[..n].copy_from_slice(&d[..n]);
             return Ok(n);
         }
-        self.socket(id)?.recv(buf)
+        match self.socket(id)?.recv(buf) {
+            Err(e) if cfg!(windows) && e.raw_os_error() == Some(WSAEMSGSIZE) => Ok(buf.len()),
+            got => got,
+        }
     }
     fn udp_close(&mut self, id: FlowId) { self.udp.remove(&id); }
 
