@@ -673,6 +673,7 @@ Models, and where they answer:
 | `ft5x06` | I2C 0x38 to 0x3E | touch panel points |
 | `sh1106` | I2C 0x3C or 0x3D | 128×64 monochrome OLED; the glass shows GDDRAM columns 2..129 |
 | `st7920` | `SCLK:MOSI:CS:st7920`, three output pins | 128×64 graphic LCD in serial mode (below); GDRAM only, no text |
+| `ssd1677` | `SCLK:MOSI:CS:DC:RST:BUSY:ssd1677`, five output pins and the BUSY input | 800×480 black/white e-paper, the 4.26" GDEQ0426T82 glass (below) |
 | `ws2812` | any output pin | addressable strip on an RMT channel |
 | `st7735` / `ili9341` | three output pins + D/C | 160×80 / 240×320 panel; the `ili9341` glass shows the RAM's columns reversed, as the 2.4"/2.8" modules are wired, so Adafruit_ILI9341's and TFT_eSPI's rotation 0 (MADCTL 0x48, MX \| BGR) is upright |
 | `st7789`, `st7789-240x240`, `st7789-170x320`, `st7789-135x240` | three output pins + D/C | the glass of that size in front of the 240×320 RAM: it starts at column 35 on the 170×320, at column 52 and row 40 on the 135×240, and at 0, 0 on the others, with MADCTL 0 (Adafruit_ST7789 1.11.0's `init()` and `setRotation(2)`). The glass shows the RAM as written: INVON/INVOFF and the backlight and reset pins are not modelled |
@@ -687,16 +688,17 @@ Models, and where they answer:
 | `max6675` | SCLK and CS outputs, SO input | K-thermocouple converter, 25 °C until set through `ConfigurableBoard::max6675(cs)` (`set_temperature`, `set_open` for D2); software SPI only (below) |
 
 Two rules the CLI enforces, because the board has one slot for each: no two devices may share a
-(bus, address), and no second panel of a kind (a second `st7735`, `st7789`, `ili9341`, `ili9486`, `ili9488`, `ili9225`, `gc9b72`, `ssd1351`, `nt7534`, `sh1106` or
-`co5300`) — a duplicate used to replace the first silently. The exception is a pair of eyes: two
+(bus, address), and no second panel of a kind (a second `st7735`, `st7789`, `ili9341`, `ili9486`, `ili9488`, `ili9225`, `gc9b72`, `ssd1351`, `nt7534`, `sh1106`,
+`co5300`, `st7920` or `ssd1677`) — a duplicate used to replace the first silently. The exception is a pair of eyes: two
 `gc9d01`/`gc9a01` may share SCLK, MOSI and D/C, each on its own CS.
 
 **Off or asleep is black.** A panel in the TFT slot (the DCS ones and `ili9225`) shows black until
 the firmware takes it out of sleep and turns the display on (SLPOUT and DISPON; on the `ili9225`,
 R10h STB = DSTB = 0 and R07h with D = 11 and GON = 1), and again after DISPOFF, SLPIN or R10h
-standby. The RAM is kept, so the picture comes back when both are undone.
+standby. The RAM is kept, so the picture comes back when both are undone. The `ssd1677` e-paper is
+the exception: its glass keeps the last picture in deep sleep, after reset and without power.
 
-**Software or hardware SPI, on the same wires.** `st7735`, `st7789`, `ili9341`, `ili9486`, `ili9488`, `ili9225`, `gc9b72`, `gc9d01`, `gc9a01`, `ssd1351` and `nt7534` take their
+**Software or hardware SPI, on the same wires.** `st7735`, `st7789`, `ili9341`, `ili9486`, `ili9488`, `ili9225`, `gc9b72`, `gc9d01`, `gc9a01`, `ssd1351`, `nt7534` and `ssd1677` take their
 SCLK/MOSI/CS wires toggled by software, or a GP-SPI host routed onto them through the GPIO matrix or
 IO_MUX (Adafruit's two-pin hardware-SPI constructors, for one): a transaction
 reaches the panel when the host's clock and data land on its SCLK and MOSI and its CS is asserted,
@@ -739,6 +741,17 @@ Display Control, Entry Mode, standby) and Set Graphic RAM Address, vertical then
 8..15 on its lower half (Table 7, p. 15), while the display and graphics are both on. DDRAM, CGRAM and
 the character ROMs are not modelled, so text-mode writes show nothing; scroll and line reverse are
 ignored. `examples/custom-st7920-spi` draws with U8g2 either way.
+
+**SSD1677 e-paper.** `SCLK:MOSI:CS:DC:RST:BUSY:ssd1677` wires the 4.26" GDEQ0426T82 glass (Waveshare's
+4.26inch e-Paper HAT). RAM writes do not show until a refresh (0x22, 0x20) finishes and BUSY falls: 4 s
+for a full refresh at the sensed temperature, 1.567 s for the fast one, 0.5 s for a partial one. Modelled
+from the SSD1677 datasheet Rev 1.0: both 960×680 RAM planes, X and Y windows, counters and data entry
+modes, 0x21 on the black/white plane, SWRESET, and deep sleep, which holds BUSY high until RST pulses
+low. Rev 1.0 says RAM cannot be retained in deep sleep; the model keeps it anyway, and accepts
+GxEPD2's 0x01 as sleep alongside the datasheet's 0x03. A sketch relying on RAM after waking may work
+only in the model. The page shows the glass, so GxEPD2's rotation 0 is upright. Not modelled: 4 grey levels and loaded
+waveforms, red pigment, dithering, pattern fill, reads and the flashing of a refresh.
+`examples/custom-ssd1677-spi` draws with GxEPD2.
 
 ## `none` — bare module
 
