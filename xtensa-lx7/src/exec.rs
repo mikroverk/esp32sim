@@ -202,6 +202,43 @@ mod tests {
             assert_eq!(cpu.read_ur(register), Some(value));
         }
     }
+
+    /// An armed bus that records every address the deferral scan asks about.
+    struct DeferProbe { armed: bool, address: u32, seen: Vec<u32> }
+    impl crate::Bus for DeferProbe {
+        fn note_code_page(&mut self, _: u32) {}
+        fn read8(&mut self, _: u32) -> Result<u8, crate::Fault> { panic!("deferral must precede memory access") }
+        fn read16(&mut self, _: u32) -> Result<u16, crate::Fault> { panic!("deferral must precede memory access") }
+        fn read32(&mut self, _: u32) -> Result<u32, crate::Fault> { panic!("deferral must precede memory access") }
+        fn write8(&mut self, _: u32, _: u8) -> Result<(), crate::Fault> { panic!("deferral must precede memory access") }
+        fn write16(&mut self, _: u32, _: u16) -> Result<(), crate::Fault> { panic!("deferral must precede memory access") }
+        fn write32(&mut self, _: u32, _: u32) -> Result<(), crate::Fault> { panic!("deferral must precede memory access") }
+        fn fetch(&mut self, _: u32) -> Result<[u8; 4], crate::Fault> { panic!("already decoded") }
+        fn defer_armed(&self) -> bool { self.armed }
+        fn defer_access(&mut self, a: u32) -> bool { self.seen.push(a); a == self.address }
+    }
+
+    #[test]
+    fn indexed_word_access_defers_its_far_effective_address() {
+        // TRM v1.8 1.8.37/1.8.38: the unsigned index reaches 262,140 bytes past `as`, beyond
+        // the conservative 16-AR scan's small offsets. Both forms are memory instructions.
+        // ee.ldxq.32 q2, q0, a4, 0, 6 and ee.stxq.32 q2, q0, a4, 0, 6.
+        for raw in [0xe072_3d4e_u32, 0xe620_304e] {
+            let i = crate::decode(0x4037_0000, raw.to_le_bytes());
+            assert_eq!(i.op, crate::decode::Op::Pie, "{raw:08x}");
+            for (base, index, address) in [(0x5ffc_0007u64, 0xffff_u64, 0x6000_0000u32), (0xffff_fff3, 8, 0x10)] {
+                let index_lane = (index & 0xffff) as u32;
+                assert_eq!(base.wrapping_add(u64::from(index_lane) * 4) as u32 & !3, address);
+                let mut c = Cpu::new(0); c.set_ar(4, base as u32); c.qr[0] = u128::from(index) << 96;
+                let mut bus = DeferProbe { armed: true, address, seen: Vec::new() };
+                assert!(super::defer_instruction(&c, &mut bus, &i), "{raw:08x}");
+                assert_eq!(bus.seen.last(), Some(&address));
+                bus.armed = false; bus.seen.clear();
+                assert!(!super::defer_instruction(&c, &mut bus, &i));
+                assert!(bus.seen.is_empty(), "a disarmed scan does no work");
+            }
+        }
+    }
 }
 
 /// Highest AR index an instruction touches (for the window-overflow check).
@@ -344,12 +381,18 @@ pub(crate) fn word_access(cpu: &Cpu, i: &Insn) -> Option<u32> {
         Lsx | Ssx => Some(cpu.get_ar(i.s).wrapping_add(cpu.get_ar(i.t))),
         Lsip | Ssip | Lsxp | Ssxp => Some(cpu.get_ar(i.s)),
         L32r => Some(i.imm as u32),
+        // A Q index reaches 262,140 bytes past the base, beyond the small pre-offsets
+        // covered by the conservative AR scan in defer_instruction.
+        Pie if matches!(crate::pie::OPS[i.imm as usize].kind, crate::pie::Kind::Ldxq32 | crate::pie::Kind::Stxq32) => {
+            let o = crate::pie::extract(i.raw, &crate::pie::OPS[i.imm as usize]);
+            Some(crate::pie::indexed_address(cpu, &o))
+        }
         _ => None,
     }
 }
 
 /// Stop before a potentially observable access while executing virtual quanta.
-/// PIE and MAC16 load bases are visible ARs. Conservatively scan them rather than
+/// Other PIE and MAC16 load bases are visible ARs. Conservatively scan them rather than
 /// extracting extension operands again; the bus includes their small pre-offsets.
 #[inline]
 pub(crate) fn defer_instruction<B: Bus>(cpu: &Cpu, bus: &mut B, i: &Insn) -> bool {

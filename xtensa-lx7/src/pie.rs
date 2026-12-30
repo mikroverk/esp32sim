@@ -27,7 +27,7 @@ pub enum Kind {
     Andq, Orq, Xorq, Notq, Vsl32, Vsr32, Slcxxp, Srcxxp, Slci, Srci, SrcQ { qup: bool, ld: Mode }, Srcmb { w: u8 }, SrsAccx,
     Arith { op: ArithOp, w: u8, ld: bool, st: bool }, Vcmp { cmp: Cmp, w: u8 }, Vrelu { w: u8 }, Vprelu { w: u8 }, Vzip { w: u8 }, Vunzip { w: u8 },
     Vmulas { signed: bool, w: u8, accx: bool, ld: LdKind, qup: bool }, Vsmulas { w: u8, ld: bool }, Cmul { store: bool },
-    LdQr, StQr, MvQr, Unimpl,
+    LdQr, StQr, MvQr, Ldxq32, Stxq32, Unimpl,
 }
 
 /// Decode a PIE instruction word (bytes 0..3 of the fetch, little-endian). Returns the table index.
@@ -132,6 +132,14 @@ fn qacc_set(cpu: &mut Cpu, w: u32, i: u32, v: i64) { let (h, off, lw) = qlane(w,
 fn accx_get(cpu: &Cpu) -> i64 { sext(cpu.accx[0] as i64 | (((cpu.accx[1] & 0xff) as i64) << 32), 40) }
 fn accx_set(cpu: &mut Cpu, v: i64) { cpu.accx[0] = v as u32; cpu.accx[1] = ((v >> 32) & 0xff) as u32; }
 fn src(qs0: u128, qs1: u128, sh_bytes: u32) -> u128 { let sh = (sh_bytes & 0xf) * 8; if sh == 0 { qs0 } else { (qs0 >> sh) | (qs1 << (128 - sh)) } }
+
+/// Effective address of an indexed vector word access: the unsigned 16-bit lane `sel8` of Qs,
+/// scaled by four and added to `as` with 32-bit wrapping, then word-aligned (TRM v1.8
+/// 1.8.37/1.8.38: one 32-bit load or store; the index can reach 262,140 bytes past the base).
+pub(crate) fn indexed_address(cpu: &Cpu, o: &Ops) -> u32 {
+    let index = lane_u(cpu.qr[o.get(Role::Qs) as usize & 7], 16, o.get(Role::Sel8) as u32 & 7) as u32;
+    cpu.get_ar(o.get(Role::As) as u8).wrapping_add(index.wrapping_mul(4)) & !3
+}
 
 // ------------------------------------------------------------------ memory
 fn ld<B: Bus>(cpu: &mut Cpu, bus: &mut B, a: u32, bytes: u32) -> Result<u128, Trap> {
@@ -287,6 +295,12 @@ fn exec_table<B: Bus>(cpu: &mut Cpu, bus: &mut B, i: &Insn) -> Result<(), Trap> 
             st(cpu, bus, ar!(As), 16, v)?;
             post!(Mode::Xp);
         }
+        Kind::Ldxq32 => {
+            // Read before writing so a fault leaves the aliased destination intact for retry.
+            let v = ld(cpu, bus, indexed_address(cpu, &o), 4)? as u64;
+            let mut q = q!(Qu); set_lane(&mut q, 32, o.get(Sel4) as u32 & 3, v); setq!(Qu, q);
+        }
+        Kind::Stxq32 => { st(cpu, bus, indexed_address(cpu, &o), 4, lane_u(q!(Qv), 32, o.get(Sel4) as u32 & 3) as u128)?; }
         Kind::LdQr => { let v = ld(cpu, bus, ar!(As).wrapping_add(o.get(Imm) as u32), 16)?; setq!(Qu, v); }
         Kind::StQr => { st(cpu, bus, ar!(As).wrapping_add(o.get(Imm) as u32), 16, q!(Qs))?; }
         Kind::MvQr => { let s = if o.has(Qs) { q!(Qs) } else { q!(Qx) }; let dst = if o.has(Qu) { Qu } else { Qa }; setq!(dst, s); }
