@@ -698,6 +698,14 @@ mod intmtx_status_tests {
 mod tests {
     use super::*;
 
+    /// CONF0 resets to 8 data bits and 1 stop bit (ESP-IDF v5.5.5 esp32c6/register/soc/uart_reg.h:733-869). `uart_hal_get_symb_len`
+    /// reads them back, so a driver installed before `uart_param_config` counts 10 bits per symbol.
+    #[test]
+    fn uart_conf0_resets_to_8n1() {
+        let mut p = Peripherals::new([0; 6]);
+        for base in [0x6000_0000, 0x6000_1000] { assert_eq!(p.read32(base + 0x20), 0x0010_001c, "{base:#x}"); }
+    }
+
     /// PCR's TIMERGROUPn_TIMER_CLK_CONF picks what each group's timers count: XTAL at reset, then whatever IDF's
     /// timer_ll_set_clock_source or esp-hal writes, and nothing while TGn_TIMER_CLK_EN is clear.
     #[test]

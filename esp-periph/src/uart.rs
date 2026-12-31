@@ -49,13 +49,24 @@ pub struct UartLayout {
     /// UART_REG_UPDATE is bit 31 of UART_ID_REG (0x80), as on the S3 and C3. Software sets it to move the configuration into
     /// the core clock domain and spins until hardware clears it; the C6 and later have it in a register of its own (0x98).
     pub reg_update_in_id: bool,
+    /// CONF0 (CONF0_SYNC on the C6 and later) at reset: 8 data bits (BIT_NUM 3, bits 3:2) and 1 stop bit (STOP_BIT_NUM 1,
+    /// bits 5:4) on every chip, plus the chip's clock bits. ESP-IDF's driver reads the frame format back to turn a timeout
+    /// in symbols into bits (`uart_hal_get_symb_len`), in `uart_driver_install` too, which IDF's examples call before
+    /// `uart_param_config`: with 0 here a symbol was 7 bits, not 10. ESP-IDF v5.5.5
+    /// `components/soc/<chip>/register/soc/uart_reg.h` (v4.4.8 has the same values where it has the chip):
+    /// - ESP32: 0x0800001c, TICK_REF_ALWAYS_ON (bit 27) set.
+    /// - ESP32-S3, C3: 0x1000001c, MEM_CLK_EN (bit 28) set.
+    /// - ESP32-C6: 0x0010001c, MEM_CLK_EN (bit 20) set; on the C5 and the P4 (hw_ver1 and hw_ver3) that bit resets to 0.
+    pub conf0_reset: u32,
     /// The receive-timeout registers, or None to keep RXFIFO_TOUT raised while the FIFO holds bytes.
     pub rx_tout: Option<ToutRegs>,
 }
 impl UartLayout {
-    pub const S3: UartLayout = UartLayout { thrhd_mask: 0x3ff, rxfifo_rst: 1 << 17, rxfifo_cnt_mask: 0x3ff, autobaud_en: 1 << 27, autobaud_regs: 0x28, autobaud_clock_hz: 0, reg_update_in_id: true, rx_tout: Some(ToutRegs::S3) };
-    pub const C3: UartLayout = UartLayout { thrhd_mask: 0x1ff, rxfifo_rst: 1 << 17, rxfifo_cnt_mask: 0x3ff, autobaud_en: 1 << 27, autobaud_regs: 0x28, autobaud_clock_hz: 0, reg_update_in_id: true, rx_tout: Some(ToutRegs::C3) };
-    pub const C6: UartLayout = UartLayout { thrhd_mask: 0xff, rxfifo_rst: 1 << 22, rxfifo_cnt_mask: 0xff, autobaud_en: 1 << 19, autobaud_regs: 0x7c, autobaud_clock_hz: 40_000_000, reg_update_in_id: false, rx_tout: Some(ToutRegs::C6) };
+    pub const S3: UartLayout = UartLayout { thrhd_mask: 0x3ff, rxfifo_rst: 1 << 17, rxfifo_cnt_mask: 0x3ff, autobaud_en: 1 << 27, autobaud_regs: 0x28, autobaud_clock_hz: 0, reg_update_in_id: true, conf0_reset: 0x1000_001c, rx_tout: Some(ToutRegs::S3) };
+    pub const C3: UartLayout = UartLayout { thrhd_mask: 0x1ff, rxfifo_rst: 1 << 17, rxfifo_cnt_mask: 0x3ff, autobaud_en: 1 << 27, autobaud_regs: 0x28, autobaud_clock_hz: 0, reg_update_in_id: true, conf0_reset: 0x1000_001c, rx_tout: Some(ToutRegs::C3) };
+    pub const C6: UartLayout = UartLayout { thrhd_mask: 0xff, rxfifo_rst: 1 << 22, rxfifo_cnt_mask: 0xff, autobaud_en: 1 << 19, autobaud_regs: 0x7c, autobaud_clock_hz: 40_000_000, reg_update_in_id: false, conf0_reset: 0x0010_001c, rx_tout: Some(ToutRegs::C6) };
+    /// The C5 and the P4: the C6's map, with MEM_CLK_EN clear at reset.
+    pub const C5: UartLayout = UartLayout { conf0_reset: 0x1c, ..UartLayout::C6 };
 }
 
 /// Where rx_tout_en and rx_tout_thrhd sit, and the threshold's unit.
@@ -107,6 +118,7 @@ pub struct Uart { pub tx_out: Vec<u8>, pub int_raw: u32, pub int_ena: u32, layou
 impl Uart {
     pub fn new(layout: UartLayout) -> Self {
         let mut ram = RegRam::new();
+        ram.write(0x20, layout.conf0_reset);
         if let Some(t) = layout.rx_tout { ram.write(t.thr.0, t.reset << t.thr.1); }
         Uart { tx_out: Vec::new(), int_raw: INT_ALWAYS, int_ena: 0, layout, rx: VecDeque::new(), ram, edges: 0, queue: VecDeque::new(), credit: 0, link: VecDeque::new(), link_credit: 0, idle: 0, tout_counting: false, tout_expired: false }
     }

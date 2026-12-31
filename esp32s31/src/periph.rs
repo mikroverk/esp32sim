@@ -431,13 +431,13 @@ fn new_uart() -> Uart {
         autobaud_regs: 0,
         autobaud_clock_hz: 0,
         reg_update_in_id: false,
+        conf0_reset: 0x1c,
         // Receive timeout not modelled on the S31: RXFIFO_TOUT stays raised while the FIFO holds bytes.
         rx_tout: None,
     });
     // S31 v6.1 uart_reg.h defaults.
     for (off, value) in [
         (0x14, 694),
-        (0x20, 0x1c),
         (0x24, 0x6060),
         (0x88, 3 << 24),
         (0x8c, 36_774_432),
