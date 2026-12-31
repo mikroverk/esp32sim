@@ -1,6 +1,6 @@
 # Proposal: device models as crates of their own
 
-**Status: a proposal for review. Nothing here is decided or built.** It belongs to
+**Status: step 1 is built; the rest is a proposal for review.** It belongs to
 [roadmap](roadmap.md) item 13, one model per IP block. Comments are welcome, above all from those who
 write device models and boards. Numbers were counted on main at `60e94fc3`.
 
@@ -48,7 +48,7 @@ use; a model is never simplified to fit them.**
 Each is at least one pull request, can be reverted alone, and leaves main releasable.
 
 1. **`device-api`** with the `I2cDevice` trait, unchanged. `esp_periph::i2c::I2cDevice` stays as a
-   re-export.
+   re-export. *Built.*
 2. **`device-models`** with the 40 I2C files and their helpers `imu_motion`, `measured` and
    `bcd_calendar`, moved without edits. `esp_soc::devices` keeps every path as a re-export. A small crate
    in CI uses only the two new ones.
