@@ -26,8 +26,8 @@ esp-soc/      Machine<S: Soc>, written once for every chip: the scheduler (256-i
               Soc/SocBus traits a chip implements; the BoardModel trait; elf/image/picture
               loaders; the web server
   observers/  the analyses that attach to a run (observe.rs: the hooks they ask for)
-  devices/    chip-neutral parts boards are built from: DCS panels, CO5300, FT5x06, WS2812,
-              a bit-banged SPI slave
+  devices/    chip-neutral parts boards are built from: DCS panels, CO5300, WS2812, a bit-banged
+              SPI slave, and the I2C parts re-exported from device-models
   camera.rs   OV5640 and OV2640 sensors and host frames, independent of the capture block
   ble.rs      a packet-level BLE controller and virtual peer behind each chip's VHCI glue
   usb_host.rs the host on the other end of the USB cable: enumeration, mass storage, FAT32
@@ -54,6 +54,8 @@ esp-periph/   the peripheral IP Espressif chips share, one file each (UART, USB-
               implement, and `device_set!`: the one table per chip that generates dispatch,
               interrupt sources, clock ticks and timer deadlines
 device-api/   the traits a device model outside the chip implements (`I2cDevice`); depends on nothing
+device-models/ the I2C parts boards are built from: sensors, clocks, OLEDs, touch and power chips;
+              depends only on device-api, and esp-soc's `devices` re-exports it
 emu-core/     what every core shares: the Bus contract (with the TLB/page-version hooks a JIT
               needs), the Core trait a machine drives, Trap, ClockTree, and the AArch64 and
               x86-64 encoders (jit_a64.rs, jit_x64.rs)
