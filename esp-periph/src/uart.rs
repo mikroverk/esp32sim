@@ -53,10 +53,11 @@ pub struct UartLayout {
     /// bits 5:4) on every chip, plus the chip's clock bits. ESP-IDF's driver reads the frame format back to turn a timeout
     /// in symbols into bits (`uart_hal_get_symb_len`), in `uart_driver_install` too, which IDF's examples call before
     /// `uart_param_config`: with 0 here a symbol was 7 bits, not 10. ESP-IDF v5.5.5
-    /// `components/soc/<chip>/register/soc/uart_reg.h` (v4.4.8 has the same values where it has the chip):
+    /// `components/soc/<chip>/register/soc/uart_reg.h` (the P4's under `register/hw_ver1/soc` and `register/hw_ver3/soc`);
+    /// v4.4.8 `components/soc/<chip>/include/soc/uart_reg.h` has the same values for the ESP32, S3 and C3:
     /// - ESP32: 0x0800001c, TICK_REF_ALWAYS_ON (bit 27) set.
     /// - ESP32-S3, C3: 0x1000001c, MEM_CLK_EN (bit 28) set.
-    /// - ESP32-C6: 0x0010001c, MEM_CLK_EN (bit 20) set; on the C5 and the P4 (hw_ver1 and hw_ver3) that bit resets to 0.
+    /// - ESP32-C6: 0x0010001c, MEM_CLK_EN (bit 20) set; on the C5, the P4 (both versions) and the S31 (v6.1) that bit resets to 0.
     pub conf0_reset: u32,
     /// The receive-timeout registers, or None to keep RXFIFO_TOUT raised while the FIFO holds bytes.
     pub rx_tout: Option<ToutRegs>,
