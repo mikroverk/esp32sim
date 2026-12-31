@@ -6,6 +6,7 @@ license.workspace = true
 description = "The machine around an Espressif SoC: scheduler, device time, console, scripts, web push, loaders, boards — generic over the chip"
 
 [dependencies]
+device-models = { path = "../device-models" }
 emu-core = { path = "../emu-core" }
 esp-periph = { path = "../esp-periph" }
 
