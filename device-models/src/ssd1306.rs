@@ -10,7 +10,7 @@
 //! timing, scrolling (26h-2Fh, A3h) and COM pin configuration (so a 128x32 glass wired to every
 //! other COM shows rows 0..31 directly, as Adafruit's driver expects with DAh 02h).
 use std::sync::{Arc, Mutex};
-use esp_periph::i2c::I2cDevice;
+use device_api::I2cDevice;
 
 pub const SSD1306_ADDRESS: u8 = 0x3C;
 

@@ -1,5 +1,5 @@
 //! TI DRV2605L haptic driver, SLOS854D §§8.5–8.6.
-use esp_periph::i2c::I2cDevice;
+use device_api::I2cDevice;
 use std::sync::{Arc, atomic::Ordering};
 use super::imu_motion::ImuMotion;
 

@@ -1,5 +1,5 @@
 //! NXP PN532 NFC controller on I2C (UM0701-02 §§6.2, 7).
-use esp_periph::i2c::I2cDevice;
+use device_api::I2cDevice;
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 

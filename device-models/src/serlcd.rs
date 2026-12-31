@@ -1,6 +1,6 @@
 //! SparkFun SerLCD I2C: OpenLCD 88bf6f6 (OpenLCD.ino, Setting_Control.ino), LiquidCrystalFast 1.1 (begin2, write).
 use std::sync::{Arc, Mutex};
-use esp_periph::i2c::I2cDevice;
+use device_api::I2cDevice;
 
 pub const SERLCD_ADDRESS: u8 = 0x72;
 /// Visible character codes and backlight, shared with the host.

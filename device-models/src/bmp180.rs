@@ -15,7 +15,7 @@
 //! The calibration is the 3.5 worked example, and the default raw values are its UT 27898 and
 //! UP 23843 (oss 0), which compensate to exactly 150 (15.0 °C) and 69964 Pa. Adafruit BMP085
 //! Library 1.2.4 reads the ID, the calibration block and the results this way.
-use esp_periph::i2c::I2cDevice;
+use device_api::I2cDevice;
 
 /// The BMP180's fixed address.
 pub const BMP180_ADDRESS: u8 = 0x77;

@@ -24,7 +24,7 @@
 //!
 //! Adafruit BMP3XX 2.1.6 also checks a CRC of the trim against 0x30 before `begin` succeeds
 //! (`validate_trimming_param`, polynomial 0x1D, seed 0xFF, final XOR 0xFF), so 0x30 holds it.
-use esp_periph::i2c::I2cDevice;
+use device_api::I2cDevice;
 
 const REG_CHIP_ID: usize = 0x00;
 const REG_STATUS: usize = 0x03;

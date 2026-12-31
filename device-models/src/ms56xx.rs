@@ -1,7 +1,7 @@
 //! TE MS5611-01BA03 (datasheet rev B3, figures 2–4) and MS5837-30BA (rev C5,
 //! figures 1 and 9–10): command I2C barometers with PROM CRC4 and 24-bit ADC.
 //! Conversions and reset complete immediately; no clock or conversion latency is modelled.
-use esp_periph::i2c::I2cDevice;
+use device_api::I2cDevice;
 
 const MS5611_C: [u16; 6] = [40127, 36924, 23317, 23282, 33464, 28312];
 const MS5837_C: [u16; 6] = [34982, 36352, 20328, 22354, 26646, 26146];

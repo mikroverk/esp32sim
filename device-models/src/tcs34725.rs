@@ -17,7 +17,7 @@
 //! Adafruit_TCS34725 1.4.4 reads each 16-bit channel with a TYPE 00 command and two data bytes
 //! (`Adafruit_TCS34725.cpp`, `read16`), and gets both bytes on silicon, so data registers
 //! (0x14-0x1B) advance on reads even in TYPE 00.
-use esp_periph::i2c::I2cDevice;
+use device_api::I2cDevice;
 
 /// The TCS34725's fixed address (the TCS34727 uses the same).
 pub const TCS34725_ADDRESS: u8 = 0x29;

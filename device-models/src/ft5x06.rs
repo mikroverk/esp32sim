@@ -5,7 +5,7 @@
 //! and Y 11:8, Y 7:0, weight, area. The driver's init writes thresholds at 0x80-0x89, which are
 //! kept and read back. Coordinates are the controller's own; the board maps the glass onto them.
 use std::sync::{Arc, Mutex};
-use esp_periph::i2c::I2cDevice;
+use device_api::I2cDevice;
 
 pub const FT5X06_ADDRESS: u8 = 0x38;
 /// Points the controller reports at once; the driver takes up to five.

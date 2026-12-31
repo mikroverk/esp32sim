@@ -22,7 +22,7 @@
 //! tolerance. The write sequences esp-idf-lib's `bmp280` component sends are replayed in the
 //! tests; Linux's `bmp280-core`, Adafruit's library and Bosch's BME280_SensorAPI were checked
 //! against the same register rules but are not replayed.
-use esp_periph::i2c::I2cDevice;
+use device_api::I2cDevice;
 
 use super::Measured;
 

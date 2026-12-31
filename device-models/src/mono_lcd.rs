@@ -20,7 +20,7 @@
 //!
 //! The column pointer advances within the page and wraps to the page's column 0 — it never crosses
 //! into the next page, which is why a driver sets the page and column before each 128-byte row.
-use esp_periph::i2c::I2cDevice;
+use device_api::I2cDevice;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 /// GDDRAM columns in the controller (the glass shows 128 of them).

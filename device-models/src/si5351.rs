@@ -1,6 +1,6 @@
 //! Si5351A clock generator (10-pin, CLK0 to CLK2) on a 25 MHz crystal: the register file and the frequencies it asks for.
 use std::sync::{Arc, Mutex};
-use esp_periph::i2c::I2cDevice;
+use device_api::I2cDevice;
 
 pub const SI5351_ADDRESS: u8 = 0x60;
 const CRYSTAL_HZ: f64 = 25e6;

@@ -5,7 +5,7 @@
 // EVENT.por_detected (set by power-up or soft reset, cleared on read) p. 56.
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::Arc;
-use esp_periph::i2c::I2cDevice;
+use device_api::I2cDevice;
 use super::imu_motion::{motion_script_screen, ImuMotion};
 
 pub struct Bma400 {

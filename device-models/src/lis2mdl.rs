@@ -2,7 +2,7 @@
 //! DS12144 Rev 6 §6.1.1 uses seven address bits; drivers also rely on increment without the MSB.
 //! Conversions are sampled on reads rather than scheduled at the selected ODR.
 use super::imu_motion::{rotate_screen, ImuMotion};
-use esp_periph::i2c::I2cDevice;
+use device_api::I2cDevice;
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::Arc;
 

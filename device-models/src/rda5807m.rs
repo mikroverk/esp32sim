@@ -1,5 +1,5 @@
 //! RDA5807M FM tuner, datasheet rev 1.1 §§2.4–2.5, 6; indexed 0x11 follows PU2CLR RDA5807 1.1.9.
-use esp_periph::i2c::I2cDevice;
+use device_api::I2cDevice;
 
 pub const RDA5807M_ADDRESS: u8 = 0x10;
 const END: usize = 0x3b;

@@ -4,7 +4,7 @@
 //! Power transitions and data-ready are immediate (no ODR/start-up delay or FIFO model).
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::Arc;
-use esp_periph::i2c::I2cDevice;
+use device_api::I2cDevice;
 use super::imu_motion::{motion_script_screen, ImuMotion};
 
 pub struct Bmi160 {

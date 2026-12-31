@@ -22,7 +22,7 @@
 //! it again until both are read (`TouchState::lift_unread`).
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use esp_periph::i2c::I2cDevice;
+use device_api::I2cDevice;
 
 pub const CST92XX_ADDRESS: u8 = 0x5a;
 pub const CST92XX_CONTACTS: usize = 2;

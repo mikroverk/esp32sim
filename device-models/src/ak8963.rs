@@ -4,7 +4,7 @@
 //! Continuous conversions follow guest time; single and self-test complete after 7.2 ms.
 //! External-trigger mode waits for a trigger (the trigger pin is not modelled).
 use super::imu_motion::{rotate_screen, ImuMotion};
-use esp_periph::i2c::I2cDevice;
+use device_api::I2cDevice;
 use std::sync::{Arc, atomic::{AtomicBool, Ordering::Relaxed}};
 
 pub const AK8963_ADDRESS: u8 = 0x0c;

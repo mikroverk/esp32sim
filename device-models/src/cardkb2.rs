@@ -1,6 +1,6 @@
 //! M5Stack CardKB2 keyboard in I2C mode.
 use std::collections::VecDeque;
-use esp_periph::i2c::I2cDevice;
+use device_api::I2cDevice;
 
 pub const CARDKB2_ADDRESS: u8 = 0x5f;
 

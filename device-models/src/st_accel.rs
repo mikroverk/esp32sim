@@ -1,5 +1,5 @@
 //! ST LIS3DH and LIS2DW12 I2C accelerometers (SA0 selects 0x18 or 0x19).
-use esp_periph::i2c::I2cDevice;
+use device_api::I2cDevice;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use super::imu_motion::{motion_script_screen, ImuMotion};

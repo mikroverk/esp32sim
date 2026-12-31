@@ -1,6 +1,6 @@
 //! QST QMC5883L and QMC5883P I2C magnetometers (datasheets Rev. B and Rev. E).
 use super::imu_motion::{rotate_screen, ImuMotion};
-use esp_periph::i2c::I2cDevice;
+use device_api::I2cDevice;
 use std::sync::{Arc, atomic::Ordering::Relaxed};
 
 const ODR_US: [u64; 4] = [100_000, 20_000, 10_000, 5_000];

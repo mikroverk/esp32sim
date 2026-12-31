@@ -57,7 +57,7 @@
 //! (the input and charge limits among them), and the power-on and power-off reasons (REG 20/21
 //! read 0). No status bit is set at power-up.
 use std::sync::{Arc, Mutex};
-use esp_periph::i2c::I2cDevice;
+use device_api::I2cDevice;
 
 pub const AXP2101_ADDRESS: u8 = 0x34;
 

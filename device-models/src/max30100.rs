@@ -1,7 +1,7 @@
 //! MAX30100 pulse oximeter on I2C, Maxim datasheet 19-7065 Rev 0, register map and FIFO.
 //! Optical inputs are idealized left-justified ADC counts at 50 mA, not a physiological model.
 use std::sync::{Arc, atomic::Ordering::Relaxed};
-use esp_periph::i2c::I2cDevice;
+use device_api::I2cDevice;
 use super::imu_motion::ImuMotion;
 
 const RATES: [u64; 8] = [50, 100, 167, 200, 400, 600, 800, 1000];

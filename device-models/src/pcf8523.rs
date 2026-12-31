@@ -1,6 +1,6 @@
 //! NXP PCF8523 RTC, datasheet Rev. 7 §§8.1–8.7, 8.10 and 8.11.
 use std::sync::{Arc, atomic::Ordering::Relaxed};
-use esp_periph::i2c::I2cDevice;
+use device_api::I2cDevice;
 use super::{bcd_calendar::{self as calendar, EPOCH, SPAN}, imu_motion::ImuMotion};
 
 pub const PCF8523_ADDRESS: u8 = 0x68;

@@ -16,7 +16,7 @@
 //! Unlike a register-mapped part the AHT20 has no register pointer: each transaction is either a
 //! command or a read of the sensor's byte stream, so this model keeps a byte cursor rather than a
 //! memory map.
-use esp_periph::i2c::I2cDevice;
+use device_api::I2cDevice;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 

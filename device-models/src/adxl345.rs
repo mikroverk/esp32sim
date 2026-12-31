@@ -1,7 +1,7 @@
 //! Analog Devices ADXL345 I2C accelerometer (datasheet Rev. G, register map and data formatting).
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::Arc;
-use esp_periph::i2c::I2cDevice;
+use device_api::I2cDevice;
 use super::imu_motion::{motion_script_screen, ImuMotion};
 
 /// ADXL345 register file and guest-time sampling, with acceleration in g.

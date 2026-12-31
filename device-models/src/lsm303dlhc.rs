@@ -3,7 +3,7 @@
 //! The two dies have independent pointers and are attached separately. Conversions are latched on
 //! read rather than timed at the programmed ODR. Temperature is a constant 25 C (zero offset).
 use super::imu_motion::{motion_script_screen, rotate_screen, ImuMotion};
-use esp_periph::i2c::I2cDevice;
+use device_api::I2cDevice;
 use std::sync::{Arc, atomic::Ordering::Relaxed};
 
 pub const ACCEL_ADDRESS: u8 = 0x19;

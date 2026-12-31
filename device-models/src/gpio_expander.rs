@@ -1,5 +1,5 @@
 //! PCF8574/A and MCP23008/17 I2C GPIO expanders.
-use esp_periph::i2c::I2cDevice;
+use device_api::I2cDevice;
 use std::sync::{Arc, Mutex};
 
 #[derive(Clone, Copy, PartialEq, Eq)]

@@ -1,7 +1,7 @@
 //! Panasonic AMG8833 Grid-EYE thermal array, reference specification 4 February 2016, sections 4-10 and 4-11.
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::Arc;
-use esp_periph::i2c::I2cDevice;
+use device_api::I2cDevice;
 use super::imu_motion::ImuMotion;
 
 pub struct Amg8833 {

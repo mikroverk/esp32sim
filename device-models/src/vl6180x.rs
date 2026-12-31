@@ -1,5 +1,5 @@
 //! ST VL6180X proximity and ambient-light sensor, DocID026171 Rev 7 §§2.10, 4 and 6.
-use esp_periph::i2c::I2cDevice;
+use device_api::I2cDevice;
 
 /// Default seven-bit I2C address.
 pub const VL6180X_ADDRESS: u8 = 0x29;

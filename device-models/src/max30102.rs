@@ -3,7 +3,7 @@
 //! Averaging across changing inputs is not modelled. The die temperature always reads 25 °C
 //! (TINT 25, TFRAC 0), 29 ms after TEMP_EN.
 use std::sync::{Arc, atomic::Ordering::Relaxed};
-use esp_periph::i2c::I2cDevice;
+use device_api::I2cDevice;
 use super::imu_motion::ImuMotion;
 
 const RATES: [u64; 8] = [50, 100, 200, 400, 800, 1000, 1600, 3200];

@@ -6,7 +6,7 @@
 //! MPU-9250 Register Map RM-MPU-9250A-00 rev 1.6 uses the same registers. The 9250's
 //! auxiliary master, FIFO, interrupts and sample timing are not modelled. On custom boards the
 //! AK8963 is attached separately and gated by INT_PIN_CFG.BYPASS_EN.
-use esp_periph::i2c::I2cDevice;
+use device_api::I2cDevice;
 use std::sync::{atomic::Ordering, Arc};
 use super::imu_motion::{motion_script_screen, ImuMotion};
 

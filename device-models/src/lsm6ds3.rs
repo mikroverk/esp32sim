@@ -4,7 +4,7 @@
 //! accelerometer and gyroscope, STATUS_REG at 0x1E reports both data-ready flags, and the six out
 //! registers from 0x22 (gyro) and 0x28 (accel) hold little-endian 16-bit samples. The die
 //! temperature at 0x20 is 25 °C plus 1/16 °C per count, as the datasheet defines it.
-use esp_periph::i2c::I2cDevice;
+use device_api::I2cDevice;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 

@@ -63,7 +63,7 @@
 //! frame without gravity (m/s^2), and the geomagnetic field in the world frame (uT). The default
 //! is level and at rest: the accelerometer reads +1 g on z.
 use super::imu_motion::ImuMotion;
-use esp_periph::i2c::I2cDevice;
+use device_api::I2cDevice;
 use std::collections::VecDeque;
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::{Arc, Mutex};

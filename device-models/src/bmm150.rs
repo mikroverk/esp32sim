@@ -22,7 +22,7 @@
 //! (`imu_motion::rotate_screen`), the sensor's axes taken as the screen's: the magnitude stays,
 //! the direction follows the board's tilts and flip.
 use super::imu_motion::{rotate_screen, ImuMotion};
-use esp_periph::i2c::I2cDevice;
+use device_api::I2cDevice;
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::Arc;
 

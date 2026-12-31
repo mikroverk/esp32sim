@@ -3,7 +3,7 @@
 //! Measurement commands, user register and CRC follow HTU21D datasheet rev 3 §3.1–3.5,
 //! SHT21 datasheet v4 §5 and Si7021 rev 1.2 §5.1–5.5. Conversions complete on command.
 //! Adafruit HTU21DF 1.1.2 uses hold commands; Adafruit Si7021 1.5.3 uses no-hold commands.
-use esp_periph::i2c::I2cDevice;
+use device_api::I2cDevice;
 
 pub const SHT2X_ADDRESS: u8 = 0x40;
 

@@ -6,4 +6,4 @@ license.workspace = true
 description = "Models of sensors, clocks, displays and other I2C parts outside the chip, for any controller that speaks device-api"
 
 [dependencies]
-esp-periph = { path = "../esp-periph" }
+device-api = { path = "../device-api" }

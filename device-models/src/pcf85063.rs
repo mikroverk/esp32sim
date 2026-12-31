@@ -40,7 +40,7 @@
 //! - Addresses 12h–1Fh hold nothing: they read 0 and the pointer goes on from 1Fh to 00h.
 //! - After 2099 the calendar starts over at 2000, and the weekday counts on.
 use std::sync::{Arc, Mutex, atomic::Ordering::Relaxed};
-use esp_periph::i2c::I2cDevice;
+use device_api::I2cDevice;
 use super::{bcd_calendar::{self as calendar, EPOCH, SPAN}, imu_motion::ImuMotion};
 
 /// The PCF85063A's only address (§9.5.1).

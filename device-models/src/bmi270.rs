@@ -29,7 +29,7 @@
 //! may invert axes to match the sensor's mounting.
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::Arc;
-use esp_periph::i2c::I2cDevice;
+use device_api::I2cDevice;
 use super::imu_motion::{motion_script_screen, ImuMotion};
 
 /// SDO high, as on the ESP-Mosaico and Cardputer ADV.

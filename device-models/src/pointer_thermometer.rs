@@ -7,7 +7,7 @@
 //! Each read starts at the selected register's MSB; the pointer persists across
 //! transactions. Conversions complete immediately, as required by docs/decisions.md.
 //! SparkFun TMP102 1.1.2 and ProtoCentral MAX30205 3.0.0 use partial writes.
-use esp_periph::i2c::I2cDevice;
+use device_api::I2cDevice;
 
 const REG_TEMP: u8 = 0;
 const REG_CONFIG: u8 = 1;

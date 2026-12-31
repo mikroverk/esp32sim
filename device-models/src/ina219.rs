@@ -7,7 +7,7 @@
 //! voltage and the current through the shunt; the PGA range clamps the shunt reading (OVF is not
 //! raised by math overflow). Not modelled: averaging, triggered and power-down modes, conversion time.
 use std::sync::{Arc, Mutex};
-use esp_periph::i2c::I2cDevice;
+use device_api::I2cDevice;
 
 /// What the monitored circuit shows now: bus volts, shunt amps, shunt ohms.
 #[derive(Clone, Copy, Debug, PartialEq)]

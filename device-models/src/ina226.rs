@@ -1,7 +1,7 @@
 //! TI INA226 I2C power monitor; register behaviour from SBOS547C (August 2026), sections 6.5 and 7.1.
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::Arc;
-use esp_periph::i2c::I2cDevice;
+use device_api::I2cDevice;
 use super::imu_motion::ImuMotion;
 
 const CONVERSION_US: [u64; 8] = [140, 204, 332, 588, 1100, 2116, 4156, 8244];
