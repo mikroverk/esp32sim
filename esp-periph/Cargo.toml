@@ -6,4 +6,5 @@ license.workspace = true
 description = "Register-level models of the peripheral IP Espressif chips share, and the Device/MMIO plumbing that mounts them"
 
 [dependencies]
+device-api = { path = "../device-api" }
 emu-core = { path = "../emu-core" }

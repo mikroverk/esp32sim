@@ -53,6 +53,7 @@ esp-periph/   the peripheral IP Espressif chips share, one file each (UART, USB-
               SHA/AES/RSA, I2S, RMT, GP-SPI, I2C, SDMMC, USB-OTG), the `Device` trait they
               implement, and `device_set!`: the one table per chip that generates dispatch,
               interrupt sources, clock ticks and timer deadlines
+device-api/   the traits a device model outside the chip implements (`I2cDevice`); depends on nothing
 emu-core/     what every core shares: the Bus contract (with the TLB/page-version hooks a JIT
               needs), the Core trait a machine drives, Trap, ClockTree, and the AArch64 and
               x86-64 encoders (jit_a64.rs, jit_x64.rs)
