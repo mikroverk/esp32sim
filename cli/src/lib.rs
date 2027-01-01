@@ -25,11 +25,11 @@ fn help(chip: &str, code: i32) -> ! {
     eprintln!("  --rom F               the chip's mask ROM ELF; default: $ESP32SIM_ROM_DIR, then ~/.espressif/tools/esp-rom-elfs/*/");
     eprintln!("                        (Espressif's, not in the tarball: tools/fetch-rom-elfs.sh DIR downloads all of them)");
     eprintln!("  --board NAME          board model (S3: atech14, waveshare-lcd4b, waveshare-amoled18-v2, waveshare-amoled175, waveshare-cam, stopwatch, cardputer-adv, none;");
-    eprintln!("                        C5: waveshare-c5-mini, none; C6: waveshare-c6-lcd147, xiao-esp32c6, none; P4: waveshare-p4-lcd35, none; S31: mosaico, none;");
+    eprintln!("                        C5: waveshare-c5-mini, none; C6: waveshare-c6-lcd147, xiao-esp32c6, custom, none; P4: waveshare-p4-lcd35, none; S31: mosaico, none;");
     eprintln!("                        classic: ttgo-tdisplay, cyd, ulanzi-tc001, ai-thinker-cam, waveshare-ros-driver, wroom32, esp32dev, none;");
     eprintln!("                        waveshare-ros-driver,sim=HOST:PORT links a physics simulation and implies --realtime;");
     eprintln!("                        classic, S3, C6: socket:PATH or tcp:HOST:PORT, a board in another process: docs/socket-board.md)");
-    eprintln!("  --device SPEC         (S3) with --board custom, wire one device onto the bare module; repeatable.");
+    eprintln!("  --device SPEC         (S3; C6: ds18b20) with --board custom, wire one device onto the bare module; repeatable.");
     eprintln!("                        Each bus takes only its real wiring, the trailing field being the model:");
     eprintln!("                        I2C     BUS:ADDR:MODEL   tmp102, max30205, adxl345, ina226, amg8833, ms5611, ms5837, max30100, bmp180, bmp280, bmp388, bmp390, bma400, bmi160, bmi270, bmm150, qmc5883l, qmc5883p, lis2mdl, lsm303dlhc-accel, lsm303dlhc-mag, ft5x06, aht10, aht20, aht21, lsm6ds3, mpu6500, mpu6886, mpu9250, lis3dh, lis2dw12, sh1106, cardkb2, tcs34725, htu21d, sht21, si7021, max30102, vl6180x, pn532, serlcd, pcf8523, pcf8574, pcf8574a, mcp23008, mcp23017, drv2605l, rda5807m, si5351");
     eprintln!("                        mpu9250 includes an AK8963 at 0x0c, enabled by INT_PIN_CFG.BYPASS_EN");
@@ -46,6 +46,7 @@ fn help(chip: &str, code: i32) -> ! {
     eprintln!("                        QSPI    HOST:WIDTH:HEIGHT:XOFF:co5300  a panel on a GP-SPI host");
     eprintln!("                        8080    WR:RS:CS:D0:D1:D2:D3:D4:D5:D6:D7:ili9341|ili9486|ili9488  a GPIO-driven 8-bit parallel panel");
     eprintln!("                        GPIO    SCLK:CS:SO:max6675  a thermocouple converter read by toggling SCLK and CS");
+    eprintln!("                        1-Wire  PIN[:CELSIUS]:ds18b20  a thermometer (25 C by default), read in software or, on the C6, with the RMT");
     eprintln!("  --flash-mb N, --psram-mb N   memory sizes (S3 default 8 / 2, C3, C5, C6 and classic 4 / 0, P4 16 / 0, S31 2, mosaico 16 / 16)");
     eprintln!("  --max-seconds S       stop after S emulated seconds (always give one: the run returns)");
     eprintln!("  --console usb|uart0|both|none   which consoles to print (uart0 shows the ROM and bootloader)");
@@ -183,8 +184,8 @@ fn timing_cycles(value: &str, name: &str) -> Result<u32, String> {
 }
 
 fn validate_timing(o: &Opts) -> Result<(), String> {
-    if (o.board == "custom" || !o.devices.is_empty()) && !matches!(o.chip.as_str(), "s3" | "esp32s3") {
-        return Err("--board custom / --device require --chip s3".into());
+    if (o.board == "custom" || !o.devices.is_empty()) && !matches!(o.chip.as_str(), "s3" | "esp32s3" | "c6" | "esp32c6") {
+        return Err("--board custom / --device require --chip s3 or c6".into());
     }
     if o.approximate_timing && !matches!(o.chip.as_str(), "s3" | "esp32s3") {
         return Err("--approximate-timing, --approximate-memory and --approximate-cache require --chip s3".into());
@@ -196,6 +197,17 @@ fn validate_timing(o: &Opts) -> Result<(), String> {
         return Err("--approximate-memory requires --boot rom for its MMU shadow".into());
     }
     Ok(())
+}
+
+/// The board of `--board custom` and its `--device` parts, on a chip that runs at `clock_hz`.
+fn custom_board(o: &Opts, clock_hz: u64) -> Result<Option<ConfigurableBoard>, String> {
+    if o.board != "custom" { return if o.devices.is_empty() { Ok(None) } else { Err("--device requires --board custom".into()) }; }
+    let specs = o.devices.iter().map(|s| DeviceSpec::parse(s)).collect::<Result<Vec<_>, _>>()?;
+    if specs.is_empty() { return Err("--board custom needs at least one --device SPEC (e.g. 0:0x76:bmp280, 8:12:ws2812)".into()); }
+    esp_soc::board::validate_specs(&specs)?;
+    let mut board = ConfigurableBoard::new(specs, clock_hz);
+    if o.buslog.is_some() { board.record_buslog(); }
+    Ok(Some(board))
 }
 
 fn cache_config() -> Result<esp32s3::approximate_cache::CacheConfig, String> {
@@ -690,15 +702,9 @@ fn setup_s3(o: &Opts) -> esp32s3::Machine {
         if invalid { usage_error(message); }
     }
     let mut m = esp32s3::machine(o.mac.unwrap_or([0x44, 0x1b, 0xf6, 0x75, 0xdc, 0xe0]));
-    if o.board == "custom" {
-        let specs: Vec<DeviceSpec> = o.devices.iter().map(|s| DeviceSpec::parse(s).unwrap_or_else(|e| usage_error(&e))).collect();
-        if specs.is_empty() { usage_error("--board custom needs at least one --device SPEC (e.g. 0:0x76:bmp280, 8:12:ws2812)"); }
-        if let Err(e) = esp_soc::board::validate_specs(&specs) { usage_error(&e); }
-        let mut board = ConfigurableBoard::new(specs, esp32s3::periph::CPU_HZ);
-        if o.buslog.is_some() { board.record_buslog(); }
+    if let Some(board) = custom_board(o, esp32s3::periph::CPU_HZ).unwrap_or_else(|e| usage_error(&e)) {
         m.bus.board = Box::new(board);
     } else {
-        if !o.devices.is_empty() { usage_error("--device requires --board custom"); }
         m.bus.board = match socket_board::Endpoint::parse(&o.board) {
             Some(endpoint) => socket_board::<esp32s3::S3>(endpoint),
             None => esp32s3::board::make_board(&o.board).unwrap_or_else(|| { eprintln!("unknown board '{}' (atech14, waveshare-cam, waveshare-lcd4b, waveshare-amoled18-v2, waveshare-amoled175, stopwatch, cardputer-adv, none, custom, socket:PATH, tcp:HOST:PORT)", o.board); std::process::exit(2) }),
@@ -953,6 +959,9 @@ fn setup_esp32(o: &Opts) -> esp32::Machine {
 }
 
 fn setup_c6(o: &Opts) -> esp32c6::Machine {
+    let custom = custom_board(o, esp32c6::periph::CPU_HZ).unwrap_or_else(|e| usage_error(&e));
+    // The other models have not been tried on the C6's buses.
+    if custom.as_ref().is_some_and(|board| board.specs().iter().any(|spec| !matches!(spec, DeviceSpec::Ds18b20 { .. }))) { usage_error("--device: the C6 takes ds18b20 only"); }
     let mut m = esp32c6::machine(o.mac.unwrap_or([0xdc, 0x1e, 0xd5, 0x6e, 0x8c, 0xdc]), o.flash_mb.unwrap_or(4) << 20);
     m.bus.set_flash_size(o.flash_mb.unwrap_or(4) << 20);   // the JEDEC capacity follows the size
     // refused before the board is made: a socket board would already have its peer's `hello`
@@ -961,9 +970,10 @@ fn setup_c6(o: &Opts) -> esp32c6::Machine {
     }
     if !o.debug.is_empty() { let mut f = esp_soc::DebugFlags::from_env(); for d in &o.debug { f.parse(d); } m.set_debug(&f); }
     let name = if o.board == "atech14" { "none" } else { o.board.as_str() };   // the S3 default means "bare module" here
-    m.bus.board = match socket_board::Endpoint::parse(name) {
-        Some(endpoint) => socket_board::<esp32c6::C6>(endpoint),
-        None => esp32c6::board::make_board(name).unwrap_or_else(|| { eprintln!("--board {}: none, waveshare-c6-lcd147, xiao-esp32c6, socket:PATH or tcp:HOST:PORT on the C6", name); std::process::exit(2) }),
+    m.bus.board = match (custom, socket_board::Endpoint::parse(name)) {
+        (Some(board), _) => Box::new(board),
+        (None, Some(endpoint)) => socket_board::<esp32c6::C6>(endpoint),
+        (None, None) => esp32c6::board::make_board(name).unwrap_or_else(|| { eprintln!("--board {}: none, waveshare-c6-lcd147, xiao-esp32c6, custom, socket:PATH or tcp:HOST:PORT on the C6", name); std::process::exit(2) }),
     };
     m.bus.attach_board_devices();
     let net_log = m.bus.debug.has("net");

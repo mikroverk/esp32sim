@@ -21,6 +21,7 @@ pub mod cardkb2;
 pub mod co5300;
 pub mod cst92xx;
 pub mod dcs_panel;
+pub mod ds18b20;
 pub mod i8080;
 pub mod rda5807m;
 pub mod drv2605l;

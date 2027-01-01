@@ -13,9 +13,11 @@ pub struct RmtCompact {
     receivers: Option<Box<Receivers>>,
 }
 
-/// The RX channels, and the TX channels' output for as long as one of them receives.
+/// The RX channels, and the TX channels' output for as long as one of them receives or the board follows it.
 struct Receivers {
     rx: [RmtRx; 2],
+    /// The board follows the output too (`watch_output`).
+    watched: bool,
     /// CPU cycles this RMT has run: the clock of every time below.
     now: u64,
     /// The TX channels' levels, up to the changes `take_output` returned.
@@ -43,12 +45,20 @@ impl RmtCompact {
     /// Model the RX channels, whose inputs the bus reports after each tick (`input`, `advance_receivers`).
     pub fn with_receivers(mut self) -> Self {
         let rx = [2, 3].map(|n| RmtRx::new(n, self.rmt.cpu_per_apb()));
-        self.receivers = Some(Box::new(Receivers { rx, now: 0, level: [false; 2], output: Vec::new() }));
+        self.receivers = Some(Box::new(Receivers { rx, watched: false, now: 0, level: [false; 2], output: Vec::new() }));
         self
     }
     /// A receiver waits for a frame or is in one.
     pub fn receiving(&self) -> bool {
         self.receivers.as_ref().is_some_and(|r| r.receiving())
+    }
+    /// Keep the TX channels' output for `take_output` whether or not a receiver runs, from reset on.
+    pub fn watch_output(&mut self) {
+        if let Some(r) = self.receivers.as_deref_mut() { r.watched = true; }
+    }
+    /// Whether a receiver runs or `take_output` may have changes to return.
+    pub fn active(&self) -> bool {
+        self.receivers.as_ref().is_some_and(|r| r.receiving() || !r.output.is_empty())
     }
     /// The RMT's clock: CPU cycles since it was built. Always 0 without `with_receivers`.
     pub fn now(&self) -> u64 {
@@ -109,6 +119,9 @@ impl Receivers {
     fn receiving(&self) -> bool {
         self.rx.iter().any(RmtRx::receiving)
     }
+    fn captures_output(&self) -> bool {
+        self.watched || self.receiving()
+    }
     /// The RX channels' registers; `None` for any other.
     fn read(&self, off: u32) -> Option<u32> {
         Some(match off {
@@ -143,11 +156,11 @@ impl Device for RmtCompact {
                 self.ram.write(off, v);
                 return WriteEffect::NONE;
             };
-            let received = r.receiving();
+            let captured = r.captures_output();
             if !r.write(off, v) {
                 self.ram.write(off, v);
             }
-            if !received && r.receiving() {
+            if !captured && r.captures_output() {
                 r.level = [0, 1].map(|n| self.rmt.idle_level(n));
                 r.output.clear();
             }
@@ -157,7 +170,7 @@ impl Device for RmtCompact {
         // CONF0 may stop a channel, or set the level of an idle one.
         if let (0x10 | 0x14, Some(r)) = (off, self.receivers.as_deref_mut()) {
             let channel = (off as usize - 0x10) / 4;
-            if r.receiving() && !self.rmt.ch[channel].running {
+            if r.captures_output() && !self.rmt.ch[channel].running {
                 r.output.retain(|change| change.channel != channel || change.cycle <= r.now);
                 r.output.push(OutputChange { cycle: r.now, channel, level: self.rmt.idle_level(channel) });
             }
@@ -173,7 +186,7 @@ impl Device for RmtCompact {
     fn tick(&mut self, cycles: u64) {
         let Some(r) = self.receivers.as_deref_mut() else { return self.rmt.tick(cycles) };
         r.now += cycles;
-        if !r.receiving() {
+        if !r.captures_output() {
             return self.rmt.tick(cycles);
         }
         let (now, output) = (r.now, &mut r.output);

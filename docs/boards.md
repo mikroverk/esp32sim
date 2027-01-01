@@ -621,14 +621,15 @@ console only). `esp32dev` (ESP32-DevKitC) carries the same module; `wroom32` nam
 the module preset in the UI and refuses any non-zero `--psram-mb` on the CLI (WASM
 logs a notice and starts with 0 MiB).
 
-## `custom` — bare S3 with the parts you wire on it
+## `custom` — bare S3 (or C6) with the parts you wire on it
 
 Not a board of its own: `--board custom --device SPEC` (repeatable) starts from the SoC with no
 preset peripherals and attaches exactly the devices named. Every spec is `BUS:ADDR:MODEL` for I2C
 (bus 0 or 1, address 0x08 to 0x77, decimal or `0x` hex), `PIN:LEDS:ws2812`,
 `SCLK:MOSI:CS:DC:st7735`, `st7789`, `ili9341`, `ili9486`, `ili9488`, `gc9d01`, `gc9a01`, `ssd1351` or `ssd1351-128x96`, `SCLK:MOSI:CS:RS:nt7534`, or
-`HOST:WIDTH:HEIGHT:XOFF:co5300` for a QSPI panel, or `SCLK:CS:SO:max6675` for a read-only part on three
-GPIOs.
+`HOST:WIDTH:HEIGHT:XOFF:co5300` for a QSPI panel, `SCLK:CS:SO:max6675` for a read-only part on three
+GPIOs, or `PIN:ds18b20` or `PIN:CELSIUS:ds18b20` for a thermometer on a 1-Wire pin. The C6 takes
+`ds18b20` only; the other models have not been tried on its buses.
 
 Models, and where they answer:
 
@@ -686,6 +687,7 @@ Models, and where they answer:
 | `ili9341` / `ili9486` / `ili9488` on 8080 | eleven output pins: `WR:RS:CS:D0:…:D7` | the same panels on an 8-bit 8080 bus; COLMOD picks two or three bytes per pixel, and the glass shows the RAM's columns reversed, so TFT_eSPI's rotation 0 is upright |
 | `co5300` | GP-SPI host | QSPI panel with its geometry; the report prints sleep, display on/off and brightness |
 | `max6675` | SCLK and CS outputs, SO input | K-thermocouple converter, 25 °C until set through `ConfigurableBoard::max6675(cs)` (`set_temperature`, `set_open` for D2); software SPI only (below) |
+| `ds18b20` | one GPIO, 1-Wire | thermometer at a fixed -55 to 125 °C, 25 °C by default; one on each pin, externally powered (below) |
 
 Two rules the CLI enforces, because the board has one slot for each: no two devices may share a
 (bus, address), and no second panel of a kind (a second `st7735`, `st7789`, `ili9341`, `ili9486`, `ili9488`, `ili9225`, `gc9b72`, `ssd1351`, `nt7534`, `sh1106`,
@@ -723,6 +725,15 @@ on SO, each SCLK falling edge after a rising one the next bit, MSB first, and CS
 again (19-2235 Rev 1, Figures 1b and 2). The bits arrive through the board's GPIO input edges, so a
 read right after a write sees them with no time passing. Clocks while CS is high, and other pins, do
 nothing; several may share SCLK and SO with a CS each. A GP-SPI host reading it is not decoded yet.
+
+**1-Wire.** A `ds18b20` follows the line on its pin and answers resets, writes and reads at the
+datasheet's times (19-7487 Rev 6): presence, Search, Match, Skip and Read ROM, Convert T, and the
+scratchpad with its CRC, resolution and EEPROM. The line has its pull-up; the master pulls it low from
+the GPIO latch (Arduino's OneWire) or, on the C6, from an RMT transmitter, and may listen with an RMT
+receiver on the same pin. Convert T takes the datasheet's longest time, 750 ms at 12 bits (one real
+sensor took 607 ms). Read slots tell when it is done; as on that sensor, they say so only from 50 us
+after the command on, and read 1 before. The temperature of a run is the one in the SPEC. Several slaves
+on one line, parasite power and alarms are not modelled, and the S3's RMT does not reach the line.
 
 `--imu-motion 1` works on a bare board: the board stores the guest clock, and the sensor model
 samples the shared script at `cycle / CPU_HZ`, so a run is deterministic and a driver polling at any

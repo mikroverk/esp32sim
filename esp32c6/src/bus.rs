@@ -93,6 +93,8 @@ pub struct SocBus {
     pub gpio_events: Option<Vec<(u64, u8, bool)>>,
     pub debug: esp_soc::DebugFlags,
     board_edges: bool,
+    /// `BoardModel::rmt_level_pins`.
+    rmt_level_pins: u64,
 }
 
 impl SocBus {
@@ -103,6 +105,8 @@ impl SocBus {
         }
         self.uart_pins = self.board.uses_uart_pins();
         self.board_edges = self.board.uses_gpio_edges();
+        self.rmt_level_pins = self.board.rmt_level_pins();
+        if self.rmt_level_pins != 0 { self.periph.rmt.watch_output(); }
         for (bus, address, device) in self.board.i2c_devices() {
             if bus == 0 { self.periph.i2c.attach(address, device); }
         }
@@ -121,7 +125,7 @@ impl SocBus {
             flash: vec![0xff; flash_size],
             mmu: [0; MMU_ENTRIES], mmu_index: 0, mmu_power_ctrl: 0,
             periph: Peripherals::new(mac), code_ver: vec![CODE_EPOCH.fetch_add(1 << 20, std::sync::atomic::Ordering::Relaxed); CODE_PAGES], board: Box::new(esp_soc::NoBoard), uart_pins: false,
-            cycles: 0, last_fault: None, irq_dirty: true, ena_latency: Default::default(), uart_busy: false, gpio_events: None, debug: Default::default(), board_edges: false,
+            cycles: 0, last_fault: None, irq_dirty: true, ena_latency: Default::default(), uart_busy: false, gpio_events: None, debug: Default::default(), board_edges: false, rmt_level_pins: 0,
         }
     }
 
@@ -266,7 +270,7 @@ impl SocBus {
             self.board.gpio_waveform_at(self.cycles, esp_soc::pins::ChipPins::C6.routes(&self.periph.gpio, &self.periph.io_mux));
         }
         // The write may start a receiver, which needs its input's level now, or change an idle transmitter's level (CONF0).
-        if a >> 12 == 0x60006 && a & 0xfff < 0x400 && self.periph.rmt.receiving() { self.rmt_receive(); }
+        if a >> 12 == 0x60006 && a & 0xfff < 0x400 && self.periph.rmt.active() { self.rmt_exchange(); }
         if self.periph.sha.dma_pending { self.sha_dma_write(a); }
         if matches!(a >> 12, 0x60015 | 0x60080) || a == PERIPH_BASE + 0x960ac { self.parlio_dma_write(a); }
         if a >> 12 == 0x60017 { self.sdio_slc_write(); }
@@ -568,19 +572,28 @@ impl SocBus {
         self.periph.gdma.gdma.inp[ch] = channel;
     }
 
-    /// Report to the RMT receivers what their pins did since the last call: each change by a transmitter
-    /// or the board at its own cycle, then any other change at the current one. This delivers the
-    /// board's input edges in place of `drain_board_inputs`.
+    /// Report what happened since the last call. The board gets the transmitters' levels on
+    /// `rmt_level_pins`. The receivers get what their pins did: each change by a transmitter or the
+    /// board at its own cycle, then any other change at the current one. This delivers the board's
+    /// input edges in place of `drain_board_inputs`.
     #[cold]
     #[inline(never)]
-    fn rmt_receive(&mut self) {
+    fn rmt_exchange(&mut self) {
         enum Change { Rmt(usize, bool), Board(u8, Option<bool>) }
         let (rmt, gpio) = (&mut self.periph.rmt, &mut self.periph.gpio);
         let (now, mut output) = (rmt.now(), rmt.output_levels());
         let start = self.cycles - now;
         let inputs = [0, 1].map(|n| esp_soc::pins::ChipPins::C6.routes(gpio, &self.periph.io_mux).input_route(RMT_SIG_IN0 + n));
         let mut external = inputs.map(|input| input.and_then(|(pin, _)| gpio.external(pin)));
-        let mut changes: Vec<_> = rmt.take_output().into_iter().map(|c| (c.cycle, Change::Rmt(c.channel, c.level))).collect();
+        let sent = rmt.take_output();
+        let routes = esp_soc::pins::ChipPins::C6.routes(gpio, &self.periph.io_mux);
+        for change in &sent {
+            for pin in (0..32).filter(|pin| self.rmt_level_pins >> pin & 1 != 0) {
+                let Some((signal, inverted)) = routes.output_route(pin) else { continue };
+                if signal == RMT_SIG_OUT0 + change.channel as u32 { self.board.rmt_level_at(start + change.cycle, pin, change.level ^ inverted); }
+            }
+        }
+        let mut changes: Vec<_> = sent.into_iter().map(|c| (c.cycle, Change::Rmt(c.channel, c.level))).collect();
         if self.board_edges {
             self.irq_dirty |= esp_soc::gpio::drain_board_inputs_with(&mut *self.board, gpio, &mut self.gpio_events, self.cycles,
                 |cycle, pin, level| changes.push((cycle.saturating_sub(start).min(now), Change::Board(pin, level))));
@@ -778,7 +791,7 @@ impl SocBus {
         self.irq_dirty |= esp_periph::Dispatch::tick(&mut self.periph, cycles as u64);
         if self.uart_busy { self.pace_uart_input(cycles); }
         if !self.periph.gpio.input_changes.is_empty() { self.pcnt_edges(); }
-        if self.periph.rmt.receiving() { self.rmt_receive(); }
+        if self.periph.rmt.active() { self.rmt_exchange(); }
         else if self.board_edges { self.irq_dirty |= esp_soc::gpio::drain_board_inputs(&mut *self.board, &mut self.periph.gpio, &mut self.gpio_events, self.cycles); }
         if self.uart_pins {
             for input in self.board.uart_rx(self.cycles) {
