@@ -52,58 +52,101 @@ what the UI needs. The chip model never knows what board it is on. Two real ones
 under `esp32s3/src/board/`. The device models a board is built from — DCS display
 controllers, WS2812 chains, a bit-banged SPI slave — are in `esp-soc/src/devices/`.
 
-Say the new board has a BME280-style I2C sensor, a status LED on GPIO 5, and a button on GPIO 0.
+### Walkthrough: an ESP32-S31 board
 
-1. **The I2C device.** A register-style device is an `esp_periph::i2c::I2cDevice`: the master
-   addresses it (`start`), writes bytes (`write`, return ACK), reads bytes (`read`), stops. For a
-   plain "first byte selects the register, then data" device there is `Reg8Device::new(name,
-   defaults)` — give it the register defaults the driver identifies the chip by:
+Use `esp32-s31-korvo-1` as the identifier from the board factory to the firmware manifest.
+The sensor, address and memory sizes below are illustrative. Obtain the actual parts, bus,
+address straps, GPIO wiring, flash and PSRAM sizes and package configuration from the board
+revision's schematic or BSP.
 
-   ```rust
-   Reg8Device::new("bme280", &[(0xd0, 0x60), (0x88, 0x6e), (0x89, 0x6c) /* calibration... */])
-   ```
-   Anything with more logic (a FIFO, a measurement that changes) implements the trait itself;
-   `Gt911` (touch, `esp32s3/src/i2c.rs`) and `Ov5640` (camera SCCB, `esp-soc/src/camera.rs`) are
-   the two shapes.
-
-2. **The board.**
+1. **Give the board its own identity.** In `esp32s31/src/board.rs`, start with just the
+   required method. The other `BoardModel` methods have defaults.
 
    ```rust
-   pub struct Sensorboard { led: bool, gpio_events: u64 }
-   impl BoardModel for Sensorboard {
-       fn name(&self) -> &'static str { "sensorboard" }
-       // output edges, in order; pick out the pins that are yours
-       fn gpio_changes(&mut self, changes: &[(u8, bool)]) {
-           for &(pin, level) in changes { self.gpio_events += 1; if pin == 5 { self.led = level; } }
-       }
-       fn gpio_events(&self) -> u64 { self.gpio_events }
-       // (bus, 7-bit address, device): attached to the I2C controller at start
-       fn i2c_devices(&mut self) -> Vec<(u8, u8, Box<dyn I2cDevice>)> {
-           vec![(0, 0x76, Box::new(Reg8Device::new("bme280", &[(0xd0, 0x60)])))]
-       }
-       // what scripts and the UI may call the button; the encoder pins if there is one
-       fn named_pin(&self, n: &str) -> Option<u8> { (n == "btn1").then_some(0) }
-       // show the LED as a one-LED strip; the UI already draws LEDs
-       fn leds(&self) -> Option<(&[[u8; 3]], u64)> { ... }
-       fn report(&self) -> String { format!("[emu] led {}", if self.led { "on" } else { "off" }) }
+   struct Korvo1;
+   impl BoardModel for Korvo1 {
+       fn name(&self) -> &'static str { "esp32-s31-korvo-1" }
    }
    ```
-   Inputs are not board methods: a button is `press btn1 150` in a script (`docs/cli.md`) or a
-   click in the page, both of which end up in `gpio_set_input` on the SoC.
 
-3. **Register it**: one arm in the chip's `make_board` (`"sensorboard" =>
-   Some(Box::new(Sensorboard::new()))`; `esp32s3/src/board/mod.rs`, `esp32/src/board/mod.rs`,
-   `esp32c6/src/board.rs`, `esp32p4/src/board.rs`). That is all `--board sensorboard` and
-   `esp32sim_new` need: the wasm build finds the chip by asking each chip's `make_board` (a P4
-   board implies rev ≥ 3). The names are also listed by hand, so add it to:
-   - `cli/src/lib.rs`: the `--board` help text, the chip's unknown-board message, and the memory
-     defaults in `setup_s3` if the module differs from 8 MB flash / 2 MB PSRAM (`stopwatch`);
-   - `web/emu.js`: the board `<select>`, `MEMORY` and, off the S3, `romFor`;
-   - `web/workbench.js`: the `BOARD` info and, off the S3, `CHIP`;
-   - `web/run.html`: the page title in the `board` message handler, and `PANEL_TEXT` /
-     `PANEL_ROTATE` for a panel.
+   Add `"esp32-s31-korvo-1" => Some(Box::new(Korvo1)),` before the fallback arm of
+   `make_board`. Keep the Mosaico arm and its alias.
 
-4. **Displays, cameras, audio.** A display fed pixel by pixel implements `display()`,
+2. **Attach one part and read it.** Suppose the example has a BME280 on I²C0 at 7-bit
+   address `0x76`. Its datasheet gives chip ID `0x60` at register `0xd0`. Add this method
+   inside the impl above. Both S31 front ends call `attach_board_devices()` after installing
+   the board.
+
+   ```rust
+   fn i2c_devices(&mut self) -> Vec<(u8, u8, Box<dyn esp_periph::i2c::I2cDevice>)> {
+       use esp_periph::i2c::Reg8Device;
+       vec![(0, 0x76, Box::new(Reg8Device::new("bme280", &[(0xd0, 0x60)])))]
+   }
+   ```
+
+   Put this test in the existing test module in the same file. It exercises the factory and
+   the part it supplies, including the repeated START between selecting and reading the register.
+
+   ```rust
+   #[test]
+   fn korvo_sensor_id() {
+       let mut board = make_board("esp32-s31-korvo-1").expect("registered Korvo board");
+       assert_eq!(board.name(), "esp32-s31-korvo-1");
+       let mut parts = board.i2c_devices();
+       let (_, addr, sensor) = parts.iter_mut().find(|(bus, addr, _)| (*bus, *addr) == (0, 0x76))
+           .expect("sensor on I2C0 at 0x76");
+       assert!(sensor.start_address(*addr, 0x76, false));
+       assert!(sensor.write(0xd0));
+       assert!(sensor.start_address(*addr, 0x76, true));
+       assert_eq!(sensor.read(), 0x60);
+       sensor.stop();
+   }
+   ```
+
+   This register file supports the ID probe. For measurement or FIFO behavior, implement
+   `I2cDevice` and test the transactions the driver uses against the part's datasheet.
+   The CLI's `--board custom --device` workflow targets the S3.
+
+3. **Accept the name in the CLI.** In `cli/src/lib.rs`, add the identifier to the S31
+   help and to the accepted names in the `("--board", …)` check in `setup_s31`. That check
+   can reject a board even after the factory found it. In the same function select the flash
+   size and `esp32s31::soc::BoardInputs` for this board before calling `set_board_inputs`.
+   For a bring-up example with a devkit-compatible 4 MiB NOR and no PSRAM, default the
+   flash to 4 MiB and use `BoardInputs::devkit_sized(flash)` with the existing error handling.
+   For different hardware, supply its NOR identity, PSRAM and eFuse inputs.
+
+4. **Select the hardware in Wasm.** In `wasm/src/lib.rs::esp32sim_new` the S31 factory
+   lookup selects the chip, but the S31 branch currently uses `s31_board.is_some()` to
+   select `mosaico_gd25q128()`. Match the returned model's `name()` instead. Select that
+   profile for `"mosaico"` (also returned for its alias), and use the same inputs as the CLI
+   for `"esp32-s31-korvo-1"`. Preserve the bare module's `devkit_sized(flash_bytes)` path.
+   Changing the browser's size fields alone cannot select the emulated PSRAM or eFuse.
+
+5. **Carry the identifier through the browser.**
+
+   - In `web/emu.js`, add an option with value `esp32-s31-korvo-1` to `fw_board`, set its
+     `MEMORY` entry to the flash/PSRAM pair (here `[4, 0]` in MiB), and include the name in
+     the S31 arm of `romFor` so a manual ROM boot fetches `esp32s31_rev0_rom.elf`.
+   - In `web/workbench.js`, key the board description in `BOARD` by the same name and
+     map it to `'s31'` in `CHIP`. In `web/run.html` handle the board message for its title
+     and any controls that match its wiring.
+   - Add `web/wasm/fw/esp32-s31-korvo-1.json` following `s31-mosaico.json`. Set
+     `board` to `"esp32-s31-korvo-1"`, `flash_mb` to 4, `psram_mb` to 0 and `files.rom`
+     to `"esp32s31_rev0_rom.elf"`. Point the bootloader, partition table and app at
+     matching S31 firmware. Use that firmware's expected output. To list the demo, add
+     its manifest basename as `fw` in `web/wasm/fw/demos.json`.
+
+6. **Check both paths.** Run `cargo test -p esp32s31 --lib`, including `korvo_sensor_id`.
+   Boot the same firmware with `esp32sim --chip s31 --board esp32-s31-korvo-1 --boot rom`
+   and the `--rom`, `--bootloader`, `--ptable` and `--app` paths. Rebuild with
+   `tools/wasm-build.sh`, put the ROM and images at the manifest paths, and serve
+   `web/` with `python3 -m http.server -d web 8790`. In `run.html?wasm`, select the
+   board explicitly and check the memory fields. Boot with the ROM picker empty and check
+   the S31 ROM request in the network panel. Then load
+   `run.html?wasm&fw=esp32-s31-korvo-1` and check the firmware console. Repeat with
+   `fw=s31-mosaico`: expect Mosaico's 16/16 MiB profile and its demo's `demo: ui up`.
+
+**Displays, cameras, audio.** A display fed pixel by pixel implements `display()`,
    `display_version()` and says `display_quiet_push() == true` (`Atech14`); one that receives whole
    frames from LCD_CAM implements `lcd_frame` and `display()` (`WaveshareLcd4b`). The page only
    gets a new picture when `display_version()` moves, so it counts what changes the picture: the
@@ -112,11 +155,11 @@ Say the new board has a BME280-style I2C sensor, a status LED on GPIO 5, and a b
    YUYV frames from `camera_frame` and a preview from `camera_preview`. Audio needs nothing from
    the board: I2S output is captured by the SoC (`--wav`, the page's player).
 
-5. **If the SoC does not yet produce the event you need** (say, the board hangs a device on SPI3,
+**If the SoC does not yet produce the event you need** (say, the board hangs a device on SPI3,
    or wants LEDC PWM duty for a backlight), that is a peripheral, previous recipe; the board then
    gets the event through a new `BoardModel` method with a default, as `spi_tx` and `lcd_frame` did.
 
-Run it: `esp32sim --board sensorboard --boot rom ... --log-periph` and watch which registers the
+Run the board firmware with `--log-periph` and watch which registers the
 firmware polls that nothing answers yet. Add a row to `docs/boards.md`, the name to the
 `--board` row of `docs/cli.md`, and a run script under `examples/<board>/`.
 
