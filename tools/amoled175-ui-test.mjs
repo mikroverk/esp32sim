@@ -19,7 +19,7 @@ function controls() {
   const messages = [], timers = [];
   const context = vm.createContext({
     $: id => fields[id], document: { querySelectorAll: () => buttons }, performance: { now: () => 0 },
-    send: message => messages.push(JSON.stringify(message)), setTimeout: callback => timers.push(callback),
+    send: message => messages.push(JSON.stringify(message)), setTimeout: callback => timers.push(callback), clearTimeout: id => { delete timers[id - 1]; },
   });
   vm.runInContext(html.slice(html.indexOf('const powerNumber'), html.indexOf('function turn(d)')), context);
   return { fields, buttons, messages, timers };
@@ -55,4 +55,17 @@ test('USB power and the battery fields send the words of the script\'s power', (
   fields['#amoled175mv'].value = ''; fields['#amoled175pct'].value = 'x'; fields['#amoled175mv'].onchange();
   fields['#amoled175bat'].checked = false; fields['#amoled175bat'].onchange();
   assert.deepEqual(messages.map(m => JSON.parse(m)), ['usb 1', 'usb 0', 'battery 4100 60', 'battery 4100 88', 'battery 8191 0', 'battery 0 0', 'battery none'].map(input => ({ t: 'power', input })));
+});
+
+test('a second press cancels only its own delayed release', () => {
+  const { buttons: [boot, power], messages, timers } = controls();
+  boot.onmousedown(); boot.onmouseup();
+  power.onmousedown(); power.onmouseleave();
+  boot.onmousedown();
+  timers.forEach(callback => callback());
+  assert.deepEqual(messages, ['{"t":"btn","pin":0,"v":1}', '{"t":"power","input":"key 1"}', '{"t":"power","input":"key 0"}']);
+  boot.onmouseup();
+  timers.at(-1)();
+  assert.equal(messages.at(-1), '{"t":"btn","pin":0,"v":0}');
+  assert.equal(messages.length, 4);
 });
