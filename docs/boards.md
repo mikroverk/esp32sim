@@ -298,7 +298,7 @@ Limits:
 
 ### Power on the AMOLED 1.75
 
-The AXP2101 is the shared `Axp2101` model (`esp-soc/src/devices/axp2101.rs`), written from X-Powers'
+The AXP2101 is the shared `Axp2101` model (`device-models/src/axp2101.rs`), written from X-Powers'
 "AXP2101 Datasheet V1.0" and from what XPowersLib 0.2.6 reads and writes (`XPowersAXP2101.tpp`, as
 bundled in Waveshare's repository). The wiring is Waveshare's
 `ESP32-S3-Touch-AMOLED-1.75-schematic.pdf` and the `HARDWARE_REFERENCE.md` of its repository: the

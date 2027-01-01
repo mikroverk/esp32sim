@@ -2,87 +2,39 @@
 //! what the SoC model already decoded (GPIO levels, SPI bytes, RMT bit streams). A board owns
 //! them and adds what is module-specific — pin numbers, the visible window of a glass, where
 //! each LED of a chain sits physically.
-pub mod adxl345;
-pub mod aht20;
-pub mod ak8963;
-pub mod bmi160;
-pub mod bma400;
-mod bcd_calendar;
-pub mod amg8833;
-pub mod axp2101;
-pub mod bmi270;
-pub mod qmc5883;
-pub mod bmm150;
-pub mod bmp180;
-pub mod ms56xx;
-pub mod bmp280;
-pub mod bmp3;
-pub mod cardkb2;
 pub mod co5300;
-pub mod cst92xx;
 pub mod dcs_panel;
 pub mod i8080;
-pub mod rda5807m;
-pub mod drv2605l;
-pub mod ft5x06;
-pub mod gpio_expander;
-pub mod icm20948;
-pub mod imu_motion;
-pub mod ina219;
 pub mod ili9225;
-pub mod lis2mdl;
-pub mod lsm303dlhc;
-pub mod ina226;
-pub mod lsm6ds3;
-pub mod measured;
-pub mod mpu6500;
-pub mod st_accel;
-pub mod max30102;
-pub mod max30100;
 pub mod max6675;
-pub mod mono_lcd;
-pub mod pcf85063;
-pub mod serlcd;
-pub mod si5351;
-pub mod pointer_thermometer;
-pub mod pn532;
-pub mod pcf8523;
-pub mod sht2x;
 pub mod shift_out;
 pub mod spi_bitbang;
 pub mod st3215;
-pub mod ssd1306;
 pub mod ssd1351;
 pub mod ssd1677;
 pub mod st7920;
-pub mod tcs34725;
-pub mod vl6180x;
 pub mod ws2812;
 
-pub use aht20::{Aht20, AhtVariant, AHT20_ADDRESS};
-pub use axp2101::{Axp2101, Axp2101Shared, Axp2101State, AXP2101_ADDRESS};
-pub use bmi270::{Bmi270, BMI270_ADDRESS};
-pub use lsm6ds3::{Lsm6ds3, LSM6DS3_ADDRESS};
-pub use measured::Measured;
-pub use pcf85063::{Pcf85063, Pcf85063Shared, Pcf85063State, PCF85063_ADDRESS};
-pub use pointer_thermometer::PointerThermometer;
-pub use mono_lcd::{MonoPanel, Nt7534, Sh1106, SH1106_ADDRESS};
-pub use bmm150::{Bmm150, Bmm150Trim};
-pub use bmp180::{Bmp180, BMP180_ADDRESS};
-pub use bmp280::{Bmp280, BMP280_ADDRESS};
-pub use bmp3::{Bmp3, Bmp3Variant};
-pub use cardkb2::{CardKb2, CARDKB2_ADDRESS};
-pub use cst92xx::{Cst92xx, Cst92xxContacts, TouchState, CST9217, CST9220, CST92XX_ADDRESS, CST92XX_CONTACTS};
+// The I2C models live in the `device-models` crate; these keep their old paths.
+pub use device_models::{
+    adxl345, aht20, ak8963, amg8833, axp2101, bma400, bmi160, bmi270, bmm150, bmp180, bmp280, bmp3, cardkb2,
+    cst92xx, drv2605l, ft5x06, gpio_expander, icm20948, imu_motion, ina219, ina226, lis2mdl, lsm303dlhc,
+    lsm6ds3, max30100, max30102, measured, mono_lcd, mpu6500, ms56xx, pcf85063, pcf8523, pn532,
+    pointer_thermometer, qmc5883, rda5807m, serlcd, sht2x, si5351, ssd1306, st_accel, tcs34725, vl6180x,
+    AHT20_ADDRESS, AXP2101_ADDRESS, Aht20, AhtVariant, Axp2101, Axp2101Shared, Axp2101State, BMI270_ADDRESS,
+    BMP180_ADDRESS, BMP280_ADDRESS, Bmi270, Bmm150, Bmm150Trim, Bmp180, Bmp280, Bmp3, Bmp3Variant,
+    CARDKB2_ADDRESS, CST9217, CST9220, CST92XX_ADDRESS, CST92XX_CONTACTS, CardKb2, Cst92xx, Cst92xxContacts,
+    FT5X06_ADDRESS, Ft5x06, Ft5x06Points, ICM20948_ADDRESS, Icm20948, Icm20948Input, Icm20948Pose, Ina219,
+    Ina219Input, Ina219Shared, LSM6DS3_ADDRESS, Lsm6ds3, Measured, MonoPanel, Nt7534, PCF85063_ADDRESS,
+    Pcf85063, Pcf85063Shared, Pcf85063State, PointerThermometer, SH1106_ADDRESS, SHT2X_ADDRESS,
+    SSD1306_ADDRESS, Sh1106, Sht2x, Sht2xVariant, Ssd1306, Ssd1306Shared, Ssd1306State, TCS34725_ADDRESS,
+    Tcs34725, TouchState,
+};
+
 pub use dcs_panel::DcsPanel;
 pub use i8080::I8080Bus;
-pub use ft5x06::{Ft5x06, Ft5x06Points, FT5X06_ADDRESS};
-pub use icm20948::{Icm20948, Icm20948Input, Icm20948Pose, ICM20948_ADDRESS};
-pub use ina219::{Ina219, Ina219Input, Ina219Shared};
-pub use sht2x::{Sht2x, Sht2xVariant, SHT2X_ADDRESS};
 pub use spi_bitbang::SpiBitBang;
 pub use st3215::{St3215, St3215Bus};
-pub use ssd1306::{Ssd1306, Ssd1306Shared, Ssd1306State, SSD1306_ADDRESS};
 pub use ssd1351::Ssd1351;
 pub use ssd1677::{Ssd1677, SSD1677_HEIGHT, SSD1677_WIDTH};
-pub use tcs34725::{Tcs34725, TCS34725_ADDRESS};
 pub use ws2812::Ws2812Chain;

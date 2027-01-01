@@ -7,6 +7,13 @@ name = "device-api"
 version = "0.5.0"
 
 [[package]]
+name = "device-models"
+version = "0.5.0"
+dependencies = [
+ "device-api",
+]
+
+[[package]]
 name = "emu-core"
 version = "0.5.0"
 
@@ -22,6 +29,7 @@ dependencies = [
 name = "esp-soc"
 version = "0.5.0"
 dependencies = [
+ "device-models",
  "emu-core",
  "esp-periph",
 ]

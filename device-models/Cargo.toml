@@ -1,0 +1,9 @@
+[package]
+name = "device-models"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Models of sensors, clocks, displays and other I2C parts outside the chip, for any controller that speaks device-api"
+
+[dependencies]
+device-api = { path = "../device-api" }
