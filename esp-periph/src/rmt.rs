@@ -110,22 +110,32 @@ impl Rmt {
     }
     /// Advance transmitters by CPU cycles; symbols are consumed at their programmed duration.
     pub fn tick(&mut self, cycles: u64) {
-        self.tick_tx::<false>(cycles);
+        self.tick_tx::<false>(cycles, &mut |_, _, _| {});
     }
+    /// `tick`, which also reports what the channels put out: `output(channel, ago, level)`, `ago`
+    /// CPU cycles before the end of this tick. The second half of a symbol is reported with the
+    /// first, so its `ago` may be negative: still to come.
+    pub fn tick_with_output(&mut self, cycles: u64, mut output: impl FnMut(usize, i64, bool)) {
+        self.tick_tx::<false>(cycles, &mut output);
+    }
+    /// The level of an idle channel: IDLE_OUT_LV (bit 5) with IDLE_OUT_EN (bit 6), else low
+    /// (components/soc/esp32c6/register/soc/rmt_reg.h, IDF v5.5.4).
+    pub fn idle_level(&self, n: usize) -> bool { self.ch[n].conf0 & (3 << 5) == 3 << 5 }
+    pub(crate) fn cpu_per_apb(&self) -> u64 { self.cpu_per_apb.into() }
     #[inline(always)]
-    fn tick_tx<const DMA: bool>(&mut self, cycles: u64) {
+    fn tick_tx<const DMA: bool>(&mut self, cycles: u64, output: &mut impl FnMut(usize, i64, bool)) {
         if !self.is_running() { return; }
         for n in 0..4 {
             if !self.ch[n].running { continue; }
             if DMA && n == 3 && self.ch[n].conf0 & (1 << 25) != 0 {
-                self.tick_channel::<true>(n, cycles);
+                self.tick_channel::<true>(n, cycles, output);
             } else {
-                self.tick_channel::<false>(n, cycles);
+                self.tick_channel::<false>(n, cycles, output);
             }
         }
     }
     #[inline(always)]
-    fn tick_channel<const DMA: bool>(&mut self, n: usize, cycles: u64) {
+    fn tick_channel<const DMA: bool>(&mut self, n: usize, cycles: u64, output: &mut impl FnMut(usize, i64, bool)) {
         let c = &mut self.ch[n];
         c.acc_cycles += cycles as i64;
         let div = ((c.conf0 >> 8) & 0xff).max(1) as i64;
@@ -185,13 +195,19 @@ impl Rmt {
                 continue;
             }
             if c.bits.len() <= MAX_FRAME_BITS { c.bits.push(ws2812_bit!(d0, l0, d1, l1)); }
+            output(n, c.acc_cycles, l0);
+            if d1 != 0 { output(n, c.acc_cycles - d0 * cycles_per_tick, l1); }
             c.acc_cycles -= (d0 + d1) * cycles_per_tick;
             c.rd += 1;
             c.since_thr += 1;
             if !DMA && c.tx_lim & 0x1ff != 0 && c.since_thr >= c.tx_lim & 0x1ff { c.since_thr = 0; self.int_raw |= 1 << (8 + n); }   // TX_THR_EVENT
             c.end_pending = d1 == 0;
         }
-        if !c.running { self.running &= !(1 << n); }
+        if !c.running {
+            self.running &= !(1 << n);
+            let ago = c.acc_cycles;
+            output(n, ago, self.idle_level(n));
+        }
     }
 }
 
@@ -232,7 +248,7 @@ impl RmtDma {
     }
     /// Out of line like `Rmt::tick`, so the SoC tick loop keeps one call per round.
     #[inline(never)]
-    pub fn tick(&mut self, cycles: u64) { self.0.tick_tx::<true>(cycles); }
+    pub fn tick(&mut self, cycles: u64) { self.0.tick_tx::<true>(cycles, &mut |_, _, _| {}); }
 }
 impl Device for RmtDma {
     fn read(&mut self, off: u32) -> u32 { self.0.read(off) }
