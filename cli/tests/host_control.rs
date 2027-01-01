@@ -27,6 +27,29 @@ fn emulated_seconds(stderr: &str) -> f64 {
     line[i..].split('s').next().unwrap().parse().unwrap()
 }
 
+#[test]
+fn max_seconds_rejects_bad_limits_before_boot() {
+    for value in ["-1", "NaN", "inf", "-inf", "1e400", "2ms", ""] {
+        let out = Command::new(BIN).args(["--max-seconds", value]).output().unwrap();
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(2), "{value:?}: {err}");
+        assert!(err.starts_with("--max-seconds:"), "{value:?}: {err}");
+    }
+}
+
+#[test] #[ignore = "needs the ESP32-C3 mask ROM ELF"]
+fn max_seconds_accepts_zero_and_fractions_and_rejects_cycle_overflow() {
+    for (value, seconds) in [("0", 0.0), ("0.001", 0.001)] {
+        let out = Command::new(BIN).args(c3_hello(&["--max-seconds", value, "--max-insns", "400000"])).current_dir(root()).output().unwrap();
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "{err}");
+        assert_eq!(emulated_seconds(&err), seconds);
+    }
+    let out = Command::new(BIN).args(c3_hello(&["--max-seconds", "1e30", "--max-insns", "1"])).current_dir(root()).output().unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("--max-seconds: too long"));
+}
+
 /// `--exit-on` ends the run with status 0 as soon as the text is printed, well before `--max-seconds`; a text that
 /// never comes ends the run at `--max-seconds` with status 1.
 #[test] #[ignore = "needs the ESP32-C3 mask ROM ELF"]

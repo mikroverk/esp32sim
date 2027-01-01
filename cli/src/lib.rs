@@ -358,7 +358,11 @@ pub fn parse(args: &[String], default_chip: &str) -> Opts {
             "--cam-size" => o.cam_size = Some(next()),
             "--cam-fps" => o.cam_fps = next().parse().expect("fps"),
             "--max-insns" => o.max_insns = next().replace('_', "").parse().expect("max-insns"),
-            "--max-seconds" => o.max_seconds = Some(next().parse().expect("seconds")),
+            "--max-seconds" => {
+                let s = next();
+                o.max_seconds = Some(s.parse::<f64>().ok().filter(|v| v.is_finite() && *v >= 0.0)
+                    .unwrap_or_else(|| usage_error(&format!("--max-seconds: expected a finite, non-negative number of seconds, got {s:?}"))));
+            }
             "--script" => o.script = Some(next()),
             "--script-uart-crlf" => o.script_uart_crlf = true,
             "--serial" => o.serial = Some(next()),
@@ -1499,7 +1503,11 @@ fn prepare<S: Soc>(m: &mut Machine<S>, o: &Opts) -> String {
     }
 
     if o.wav.is_some() { m.bus.keep_audio(); }
-    if let Some(sec) = o.max_seconds { m.max_cycles = (sec * S::CPU_HZ as f64) as u64; }
+    if let Some(sec) = o.max_seconds {
+        let cycles = sec * S::CPU_HZ as f64;
+        if cycles >= u64::MAX as f64 { usage_error("--max-seconds: too long for this chip"); }
+        m.max_cycles = cycles as u64;
+    }
     boot
 }
 
