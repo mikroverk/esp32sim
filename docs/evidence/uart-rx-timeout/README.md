@@ -239,6 +239,31 @@ python3 emu-reset-probe.py <repo>/target/release <build> <roms> esp32c3
 
 On a board the image needs no host: it also sends the bytes itself through UART1's internal loopback.
 
+The hello demos, which use no UART but the console's, run the same on `a03b9777` and `176a06ad`: 5 emulated seconds, the same
+instructions, exceptions and interrupts, and the same console output (SHA-256 of stdout):
+
+| demo | instructions | exceptions / interrupts | console |
+|---|---|---|---|
+| ESP32 | core 0 4,877,157, core 1 905,997 | 4858 / 999 | `75314ae8d8fc4f4043e2377dd7be290845d150ee927a12e9860cf0c96e2c10eb` |
+| ESP32-S3 | core 0 3,238,469, core 1 1,605,831 | 4901 / 1005 | `0f3f3217a6e401b7ddafe338573750a487c02e9777c8a329ee8e864f2ca9b403` |
+| ESP32-C3 | 800,000,000 (one per cycle, idle included) | 0 / 504 | `64381dc71371252f13a1eb01832c01d283a5abdabb2a61a3f7834708dab57dde` |
+| ESP32-C6 | 800,000,000 (the same) | 0 / 505 | `5f25484fff6f12c9b2e0a58a7e61f7813778fc76580cd53eedffba7a6f43cd86` |
+
+From the repository root, with each revision's `cargo build --release --bins` in `<bin>`:
+
+```sh
+hello() {   # BIN_DIR ROM_DIR CHIP_BINARY ROM IMAGE_PREFIX [ARGS]
+  b=$1 r=$2 exe=$3 rom=$4 pre=$5 fw=web/wasm/fw/public; shift 5
+  "$b/$exe" "$@" --boot rom --rom "$r/$rom" --flash-mb 4 --bootloader $fw/${pre}hello-bootloader.bin \
+    --ptable $fw/${pre}hello-ptable.bin --app $fw/${pre}hello_world.bin --max-seconds 5 --no-dump 2>hello.err | shasum -a 256
+  grep insns hello.err
+}
+hello <bin> <roms> esp32sim esp32_rev300_rom.elf classic- --chip esp32
+hello <bin> <roms> esp32sim esp32s3_rev0_rom.elf ""
+hello <bin> <roms> esp32sim-c3 esp32c3_rev3_rom.elf c3-
+hello <bin> <roms> esp32sim-c6 esp32c6_rev0_rom.elf c6-
+```
+
 ## Workload: NMEA at 9600
 
 `nmea/` (`build-nmea.sh`): the IDF driver on UART1 at 9600 with its defaults, read line by line from
