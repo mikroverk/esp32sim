@@ -191,13 +191,23 @@ function drawGrid(id, leds) {
 const terminal = window.installTerminal($('#term'), send);
 function showTerm(on) { $('#term').style.display = on ? 'block' : 'none'; con.style.display = on ? 'none' : ''; $('#line').parentElement.style.display = on ? 'none' : ''; $('#keyhint').textContent = on ? 'a VT100 terminal on UART0 — click it and type; the guest can run `stty cols 100 rows 30` to match' : 'click the console and type — keys go straight to the UART (Enter, Backspace, arrows, Ctrl‑C…); paste works too';
   if (on) terminal.show(lines.filter(l => l.src === terminal.src).map(l => l.text), ((addSerial.buf || {})[terminal.src] || '').replace(/\r$/, '')); }
-function render() {
+let consoleFrame = null;
+function render(changed, removed) {
+  // A tab change, focus or clear draws immediately and supersedes any queued redraw.
+  if (changed === undefined && consoleFrame !== null) { cancelAnimationFrame(consoleFrame); consoleFrame = null; }
   if (view === 'term') return;
+  const many = view === 'all' || view.includes('+'), sources = many ? view.split('+') : null;
+  const visible = src => view === 'all' || (many ? sources.includes(src) : src === view);
+  if (changed !== undefined) {
+    // Hidden traffic can still evict a visible line from the shared history.
+    if (consoleFrame === null && (visible(changed) || removed.some(l => visible(l.src)))) {
+      consoleFrame = requestAnimationFrame(() => { consoleFrame = null; render(); });
+    }
+    return;
+  }
   con.textContent = '';
   for (const l of lines) {
-    // `uart0+c6`: several sources, each line tagged with its own
-    const many = view === 'all' || view.includes('+');
-    if (!many ? l.src !== view : view !== 'all' && !view.split('+').includes(l.src)) continue;
+    if (!visible(l.src)) continue;
     const d = document.createElement('span');
     d.className = l.text.startsWith('SIM:') ? 'sim' : l.text.startsWith('{"type":"event"') ? 'evt' : l.text.startsWith('> ') ? 'in' : '';
     d.textContent = (many ? `[${l.src === 'uart0' && view.includes('+') ? 'p4' : l.src}] ` : '') + l.text + '\n'; con.appendChild(d);
@@ -226,8 +236,8 @@ function addSerial(src, data) {
   const parts = b.split('\n');
   addSerial.buf[src] = editLine(parts.pop());
   for (const p of parts) { lines.push({src, text: p.replace(/\r$/, '')}); }
-  while (lines.length > 2000) lines.shift();
-  render();
+  const removed = lines.length > 2000 ? lines.splice(0, lines.length - 2000) : [];
+  render(src, removed);
 }
 let link = null;   // the transport: a WebSocket to a native emulator, or the wasm worker (emu.js)
 function linkSend(d, timing) { if (link) link.send(d, timing); }
