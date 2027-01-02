@@ -501,7 +501,7 @@ impl Peripherals {
             spi0: SpiMemC6({ let mut s = SpiMem::new(false); s.has_psram = false; s }),
             spi1: SpiMemC6({ let mut s = SpiMem::new(true); s.has_psram = false; s }),   // no PSRAM on the C6
             sha: Sha::new(), aes: Aes::new(), rsa: Rsa::new(),
-            rmt: RmtC6::new(CPU_HZ), gdma: GdmaC6::new(esp_periph::gdma::AhbLayout::C6, 0x4080_0000), spi2: GpSpi::new().diverting_dma_rx(), radio: Ieee802154::new(), modem_bb: ModemBb::new(), wifi_mac: WifiMac::new(),
+            rmt: RmtC6::new(CPU_HZ).with_receivers(), gdma: GdmaC6::new(esp_periph::gdma::AhbLayout::C6, 0x4080_0000), spi2: GpSpi::new().diverting_dma_rx(), radio: Ieee802154::new(), modem_bb: ModemBb::new(), wifi_mac: WifiMac::new(),
             intmtx: IntMatrix::new(), intc: Intc::new(), cache: Cache::new(), lpsys: LpSys::new(), pcr: Pcr::new(), ana_mst: AnaMst::new(), assist_debug: AssistDebug::new(),
             rng: Rng::new(), cpu_sub: RegRam::new(),
             misc: Misc::new(), spi_exec: false, clock: Self::new_clock(),
@@ -697,6 +697,14 @@ mod intmtx_status_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// CONF0 resets to 8 data bits and 1 stop bit (ESP-IDF v5.5.5 esp32c6/register/soc/uart_reg.h:733-869). `uart_hal_get_symb_len`
+    /// reads them back, so a driver installed before `uart_param_config` counts 10 bits per symbol.
+    #[test]
+    fn uart_conf0_resets_to_8n1() {
+        let mut p = Peripherals::new([0; 6]);
+        for base in [0x6000_0000, 0x6000_1000] { assert_eq!(p.read32(base + 0x20), 0x0010_001c, "{base:#x}"); }
+    }
 
     /// PCR's TIMERGROUPn_TIMER_CLK_CONF picks what each group's timers count: XTAL at reset, then whatever IDF's
     /// timer_ll_set_clock_source or esp-hal writes, and nothing while TGn_TIMER_CLK_EN is clear.

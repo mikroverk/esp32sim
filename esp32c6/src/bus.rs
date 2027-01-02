@@ -10,6 +10,8 @@ use riscv_rv32::bus::{Bus, Fault, PREV_PAGE_BYTES, VPAGE_SHIFT};
 
 /// GPIO matrix output signal of RMT TX channel 0 (soc/gpio_sig_map.h); channel n is this + n.
 pub const RMT_SIG_OUT0: u32 = 71;
+/// GPIO matrix input signal of the first RMT RX channel, 2 (RMT_SIG_IN0_IDX, components/soc/esp32c6/include/soc/gpio_sig_map.h, IDF v5.5.4).
+const RMT_SIG_IN0: usize = 71;
 pub const ROM_LOW: u32 = 0x4000_0000;
 pub const ROM_HIGH: u32 = 0x4005_0000;
 pub const SRAM_LOW: u32 = 0x4080_0000;
@@ -263,6 +265,8 @@ impl SocBus {
         if matches!(a & !0xfff, 0x6009_0000 | 0x6009_1000) && self.board.uses_gpio_waveform() {
             self.board.gpio_waveform_at(self.cycles, esp_soc::pins::ChipPins::C6.routes(&self.periph.gpio, &self.periph.io_mux));
         }
+        // The write may start a receiver, which needs its input's level now, or change an idle transmitter's level (CONF0).
+        if a >> 12 == 0x60006 && a & 0xfff < 0x400 && self.periph.rmt.receiving() { self.rmt_receive(); }
         if self.periph.sha.dma_pending { self.sha_dma_write(a); }
         if matches!(a >> 12, 0x60015 | 0x60080) || a == PERIPH_BASE + 0x960ac { self.parlio_dma_write(a); }
         if a >> 12 == 0x60017 { self.sdio_slc_write(); }
@@ -564,6 +568,43 @@ impl SocBus {
         self.periph.gdma.gdma.inp[ch] = channel;
     }
 
+    /// Report to the RMT receivers what their pins did since the last call: each change by a transmitter
+    /// or the board at its own cycle, then any other change at the current one. This delivers the
+    /// board's input edges in place of `drain_board_inputs`.
+    #[cold]
+    #[inline(never)]
+    fn rmt_receive(&mut self) {
+        enum Change { Rmt(usize, bool), Board(u8, Option<bool>) }
+        let (rmt, gpio) = (&mut self.periph.rmt, &mut self.periph.gpio);
+        let (now, mut output) = (rmt.now(), rmt.output_levels());
+        let start = self.cycles - now;
+        let inputs = [0, 1].map(|n| esp_soc::pins::ChipPins::C6.routes(gpio, &self.periph.io_mux).input_route(RMT_SIG_IN0 + n));
+        let mut external = inputs.map(|input| input.and_then(|(pin, _)| gpio.external(pin)));
+        let mut changes: Vec<_> = rmt.take_output().into_iter().map(|c| (c.cycle, Change::Rmt(c.channel, c.level))).collect();
+        if self.board_edges {
+            self.irq_dirty |= esp_soc::gpio::drain_board_inputs_with(&mut *self.board, gpio, &mut self.gpio_events, self.cycles,
+                |cycle, pin, level| changes.push((cycle.saturating_sub(start).min(now), Change::Board(pin, level))));
+        }
+        changes.sort_by_key(|&(cycle, _)| cycle);   // stable: a transmitter's change before the board's answer to it
+        let routes = esp_soc::pins::ChipPins::C6.routes(gpio, &self.periph.io_mux);
+        // Which transmitter drives the pin, and whether through an inverted output.
+        let drivers = inputs.map(|input| input.and_then(|(pin, _)| routes.output_route(pin)).and_then(|(signal, inverted)| Some((signal.checked_sub(RMT_SIG_OUT0).filter(|&n| n < 2)? as usize, inverted))));
+        let level = |n: usize, external: Option<bool>, output: [bool; 2]| inputs[n].map(|(pin, inverted)| gpio.pad_level(pin, external, drivers[n].map(|(tx, inverted)| output[tx] ^ inverted)) ^ inverted);
+        for (cycle, change) in changes {
+            match change {
+                Change::Rmt(channel, level) => output[channel] = level,
+                Change::Board(pin, level) => for (input, external) in inputs.iter().zip(&mut external) { if input.is_some_and(|(p, _)| p == pin) { *external = level; } },
+            }
+            for (n, &external) in external.iter().enumerate() { if let Some(level) = level(n, external, output) { rmt.input(n, cycle, level); } }
+        }
+        for (n, input) in inputs.iter().enumerate() {
+            if let Some(level) = input.and_then(|(pin, _)| level(n, gpio.external(pin), output)) { rmt.input(n, now, level); }
+        }
+        let before = rmt.rmt.irq();
+        rmt.advance_receivers();
+        self.irq_dirty |= rmt.rmt.irq() != before;
+    }
+
     /// Every routed pin of a completed transmitter receives its frame (mirrored strips).
     #[cold]
     #[inline(never)]
@@ -737,7 +778,8 @@ impl SocBus {
         self.irq_dirty |= esp_periph::Dispatch::tick(&mut self.periph, cycles as u64);
         if self.uart_busy { self.pace_uart_input(cycles); }
         if !self.periph.gpio.input_changes.is_empty() { self.pcnt_edges(); }
-        if self.board_edges { self.irq_dirty |= esp_soc::gpio::drain_board_inputs(&mut *self.board, &mut self.periph.gpio, &mut self.gpio_events, self.cycles); }
+        if self.periph.rmt.receiving() { self.rmt_receive(); }
+        else if self.board_edges { self.irq_dirty |= esp_soc::gpio::drain_board_inputs(&mut *self.board, &mut self.periph.gpio, &mut self.gpio_events, self.cycles); }
         if self.uart_pins {
             for input in self.board.uart_rx(self.cycles) {
                 self.periph.uart_pin_input(&input);

@@ -454,6 +454,14 @@ impl Peripherals {
 mod tests {
     use super::*;
 
+    /// CONF0 resets to 8 data bits and 1 stop bit (ESP-IDF v5.5.5 esp32c3/register/soc/uart_reg.h:621-777). `uart_hal_get_symb_len`
+    /// reads them back, so a driver installed before `uart_param_config` counts 10 bits per symbol.
+    #[test]
+    fn uart_conf0_resets_to_8n1() {
+        let mut p = Peripherals::new([0; 6]);
+        for base in [0x6000_0000, 0x6001_0000] { assert_eq!(p.read32(base + 0x20), 0x1000_001c, "{base:#x}"); }
+    }
+
     /// The C3's groups have T0 only; esp-hal 1.2.3 sets its TnCONFIG.USE_XTAL (bit 9), and it then counts XTAL_CLK.
     #[test]
     fn use_xtal_selects_each_groups_clock() {

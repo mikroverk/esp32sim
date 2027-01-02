@@ -675,7 +675,7 @@ impl Peripherals {
     /// GPIO_STRAP_REG reads 0x30F, SPI fast flash boot (include/soc/boot_mode.h).
     pub fn new(mac: [u8; 6], wafer: (u32, u32)) -> Self {
         Peripherals {
-            uart: [Uart::new(UartLayout::C6), Uart::new(UartLayout::C6)], usb: UsbSerialJtag::new(CPU_HZ), systimer: SystimerP4::default(),
+            uart: [Uart::new(UartLayout::C5), Uart::new(UartLayout::C5)], usb: UsbSerialJtag::new(CPU_HZ), systimer: SystimerP4::default(),
             timg: [TimerGroup::new(), TimerGroup::new()], gpio: GpioP4::new(), io_mux: RegRam::new(),
             sdmmc: Sdmmc::new(SdmmcLayout::Esp32p4), sd_pins: Vec::new(), has_sdio: false, usb_otg: Dwc2::new(Dwc2Config::esp32p4_hs(CPU_HZ)),
             efuse: efuse_p4(mac, wafer, (0, 3)),
@@ -841,6 +841,14 @@ impl Peripherals {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// CONF0 resets to 8 data bits and 1 stop bit (ESP-IDF v5.5.5 esp32p4/register/hw_ver*/soc/uart_reg.h:733-761). `uart_hal_get_symb_len`
+    /// reads them back, so a driver installed before `uart_param_config` counts 10 bits per symbol.
+    #[test]
+    fn uart_conf0_resets_to_8n1() {
+        let mut p = Peripherals::new([0; 6], (3, 1));
+        for base in [0x500c_a000, 0x500c_b000] { assert_eq!(p.read32(base + 0x20), 0x1c, "{base:#x}"); }
+    }
 
     /// I2S1 TX on the P4's field layout and clock: 16-bit mono (BITS_MOD 18:14, MONO bit 6) is 2
     /// bytes a frame, not 4; the rate comes from HP_SYS_CLKRST PERI_CLK_CTRL15-17. 16 kHz from

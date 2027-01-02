@@ -158,6 +158,20 @@ fn caller_board_refuses_other_chips_and_sizes() {
     for chip in ["esp32", "esp32s3", "esp32c6"] { assert!(esp32sim_wasm::Emu::new_with_board(chip, board(), 4, 0).is_some(), "chip {}", chip); }
 }
 
+/// `custom:SPEC,SPEC` is the CLI's `--board custom` with its `--device` specs, and refuses what the CLI refuses.
+#[test]
+fn custom_board_takes_the_cli_device_specs() {
+    let mut e = Emu::new("custom:2:1:41:40:st7789-240x240,0:0x60:si5351", 8, 0);
+    e.boot();   // without a ROM nothing draws, but the page is still told what is wired
+    e.run(24_000_000);
+    let ts = texts(&e.out());
+    assert!(has(&ts, "\"name\":\"custom\"") && has(&ts, "\"label\":\"ST7789 240×240 (SPI)\",\"w\":240,\"h\":240"), "{ts:?}");
+    for board in ["custom:", "custom:0:0x60:nothing", "custom:0:0x60:si5351,", "custom:0:0x60:si5351,0:0x60:bmp280", "custom:2:1:41:40:st7789,2:1:42:40:ili9341"] {
+        // SAFETY: `board` is readable for the call.
+        assert!(unsafe { esp32sim_new(board.as_ptr(), board.len(), 8, 0) }.is_null(), "{board}");
+    }
+}
+
 /// The ESP-Mosaico demo the page runs (`web/wasm/fw/s31-mosaico.json`): the S31 from its ROM,
 /// the board's scripted motion selected before boot, the LVGL UI up on the 480 x 480 CO5300, and a
 /// touch and the AI button through the web protocol reaching the firmware.

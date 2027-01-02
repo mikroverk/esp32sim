@@ -92,6 +92,7 @@ jobs:
           node tools/worker-channel-test.mjs
           node --test tools/touch-input-test.mjs
           node --test tools/cardputer-input-test.mjs
+          node --test tools/atech-input-test.mjs
           node --test tools/stopwatch-ui-test.mjs
           node --test tools/amoled175-ui-test.mjs
           node --test tools/wroom32-ui-test.mjs

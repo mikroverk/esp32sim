@@ -67,6 +67,8 @@ Every chip is in the one module: `esp32sim_new` takes a board name, and `esp32c3
 builds the RISC-V machine instead of the Xtensa one; `esp32` or a classic board name such as
 `ttgo-tdisplay` builds the classic ESP32; `esp32s31` (a bare module) or `mosaico` builds the
 ESP32-S31, the Mosaico with its flash, PSRAM and eFuse as the CLI's `--board mosaico` sets them.
+`custom:SPEC,SPEC,...` builds the S3 as the CLI's `--board custom` does, with the same `--device`
+specs ([boards.md](boards.md), "`custom`"): `custom:2:1:41:40:st7789-240x240,0:0x60:si5351`.
 `esp32sim_set_imu_motion(emu, mode)` before the first instruction selects a board's scripted IMU
 motion (`cardputer-adv`, `waveshare-amoled18-v2`, `waveshare-amoled175`, `mosaico`), as `--imu-motion` does; a manifest asks for it with
 `imu_motion`. The C3 has no `WebServer` of its own — it is
