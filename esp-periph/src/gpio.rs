@@ -86,6 +86,17 @@ impl Gpio {
         self.external_mask &= !mask;
         self.resolve(mask, u64::MAX)
     }
+    /// The level the board drives onto a pin, if it drives it.
+    pub fn external(&self, pin: u8) -> Option<bool> { (self.external_mask >> pin & 1 != 0).then_some(self.external_levels >> pin & 1 != 0) }
+    /// The pad's level while the board drives `external` and a peripheral drives `output` through
+    /// the GPIO matrix (`None`: the GPIO latch does), by the rules of `resolve`. `input` follows the
+    /// latch alone, so a GPIO read does not see a peripheral's output.
+    pub fn pad_level(&self, pin: u8, external: Option<bool>, output: Option<bool>) -> bool {
+        let bit = |word: u64| word >> pin & 1 != 0;
+        let (driving, out) = match output { Some(level) => (true, level), None => (bit(self.enable), bit(self.out)) };
+        let released = !driving || bit(self.open_drain) && out;
+        external.unwrap_or(if released { bit(self.pull_up | !self.pull_down) } else { out })
+    }
     /// IDF v5.5.4 components/soc/esp32{c3,c6,s3}/register/soc/io_mux_reg.h:42-50.
     pub fn set_pad(&mut self, pin: u8, v: u32) {
         self.set_pulls(pin, v & (1 << 8) != 0, v & (1 << 7) != 0);
@@ -224,6 +235,18 @@ impl Device for Gpio {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_pad_follows_its_strongest_driver() {
+        let mut g = Gpio::new();
+        g.set_pulls(2, false, true);
+        assert!(!g.pad_level(2, None, None), "the pull-down");
+        assert!(g.pad_level(2, None, Some(true)), "a peripheral over the pull");
+        g.set_pin_config(2, 1 << 2);
+        assert!(!g.pad_level(2, None, Some(true)), "open drain: a high releases the pad");
+        g.set_pulls(2, true, false);
+        assert!(g.pad_level(2, None, Some(true)) && !g.pad_level(2, None, Some(false)));
+        assert!(!g.pad_level(2, Some(false), Some(true)), "the board pulls it low");
+    }
     /// A P4 pin past the S3 map: its PIN register through `set_pin_config`, a falling edge on it
     /// latched in STATUS1 and raising the interrupt, cleared by STATUS1_W1TC.
     #[test]

@@ -46,11 +46,13 @@ impl PinRoutes<'_> {
     pub fn function(&self, pin: usize, function: u32) -> bool { self.valid_pin(pin) && self.mux(pin) & (7 << 12) == function << 12 }
     pub fn input_function(&self, pin: usize, function: u32) -> bool { self.function(pin, function) && self.mux(pin) & (1 << 9) != 0 }
     /// Matrix input selection and FUN_IE, independent of the output function.
-    pub fn input_pin(&self, signal: usize) -> Option<u8> {
+    pub fn input_pin(&self, signal: usize) -> Option<u8> { self.input_route(signal).and_then(|(pin, inverted)| (!inverted).then_some(pin)) }
+    /// `input_pin` with FUNCn_IN_INV_SEL: the pin, and whether the signal is its inverse.
+    pub fn input_route(&self, signal: usize) -> Option<(u8, bool)> {
         let sel = self.gpio.func_in_sel[signal];
         let invert = self.chip.input_select >> 1;
         let pin = (sel & (invert - 1)) as usize;
-        (sel & (self.chip.input_select | invert) == self.chip.input_select && self.valid_pin(pin) && self.mux(pin) & (1 << 9) != 0).then_some(pin as u8)
+        (sel & self.chip.input_select != 0 && self.valid_pin(pin) && self.mux(pin) & (1 << 9) != 0).then_some((pin as u8, sel & invert != 0))
     }
     pub fn matrix_input(&self, signal: usize) -> Option<u8> { self.input_pin(signal).filter(|&pin| self.function(pin as usize, 1)) }
     pub fn matrix_output(&self, pin: usize, signal: u32) -> bool {
@@ -58,6 +60,12 @@ impl PinRoutes<'_> {
         let sel = self.gpio.func_out_sel[pin];
         let oen = self.chip.output_mask + 1;
         sel & (self.chip.output_mask | oen << 1) == signal && (sel & oen == 0 || self.gpio.enable & (1 << pin) != 0)
+    }
+    /// The peripheral signal that the matrix puts on a pin, and whether FUNCn_OUT_INV_SEL inverts it.
+    pub fn output_route(&self, pin: u8) -> Option<(u32, bool)> {
+        let invert = (self.chip.output_mask + 1) >> 1;
+        let signal = self.gpio.func_out_sel.get(usize::from(pin))? & (invert - 1);
+        [signal, signal | invert].into_iter().find(|&route| self.matrix_output(pin.into(), route)).map(|route| (signal, route & invert != 0))
     }
     pub fn output_pins(&self, signal: u32) -> impl Iterator<Item = u8> + '_ {
         (0..49).filter(move |&pin| self.matrix_output(pin, signal)).map(|pin| pin as u8)

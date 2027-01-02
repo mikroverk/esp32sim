@@ -2030,6 +2030,7 @@ mod tests {
     #[test]
     fn uart_uses_s31_fifo_and_reset_fields() {
         let mut b = S31Bus::new(); b.periph.uart0.host_input(b"RX");
+        assert_eq!(b.read32(UART0_BASE + 0x20), Ok(0x1c), "CONF0 resets to 8 data bits and 1 stop bit");
         assert_eq!(b.read32(UART0_BASE + 0x1c).unwrap() & 0xff, 2);
         assert_eq!(b.read32(UART0_BASE), Ok(b'R' as u32));
         b.write32(UART0_BASE + 0x20, 1 << 17).unwrap();

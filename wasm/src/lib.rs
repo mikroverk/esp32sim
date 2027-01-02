@@ -103,7 +103,8 @@ unsafe fn text<'a>(ptr: *const u8, len: usize) -> &'a str {
 }
 
 /// `board` is a CLI board name (atech14, waveshare-cam, waveshare-lcd4b,
-/// waveshare-amoled18-v2, none) for the ESP32-S3, `esp32` (the bare esp32dev module), `wroom32`
+/// waveshare-amoled18-v2, none) or `custom:SPEC,SPEC,...` (the CLI's `--board custom` with its
+/// `--device` specs) for the ESP32-S3, `esp32` (the bare esp32dev module), `wroom32`
 /// (the bare ESP32-WROOM-32 module, no PSRAM) or a classic
 /// board such as `ttgo-tdisplay` for the classic ESP32, `esp32c6`, `waveshare-c6-lcd147` or
 /// `xiao-esp32c6` for the C6, `esp32c5` or `waveshare-c5-mini` for the C5, `esp32c3` for the C3, or `esp32p4` (rev < 3) or `esp32p4-rev3` for the
@@ -143,6 +144,14 @@ impl Emu {
             _ => { log(&format!("[emu] chip '{}' takes no caller board: esp32, esp32s3 or esp32c6", chip)); return None } };
         new_emu(selector, Some(board), flash_mb, psram_mb)
     }
+}
+
+/// The CLI's `--board custom`: `devices` holds its `--device` specs, separated by commas.
+fn wired_board(devices: &str) -> Result<esp_soc::Board, String> {
+    use esp_soc::board::{validate_specs, ConfigurableBoard, DeviceSpec};
+    let specs = devices.split(',').map(DeviceSpec::parse).collect::<Result<Vec<_>, _>>()?;
+    validate_specs(&specs)?;
+    Ok(Box::new(ConfigurableBoard::new(specs, esp32s3::periph::CPU_HZ)))
 }
 
 /// `esp32sim_new`'s machine for `board`; `custom` replaces the board it selects (classic, S3, C6).
@@ -261,7 +270,11 @@ fn new_emu(board: &str, mut custom: Option<esp_soc::Board>, flash_mb: u32, psram
         MachineKind::C6(Box::new(m))
     } else {
         let mut m = esp32s3::machine([0x44, 0x1b, 0xf6, 0x75, 0xdc, 0xe0]);
-        let Some(b) = custom.take().or_else(|| esp32s3::board::make_board(&board)) else { log(&format!("[emu] unknown board '{}'", board)); return None };
+        let b = match (custom.take(), board.strip_prefix("custom:")) {
+            (Some(b), _) => b,
+            (None, Some(devices)) => match wired_board(devices) { Ok(b) => b, Err(e) => { log(&format!("[emu] {e}")); return None } },
+            (None, None) => match esp32s3::board::make_board(&board) { Some(b) => b, None => { log(&format!("[emu] unknown board '{board}'")); return None } },
+        };
         m.bus.board = b;
         m.bus.attach_board_devices();
         m.bus.set_flash_size(flash_bytes);
