@@ -515,14 +515,29 @@ document.querySelectorAll('.btn .cell, .boardbtn').forEach(el => {
 });
 function turn(d) { knobAngle += d * 20; $('#mark').style.transform = `rotate(${knobAngle}deg)`; send({t:'knob', d}); }
 $('#knob').addEventListener('wheel', e => { e.preventDefault(); turn(e.deltaY > 0 ? 1 : -1); }, {passive:false});
-let dragX = null; $('#knob').onmousedown = e => { if (e.target.closest('.cap')) { send({t:'knobpress', v:1}); return; } dragX = e.clientX; };
+// Release the switch by the source that pressed it, even after a drag or focus change.
+const knobSources = new Set();
+function knobSwitch(source, down) {
+  const held = knobSources.size > 0;
+  if (down) knobSources.add(source); else knobSources.delete(source);
+  if (held !== (knobSources.size > 0)) send({t:'knobpress', v:down ? 1 : 0});
+}
+let dragX = null;
+$('#knob').onmousedown = e => { if (e.target.closest('.cap')) knobSwitch('mouse', true); else dragX = e.clientX; };
 window.onmousemove = e => { if (dragX === null) return; const dx = e.clientX - dragX; if (Math.abs(dx) >= 14) { turn(dx > 0 ? 1 : -1); dragX = e.clientX; } };
-window.onmouseup = e => { dragX = null; if (e.target.closest('.cap')) send({t:'knobpress', v:0}); };
+window.onmouseup = () => { dragX = null; knobSwitch('mouse', false); };
 // Space and the arrow keys drive the Atech knob: only on that board, and not when the key was
 // typed into something — a text box, the console, or the terminal — whose own handler took it.
 const knobKeys = e => boardName === 'atech14' && !e.defaultPrevented && !(e.target.closest && e.target.closest('input, textarea, #console, #term'));
-window.onkeydown = e => { if (!knobKeys(e)) return; if (e.key === 'ArrowRight') turn(1); if (e.key === 'ArrowLeft') turn(-1); if (e.key === ' ') { e.preventDefault(); send({t:'knobpress', v:1}); } };
-window.onkeyup = e => { if (e.key === ' ' && knobKeys(e)) send({t:'knobpress', v:0}); };
+window.onkeydown = e => { if (!knobKeys(e)) return; if (e.key === 'ArrowRight') turn(1); if (e.key === 'ArrowLeft') turn(-1); if (e.key === ' ') { e.preventDefault(); if (!e.repeat) knobSwitch('space', true); } };
+window.onkeyup = e => { if (e.key === ' ') knobSwitch('space', false); };
+function releaseKnob() {
+  dragX = null;
+  knobSwitch('mouse', false);
+  knobSwitch('space', false);
+}
+window.addEventListener('blur', releaseKnob);
+window.addEventListener('esp32sim-board-replacing', releaseKnob);
 // ---- keyboard on the console: which console the keys (and the line box) go to
 function keySrc() { return view === 'usb' ? 'usb' : view.startsWith('node') ? null : 'uart0'; }   // 'term' and 'all' type into UART0
 con.onkeydown = e => { const src = keySrc(), data = terminalKeyBytes(e); if (!src || data === null) return; e.preventDefault(); send({t:'key', src, data}); };

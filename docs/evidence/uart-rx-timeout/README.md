@@ -192,6 +192,78 @@ its reset clock a 16-bit timeout rose after 926 CPU cycles instead of 5552. The 
 (`esp32/tests/host_devices.rs`) pins it with steps short enough to see the count itself. The S3, C3, C6,
 C5 and P4 tick their UARTs in CPU cycles at their fixed model clock and are unchanged.
 
+## CONF0 at reset: the driver's timeout before `uart_param_config`
+
+Later addition: base `a03b9777`, fix `176a06ad`. **Emulator only; no board ran this probe.**
+
+`uart_hal_get_symb_len` reads the frame format back from CONF0. `uart_driver_install` arms its default of 10
+symbols through it, and `uart_param_config` does not recompute the threshold. The headers and TRMs reset CONF0 to
+8 data bits and 1 stop bit; the emulator reset it to 0 on the S3, C3, C5, C6 and P4 and to 0x08000000 on the classic
+chip, so a driver installed first, the order of the ESP-IDF guide and of `uart_echo`, counted 7 bits per symbol, not 10.
+
+`reset-probe/` (`build-reset-probe.sh`, `emu-reset-probe.py`) puts 5 bytes on UART1 at 115200 and times the driver's
+receive interrupt from the fifth byte in the FIFO. Microseconds, three rounds, programmed threshold in brackets:
+
+| chip | order | `a03b9777` | `176a06ad` |
+|---|---|---|---|
+| ESP32 | install, param_config | 629 629 629 (9) | 906 906 906 (13) |
+| | install, `uart_set_rx_timeout(10)`, param_config | 630 629 629 (9) | 906 907 907 (13) |
+| | param_config, install, `uart_set_rx_timeout(10)` | 907 906 907 (13) | 907 907 907 (13) |
+| | 5N1, delete, install, param_config 8N1 | 630 630 629 (9) | 629 629 629 (9) |
+| ESP32-S3 | install, param_config | 610 611 610 (70) | 870 871 871 (100) |
+| | install, `uart_set_rx_timeout(10)`, param_config | 610 610 610 (70) | 871 870 870 (100) |
+| | param_config, install, `uart_set_rx_timeout(10)` | 870 871 871 (100) | 871 871 870 (100) |
+| | 5N1, delete, install, param_config 8N1 | 610 611 609 (70) | 610 610 611 (70) |
+| ESP32-C3 | install, param_config | 611 611 611 (70) | 872 871 871 (100) |
+| | install, `uart_set_rx_timeout(10)`, param_config | 611 611 611 (70) | 871 872 871 (100) |
+| | param_config, install, `uart_set_rx_timeout(10)` | 872 871 871 (100) | 871 871 871 (100) |
+| | 5N1, delete, install, param_config 8N1 | 611 610 611 (70) | 611 611 611 (70) |
+| ESP32-C6 | install, param_config | 610 611 611 (70) | 870 871 871 (100) |
+| | install, `uart_set_rx_timeout(10)`, param_config | 611 610 610 (70) | 871 871 871 (100) |
+| | param_config, install, `uart_set_rx_timeout(10)` | 871 871 872 (100) | 871 871 871 (100) |
+| | 5N1, delete, install, param_config 8N1 | 611 611 611 (70) | 611 611 611 (70) |
+
+Every round received its 5 bytes in one event with `timeout_flag` set.
+
+Still open, both visible in the probe:
+
+- The last order stays short: the emulator ignores the register reset that `uart_driver_install` gives a UART other than the
+  console (the S31 alone models it), so a port reopened after another format keeps that format.
+- CLKDIV still resets to 0, not 694: `uart_get_baudrate` before `uart_param_config` raises IntegerDivideByZero on the
+  ESP32 and S3 and returns 4294967295 on the C3 and C6.
+
+```sh
+sh build-reset-probe.sh <build>                                        # ESP-IDF v5.5.5
+python3 emu-reset-probe.py <repo>/target/release <build> <roms> esp32c3
+```
+
+On a board the image needs no host: it also sends the bytes itself through UART1's internal loopback.
+
+The hello demos, which use no UART but the console's, run the same on `a03b9777` and `176a06ad`: 5 emulated seconds, the same
+instructions, exceptions and interrupts, and the same console output (SHA-256 of stdout):
+
+| demo | instructions | exceptions / interrupts | console |
+|---|---|---|---|
+| ESP32 | core 0 4,877,157, core 1 905,997 | 4858 / 999 | `75314ae8d8fc4f4043e2377dd7be290845d150ee927a12e9860cf0c96e2c10eb` |
+| ESP32-S3 | core 0 3,238,469, core 1 1,605,831 | 4901 / 1005 | `0f3f3217a6e401b7ddafe338573750a487c02e9777c8a329ee8e864f2ca9b403` |
+| ESP32-C3 | 800,000,000 (one per cycle, idle included) | 0 / 504 | `64381dc71371252f13a1eb01832c01d283a5abdabb2a61a3f7834708dab57dde` |
+| ESP32-C6 | 800,000,000 (the same) | 0 / 505 | `5f25484fff6f12c9b2e0a58a7e61f7813778fc76580cd53eedffba7a6f43cd86` |
+
+From the repository root, with each revision's `cargo build --release --bins` in `<bin>`:
+
+```sh
+hello() {   # BIN_DIR ROM_DIR CHIP_BINARY ROM IMAGE_PREFIX [ARGS]
+  b=$1 r=$2 exe=$3 rom=$4 pre=$5 fw=web/wasm/fw/public; shift 5
+  "$b/$exe" "$@" --boot rom --rom "$r/$rom" --flash-mb 4 --bootloader $fw/${pre}hello-bootloader.bin \
+    --ptable $fw/${pre}hello-ptable.bin --app $fw/${pre}hello_world.bin --max-seconds 5 --no-dump 2>hello.err | shasum -a 256
+  grep insns hello.err
+}
+hello <bin> <roms> esp32sim esp32_rev300_rom.elf classic- --chip esp32
+hello <bin> <roms> esp32sim esp32s3_rev0_rom.elf ""
+hello <bin> <roms> esp32sim-c3 esp32c3_rev3_rom.elf c3-
+hello <bin> <roms> esp32sim-c6 esp32c6_rev0_rom.elf c6-
+```
+
 ## Workload: NMEA at 9600
 
 `nmea/` (`build-nmea.sh`): the IDF driver on UART1 at 9600 with its defaults, read line by line from
@@ -252,6 +324,7 @@ on the machine at the time.
 | `probe/`, `build.sh`, `board.sh`, `capture.py`, `summarize.py` | the timing probe, its build, the board session (save, flash, capture, restore, verify) |
 | `build-reftick.sh` | the probe's classic REF_TICK case set (`PROBE_REFTICK`) |
 | `rxcount/`, `build-rxcount.sh`, `emu-rxcount.sh` | the end-to-end image |
+| `reset-probe/`, `build-reset-probe.sh`, `emu-reset-probe.py` | the timeout by order of the driver calls, and the reset values |
 | `nmea/`, `nmea.script`, `build-nmea.sh`, `emu-nmea.sh` | the workload |
 | `boards/` | console logs of the probe and rxcount sessions |
 | `probe-summary.md` | `summarize.py` over the four probe logs |
@@ -276,6 +349,10 @@ Image hashes (SHA-256, app and bootloader):
 | nmea-esp32s3/uart_nmea.bin | `2a385ca50dcb877592965d78589d734819486bb7363c5f0a69fca903e7c7ea44` | `cc14a7f1c06b97538e4a4621b8bad244b0538de7a286ff834083e8ea2f0ac385` |
 | nmea-esp32c3/uart_nmea.bin | `eb33c899f3385a54aaff205e9fec66007258fe9b53b70510c30666b9576792d2` | `1dd51c4aa743bfb1650cd1f0c1624b9cf60d9974836fe3735d6acac71246d182` |
 | nmea-esp32c6/uart_nmea.bin | `19199c4c484b02ffc848026f30674420bf7a0d85942e804472bc56476e76680d` | `a1eb344a8210c6cdba92886317a44a774d8783ae5dc9b27b8c1d7efbf8c102c9` |
+| reset-esp32/uart_reset_probe.bin | `bd9d44d47809a7722452193265b565295f2a576f2befca6cc7b3229e23459038` | `eb68f1214537c56a60949a58477c7aacceeb9846f6ae3dc63a3eabd1086e029c` |
+| reset-esp32s3/uart_reset_probe.bin | `e7c79cbc9bc317b95a538dcb663c520ba8b981cbf511d983fd9c0254d8565a6f` | `837d2cf9740a79c575ac9ab91d83b43944d75e02293ac59bb6980035cd97f85c` |
+| reset-esp32c3/uart_reset_probe.bin | `26d6bac560075faa711f63be0f599b30d4b50f8a599c515b715d2e9bb96a414c` | `ce279eae77d3cdd6a4523a2aea9a5cc20940859bb88ec009d06d50c134c10ae3` |
+| reset-esp32c6/uart_reset_probe.bin | `e294d75c34d631c9c3e4b96015ff872cec223a7eeeae5f4530925ad8d7973f63` | `cd9eae71172a12985707cb769047030e197cc73cd18a4ab7586bc765ec4e3850` |
 
 ROMs: `esp32_rev300_rom.elf` `920b7063…cca31`, `esp32s3_rev0_rom.elf` `c0ce0f33…34cfd`,
 `esp32c3_rev3_rom.elf` `19ac22e0…8fc3c`, `esp32c6_rev0_rom.elf` `788e1d38…3f551`. The first runs took them

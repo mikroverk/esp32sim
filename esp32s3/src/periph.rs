@@ -635,6 +635,14 @@ mod tests {
     use super::*;
     use esp_periph::ClockRatio;
 
+    /// CONF0 resets to 8 data bits and 1 stop bit (ESP-IDF v5.5.5 esp32s3/register/soc/uart_reg.h:733-928). `uart_hal_get_symb_len`
+    /// reads them back, so a driver installed before `uart_param_config` counts 10 bits per symbol.
+    #[test]
+    fn uart_conf0_resets_to_8n1() {
+        let mut p = Peripherals::new([0; 6]);
+        for base in [0x6000_0000, 0x6001_0000, 0x6002_e000] { assert_eq!(p.read32(base + 0x20), 0x1000_001c, "{base:#x}"); }
+    }
+
     /// esp-hal 1.2.3 sets TnCONFIG.USE_XTAL (bit 9) on T0 and T1 of both groups: each timer then counts XTAL_CLK.
     #[test]
     fn use_xtal_selects_each_timers_clock() {
