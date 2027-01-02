@@ -210,6 +210,7 @@ function render() {
 // carriage return with more text after it restarts the line; a trailing one is kept, it may be
 // the first half of a CR LF still in flight.
 function editLine(s) {
+  if (!/[\x08\r]/.test(s)) return s;
   let out = '';
   for (let i = 0; i < s.length; i++) {
     const ch = s[i];
@@ -223,8 +224,8 @@ function addSerial(src, data) {
   // split into lines, keep partial line per source. Escape sequences are dropped after the join: one split
   // across two chunks (`ESC[?20` + `04l`) matches in neither half, and an unfinished one waits in the buffer.
   addSerial.buf = addSerial.buf || {}; let b = ((addSerial.buf[src] || '') + data).replace(/\x1b\[[0-9;?]*[A-Za-z]|\x1b[()][A-Z0-9]|\x1b[=>]/g, '');
-  const parts = b.split('\n');
-  addSerial.buf[src] = editLine(parts.pop());
+  const parts = b.split('\n').map(editLine);
+  addSerial.buf[src] = parts.pop();
   for (const p of parts) { lines.push({src, text: p.replace(/\r$/, '')}); }
   while (lines.length > 2000) lines.shift();
   render();
@@ -544,7 +545,7 @@ con.onpaste = e => { const src = keySrc(); if (!src) return; e.preventDefault();
 con.onfocus = con.onblur = () => render();
 $('#send').onclick = () => { const l = $('#line').value.trim(); if (!l) return; const src = keySrc() || 'usb'; lines.push({src, text:'> ' + l}); render(); send({t:'serial', src, line:l}); };
 $('#line').onkeydown = e => { if (e.key === 'Enter') $('#send').click(); };
-$('#clear').onclick = () => { lines.length = 0; render(); };
+$('#clear').onclick = () => { lines.length = 0; addSerial.buf = {}; render(); };
 $('#audioBtn').onclick = async () => { if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)({sampleRate: ctxRate}); await audioCtx.resume(); $('#audioBtn').textContent = '🔊 audio on'; };
 const presets = [['set_note C','{"action":"set_note","value":"0"}'],['set_note A','{"action":"set_note","value":"5"}'],['octave 5','{"action":"set_octave","value":"5"}'],['trigger_note','{"action":"trigger_note","value":""}'],['chord','{"action":"play_chord_voices","value":""}'],['play_note 880','{"action":"play_note","value":"{\\"frequency\\":880,\\"duration\\":300}"}'],['volume 1.0','{"action":"set_volume","value":"1.0"}'],['ring red','{"action":"set_ring_color","value":"{\\"r\\":255,\\"g\\":0,\\"b\\":40}"}']];
 presets.forEach(([n, l]) => { const b = document.createElement('button'); b.className = 'act'; b.textContent = n; b.onclick = () => { $('#line').value = l; $('#send').click(); }; $('#presets').appendChild(b); });
