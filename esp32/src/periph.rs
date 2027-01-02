@@ -961,6 +961,7 @@ impl Peripherals {
             autobaud_regs: 0,
             autobaud_clock_hz: 0,
             reg_update_in_id: false, // the classic chip has no UART_REG_UPDATE
+            conf0_reset: 0x0800_001c,
             rx_tout: Some(esp_periph::uart::ToutRegs::ESP32),
         };
         let mut gpio = ClassicGpio::new();
@@ -1001,7 +1002,6 @@ impl Peripherals {
             i2s: [crate::i2s::ClassicI2s::for_port(0), crate::i2s::ClassicI2s::for_port(1)],
             frc: ClassicFrc::new(),
         };
-        for uart in &mut p.uart { uart.write(0x20, 1 << 27); }
         p.sync_crypto();
         p
     }
@@ -1330,6 +1330,14 @@ impl Peripherals {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// CONF0 resets to 8 data bits and 1 stop bit (ESP-IDF v5.5.5 esp32/register/soc/uart_reg.h:612-761). `uart_hal_get_symb_len`
+    /// reads them back, so a driver installed before `uart_param_config` counts 10 bits per symbol.
+    #[test]
+    fn uart_conf0_resets_to_8n1() {
+        let mut p = Peripherals::new([0; 6]);
+        for base in [0x3ff4_0000, 0x3ff5_0000, 0x3ff6_e000] { assert_eq!(p.read32(base + 0x20), 0x0800_001c, "{base:#x}"); }
+    }
 
     #[test]
     fn classic_reports_eco3_silicon_revision_v3_0() {

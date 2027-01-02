@@ -388,7 +388,7 @@ impl Peripherals {
     pub fn new(mac: [u8; 6]) -> Self {
         let xtal = 48;
         Peripherals {
-            uart: [Uart::new(UartLayout::C6), Uart::new(UartLayout::C6)], usb: UsbSerialJtag::new(CPU_HZ), systimer: Systimer::new(),
+            uart: [Uart::new(UartLayout::C5), Uart::new(UartLayout::C5)], usb: UsbSerialJtag::new(CPU_HZ), systimer: Systimer::new(),
             timg: [(); 2].map(|_| { let mut t = TimerGroup::new(); t.xtal_hz = xtal as u64 * 1_000_000; t }), gpio: GpioC5::new(), io_mux: RegRam::new(),
             efuse: EfuseC5(efuse_c5(mac, (1, 0), (0, 3), xtal)),
             spi0: SpiMemC5({ let mut s = SpiMem::new(false); s.has_psram = false; s }),
@@ -471,6 +471,14 @@ impl Peripherals {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// CONF0 resets to 8 data bits and 1 stop bit (ESP-IDF v5.5.5 esp32c5/register/soc/uart_reg.h:713-749). `uart_hal_get_symb_len`
+    /// reads them back, so a driver installed before `uart_param_config` counts 10 bits per symbol.
+    #[test]
+    fn uart_conf0_resets_to_8n1() {
+        let mut p = Peripherals::new([0; 6]);
+        for base in [0x6000_0000, 0x6000_1000] { assert_eq!(p.read32(base + 0x20), 0x1c, "{base:#x}"); }
+    }
 
     /// INT_STATUS_0 sits right above the 84 map registers (KM_INTR_MAP at 0x14c).
     #[test]
