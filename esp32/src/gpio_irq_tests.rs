@@ -195,6 +195,32 @@ fn an_open_drain_pad_driven_high_releases_the_line() {
     assert_eq!(g.driven(4), Some(false), "open drain, low");
 }
 
+/// A release still is the output going high: boards get that edge, and the pin keeps its route.
+#[test]
+fn an_open_drain_release_is_a_rise_and_keeps_the_route() {
+    let mut g = ClassicGpio::new();
+    g.write(IOMUX + IOMUX_OFFSETS[4], (2 << 12) | (1 << 9) | (1 << 8)); // GPIO function, input, pull-up
+    g.write(0x98, 1 << 2); // GPIO_PIN4_REG PAD_DRIVER
+    g.write(0x08, 1 << 4); // GPIO_OUT_W1TS_REG
+    g.write(0x24, 1 << 4); // GPIO_ENABLE_W1TS_REG
+    assert_eq!(std::mem::take(&mut g.gpio.changes), [(4, true)], "enabled high");
+    g.write(0x0c, 1 << 4); // GPIO_OUT_W1TC_REG
+    g.write(0x08, 1 << 4);
+    assert_eq!(std::mem::take(&mut g.gpio.changes), [(4, false), (4, true)], "low, then high");
+    g.write(0x08, 1 << 5);
+    assert_eq!(std::mem::take(&mut g.gpio.changes), [], "a write to another pin");
+    g.write(0x28, 1 << 4); // GPIO_ENABLE_W1TC_REG
+    g.write(0x24, 1 << 4);
+    assert_eq!(std::mem::take(&mut g.gpio.changes), [(4, false), (4, true)], "output disabled, then enabled");
+
+    let rmt = crate::rmt::SIGNAL0;
+    g.write(0x540, rmt as u32); // GPIO_FUNC4_OUT_SEL_CFG_REG
+    for level in [true, false] {
+        g.set_output_signal(rmt, level, true);
+        assert_eq!(g.output_pin(rmt), Some((4, false)), "RMT channel 0 at {level}");
+    }
+}
+
 #[test]
 fn gpio_irq_cached_queries_match_uncached_mixed_trace() {
     let mut p = Peripherals::new([0; 6]);
