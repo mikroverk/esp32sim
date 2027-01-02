@@ -321,7 +321,13 @@ impl ClassicGpio {
     fn input_enabled(&self, pin: usize) -> bool {
         self.rtc_pads & (1 << pin) == 0 && self.mux(pin) & (1 << 9) != 0
     }
+    /// The level the pad holds the line at.
     fn driven(&self, pin: usize) -> Option<bool> {
+        // GPIO_PINn_PAD_DRIVER, bit 2 (gpio_reg.h, IDF v5.5.4): an open-drain pad driven high releases the line.
+        self.routed_output(pin).filter(|&level| !(level && self.gpio.pin[pin] & (1 << 2) != 0))
+    }
+    /// The level an enabled output puts on `pin`, whether its pad driver is push-pull or open drain.
+    fn routed_output(&self, pin: usize) -> Option<bool> {
         if pin >= 34 || self.rtc_pads & (1 << pin) != 0 {
             return None;
         }
@@ -357,12 +363,13 @@ impl ClassicGpio {
             .unwrap_or(self.gpio.input & (1 << pin) != 0)
     }
     fn driven_levels(&self) -> [Option<bool>; 40] {
-        std::array::from_fn(|pin| self.driven(pin))
+        std::array::from_fn(|pin| self.routed_output(pin))
     }
+    /// A board sees the output's level: an open-drain release is a rise, not a second low.
     fn note_driven(&mut self, old: [Option<bool>; 40]) {
         let mut changed = false;
         for (pin, was) in old.into_iter().enumerate() {
-            let now = self.driven(pin);
+            let now = self.routed_output(pin);
             if now != was {
                 self.gpio.changes.push((pin as u8, now.unwrap_or(false)));
                 changed = true;
@@ -467,7 +474,7 @@ impl ClassicGpio {
     pub fn output_pins(&self, signal: usize) -> u64 {
         (0..34).filter(|&pin| {
             let cfg = self.gpio.func_out_sel[pin];
-            (self.matrix_pad(pin) && cfg & 0x3ff == signal as u32 && self.driven(pin).is_some())
+            (self.matrix_pad(pin) && cfg & 0x3ff == signal as u32 && self.routed_output(pin).is_some())
                 || ((self.mux(pin) >> 12) & 7 == 1 && Self::direct_signal(pin) == Some(signal))
         }).fold(0, |mask, pin| mask | (1 << pin))
     }
@@ -1313,7 +1320,7 @@ impl Peripherals {
     }
     pub fn pwm_output(&self, pin: u32) -> Option<(f64, u32)> {
         let pin = pin as usize;
-        if pin >= 40 || !self.gpio.matrix_pad(pin) || self.gpio.driven(pin).is_none() {
+        if pin >= 40 || !self.gpio.matrix_pad(pin) || self.gpio.routed_output(pin).is_none() {
             return None;
         }
         let matrix = self.gpio.gpio.func_out_sel[pin];
@@ -1770,6 +1777,12 @@ mod tests {
 
         p.write32(0x3ff4_4540, 71 | (1 << 9));
         assert_eq!(p.pwm_output(4).unwrap().1, 49151);
+
+        p.write32(0x3ff4_4098, 1 << 2); // GPIO_PIN4_REG PAD_DRIVER
+        for (invert, duty) in [(0, 16384), (1 << 9, 49151)] {
+            p.write32(0x3ff4_4540, 71 | invert);
+            assert_eq!(p.pwm_output(4).unwrap().1, duty, "open drain");
+        }
     }
 
     /// MCPWM0 with the servo example's settings (PLL_F160M / 2 / 80 = 1 MHz, a 20000-count period,
